@@ -1200,7 +1200,7 @@ func Sync(ctx context.Context, opts ResolveOptions) SyncResult {
 			result.Warnings = append(result.Warnings, issue)
 		}
 	}
-	materializeOptions := []materialize.RunOption{materialize.WithMaterializationModes(resolved.MaterializationModes), materialize.WithImpliedPreview(resolved.ImpliedPreview)}
+	materializeOptions := []materialize.RunOption{materialize.WithMaterializationModes(resolved.MaterializationModes), materialize.WithImpliedPreview(materializableImpliedPreview(resolved.ImpliedPreview))}
 	if len(opts.retainedMarketplacePins) > 0 {
 		pins := slices.Clone(opts.retainedMarketplacePins)
 		for i := range pins {
