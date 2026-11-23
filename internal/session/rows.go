@@ -83,6 +83,13 @@ type Row struct {
 
 	PendingVerification bool
 
+	// Prerequisites holds the row's valid declared prerequisites with their
+	// resolved markers, precomputed by AnnotatePrerequisiteRows for detail
+	// views' "Requires" section. HasUnmetPrerequisite drives row warning
+	// markers.
+	Prerequisites        []PrerequisiteEntry
+	HasUnmetPrerequisite bool
+
 	PluginSelectedGlobal  bool
 	PluginSelectedProject bool
 	PluginSelectedLocal   bool

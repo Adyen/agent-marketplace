@@ -109,6 +109,7 @@ type Model struct {
 	// Cached config state for toggle/sync
 	mergedCfg        *config.Config
 	resolved         []resolver.ResolvedArtifact
+	impliedPreview   []resolver.ResolvedArtifact
 	localExcludes    []string
 	globalHarnesses  []string
 	projectHarnesses []string
@@ -177,6 +178,13 @@ type Model struct {
 	dependencyOperation            operationID
 	pendingToggleOperation         operationID
 	pendingToggleReload            requestGeneration
+	// pendingToggle is the single-row toggle action awaiting its authoritative
+	// reload; the accepted snapshot turns it into prerequisite footer notes.
+	pendingToggle *toggleAction
+	// pendingTogglePreexisting is the implied prerequisite set captured when
+	// pendingToggle started; those resources did not come along with the
+	// toggle and are excluded from its footer notes.
+	pendingTogglePreexisting map[string]struct{}
 	// updateReload is the superseding snapshot generation that must be
 	// accepted (or fail) before a stale updateDoneMsg's operation ends;
 	// updatePendingErr retains that update's own error for the verdict.

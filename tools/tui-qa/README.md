@@ -101,6 +101,8 @@ the pre-selected harness into the v4 user configuration.
 71. `tests/activity-log.spec.ts` runs at 50x12, installs and then removes `alpha-skill`, checks the local selection and unchanged project/user configs, the independent detail/footer rows and concrete sync counts, waits for the install notice to expire, opens the Activity / Sync Log with `N`, and uses the palette to scroll to the recorded removal before closing with `N`.
 72. `tests/toggle-reload-notice-expiry.spec.ts` gates a toggle's authoritative Git reload after the local config is published, then verifies the success notice expires, the reload failure notice appears and expires without further input, and the failure indicator and local config remain intact.
 
+`tests/tui-requirements.spec.ts` shows prerequisite detail sections and the implied child's `req` badge, toggles the parent off and on to check prerequisite feedback, then excludes the child and checks the dependent's warning and excluded prerequisite marker.
+
 `tests/target-pid.test.ts` is a helper test. It checks that the PID lookup used by the SIGTERM journey waits for the launcher to publish the PID.
 
 `tests/hook-review.spec.ts` selects a hook from a directory source, confirms sync-and-quit, and reviews the actual addition before leaving the TUI. It closes and reopens diagnostics, updates the hook and reviews both commands, proves an unchanged update clears the review, then deselects and syncs to review removal. The journey checks the native hook file after each publication.

@@ -175,6 +175,11 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) tea.Cmd {
 	m.pendingToggleOperation = 0
 	m.pendingToggleReload = 0
 	slog.Info("tui toggle authoritative reload completed", "generation", msg.generation, "healthy", !m.rowsStale)
+	for _, note := range prerequisiteToggleNotes(m.pendingToggle, msg, m.pendingTogglePreexisting) {
+		m.pushToast(note, 5*time.Second)
+	}
+	m.pendingToggle = nil
+	m.pendingTogglePreexisting = nil
 	if !m.rowsStale {
 		m.recordOperationSuccess(operationMutation)
 		m.finishMutationReview()
@@ -375,6 +380,7 @@ func (m *Model) applySnapshotData(msg snapshotLoadedMsg) {
 	m.driftReport = msg.driftReport
 	m.mergedCfg = msg.mergedCfg
 	m.resolved = msg.resolved
+	m.impliedPreview = msg.impliedPreview
 	m.localExcludes = msg.localExcludes
 	m.globalHarnesses = msg.globalHarnesses
 	m.projectHarnesses = msg.projectHarnesses
@@ -774,6 +780,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recordOperationFailure(operationMutation, diagnosticMutation, msg.err)
 			m.finishMutationReview()
 			m.pendingExcludeAction = nil
+			m.pendingToggle = nil
+			m.pendingTogglePreexisting = nil
 			m.pushToastWithHistory(fmt.Sprintf("error: %v", msg.err), "Configuration change failed", 5*time.Second)
 			slog.Error("config write failed", "resource", msg.skillName, "enabled", msg.enabled, "err", msg.err)
 			action := "remove"
