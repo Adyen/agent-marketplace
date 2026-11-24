@@ -2,16 +2,16 @@
 
 ## 1. Red-first behavior witnesses
 
-- [ ] 1.1 Add failing, spec-annotated API/store tests for `review-one-source-resource`, including the source identity, current findings/action status, authorized actions, and refused, unauthorized, or stale review with unchanged state; verify with focused `pkg/marketplace/api` tests that fail only for the missing behavior, not compilation or fixture errors.
+- [x] 1.1 Add failing, spec-annotated API/store tests for `review-one-source-resource`, including the source identity, current findings/action status, authorized actions, and refused, unauthorized, or stale review with unchanged state; verify with focused `pkg/marketplace/api` tests that fail only for the missing behavior, not compilation or fixture errors.
 - [ ] 1.2 Add failing, spec-annotated real-server public API and consumer tests for `accept-only-the-reviewed-risks` and `changed-evidence-warns-again`; exercise direct and collection installs, both acquisition modes, unchanged refresh/timestamp changes, changed content and changed findings with identical bytes, visible raw findings, and independent blocks; verify the actual Marketplace server and consumer path fail before implementation.
 - [ ] 1.3 Add failing, spec-annotated real-server consumer tests for `reject-until-lifted` and `lift-without-forcing-allow`; cover direct and collection installs, newer revisions, operator exposure, mirror and index-only acquisition, unchanged config/locks/harness files on refusal, and unaffected siblings and same-named resources in another Registry ID; verify using the actual install pipeline and Marketplace metadata store.
 - [ ] 1.4 Add a red-first Playwright browser journey annotated for its covered scenarios and backed by the actual Marketplace server, admin API, and metadata store, not `mockAdmin`, intercepted moderation responses, or fabricated status. Review and accept, observe changed-evidence warning, reject and lift, and exercise a collection containing the rejected resource plus an unaffected member; verify stale/error actions leave the visible state unchanged; leave config, lock, and harness assertions to the real consumer witness in 1.3.
 
 ## 2. Persist moderation and publish API contracts
 
-- [ ] 2.1 Add a separate durable per-coordinate moderation record and atomic expected-evidence updates in the Marketplace metadata store; verify identity isolation, rejection across revisions, current-evidence comparison, and unchanged state on stale/refused writes with store tests.
-- [ ] 2.2 Add authorized admin read/action endpoints and versioned wire contracts for resource findings, action status, reviewed evidence, and stale-action refusal; verify HTTP authorization, conflict, and OpenAPI contract tests against the real handler.
-- [ ] 2.3 Regenerate and extend the web/API client types and methods for the moderation contracts; verify generated API drift with `node scripts/generate-api.mjs --check` from `web/` and client contract tests.
+- [x] 2.1 Add a separate durable per-coordinate moderation record and atomic expected-evidence updates in the Marketplace metadata store; verify identity isolation, rejection across revisions, current-evidence comparison, and unchanged state on stale/refused writes with store tests.
+- [x] 2.2 Add authorized admin read/action endpoints and versioned wire contracts for resource findings, action status, reviewed evidence, and stale-action refusal; verify HTTP authorization, conflict, and OpenAPI contract tests against the real handler.
+- [x] 2.3 Regenerate and extend the web/API client types and methods for the moderation contracts; verify generated API drift with `node scripts/generate-api.mjs --check` from `web/` and client contract tests.
 
 ## 3. Enforce current moderation during installation
 

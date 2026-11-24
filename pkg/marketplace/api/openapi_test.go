@@ -61,6 +61,8 @@ func TestOpenAPIYAMLIsValidAndContainsRoutes(t *testing.T) {
 		"/api/v1/assessments/sha256/{digest}",
 		"/api/v1/inspection/sha256/{digest}",
 		"/api/v1/content/sha256/{digest}",
+		"/api/v1/admin/registries/{registry}/resources",
+		"/api/v1/admin/registries/{registry}/resources/{kind}/{name}/moderation",
 		"/api/v1/resources/{registry}/{kind}/{name}/revisions/{revision}/inspection",
 		"/api/v1/resources/{registry}/{kind}/{name}/revisions/{revision}/inspection/content",
 		"/api/v1/resources/{registry}/{kind}/{name}/revisions/{revision}/inspection/content/{digest}",
@@ -75,7 +77,6 @@ func TestOpenAPIYAMLIsValidAndContainsRoutes(t *testing.T) {
 			t.Errorf("openapi missing required path %q", p)
 		}
 	}
-
 	components, ok := doc["components"].(map[string]any)
 	if !ok {
 		t.Fatalf("openapi components missing")
@@ -84,7 +85,7 @@ func TestOpenAPIYAMLIsValidAndContainsRoutes(t *testing.T) {
 	if !ok {
 		t.Fatalf("openapi schemas missing")
 	}
-	for _, name := range []string{"Capabilities", "WellKnown", "Marketplace", "Registry", "RegistryOccurrence", "ExactRegistryOccurrence", "SearchResult", "ResourceListItem", "ResourceRevision", "ResourceAssessment", "AssessmentFinding", "ResourceOccurrence", "Revocation", "ResourceCoordinate", "InspectionManifest", "InspectionFile", "CatalogKeysetCursor", "CatalogETag", "CatalogIfNoneMatch", "CatalogPage", "CatalogResource", "CatalogSource", "CatalogCollection", "CatalogCollectionResourceReference", "CatalogCollectionIncludeReference", "CatalogUnresolvedReference"} {
+	for _, name := range []string{"Capabilities", "WellKnown", "Marketplace", "Registry", "RegistryOccurrence", "ExactRegistryOccurrence", "SearchResult", "ResourceListItem", "ResourceRevision", "ResourceAssessment", "AssessmentFinding", "ResourceOccurrence", "Revocation", "ResourceCoordinate", "InspectionManifest", "InspectionFile", "CatalogKeysetCursor", "CatalogETag", "CatalogIfNoneMatch", "CatalogPage", "CatalogResource", "CatalogSource", "CatalogCollection", "CatalogCollectionResourceReference", "CatalogCollectionIncludeReference", "CatalogUnresolvedReference", "AdminResourceReview", "AdminResourceModerationList", "AdminResourceModerationAction"} {
 		if _, ok := schemas[name]; !ok {
 			t.Errorf("openapi missing required schema %q", name)
 		}

@@ -15,6 +15,9 @@ export type AdminPreview = components['schemas']['AdminPreview']
 export type AdminPreviewResult = components['schemas']['AdminPreviewResult']
 export type AdminPreviewResource = components['schemas']['AdminPreviewResource']
 export type AdminPreviewRoot = AdminPreviewResult['roots'][number]
+export type AdminResourceReview = components['schemas']['AdminResourceReview']
+export type AdminResourceModerationList = components['schemas']['AdminResourceModerationList']
+export type AdminResourceModerationAction = components['schemas']['AdminResourceModerationAction']
 
 // A preview plus the exact draft it was requested for. The server echoes the
 // proposal it stored, but the draft comparison uses this client-side snapshot so
@@ -43,7 +46,7 @@ export class AdminError extends Error {
 // Deliberately separate from the public SSR fetcher. Never forward identity
 // headers, follow SSO redirects, retry mutations, or use a cross-origin base.
 export function createAdminApi(fetcher: typeof fetch = fetch) {
-  async function request<T>(path: string, proposal?: AdminProposal, revision?: number, emptyMutation = false): Promise<T> {
+  async function request<T>(path: string, proposal?: AdminProposal | AdminResourceModerationAction, revision?: number, emptyMutation = false): Promise<T> {
     if (typeof window === 'undefined') throw new AdminError('client_only', 'Administration is only available in the browser.')
     if (proposal?.action === 'upsert_registry' && proposal.registry) proposal = { ...proposal, registry_id: proposal.registry.id }
     const mutation = proposal !== undefined || emptyMutation
@@ -52,7 +55,7 @@ export function createAdminApi(fetcher: typeof fetch = fetch) {
       headers['Content-Type'] = 'application/json'
       headers['X-Marketplace-Admin'] = '1'
     }
-    if (proposal) {
+    if (proposal && revision !== undefined) {
       headers['If-Match'] = `"${revision}"`
       headers['Idempotency-Key'] = crypto.randomUUID()
     }
@@ -86,6 +89,8 @@ export function createAdminApi(fetcher: typeof fetch = fetch) {
     activity: (before?: number) => request<{ changes: AdminChange[] }>(`/activity?limit=25${before ? `&before=${before}` : ''}`),
     job: (id: string) => request<AdminJob>(`/jobs/${encodeURIComponent(id)}`),
     attempts: (registryID: string, before?: number) => request<{ attempts: AdminAttempt[], next_before: number }>(`/attempts?registry_id=${encodeURIComponent(registryID)}&limit=25${before ? `&before=${before}` : ''}`),
+    resources: (registryID: string) => request<AdminResourceModerationList>(`/registries/${encodeURIComponent(registryID)}/resources`),
+    moderateResource: (registryID: string, kind: string, name: string, action: AdminResourceModerationAction) => request<AdminResourceReview>(`/registries/${encodeURIComponent(registryID)}/resources/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/moderation`, action),
     validate: (proposal: AdminProposal, revision: number) => request<{ valid: true, warnings: string[] }>('/validate', proposal, revision),
     preview: (proposal: AdminProposal, revision: number) => request<AdminPreview>('/previews', proposal, revision),
     previewStatus: (id: string) => request<AdminPreview>(`/previews/${encodeURIComponent(id)}`),

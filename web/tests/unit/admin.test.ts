@@ -30,6 +30,24 @@ describe('private admin transport', () => {
     expect(Object.keys(options?.headers || {})).not.toContain('Authorization')
   })
 
+  it('reads source reviews and posts one evidence-bound resource action', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json({ resources: [] }))
+    const api = createAdminApi(fetcher)
+    await api.resources('private-source')
+    await api.moderateResource('private-source', 'skill', 'review', { action: 'accept', review_token: 'sha256:review' })
+    expect(fetcher.mock.calls[0]?.[0]).toBe('/api/v1/admin/registries/private-source/resources')
+    expect(fetcher.mock.calls[1]?.[0]).toBe('/api/v1/admin/registries/private-source/resources/skill/review/moderation')
+    expect(fetcher.mock.calls[1]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ action: 'accept', review_token: 'sha256:review' }),
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+    expect(fetcher.mock.calls[1]?.[1]?.headers).toMatchObject({ 'X-Marketplace-Admin': '1', 'Content-Type': 'application/json' })
+    expect(Object.keys(fetcher.mock.calls[1]?.[1]?.headers || {})).not.toContain('If-Match')
+    expect(Object.keys(fetcher.mock.calls[1]?.[1]?.headers || {})).not.toContain('Idempotency-Key')
+  })
+
   it.each([[401, 'unauthenticated'], [403, 'forbidden'], [409, 'revision_conflict'], [409, 'idempotency_conflict'], [422, 'invalid_configuration']])('never retries %s %s', async (status, code) => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ code, message: 'Rejected', fields: { reason: 'Required' } }, Number(status)))
     await expect(createAdminApi(fetcher).apply({ action: 'pause', registry_id: 'team', reason: 'pause' }, 1)).rejects.toMatchObject({ code, fields: { reason: 'Required' } })
