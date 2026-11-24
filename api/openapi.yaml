@@ -1792,6 +1792,7 @@ components:
           required: [availability]
           properties:
             availability: { type: string, enum: [available, blocked, policy-blocked, operator-exposed, no-artifact, revoked] }
+            risk_accepted: { type: boolean }
 
     ResourceAssessment:
       type: object

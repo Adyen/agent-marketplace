@@ -60,6 +60,7 @@ type PreparedMarketplaceInstall struct {
 	options             InstallOptions
 	configPath          string
 	plan                *marketplace.PreparedInstall
+	resolver            *marketplace.Resolver
 	preview             string
 	targetHarnesses     []string
 	allowedMarketplaces *[]string
@@ -211,7 +212,7 @@ func (p *PreparedMarketplaceInstall) Preview() string {
 }
 
 func (p *PreparedMarketplaceInstall) RequiresRiskAcceptance() bool {
-	return p != nil && p.plan != nil && len(marketplaceInstallSummary(p.plan).Findings) > 0
+	return p != nil && p.plan != nil && len(marketplaceInstallWarnings(p.plan)) > 0
 }
 
 // PrepareMarketplaceInstall resolves and verifies an exact Marketplace install
@@ -335,6 +336,7 @@ func prepareMarketplaceInstall(ctx context.Context, opts InstallOptions, configP
 		options:             opts,
 		configPath:          configPath,
 		plan:                plan,
+		resolver:            resolverMP,
 		preview:             preview,
 		targetHarnesses:     slices.Clone(ec.TargetHarnesses),
 		allowedMarketplaces: preparedAllowedMarketplaces,
@@ -397,6 +399,12 @@ func CommitPreparedMarketplaceInstall(ctx context.Context, prepared *PreparedMar
 	}
 	identities := marketplaceInstallIdentities(prepared.plan)
 	var synced SyncResult
+	if prepared.resolver == nil {
+		return nil, errors.New("marketplace install resolver is unavailable; preview again")
+	}
+	if err := prepared.resolver.RevalidatePreparedInstall(ctx, prepared.plan); err != nil {
+		return nil, err
+	}
 	_, err = MutateMarketplaceLayer(ctx, prepared.options.RepoRoot, prepared.options.LocalConfigDir, prepared.configPath, installScopeSource(prepared.options.Scope), func(m *MarketplaceLayerMutation) error {
 		return m.IncludePins(commitEntry, pins)
 	}, func() ([]error, error) {
@@ -469,7 +477,6 @@ func marketplacePlanNeedsRevalidation(plan *marketplace.PreparedInstall) bool {
 func marketplaceInstallSummary(plan *marketplace.PreparedInstall) MarketplaceInstallSummary {
 	summary := MarketplaceInstallSummary{Name: plan.Pin.Name, Kind: plan.Pin.Kind}
 	sources, capabilities := map[string]struct{}{}, map[string]struct{}{}
-	findings := map[MarketplaceInstallFinding]struct{}{}
 	var add func(*marketplace.PreparedInstall, bool)
 	add = func(current *marketplace.PreparedInstall, leaf bool) {
 		source := nonEmpty(current.Pin.RegistrySlug, current.Pin.RegistryID)
@@ -478,13 +485,6 @@ func marketplaceInstallSummary(plan *marketplace.PreparedInstall) MarketplaceIns
 		}
 		for _, capability := range current.Artifact.Manifest.Capabilities {
 			capabilities[capability] = struct{}{}
-		}
-		for _, finding := range current.Revision.Assessment.Findings {
-			if current.Revision.EffectiveAvailability == string(mpapi.AvailabilityOperatorExposed) && finding.Policy == "reject" {
-				continue
-			}
-			message := nonEmpty(finding.Message, finding.Code)
-			findings[MarketplaceInstallFinding{Resource: current.Pin.Name, Severity: finding.Severity, Message: message}] = struct{}{}
 		}
 		if leaf {
 			summary.Resources = append(summary.Resources, MarketplaceInstallResource{Name: current.Pin.Name, Kind: current.Pin.Kind})
@@ -500,9 +500,7 @@ func marketplaceInstallSummary(plan *marketplace.PreparedInstall) MarketplaceIns
 	for capability := range capabilities {
 		summary.Capabilities = append(summary.Capabilities, capability)
 	}
-	for finding := range findings {
-		summary.Findings = append(summary.Findings, finding)
-	}
+	summary.Findings = marketplaceInstallFindings(plan, false)
 	sort.Strings(summary.Sources)
 	sort.Strings(summary.Capabilities)
 	slices.SortFunc(summary.Resources, func(a, b MarketplaceInstallResource) int {
@@ -511,7 +509,36 @@ func marketplaceInstallSummary(plan *marketplace.PreparedInstall) MarketplaceIns
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	slices.SortFunc(summary.Findings, func(a, b MarketplaceInstallFinding) int {
+	return summary
+}
+
+func marketplaceInstallWarnings(plan *marketplace.PreparedInstall) []MarketplaceInstallFinding {
+	return marketplaceInstallFindings(plan, true)
+}
+
+func marketplaceInstallFindings(plan *marketplace.PreparedInstall, suppressAccepted bool) []MarketplaceInstallFinding {
+	findings := map[MarketplaceInstallFinding]struct{}{}
+	var add func(*marketplace.PreparedInstall)
+	add = func(current *marketplace.PreparedInstall) {
+		if !suppressAccepted || !current.Revision.RiskAccepted {
+			for _, finding := range current.Revision.Assessment.Findings {
+				if current.Revision.EffectiveAvailability == string(mpapi.AvailabilityOperatorExposed) && finding.Policy == "reject" {
+					continue
+				}
+				message := nonEmpty(finding.Message, finding.Code)
+				findings[MarketplaceInstallFinding{Resource: current.Pin.Name, Severity: finding.Severity, Message: message}] = struct{}{}
+			}
+		}
+		for _, member := range current.CollectionMembers {
+			add(member)
+		}
+	}
+	add(plan)
+	out := make([]MarketplaceInstallFinding, 0, len(findings))
+	for finding := range findings {
+		out = append(out, finding)
+	}
+	slices.SortFunc(out, func(a, b MarketplaceInstallFinding) int {
 		if byResource := strings.Compare(a.Resource, b.Resource); byResource != 0 {
 			return byResource
 		}
@@ -520,7 +547,7 @@ func marketplaceInstallSummary(plan *marketplace.PreparedInstall) MarketplaceIns
 		}
 		return strings.Compare(a.Message, b.Message)
 	})
-	return summary
+	return out
 }
 
 func cloneStringPolicy(policy *[]string) *[]string {
@@ -888,9 +915,9 @@ func evaluateMarketplaceConsent(plan *marketplace.PreparedInstall, accept bool) 
 	if err := validateMarketplacePreviewConsentRecursive(preview); err != nil {
 		return err
 	}
-	summary := marketplaceInstallSummary(plan)
-	if len(summary.Findings) > 0 && !accept {
-		return fmt.Errorf("marketplace install requires risk acceptance: %d security finding(s); re-run with --accept-risk (or --yes)", len(summary.Findings))
+	warnings := marketplaceInstallWarnings(plan)
+	if len(warnings) > 0 && !accept {
+		return fmt.Errorf("marketplace install requires risk acceptance: %d security finding(s); re-run with --accept-risk (or --yes)", len(warnings))
 	}
 	return nil
 }

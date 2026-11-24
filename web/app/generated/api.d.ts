@@ -1201,6 +1201,7 @@ export interface components {
             current_availability?: {
                 /** @enum {string} */
                 availability: "available" | "blocked" | "policy-blocked" | "operator-exposed" | "no-artifact" | "revoked";
+                risk_accepted?: boolean;
             } & {
                 [key: string]: unknown;
             };

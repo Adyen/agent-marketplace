@@ -62,7 +62,7 @@ type ResourceModerationReview struct {
 
 // NewResourceModerationReview derives current status, evidence, and review token.
 func NewResourceModerationReview(resource AssessedResourceRevision, moderation ResourceModeration) ResourceModerationReview {
-	evidenceDigest := resourceEvidenceDigest(resource.Assessment)
+	evidenceDigest := ResourceEvidenceDigest(resource.Assessment)
 	status := "unreviewed"
 	if moderation.Rejected {
 		status = "rejected"
@@ -88,7 +88,7 @@ func NewResourceModerationReview(resource AssessedResourceRevision, moderation R
 	}
 }
 
-func resourceEvidenceDigest(assessment ResourceAssessment) string {
+func ResourceEvidenceDigest(assessment ResourceAssessment) string {
 	findings := append([]Finding{}, assessment.Findings...)
 	sort.Slice(findings, func(i, j int) bool {
 		return jsonKey(findings[i]) < jsonKey(findings[j])

@@ -3,8 +3,8 @@
 ## 1. Red-first behavior witnesses
 
 - [x] 1.1 Add failing, spec-annotated API/store tests for `review-one-source-resource`, including the source identity, current findings/action status, authorized actions, and refused, unauthorized, or stale review with unchanged state; verify with focused `pkg/marketplace/api` tests that fail only for the missing behavior, not compilation or fixture errors.
-- [ ] 1.2 Add failing, spec-annotated real-server public API and consumer tests for `accept-only-the-reviewed-risks` and `changed-evidence-warns-again`; exercise direct and collection installs, both acquisition modes, unchanged refresh/timestamp changes, changed content and changed findings with identical bytes, visible raw findings, and independent blocks; verify the actual Marketplace server and consumer path fail before implementation.
-- [ ] 1.3 Add failing, spec-annotated real-server consumer tests for `reject-until-lifted` and `lift-without-forcing-allow`; cover direct and collection installs, newer revisions, operator exposure, mirror and index-only acquisition, unchanged config/locks/harness files on refusal, and unaffected siblings and same-named resources in another Registry ID; verify using the actual install pipeline and Marketplace metadata store.
+- [x] 1.2 Add failing, spec-annotated real-server public API and consumer tests for `accept-only-the-reviewed-risks` and `changed-evidence-warns-again`; exercise direct and collection installs, both acquisition modes, unchanged refresh/timestamp changes, changed content and changed findings with identical bytes, visible raw findings, and independent blocks; verify the actual Marketplace server and consumer path fail before implementation.
+- [x] 1.3 Add failing, spec-annotated real-server consumer tests for `reject-until-lifted` and `lift-without-forcing-allow`; cover direct and collection installs, newer revisions, operator exposure, mirror and index-only acquisition, unchanged config/locks/harness files on refusal, and unaffected siblings and same-named resources in another Registry ID; verify using the actual install pipeline and Marketplace metadata store.
 - [ ] 1.4 Add a red-first Playwright browser journey annotated for its covered scenarios and backed by the actual Marketplace server, admin API, and metadata store, not `mockAdmin`, intercepted moderation responses, or fabricated status. Review and accept, observe changed-evidence warning, reject and lift, and exercise a collection containing the rejected resource plus an unaffected member; verify stale/error actions leave the visible state unchanged; leave config, lock, and harness assertions to the real consumer witness in 1.3.
 
 ## 2. Persist moderation and publish API contracts
@@ -15,8 +15,8 @@
 
 ## 3. Enforce current moderation during installation
 
-- [ ] 3.1 Apply per-coordinate rejection in authoritative availability before operator exposure can permit installation, and expose matching risk-acceptance state without changing assessment findings or policy outcomes; verify availability tests preserve license, revocation, withdrawal, and policy blocks.
-- [ ] 3.2 Revalidate current Marketplace evidence at install commit and check every collection member independently for direct, mirror, and index-only acquisition; refuse before config/lock publication or harness writes if any member is rejected, and suppress only the matching accepted security warning; verify with the red-first consumer tests and byte-for-byte no-partial-write assertions.
+- [x] 3.1 Apply per-coordinate rejection in authoritative availability before operator exposure can permit installation, and expose matching risk-acceptance state without changing assessment findings or policy outcomes; verify availability tests preserve license, revocation, withdrawal, and policy blocks.
+- [x] 3.2 Revalidate current Marketplace evidence at install commit and check every collection member independently for direct, mirror, and index-only acquisition; refuse before config/lock publication or harness writes if any member is rejected, and suppress only the matching accepted security warning; verify with the red-first consumer tests and byte-for-byte no-partial-write assertions.
 
 ## 4. Implement and prove the admin review journey
 

@@ -529,6 +529,7 @@ type AssessedResourceRevision struct {
 	Occurrence            ResourceOccurrence `json:"occurrence"`
 	Revocation            *Revocation        `json:"revocation,omitempty"`
 	EffectiveAvailability string             `json:"-"`
+	RiskAccepted          bool               `json:"-"`
 }
 
 // RegistryOccurrence connects a registry revision manifest to an exact registry commit.

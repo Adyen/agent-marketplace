@@ -193,6 +193,7 @@ func (f *layerMarketplaceServer) setSkill(t *testing.T, registry store.Registry,
 	}
 	f.resources[registry.Slug+"/skill/"+name] = layerMarketplaceResource{
 		kind: "skill", name: name, raw: raw, archiveDigest: archiveDigest,
+		availability: string(mpapi.AvailabilityAvailable),
 		revision: layerAssessedRevision(store.ResourceRevision{
 			Coordinate:    store.ResourceCoordinate{Marketplace: store.MarketplaceID(f.instanceID), Registry: registry.ID, Kind: "skill", Name: name},
 			ContentDigest: store.RevisionDigest(artifact.Manifest.ContentDigest),
@@ -211,7 +212,7 @@ func (f *layerMarketplaceServer) addCollection(t *testing.T, registry store.Regi
 	}
 	f.manifests[manifestDigest] = payload
 	f.resources[registry.Slug+"/collection/"+name] = layerMarketplaceResource{
-		kind: "collection", name: name,
+		kind: "collection", name: name, availability: string(mpapi.AvailabilityAvailable),
 		revision: layerAssessedRevision(store.ResourceRevision{
 			Coordinate:    store.ResourceCoordinate{Marketplace: store.MarketplaceID(f.instanceID), Registry: registry.ID, Kind: "collection", Name: name},
 			ContentDigest: store.RevisionDigest(manifestDigest),

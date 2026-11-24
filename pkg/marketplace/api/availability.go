@@ -26,6 +26,7 @@ type availabilityView struct {
 	policy         admin.LicensePolicy
 	distribution   admin.DistributionPolicy
 	registries     map[store.RegistryID]admin.Registry
+	moderation     map[store.ResourceCoordinate]store.ResourceModeration
 }
 
 type availabilityDecision struct {
@@ -38,6 +39,7 @@ type availabilityDecision struct {
 	AssessmentDecision   store.AssessmentDecision `json:"assessment_decision"`
 	AdminWithdrawal      bool                     `json:"admin_withdrawal"`
 	DeploymentRevocation bool                     `json:"deployment_revocation"`
+	RiskAccepted         bool                     `json:"risk_accepted,omitempty"`
 }
 
 var (
@@ -91,6 +93,17 @@ func (s *Server) loadAvailability(ctx context.Context) (*availabilityView, error
 			return nil, store.ErrManagedStateCorrupt
 		}
 		view.registries[registry.ID] = registry
+	}
+	if s.cfg.Management.Mode == "database" {
+		moderationStore, ok := s.meta.(store.ResourceModerationAvailabilityStore)
+		if !ok {
+			return nil, store.ErrTopology
+		}
+		moderation, err := moderationStore.ListResourceModeration(ctx, s.mpID)
+		if err != nil {
+			return nil, err
+		}
+		view.moderation = moderation
 	}
 	return view, nil
 }
@@ -154,6 +167,8 @@ func (s *Server) evaluateAvailability(view *availabilityView, rev store.Assessed
 	switch {
 	case result.AdminWithdrawal || result.DeploymentRevocation:
 		result.Availability = AvailabilityRevoked
+	case view.moderation[rev.Coordinate].Rejected:
+		result.Availability = AvailabilityBlocked
 	case registry.Acquisition == store.AcquisitionMirror && rev.Coordinate.Kind != KindCollection && rev.ArchiveDigest == "":
 		result.Availability = AvailabilityNoArtifact
 	case license.Outcome == "reject" || rev.Assessment.Decision == store.AssessmentDecisionReject:
@@ -164,6 +179,11 @@ func (s *Server) evaluateAvailability(view *availabilityView, rev store.Assessed
 		}
 	case rev.Assessment.Decision != store.AssessmentDecisionAllow && rev.Assessment.Decision != store.AssessmentDecisionWarn:
 		result.Availability = AvailabilityBlocked
+	}
+	if result.Availability == AvailabilityAvailable || result.Availability == AvailabilityOperatorExposed {
+		moderation := view.moderation[rev.Coordinate]
+		result.RiskAccepted = moderation.AcceptedContentDigest == rev.ContentDigest &&
+			moderation.AcceptedEvidenceDigest == store.ResourceEvidenceDigest(rev.Assessment)
 	}
 	return result
 }

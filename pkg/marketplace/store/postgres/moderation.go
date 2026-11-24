@@ -8,6 +8,12 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
+var _ store.ResourceModerationAvailabilityStore = (*Store)(nil)
+
+func (s *Store) ListResourceModeration(ctx context.Context, marketplace store.MarketplaceID) (map[store.ResourceCoordinate]store.ResourceModeration, error) {
+	return store.ReadResourceModeration(ctx, s.q, marketplace)
+}
+
 func (s *Store) ListCurrentResourceModeration(ctx context.Context, marketplace store.MarketplaceID, registry store.RegistryID) ([]store.ResourceModerationReview, error) {
 	if _, err := s.GetRegistry(ctx, registry); err != nil {
 		return nil, err

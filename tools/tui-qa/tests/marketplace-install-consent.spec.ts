@@ -11,8 +11,14 @@ import { runAM } from "./process-helpers.js";
 // spec: tui-interactions/marketplace-install-keeps-locked-sources-at-their-locked-revision
 // spec: tui-mouse-navigation/scrollable-overlays-move-by-one-line
 const journey = defineFixture("marketplace-install-consent", ["tui"], 80, 24, { marketplaceDiscovery: "findings" });
+const acceptedJourney = defineFixture("marketplace-install-accepted-review", ["tui"], 80, 24, {
+  marketplaceDiscovery: "findings",
+  marketplaceRiskAccepted: true
+});
 before(journey.setup);
 after(journey.cleanup);
+before(acceptedJourney.setup);
+after(acceptedJourney.cleanup);
 
 journey.test("a Marketplace skill with findings installs only after consent", async (terminal) => {
   const fixture = journey.current();
@@ -112,6 +118,47 @@ journey.test("a Marketplace skill with findings installs only after consent", as
   });
 
   // runAM keeps the event loop free so the in-process Marketplace stub can answer.
+  const check = await runAM(fixture, ["sync", "--check"]);
+  assert.equal(check.status, 0, `${check.stdout}\n${check.stderr}`);
+});
+
+// spec: marketplace-resource-moderation/accept-only-the-reviewed-risks
+acceptedJourney.test("a matching accepted review skips consent without hiding findings", async (terminal) => {
+  const fixture = acceptedJourney.current();
+  const repoConfig = path.join(fixture.repo, ".agents", "config.yaml");
+  const repoLock = path.join(fixture.repo, ".agents", "lock.yaml");
+  const installed = path.join(fixture.repo, ".factory", "skills", "org-review");
+  const commitBefore = lockedGitCommit(fs.readFileSync(repoLock, "utf8"));
+  fixture.pushRegistryChange(
+    "skills/beta-skill/SKILL.md",
+    "---\nname: beta-skill\ndescription: Unlocked upstream revision\n---\n\n# Beta Skill\n\nNot pinned by the lock.\n"
+  );
+
+  await step("settled accepted-review fixture", () => {}, async () => {
+    await locate(terminal, "beta-skill").expect();
+    await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
+  });
+  await step("search the Marketplace warning resource", () => terminal.write("/org-review"), async () => {
+    await locate(terminal, "market/tools/org-review").expect({ timeout: 10_000 });
+  });
+  await step("apply the search", () => terminal.write("\r"), async () => {
+    await locate(terminal, "1 match · esc clear").expect();
+  });
+  await step("open install scopes", () => terminal.write(" "), async () => {
+    await locate(terminal, "toggle project").unique().expect();
+  });
+  await step("install without a consent prompt", () => terminal.write("p"), async () => {
+    await locate(terminal, /Enabled\s+\(1\)/).unique().expect({ timeout: 30_000 });
+    await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "Verified Marketplace install").expect({ not: true });
+  });
+
+  assert.match(fs.readFileSync(repoConfig, "utf8"), /\n      - tools\/skill\/org-review\n/);
+  const lock = fs.readFileSync(repoLock, "utf8");
+  assert.ok(lock.includes(`\n        name: org-review\n        revision: ${fixture.marketplaceContentDigest}\n`), `repository lock does not pin org-review:\n${lock}`);
+  assert.equal(lockedGitCommit(lock), commitBefore, "the accepted install moved the Git source's locked commit");
+  assert.equal(fs.readFileSync(path.join(installed, "SKILL.md"), "utf8"), fixture.expectedOrgSkillContent);
+  assert.equal(fs.readFileSync(path.join(fixture.repo, ".factory", "skills", "beta-skill", "SKILL.md"), "utf8"), fixture.expectedBetaSkillContent);
   const check = await runAM(fixture, ["sync", "--check"]);
   assert.equal(check.status, 0, `${check.stdout}\n${check.stderr}`);
 });

@@ -131,6 +131,7 @@ export interface MarketplaceStubOptions {
   // Assess the installable skill with one warning finding, so installing it
   // requires consent.
   installFindings?: boolean;
+  riskAccepted?: boolean;
 }
 
 // servedArchive serves a canonical artifact the way a current Marketplace
@@ -453,7 +454,12 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
       }
       response.writeHead(200, { "content-type": "application/json" });
       const assessment = options.installFindings ? findingsAssessment : revision.assessment;
-      response.end(JSON.stringify({ ...revision, assessment, archive_digest: servedArchiveDigest }));
+      response.end(JSON.stringify({
+        ...revision,
+        assessment,
+        archive_digest: servedArchiveDigest,
+        current_availability: options.riskAccepted ? { availability: "available", risk_accepted: true } : undefined
+      }));
       return;
     }
     const archiveRoute = /^\/api\/v1\/(archives|artifacts)\/sha256\/([0-9a-f]{64})$/.exec(url.pathname);

@@ -17,14 +17,19 @@ import (
 type availabilityMetadata struct {
 	store.MetadataStore
 	store.ManagedConfigurationStore
-	change store.ManagedChange
-	err    error
-	reads  int
+	change     store.ManagedChange
+	err        error
+	reads      int
+	moderation map[store.ResourceCoordinate]store.ResourceModeration
 }
 
 func (m *availabilityMetadata) CurrentManagedConfiguration(context.Context, store.MarketplaceID) (store.ManagedChange, error) {
 	m.reads++
 	return m.change, m.err
+}
+
+func (m *availabilityMetadata) ListResourceModeration(context.Context, store.MarketplaceID) (map[store.ResourceCoordinate]store.ResourceModeration, error) {
+	return m.moderation, nil
 }
 
 func availabilityFixture(t testing.TB) (*Server, *availabilityMetadata, admin.Snapshot, store.AssessedResourceRevision) {
@@ -118,6 +123,74 @@ func TestManagedAvailabilityMatrix(t *testing.T) {
 			}
 			if rev.Assessment.Decision != got.AssessmentDecision {
 				t.Fatal("assessment decision overwritten")
+			}
+		})
+	}
+}
+
+// spec: marketplace-resource-moderation/accept-only-the-reviewed-risks
+// spec: marketplace-resource-moderation/reject-until-lifted
+func TestManagedAvailabilityResourceModeration(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		edit         func(*availabilityMetadata, *admin.Snapshot, *store.AssessedResourceRevision)
+		availability Availability
+		accepted     bool
+	}{
+		{
+			name: "accepted current evidence",
+			edit: func(meta *availabilityMetadata, _ *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				meta.moderation = map[store.ResourceCoordinate]store.ResourceModeration{
+					rev.Coordinate: {
+						AcceptedContentDigest:  rev.ContentDigest,
+						AcceptedEvidenceDigest: store.ResourceEvidenceDigest(rev.Assessment),
+					},
+				}
+			},
+			availability: AvailabilityAvailable, accepted: true,
+		},
+		{
+			name: "rejection precedes exposure",
+			edit: func(meta *availabilityMetadata, snapshot *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				snapshot.DistributionPolicy.RejectedResources = config.RejectedResourcesExpose
+				rev.Assessment.Decision = store.AssessmentDecisionReject
+				meta.moderation = map[store.ResourceCoordinate]store.ResourceModeration{rev.Coordinate: {Rejected: true}}
+			},
+			availability: AvailabilityBlocked,
+		},
+		{
+			name: "revocation precedes rejection",
+			edit: func(meta *availabilityMetadata, snapshot *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				snapshot.Registries[0].Withdrawn = true
+				meta.moderation = map[store.ResourceCoordinate]store.ResourceModeration{rev.Coordinate: {Rejected: true}}
+			},
+			availability: AvailabilityRevoked,
+		},
+		{
+			name: "policy block prevents risk acceptance",
+			edit: func(meta *availabilityMetadata, snapshot *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				snapshot.LicensePolicy.Allowlist = []string{"Apache-2.0"}
+				meta.moderation = map[store.ResourceCoordinate]store.ResourceModeration{
+					rev.Coordinate: {
+						AcceptedContentDigest:  rev.ContentDigest,
+						AcceptedEvidenceDigest: store.ResourceEvidenceDigest(rev.Assessment),
+					},
+				}
+			},
+			availability: AvailabilityPolicyBlocked,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, meta, snapshot, rev := availabilityFixture(t)
+			tc.edit(meta, &snapshot, &rev)
+			meta.change.Snapshot, _ = json.Marshal(snapshot)
+			view, err := server.loadAvailability(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			decision := server.evaluateAvailability(view, rev)
+			if decision.Availability != tc.availability || decision.RiskAccepted != tc.accepted {
+				t.Fatalf("decision = %+v, want availability=%s risk_accepted=%v", decision, tc.availability, tc.accepted)
 			}
 		})
 	}

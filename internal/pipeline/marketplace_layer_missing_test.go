@@ -369,11 +369,19 @@ func TestCommitPreparedMarketplaceInstallRepairsLockWithoutRefetch(t *testing.T)
 		t.Fatal(err)
 	}
 	fake.requests.Store(0)
+	fake.pathsMu.Lock()
+	fake.paths = nil
+	fake.pathsMu.Unlock()
 	if _, err := CommitPreparedMarketplaceInstall(context.Background(), prepared); err != nil {
 		t.Fatalf("repair commit: %v", err)
 	}
-	if got := fake.requests.Load(); got != 0 {
-		t.Fatalf("repair commit made %d marketplace requests", got)
+	if got := fake.requests.Load(); got != 1 {
+		t.Fatalf("repair commit made %d marketplace requests, want one exact metadata revalidation", got)
+	}
+	fake.pathsMu.Lock()
+	defer fake.pathsMu.Unlock()
+	if len(fake.paths) != 1 || strings.Contains(fake.paths[0], "/artifacts/") {
+		t.Fatalf("repair commit requests = %v, want one metadata request and no artifact reacquisition", fake.paths)
 	}
 	doc := layerMarketplaceLockDoc(t, lockPath)
 	if marketplaceLockResource(doc, "skill", "review") == nil {
