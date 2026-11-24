@@ -28,7 +28,7 @@ import (
 // spec: marketplace-resource-moderation/reject-until-lifted
 // spec: marketplace-resource-moderation/lift-without-forcing-allow
 func TestMarketplaceResourceModerationInstall(t *testing.T) {
-	t.Run("accepted evidence stays scoped and changes require review", func(t *testing.T) {
+	t.Run("accepted_evidence_stays_scoped_and_changes_require_review", func(t *testing.T) {
 		fixture := adoptedModerationFixture(t, false)
 		revision := moderateAssessment(t, fixture, "behavior-source-id", "skill-one", store.AssessmentDecisionWarn, "reviewed finding")
 		applyModeration(t, fixture, "behavior-source-id", "skill", "skill-one", store.ResourceModerationAccept)
@@ -42,6 +42,18 @@ func TestMarketplaceResourceModerationInstall(t *testing.T) {
 		}
 		requireModerationInstall(t, installModerationResource(t, fixture, "behavior-source", "skill", "skill-one"), "accepted mirror resource")
 		requireModerationInstall(t, installModerationResource(t, fixture, "behavior-source", "collection", "behavior-bundle"), "collection with accepted member")
+
+		moderateAssessmentForKind(t, fixture, "behavior-source-id", "command", "command-one", store.AssessmentDecisionWarn, "independent command warning")
+		consumer := fixture.newConsumer(t, fixture.server.URL)
+		consent := consumer.RunAM("install", "--scope", "repo", "behavior:behavior-source/collection/behavior-bundle", "--verbose")
+		summary, preview, foundPreview := strings.Cut(consent.Combined, "Marketplace install preview:")
+		if consent.ExitCode == 0 || !foundPreview ||
+			!strings.Contains(summary, "Warning: 1 security finding") ||
+			!strings.Contains(summary, "[command-one] independent command warning") ||
+			strings.Contains(summary, "[skill-one] reviewed finding") ||
+			!strings.Contains(preview, "reviewed finding") {
+			t.Fatalf("collection consent output did not scope warnings while retaining raw evidence (exit %d):\n%s", consent.ExitCode, consent.Combined)
+		}
 
 		moderateAssessment(t, fixture, "other-source-id", "skill-one", store.AssessmentDecisionWarn, "index-only reviewed finding")
 		applyModeration(t, fixture, "other-source-id", "skill", "skill-one", store.ResourceModerationAccept)
@@ -283,8 +295,12 @@ func adoptedModerationFixture(t *testing.T, expose bool) *marketplaceBehaviorFix
 }
 
 func moderateAssessment(t *testing.T, fixture *marketplaceBehaviorFixture, registryID, name string, decision store.AssessmentDecision, message string) store.AssessedResourceRevision {
+	return moderateAssessmentForKind(t, fixture, registryID, "skill", name, decision, message)
+}
+
+func moderateAssessmentForKind(t *testing.T, fixture *marketplaceBehaviorFixture, registryID, kind, name string, decision store.AssessmentDecision, message string) store.AssessedResourceRevision {
 	t.Helper()
-	coordinate := store.ResourceCoordinate{Marketplace: store.MarketplaceID(fixture.cfg.Instance.ID), Registry: store.RegistryID(registryID), Kind: "skill", Name: name}
+	coordinate := store.ResourceCoordinate{Marketplace: store.MarketplaceID(fixture.cfg.Instance.ID), Registry: store.RegistryID(registryID), Kind: kind, Name: name}
 	revision, err := fixture.meta.GetLatestResourceRevision(context.Background(), coordinate)
 	if err != nil {
 		t.Fatalf("read current assessment for %s: %v", name, err)
@@ -311,17 +327,24 @@ func moderateAssessment(t *testing.T, fixture *marketplaceBehaviorFixture, regis
 
 func saveModerationAssessment(t *testing.T, fixture *marketplaceBehaviorFixture, assessment store.ResourceAssessment) {
 	t.Helper()
+	if err := persistModerationAssessment(fixture, assessment); err != nil {
+		t.Fatalf("store moderation assessment: %v", err)
+	}
+}
+
+func persistModerationAssessment(fixture *marketplaceBehaviorFixture, assessment store.ResourceAssessment) error {
 	if err := fixture.meta.PutResourceAssessment(context.Background(), assessment); err != nil {
-		t.Fatalf("store resource assessment: %v", err)
+		return err
 	}
 	if err := fixture.meta.SetCurrentResourceAssessment(context.Background(), assessment); err != nil {
-		t.Fatalf("set current resource assessment: %v", err)
+		return err
 	}
 	if _, err := (admin.Service{Metadata: fixture.meta, Deployment: fixture.cfg.Management}).AdoptMaintenance(context.Background(), fixture.cfg, fixture.blobs, admin.AdoptionRequest{
 		Actor: store.ManagedActor{Issuer: "e2e", Subject: "operator"}, Reason: "review fixture", RequestID: "moderation-adopt", IdempotencyKey: "moderation-adopt",
 	}); err != nil {
-		t.Fatalf("backfill updated assessment ownership: %v", err)
+		return err
 	}
+	return nil
 }
 
 func applyModeration(t *testing.T, fixture *marketplaceBehaviorFixture, registryID, kind, name string, action store.ResourceModerationAction) {

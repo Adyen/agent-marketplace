@@ -213,9 +213,7 @@ watch(() => route.fullPath, () => { draft.value = undefined; changes.value = [];
           </aside>
         </section>
 
-        <section v-else-if="tab === 'resources'" class="space-y-3 rounded-xl border border-default bg-[var(--am-color-bg-surface)] p-5"><h2 class="text-lg font-semibold text-highlighted">Published resources</h2><p class="text-sm text-toned">The public catalog lists what is currently discoverable from this registry.</p><UButton :to="{ path: '/', query: { registry: registry.slug } }" color="neutral" variant="outline" icon="i-lucide-external-link">Browse published resources</UButton><AdminHint summary="Why acquired or blocked content isn't listed here"><p>The admin API does not expose acquired-but-unpublished or blocked resources yet, so this view can only link to the public catalog.</p></AdminHint></section>
-
-        <section v-else-if="tab === 'findings'" class="space-y-3 rounded-xl border border-default bg-[var(--am-color-bg-surface)] p-5"><h2 class="text-lg font-semibold text-highlighted">Findings</h2><p class="text-sm text-toned">Structured discovery, assessment, license, withdrawal and artifact findings are not available from the admin API yet. This is not evidence that the registry has no findings.</p><dl class="grid gap-4 text-sm sm:grid-cols-2"><div><dt class="text-xs font-semibold uppercase tracking-wide text-muted">License settings</dt><dd class="mt-1 text-highlighted">{{ registry.license_override ? 'Registry override' : 'Inherited global policy' }}</dd></div><div><dt class="text-xs font-semibold uppercase tracking-wide text-muted">Lifecycle</dt><dd class="mt-1"><AdminStatusBadge :value="registry.lifecycle" kind="lifecycle" /></dd></div></dl><UButton to="/admin/policies" color="neutral" variant="outline" size="sm">Inspect policy configuration</UButton></section>
+        <AdminResourceModeration v-else-if="tab === 'resources' || tab === 'findings'" :key="registry.id" :registry-id="registry.id" />
 
         <section v-else-if="tab === 'indexing'" class="space-y-6">
           <AdminAttempts :key="registry.id" :registry-id="registry.id" />

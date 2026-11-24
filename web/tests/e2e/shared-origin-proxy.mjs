@@ -8,10 +8,10 @@ const siteOrigin = process.env.E2E_SITE_ORIGIN || 'http://127.0.0.1:4324'
 const marketplaceOrigin = process.env.E2E_ROOT_APP_ORIGIN || 'http://127.0.0.1:4325'
 const apiOrigin = process.env.E2E_API_ORIGIN || 'http://127.0.0.1:4311'
 
-export function createSharedOriginProxy(origins = { siteOrigin, marketplaceOrigin, apiOrigin }) {
+export function createSharedOriginProxy(origins = { siteOrigin, marketplaceOrigin, apiOrigin }, adminIdentityHeaders = {}) {
   function targetFor(pathname) {
     if (pathname === '/docs' || pathname.startsWith('/docs/')) return origins.siteOrigin
-    if (pathname === '/.well-known/agent-marketplace.json' || pathname.startsWith('/api/')) return origins.apiOrigin
+    if (pathname === '/.well-known/agent-marketplace.json' || pathname.startsWith('/api/') || pathname.startsWith('/__test/')) return origins.apiOrigin
     return origins.marketplaceOrigin
   }
 
@@ -26,6 +26,9 @@ export function createSharedOriginProxy(origins = { siteOrigin, marketplaceOrigi
 
       for (const [name, value] of Object.entries(request.headers)) {
         if (value !== undefined && name !== 'host') headers.set(name, Array.isArray(value) ? value.join(', ') : value)
+      }
+      if (incomingURL.pathname.startsWith('/api/v1/admin/')) {
+        for (const [name, value] of Object.entries(adminIdentityHeaders)) headers.set(name, value)
       }
       headers.set('host', new URL(targetOrigin).host)
 
