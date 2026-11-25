@@ -1231,7 +1231,7 @@ func newV4UpdateServer(t *testing.T, names ...string) *v4UpdateServer {
 				http.NotFound(w, r)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(resource.revision)
+			_ = writeMarketplaceRevision(w, resource.revision)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/artifacts/sha256/"):
 			for _, resource := range fake.resources {
 				if strings.TrimPrefix(resource.archive, "sha256:") == strings.TrimPrefix(r.URL.Path, "/api/v1/artifacts/sha256/") {

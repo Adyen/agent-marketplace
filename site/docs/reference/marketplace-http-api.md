@@ -90,6 +90,8 @@ Resource and revision responses include a `current_availability` object. Its `av
 
 In `database` management mode, a resource route for a revision that is not `available` or `operator-exposed` returns `403` (or `410` when revoked) with an `error` field and the `current_availability` object.
 
+A per-resource rejection returns `blocked`, even when operator exposure is enabled. The optional `current_availability.risk_accepted` field is `true` only when the eligible revision matches the current accepted content and evidence. The assessment and findings are unchanged.
+
 The inspection routes return `404` when no inspection exists and `413` for inspection files larger than `policy.limits.file_bytes`. In `database` management mode they also return `410` for revoked content and `403` for blocked content.
 
 ### Catalog projection
@@ -140,6 +142,7 @@ Read routes (`GET` or `HEAD`, responses use `Cache-Control: no-store`):
 
 - `/api/v1/admin/session`: the authenticated actor, authentication mode, and capabilities.
 - `/api/v1/admin/configuration`: the managed configuration. The `ETag` header carries the current revision.
+- `/api/v1/admin/registries/{registry}/resources`: current resource reviews keyed by stable Registry ID. Each review includes content and evidence digests, findings, status, and a review token.
 - `/api/v1/admin/profiles`: credential profile keys with their allowed origins, plus the accepted source harnesses.
 - `/api/v1/admin/instance`: instance name, version, management mode, and revision.
 - `/api/v1/admin/attempts`: refresh attempt history. Parameters `before`, `limit` (1 to 100), `registry_id`, and `job_id`. Failed and superseded attempts may carry `failure_code`, a stable machine-readable classification, and `failure_cause`, a sanitized cause that never contains raw command output or credentials; both are omitted on started and succeeded attempts, and historical records may lack them.
@@ -152,8 +155,9 @@ Write routes (`POST` only; any other method returns `405` with code `method_not_
 - `/api/v1/admin/validate`: static validation of a proposed change. Returns `200` with `{"valid": true, "warnings": []}`.
 - `/api/v1/admin/previews`: queues an acquisition and discovery preview of a registry proposal. Returns `202`. Previews never publish.
 - `/api/v1/admin/changes`: applies an audited change. Returns `202` and an `ETag` with the new revision.
+- `/api/v1/admin/registries/{registry}/resources/{kind}/{name}/moderation`: accepts a JSON body with `action` set to `accept`, `reject`, or `lift`, plus `review_token`. Returns `200` with the updated review. Returns `409 stale_resource_review` without writing when the review token is stale.
 
-Write routes require an `Origin` header equal to `admin.origin`, the header `X-Marketplace-Admin: 1`, `Content-Type: application/json`, and an `If-Match` header with the quoted revision from `/api/v1/admin/configuration`. Request bodies are limited to 1 MiB. `changes` also requires an `Idempotency-Key` header. Any request that carries an `Origin` header, including a read, must match `admin.origin`. See [How to enable and use the Marketplace admin panel](../how-to/operator/enable-and-use-the-admin-panel.md) for authentication setup and the full workflow.
+Write routes require an `Origin` header equal to `admin.origin`, the header `X-Marketplace-Admin: 1`, and `Content-Type: application/json`. Configuration writes require an `If-Match` header with the quoted revision from `/api/v1/admin/configuration`. Resource moderation requires the review token instead. Request bodies are limited to 1 MiB. `changes` also requires an `Idempotency-Key` header. Any request that carries an `Origin` header, including a read, must match `admin.origin`. See [How to enable and use the Marketplace admin panel](../how-to/operator/enable-and-use-the-admin-panel.md) for authentication setup and the full workflow.
 
 ## Operations routes
 

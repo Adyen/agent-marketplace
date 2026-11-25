@@ -284,9 +284,9 @@ test.describe('Private administration', () => {
   test('shows all requested read surfaces without fabricated status', async ({ page }) => {
     await mockAdmin(page)
     await page.goto(`${base}/admin/registries/stable-team/findings`)
-    await expect(page.getByText(/This is not evidence that the registry has no findings/)).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('Resource reviews could not be loaded')
     await page.getByRole('link', { name: 'Resources', exact: true }).click()
-    await expect(page.getByRole('link', { name: 'Browse published resources' })).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('Resource reviews could not be loaded')
     await page.getByRole('link', { name: 'Indexing history', exact: true }).click()
     const attempt = page.getByRole('article').filter({ hasText: 'reconcile' }).first()
     await expect(attempt.getByText('Failed', { exact: true })).toBeVisible()

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
@@ -32,4 +35,18 @@ func testAssessedMarketplaceRevision(t testing.TB, revision store.ResourceRevisi
 			ManifestDigest: store.RevisionDigest("sha256:" + strings.Repeat("f", 64)),
 		},
 	}
+}
+
+func writeMarketplaceRevision(w io.Writer, revision store.AssessedResourceRevision) error {
+	availability := mpapi.AvailabilityAvailable
+	if revision.Revocation != nil {
+		availability = mpapi.AvailabilityRevoked
+	}
+	return json.NewEncoder(w).Encode(struct {
+		store.AssessedResourceRevision
+		CurrentAvailability map[string]mpapi.Availability `json:"current_availability"`
+	}{
+		AssessedResourceRevision: revision,
+		CurrentAvailability:      map[string]mpapi.Availability{"availability": availability},
+	})
 }

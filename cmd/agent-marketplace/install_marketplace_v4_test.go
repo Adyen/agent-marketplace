@@ -250,10 +250,10 @@ func newUpdatableV4MarketplaceServer(t *testing.T, instanceID, resourceName stri
 			_ = json.NewEncoder(w).Encode(registry)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/tools/skill/"+resourceName) || strings.HasPrefix(r.URL.Path, "/api/v1/resources/src/skill/"+resourceName):
 			if updated.Load() {
-				_ = json.NewEncoder(w).Encode(newRevision)
+				_ = writeMarketplaceRevision(w, newRevision)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(oldRevision)
+			_ = writeMarketplaceRevision(w, oldRevision)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/artifacts/"):
 			w.Header().Set("Content-Type", "application/vnd.agent-marketplace.artifact.v1.tar+gzip")
 			if strings.HasSuffix(r.URL.Path, strings.TrimPrefix(string(newRevision.ArchiveDigest), "sha256:")) || strings.HasSuffix(r.URL.Path, string(newRevision.ArchiveDigest)) {
@@ -373,7 +373,7 @@ func newDriftableV4MarketplaceServer(t *testing.T, instanceID, resourceName stri
 		case r.URL.Path == "/api/v1/registries/tools" || r.URL.Path == "/api/v1/registries/src":
 			_ = json.NewEncoder(w).Encode(registry)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/tools/skill/"+resourceName) || strings.HasPrefix(r.URL.Path, "/api/v1/resources/src/skill/"+resourceName):
-			_ = json.NewEncoder(w).Encode(current.revision)
+			_ = writeMarketplaceRevision(w, current.revision)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/artifacts/"):
 			digest := strings.TrimPrefix(r.URL.Path, "/api/v1/artifacts/")
 			if _, bad := broken.Load(strings.Replace(digest, "/", ":", 1)); bad {
