@@ -21,4 +21,4 @@
 
 ## 5. Verification and Archive
 - [x] Run focused Go witnesses, web Vitest check, `make tui-qa-check`, `make tui-qa`, `make spec-check`, `make validate`, and applicable Marketplace/E2E gates.
-- [ ] Run `openspec archive herdr-app-target --yes` as the final commit of the implementation pull request targeting `feat/target-profiles`.
+- [x] Run `openspec archive herdr-app-target --yes` as the final commit of the implementation pull request targeting `feat/target-profiles`.

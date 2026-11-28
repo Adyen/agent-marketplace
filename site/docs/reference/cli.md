@@ -415,7 +415,7 @@ The optional `PLACE PACKAGES` section covers only enabled Git-backed place targe
 | `EXACT REGISTRY LOCKS` | Source layer, canonical Git origin, declared ref, exact commit, and whether the cached snapshot is `available` or `missing`. |
 | `SYNCED RESOURCES` | Resource kind, name, harness, source, collection and prerequisite origin (`VIA`, including `requires <kind>:<name>` for selected resources with recorded requirement provenance, whether selected directly, through a collection, or transitively), target path, registry, ref, and cache state. |
 | `MARKETPLACE PINS` | Endpoint identity, registry, resource coordinate, installed name, exact revision and digest, acquisition mode, source layer, revocation and current state, cache state, and update availability. |
-| `PLACE PACKAGES` | Current-root installed packages, installation ID, recorded verification (`passed`, `failed`, pending, or unknown), and independently checked owned-file drift. |
+| `PLACE PACKAGES` | Current-root installed packages, installation ID, recorded verification (`passed`, `failed`, pending, or unknown) with named check scope, recorded host-version status, pending `manual_setup`, unmet declared `requires`, runtime-evidence state, and independently checked owned-file drift. |
 | `HARNESS TARGETS` | Target capabilities and resolved repository and machine roots. |
 | `LOCAL REGISTRIES` | Registry entries declared in repository-personal configuration. |
 | `ORPHANED FILES` | Generated files that a sync would remove. |
@@ -629,12 +629,12 @@ Manage local approval receipts for exact deployed target profiles.
 Validate a local `target-import/v1` manifest against its profile and source directory:
 
 ```text
-agent-marketplace target dry-run --profile <file> --source <directory> --import <file> [--destination <directory>]
+agent-marketplace target dry-run --profile <file|builtin:<target-id>> --source <directory> --import <file> [--destination <directory>]
 ```
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
-| `--profile` | string | yes | none | Path to the local target profile. |
+| `--profile` | string | yes | none | Path to the local target profile, or `builtin:<target-id>` for a built-in profile such as `builtin:herdr-app`. |
 | `--source` | string | yes | none | Directory containing mapped payload and excluded source files. |
 | `--import` | string | yes | none | Path to the `agent-marketplace.io/target-import/v1` manifest. |
 | `--destination` | string | no | not requested | Existing profile-admitted target root to check for conflicts and predicted ownership changes. |
@@ -673,7 +673,7 @@ Removes a place target from the user target list without changing its Marketplac
 agent-marketplace target verify <target-id>%2F<kind>/<name> --installation <id>
 ```
 
-Runs only the named approved check for an already-installed package. It records the exact package and profile revisions, generation, and check result without installing, activating, repairing, or synchronizing packages. The required `--installation` ID must identify the current approved target root. This command does not probe the host version, so it records that status as `unknown`; automatic initial-load verification can run an approved version probe.
+Runs only the named approved check for an already-installed package. It records the exact package and profile revisions, generation, and check result without installing, activating, repairing, or synchronizing packages. The required `--installation` ID must identify the current approved target root. When the profile declares an approved `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.
 
 ### `target retire`
 
