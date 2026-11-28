@@ -42,6 +42,17 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
     }
   });
 
+  await step("clear the stdio search", () => terminal.write("\u001b"), async () => {
+    await locate(terminal, "/ stdio-summary").expect({ not: true });
+    await locate(terminal, "~ in sync").unique().expect();
+  });
+
+  await step("select the described MCP server", () => terminal.write("/described-summary\r"), async () => {
+    await locate(terminal, /Name:\s+described-summary/).unique().expect();
+    await locate(terminal, "Authored description for described-summary").expect();
+    await locate(terminal, "Command: node").expect({ not: true });
+  });
+
   await step("quit", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
   });
