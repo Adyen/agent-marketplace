@@ -190,6 +190,7 @@ func translateMcpServer(m *ir.McpServer, opts compile.Options) ([]artifact.Artif
 	// safe: a field dropped as belonging to the other server form cannot be
 	// smuggled back in through Extra under the same name.
 	canonical := compile.PresentFields(map[string]bool{
+		"description":           true,
 		mcpKeyCommand:           true,
 		mcpKeyArgs:              true,
 		mcpKeyEnv:               true,

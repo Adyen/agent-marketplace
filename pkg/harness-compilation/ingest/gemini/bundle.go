@@ -716,6 +716,7 @@ func LoadHooks(src fs.FS, path string) ([]*ir.Hook, []diag.Diagnostic, error) {
 }
 
 type mcpServerEntry struct {
+	Description       string            `json:"description"`
 	Command           string            `json:"command"`
 	Args              []string          `json:"args"`
 	Env               map[string]string `json:"env"`
@@ -732,6 +733,7 @@ type mcpServerEntry struct {
 
 func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	type known struct {
+		Description       string            `json:"description"`
 		Command           string            `json:"command"`
 		Args              []string          `json:"args"`
 		Env               map[string]string `json:"env"`
@@ -747,6 +749,7 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	if err := jsonutil.Unmarshal("", data, &k); err != nil {
 		return err
 	}
+	e.Description = k.Description
 	e.Command, e.Args, e.Env = k.Command, k.Args, k.Env
 	e.URL, e.Transport, e.Headers, e.Disabled = k.URL, k.Transport, k.Headers, k.Disabled
 	e.OAuthClientID, e.OAuthClientSecret, e.OAuthResource = k.OAuthClientID, k.OAuthClientSecret, k.OAuthResource
@@ -757,7 +760,7 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	}
 	e.DisabledSet = false
 	e.Extra = nil
-	knownKeys := []string{"command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
+	knownKeys := []string{"description", "command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
 	for key := range raw {
 		for _, knownKey := range knownKeys {
 			if !strings.EqualFold(key, knownKey) {
@@ -813,7 +816,7 @@ func LoadMcpServers(src fs.FS, path string) ([]*ir.McpServer, []diag.Diagnostic,
 		if err := json.Unmarshal(doc.McpServers[name], &entry); err != nil {
 			return nil, nil, fmt.Errorf("ingest/gemini: parse mcp server %q: %w", name, err)
 		}
-		options := []ir.McpServerOption{ir.WithMcpURL(normalizeMcpString(entry.URL)), ir.WithMcpTransport(entry.Transport), ir.WithMcpHeaders(normalizeMcpStringMap(entry.Headers)), ir.WithMcpOAuth(normalizeMcpString(entry.OAuthClientID), normalizeMcpString(entry.OAuthClientSecret), normalizeMcpString(entry.OAuthResource))}
+		options := []ir.McpServerOption{ir.WithMcpDescription(entry.Description), ir.WithMcpURL(normalizeMcpString(entry.URL)), ir.WithMcpTransport(entry.Transport), ir.WithMcpHeaders(normalizeMcpStringMap(entry.Headers)), ir.WithMcpOAuth(normalizeMcpString(entry.OAuthClientID), normalizeMcpString(entry.OAuthClientSecret), normalizeMcpString(entry.OAuthResource))}
 		if entry.DisabledSet {
 			options = append(options, ir.WithMcpDisabled(entry.Disabled))
 		}

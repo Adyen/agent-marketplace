@@ -73,7 +73,7 @@ func LoadMcpServers(src fs.FS, path string) ([]*ir.McpServer, error) {
 		}
 
 		source := ir.SourceRef{File: path, Line: 0}
-		options := []ir.McpServerOption{ir.WithMcpURL(entry.URL), ir.WithMcpTransport(entry.Transport), ir.WithMcpHeaders(entry.Headers), ir.WithMcpOAuth(entry.OAuthClientID, entry.OAuthClientSecret, entry.OAuthResource)}
+		options := []ir.McpServerOption{ir.WithMcpDescription(entry.Description), ir.WithMcpURL(entry.URL), ir.WithMcpTransport(entry.Transport), ir.WithMcpHeaders(entry.Headers), ir.WithMcpOAuth(entry.OAuthClientID, entry.OAuthClientSecret, entry.OAuthResource)}
 		if entry.DisabledSet {
 			options = append(options, ir.WithMcpDisabled(entry.Disabled))
 		}
@@ -111,6 +111,7 @@ func NormalizeMcpServerRootToken(server *ir.McpServer, nativeToken string) {
 // mcpServerEntry captures the known fields of a single MCP server entry
 // and preserves unknown fields in Extra.
 type mcpServerEntry struct {
+	Description       string            `json:"description"`
 	Command           string            `json:"command"`
 	Args              []string          `json:"args"`
 	Env               map[string]string `json:"env"`
@@ -129,6 +130,7 @@ type mcpServerEntry struct {
 func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	// Unmarshal known fields first.
 	type known struct {
+		Description       string            `json:"description"`
 		Command           string            `json:"command"`
 		Args              []string          `json:"args"`
 		Env               map[string]string `json:"env"`
@@ -144,6 +146,7 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	if err := jsonutil.Unmarshal("", data, &k); err != nil {
 		return err
 	}
+	e.Description = k.Description
 	e.Command = k.Command
 	e.Args = k.Args
 	e.Env = k.Env
@@ -157,7 +160,7 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	}
 	e.DisabledSet = false
 	e.Extra = nil
-	knownKeys := []string{"command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
+	knownKeys := []string{"description", "command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
 	for key := range all {
 		for _, knownKey := range knownKeys {
 			if !strings.EqualFold(key, knownKey) {

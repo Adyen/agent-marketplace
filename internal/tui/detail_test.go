@@ -115,6 +115,73 @@ func TestRenderDetailShowsResourceKindAndName(t *testing.T) {
 	}
 }
 
+// spec: tui-rendering/undescribed-mcp-server-renders-a-secret-safe-summary-in-detail
+func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
+	const (
+		urlPassword = "synthetic-url-password"
+		querySecret = "synthetic-query-secret"
+		headerValue = "synthetic-header-secret"
+		oauthSecret = "synthetic-oauth-secret"
+		envValue    = "synthetic-env-secret"
+		argValue    = "synthetic-argument-secret"
+	)
+	remote := mkRow("remote-summary", withKind(ir.KindMcpServer))
+	remote.Artifact.Resource = ir.NewMcpServerWithOptions(
+		"remote-summary", "", nil,
+		map[string]string{"TOKEN": envValue}, nil, ir.SourceRef{},
+		ir.WithMcpURL("https://user:"+urlPassword+"@example.invalid/mcp?token="+querySecret+"#synthetic-fragment"),
+		ir.WithMcpHeaders(map[string]string{"Authorization": headerValue}),
+		ir.WithMcpOAuth("synthetic-client", oauthSecret, ""),
+	)
+	stdio := mkRow("stdio-summary", withKind(ir.KindMcpServer))
+	stdio.Artifact.Resource = ir.NewMcpServer(
+		"stdio-summary", "npx",
+		[]string{"-y", "@org/mcp-server", "--token", argValue},
+		map[string]string{"TOKEN": envValue}, nil, ir.SourceRef{},
+	)
+	malformed := mkRow("malformed-summary", withKind(ir.KindMcpServer))
+	malformed.Artifact.Resource = ir.NewMcpServerWithOptions(
+		"malformed-summary", "", nil, nil, nil, ir.SourceRef{},
+		ir.WithMcpURL("https://example.invalid/%zz?token="+querySecret),
+	)
+
+	renderers := []struct {
+		name string
+		view func(row) string
+	}{
+		{name: "selected resource", view: func(r row) string { return renderDetail(modelWithSelectedRow(t, r)) }},
+		{name: "Marketplace metadata", view: func(r row) string { return renderMarketplaceDetailContent(newTheme(true), r) }},
+	}
+	assertVisible := func(tb *testing.T, name, output, expected string, forbidden ...string) {
+		tb.Helper()
+		if !strings.Contains(output, expected) {
+			tb.Fatalf("%s did not render the expected MCP summary", name)
+		}
+		for _, value := range forbidden {
+			if strings.Contains(output, value) {
+				tb.Fatalf("%s rendered a sensitive MCP value", name)
+			}
+		}
+	}
+	for _, renderer := range renderers {
+		t.Run(renderer.name+"/remote", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(remote))
+			assertVisible(t, renderer.name, out, "Remote MCP server: https://example.invalid/mcp",
+				"https://user:", urlPassword, querySecret, "synthetic-fragment", headerValue, oauthSecret, envValue)
+		})
+		t.Run(renderer.name+"/stdio", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(stdio))
+			assertVisible(t, renderer.name, out, "Command: npx", "@org/mcp-server", argValue, envValue)
+		})
+		t.Run(renderer.name+"/malformed URL", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(malformed))
+			if strings.Contains(out, "example.invalid") || strings.Contains(out, querySecret) {
+				t.Fatalf("%s rendered an invalid MCP URL", renderer.name)
+			}
+		})
+	}
+}
+
 // spec: tui-navigation/expanding-a-collection-shows-its-mcp-servers-and-skills
 func TestRenderDetailListsCollectionMembersAndIncludedCollections(t *testing.T) {
 	out := ansi.Strip(renderDetail(modelWithSelectedRow(t, collectionTestRow())))

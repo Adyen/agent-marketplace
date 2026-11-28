@@ -44,6 +44,10 @@ func ExtractDescription(r ir.Resource) string {
 		if res != nil {
 			description = res.Description
 		}
+	case *ir.McpServer:
+		if res != nil {
+			description = res.Description
+		}
 	}
 
 	return store.BoundDescription(description)
