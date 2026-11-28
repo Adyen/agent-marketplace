@@ -37,8 +37,15 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
   await step("select the stdio MCP server", () => terminal.write("/stdio-summary\r"), async () => {
     await locate(terminal, /Name:\s+stdio-summary/).unique().expect();
     await locate(terminal, "Command: npx").expect();
-    for (const secret of ["@org/mcp-server", "synthetic-argument-secret", "synthetic-env-secret"]) {
-      await locate(terminal, secret).expect({ not: true });
+    for (const hidden of [
+      "MCP Tools",
+      "-y",
+      "@org/mcp-server",
+      "--token",
+      "synthetic-argument-secret",
+      "synthetic-env-secret",
+    ]) {
+      await locate(terminal, hidden).expect({ not: true });
     }
   });
 

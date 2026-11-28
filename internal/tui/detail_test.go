@@ -135,7 +135,7 @@ func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
 	)
 	stdio := mkRow("stdio-summary", withKind(ir.KindMcpServer))
 	stdio.Artifact.Resource = ir.NewMcpServer(
-		"stdio-summary", "npx",
+		"stdio-summary", "/opt/MCP Tools/bin/npx",
 		[]string{"-y", "@org/mcp-server", "--token", argValue},
 		map[string]string{"TOKEN": envValue}, nil, ir.SourceRef{},
 	)
@@ -171,7 +171,7 @@ func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
 		})
 		t.Run(renderer.name+"/stdio", func(t *testing.T) {
 			out := ansi.Strip(renderer.view(stdio))
-			assertVisible(t, renderer.name, out, "Command: npx", "@org/mcp-server", argValue, envValue)
+			assertVisible(t, renderer.name, out, "Command: npx", "MCP Tools", "-y", "@org/mcp-server", "--token", argValue, envValue)
 		})
 		t.Run(renderer.name+"/malformed URL", func(t *testing.T) {
 			out := ansi.Strip(renderer.view(malformed))

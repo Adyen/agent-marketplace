@@ -329,10 +329,11 @@ func detailSummary(r row) string {
 		}
 		return "Remote MCP server: " + endpoint
 	}
-	if strings.ContainsAny(server.Command, " \t\r\n") || strings.HasPrefix(server.Command, "-") || strings.Contains(server.Command, "=") {
+	command := filepath.Base(server.Command)
+	if strings.ContainsAny(command, " \t\r\n") || strings.HasPrefix(command, "-") || strings.Contains(server.Command, "=") ||
+		(!filepath.IsAbs(server.Command) && strings.ContainsAny(server.Command, " \t\r\n")) {
 		return ""
 	}
-	command := filepath.Base(server.Command)
 	if command == "." || command == string(filepath.Separator) {
 		return ""
 	}

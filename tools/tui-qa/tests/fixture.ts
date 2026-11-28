@@ -193,7 +193,7 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
     write(path.join(source, "skills", "alpha-skill", "SKILL.md"), alphaSkillContent);
     write(path.join(source, "skills", "beta-skill", "SKILL.md"), betaSkillContent);
     if (options.mcpDetail) {
-      write(path.join(source, ".mcp.json"), `{"mcpServers":{"remote-summary":{"url":"https://user:synthetic-url-password@example.invalid/mcp?token=synthetic-query-secret#synthetic-fragment","headers":{"Authorization":"synthetic-header-secret"},"oauthClientSecret":"synthetic-oauth-secret"},"stdio-summary":{"command":"npx","args":["-y","@org/mcp-server","--token","synthetic-argument-secret"],"env":{"TOKEN":"synthetic-env-secret"}},"described-summary":{"description":"Authored description for described-summary","command":"node","args":["described-server.js"]}}}`);
+      write(path.join(source, ".mcp.json"), `{"mcpServers":{"remote-summary":{"url":"https://user:synthetic-url-password@example.invalid/mcp?token=synthetic-query-secret#synthetic-fragment","headers":{"Authorization":"synthetic-header-secret"},"oauthClientSecret":"synthetic-oauth-secret"},"stdio-summary":{"command":"/opt/MCP Tools/bin/npx","args":["-y","@org/mcp-server","--token","synthetic-argument-secret"],"env":{"TOKEN":"synthetic-env-secret"}},"described-summary":{"description":"Authored description for described-summary","command":"node","args":["described-server.js"]}}}`);
     }
     if (options.malformedCommand) {
       if (!options.directorySource) throw new Error("malformedCommand needs directorySource, whose root discovers commands/");
