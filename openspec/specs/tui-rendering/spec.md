@@ -140,3 +140,13 @@ The TUI right-hand detail pane SHALL display a `Source layer:` field describing 
 - **WHEN** the user selects an optional organization default resource and then a resource pulled in by a collection
 - **THEN** the optional organization resource MUST show badge `O` in the list and `Source layer: organization default (optional)` in the detail pane
 - **AND** the collection-selected resource MUST show `Included via:` naming its parent collection in the detail pane
+
+### Requirement: MCP detail pane falls back to a secret-safe connection summary
+
+When the TUI detail pane displays an MCP server whose `Description` is empty and whose canonical resource is loaded, it SHALL display a sanitized summary of its remote endpoint URL (without credentials) or stdio command instead of leaving the description area blank. It SHALL NEVER render environment variable values, HTTP header values, or OAuth client secrets in that fallback summary.
+
+#### Scenario: Undescribed MCP server renders a secret-safe summary in detail
+
+- **WHEN** a user selects an MCP server with an empty description that configures either a remote URL with secret headers or a stdio command with secret environment variables
+- **THEN** the detail pane MUST show the sanitized remote URL or stdio command summary
+- **AND** it MUST NOT display header values, environment variable values, or OAuth secrets

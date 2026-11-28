@@ -11,10 +11,7 @@ import (
 // ir.Resource only exposes Kind and Name, so the concrete kinds are matched
 // here in the single place that needs them, mirroring ExtractCapabilities.
 //
-// Hooks and MCP servers have no description field in the IR and deliberately
-// return the empty string. A synthesized stand-in would be actively harmful
-// here: an MCP server's nearest equivalent field is its executable Command,
-// and this value is published through the API and rendered in a browser.
+// Never substitute an MCP command for a missing description in public listings.
 func ExtractDescription(r ir.Resource) string {
 	if r == nil {
 		return ""
