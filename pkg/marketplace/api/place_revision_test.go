@@ -8,8 +8,96 @@ import (
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
+
+// spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
+// spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+func TestScopedRevisionPublishesOnlyDeclaredEvidenceWhenOptedIn(t *testing.T) {
+	server, meta, _, handler, _ := managedRouteFixture(t)
+	server.cfg.Management.Mode = "file"
+	_, identity, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []targetprofile.PackageFile{{
+		SourcePath: "theme.json", DestinationPath: "themes/midnight-theme.json",
+		Mode: 0o644, Bytes: []byte(`{"background":"#101010"}`),
+	}}
+	canonical, err := hccartifact.NewPlaceArtifactWithMetadata(
+		"herdr-app/theme", "midnight-theme", identity, files,
+		[]string{"Select the theme in Herdr app settings"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, _, archiveDigest, err := hccartifact.EncodeArchives(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical.Manifest.ArchiveDigest = archiveDigest
+	if err := server.blobs.Put(t.Context(), store.ArchiveDigest(archiveDigest), archive); err != nil {
+		t.Fatal(err)
+	}
+	coordinate := store.ResourceCoordinate{
+		Marketplace: "market", Registry: "reg", Kind: "herdr-app/theme", Name: "midnight-theme",
+	}
+	assessment := meta.rev.Assessment
+	assessment.Coordinate = coordinate
+	assessment.ContentDigest = store.RevisionDigest(canonical.Manifest.ContentDigest)
+	assessment.HostPackageIdentity = canonical.Manifest.HostPackageIdentity
+	assessment.AssessmentDigest = ""
+	assessment, err = store.FinalizeResourceAssessment(assessment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := store.AssessedResourceRevision{
+		ResourceRevision: store.ResourceRevision{
+			Coordinate: coordinate, ContentDigest: store.RevisionDigest(canonical.Manifest.ContentDigest),
+			ArchiveDigest: store.ArchiveDigest(archiveDigest),
+			Requires:      `[{"kind":"herdr-app/mod","name":"pane-switcher"}]`,
+		},
+		Assessment: assessment,
+		Occurrence: store.ResourceOccurrence{
+			Coordinate: coordinate, ContentDigest: store.RevisionDigest(canonical.Manifest.ContentDigest),
+			Commit: strings.Repeat("a", 40), ManifestDigest: store.RevisionDigest("sha256:" + strings.Repeat("b", 64)),
+		},
+	}
+	meta.rev = revision
+	meta.owners = []store.AssessedResourceRevision{revision}
+	path := "/api/v1/resources/source/herdr-app%2Ftheme/midnight-theme/revisions/" +
+		string(revision.ContentDigest)
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request.Header.Set(placeFeaturesHeader, TargetProfilePlaceFeature)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("opted-in revision status = %d: %s", response.Code, response.Body.String())
+	}
+	var got resourceRevisionDTO
+	if err := json.NewDecoder(response.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	evidence := got.PublishedEvidence
+	if evidence == nil || evidence.TargetID != "herdr-app" ||
+		evidence.ProfileRevision != identity.RevisionDigest ||
+		evidence.PackageRevision != string(revision.ContentDigest) ||
+		evidence.Verification.Outcome != "not-configured" || evidence.Verification.Verified ||
+		len(evidence.ManualSetup) != 1 || evidence.ManualSetup[0] != "Select the theme in Herdr app settings" ||
+		len(evidence.Requires) != 1 || evidence.Requires[0].Kind != "herdr-app/mod" {
+		t.Fatalf("published evidence = %#v", evidence)
+	}
+	encoded, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, local := range []string{"/Users/", "/home/", "local_path", "runtime_evidence"} {
+		if strings.Contains(string(encoded), local) {
+			t.Fatalf("published evidence exposed local state %q: %s", local, encoded)
+		}
+	}
+}
 
 func TestScopedExactRevisionRequiresOptInAndBinding(t *testing.T) {
 	server, meta, _, _, _ := managedRouteFixture(t)

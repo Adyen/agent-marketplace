@@ -149,6 +149,9 @@ export function normalizeResourceListItem(input: unknown, label = 'resource'): R
   if (revision !== digest) throw new ApiValidationError(`${label}.revision and content_digest do not match`)
   const metadata = object.metadata === undefined ? undefined : stringRecord(object.metadata, `${label}.metadata`)
   const availability = normalizeListAvailability(object.availability, `${label}.availability`)
+  const publishedEvidence = object.published_evidence === undefined
+    ? undefined
+    : normalizePublishedEvidence(object.published_evidence, `${label}.published_evidence`)
   return {
     registry_id: requiredString(object.registry_id, `${label}.registry_id`),
     ...(object.registry_slug === undefined ? {} : { registry_slug: boundedString(object.registry_slug, `${label}.registry_slug`) }),
@@ -161,6 +164,55 @@ export function normalizeResourceListItem(input: unknown, label = 'resource'): R
     ...(object.score === undefined ? {} : { score: boundedNumber(object.score, `${label}.score`) }),
     ...(object.installation_count === undefined ? {} : { installation_count: boundedInteger(object.installation_count, `${label}.installation_count`, Number.MAX_SAFE_INTEGER) }),
     ...(availability === undefined ? {} : { availability }),
+    ...(publishedEvidence === undefined ? {} : { published_evidence: publishedEvidence }),
+  }
+}
+
+function normalizePublishedEvidence(input: unknown, label: string): NonNullable<ResourceListItem['published_evidence']> {
+  const object = asObject(input, label)
+  const verificationObject = asObject(object.verification, `${label}.verification`)
+  const outcome = requiredString(verificationObject.outcome, `${label}.verification.outcome`)
+  if (!['declared', 'not-configured'].includes(outcome) || verificationObject.verified !== false) {
+    throw new ApiValidationError(`${label}.verification must remain unverified published metadata`)
+  }
+  const checkObject = object.check === undefined ? undefined : asObject(object.check, `${label}.check`)
+  const hostObservations = object.host_observations === undefined ? undefined :
+    boundedArray(object.host_observations, `${label}.host_observations`, 100).map((value, index) => {
+      const observation = asObject(value, `${label}.host_observations[${index}]`)
+      return {
+        range: requiredString(observation.range, `${label}.host_observations[${index}].range`),
+        date: requiredString(observation.date, `${label}.host_observations[${index}].date`),
+        evidence: requiredString(observation.evidence, `${label}.host_observations[${index}].evidence`),
+      }
+    })
+  const requires = object.requires === undefined ? undefined :
+    boundedArray(object.requires, `${label}.requires`, MAX_RESOURCE_REQUIREMENTS).map((value, index) =>
+      normalizeResourceRequirement(value, `${label}.requires[${index}]`))
+  const manualSetup = object.manual_setup === undefined ? undefined :
+    boundedArray(object.manual_setup, `${label}.manual_setup`, 100).map((value, index) =>
+      requiredString(value, `${label}.manual_setup[${index}]`))
+  const findings = object.findings === undefined ? undefined :
+    boundedArray(object.findings, `${label}.findings`, MAX_ASSESSMENT_FINDINGS).map((value, index) => {
+      const finding = asObject(value, `${label}.findings[${index}]`)
+      return {
+        code: requiredString(finding.code, `${label}.findings[${index}].code`),
+        severity: requiredString(finding.severity, `${label}.findings[${index}].severity`),
+        ...optionalString(finding, 'message'),
+      }
+    })
+  return {
+    target_id: requiredString(object.target_id, `${label}.target_id`),
+    profile_revision: requiredDigest(object.profile_revision, `${label}.profile_revision`),
+    package_revision: requiredDigest(object.package_revision, `${label}.package_revision`),
+    verification: { outcome: outcome as 'declared' | 'not-configured', verified: false },
+    ...(checkObject === undefined ? {} : { check: {
+      name: requiredString(checkObject.name, `${label}.check.name`),
+      scope: requiredString(checkObject.scope, `${label}.check.scope`),
+    } }),
+    ...(hostObservations === undefined ? {} : { host_observations: hostObservations }),
+    ...(manualSetup === undefined ? {} : { manual_setup: manualSetup }),
+    ...(requires === undefined ? {} : { requires }),
+    ...(findings === undefined ? {} : { findings }),
   }
 }
 
@@ -267,6 +319,8 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
   if (revocationKind !== undefined && !['registry', 'coordinate', 'revision'].includes(revocationKind)) throw new ApiValidationError('revocation.kind is unsupported')
   const requires = object.requires === undefined ? undefined : boundedArray(object.requires, 'requires', MAX_RESOURCE_REQUIREMENTS).map((value, index) => normalizeResourceRequirement(value, `requires[${index}]`))
   const requiredBy = object.required_by === undefined ? undefined : boundedArray(object.required_by, 'required_by', MAX_RESOURCE_REQUIREMENTS).map((value, index) => normalizeResourceRelation(value, `required_by[${index}]`))
+  const publishedEvidence = object.published_evidence === undefined ? undefined :
+    normalizePublishedEvidence(object.published_evidence, 'published_evidence')
   return {
     coordinate,
     content_digest: digest,
@@ -278,6 +332,7 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
     ...(source === undefined ? {} : { source }),
     ...(requires === undefined ? {} : { requires }),
     ...(requiredBy === undefined ? {} : { required_by: requiredBy }),
+    ...(publishedEvidence === undefined ? {} : { published_evidence: publishedEvidence }),
     ...(currentAvailability === undefined ? {} : { current_availability: { availability: currentAvailability } }),
     ...(revocationObject === undefined ? {} : { revocation: {
       kind: revocationKind as NonNullable<ResourceRevision['revocation']>['kind'],

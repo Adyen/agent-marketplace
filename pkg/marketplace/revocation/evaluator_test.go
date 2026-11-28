@@ -1,6 +1,7 @@
 package revocation
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -50,7 +51,7 @@ func TestEvaluatorApplyOverlaysProjectionWithoutMutatingIntrinsicRevision(t *tes
 	if got.Revocation == nil || got.Revocation.TargetID != "mp/src/skill/review@"+digest.String() {
 		t.Fatalf("effective revocation = %#v, want live exact declaration", got.Revocation)
 	}
-	if revision.ResourceRevision != got.ResourceRevision {
+	if !reflect.DeepEqual(revision.ResourceRevision, got.ResourceRevision) {
 		t.Fatal("Apply mutated intrinsic resource revision")
 	}
 

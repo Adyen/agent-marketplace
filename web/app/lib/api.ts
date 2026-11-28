@@ -66,7 +66,9 @@ export function isRasterMediaType(value: string | undefined): boolean {
 }
 
 export function isResourceKind(value: string): value is ResourceKind {
-  return RESOURCE_KINDS.includes(value as ResourceKind)
+  return RESOURCE_KINDS.includes(value as ResourceKind) ||
+    value === 'target-profile' ||
+    /^[a-z0-9][a-z0-9-]*\/(mod|layout|theme)$/.test(value)
 }
 
 export function registryPath(apiBase: string | undefined, registry: string): string {

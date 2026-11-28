@@ -80,6 +80,13 @@ func newTargetApprovalFixture(t *testing.T) targetApprovalFixture {
 
 func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targetApprovalFixture {
 	t.Helper()
+	targetID := "invented-app"
+	for _, line := range strings.Split(string(profileBytes), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "id:") {
+			targetID = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "id:"))
+			break
+		}
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
@@ -105,7 +112,7 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 		t.Fatal(err)
 	}
 	runGit(t, sourceRepo, "init", "--object-format=sha1", "--initial-branch=main")
-	profilePath := filepath.Join(sourceRepo, "profiles", "invented-app.yaml")
+	profilePath := filepath.Join(sourceRepo, "profiles", targetID+".yaml")
 	skillPath := filepath.Join(sourceRepo, "profiles", "skills", "machine-control", "SKILL.md")
 	for _, path := range []string{filepath.Dir(profilePath), filepath.Dir(skillPath)} {
 		if err := os.MkdirAll(path, 0o755); err != nil {
@@ -139,8 +146,8 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 	}
 	sum := sha256.Sum256(profileBytes)
 	identity := targetprofile.Identity{
-		TargetID:       "invented-app",
-		SourceID:       "git:" + url.QueryEscape(origin) + "@main#" + url.QueryEscape("profiles/invented-app.yaml"),
+		TargetID:       targetID,
+		SourceID:       "git:" + url.QueryEscape(origin) + "@main#" + url.QueryEscape("profiles/"+targetID+".yaml"),
 		RevisionDigest: "sha256:" + hex.EncodeToString(sum[:]),
 	}
 	built, err := sourcerevision.BuildWithContext(context.Background(), sourcerevision.Input{
@@ -186,8 +193,8 @@ sources:
   profile: {git: %q, ref: main, path: profiles, source_harness: factory}
   hosted: {marketplace: https://market.example}
 resources:
-  hosted: [tools/target-profile/invented-app]
-`, rawGitURL)
+  hosted: [tools/target-profile/%s]
+`, rawGitURL, targetID)
 	if err := os.MkdirAll(filepath.Dir(userConfig), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -815,7 +822,9 @@ func TestTargetVerifyDoesNotRunVersionProbe(t *testing.T) {
 	if isolateCommandTest(t) {
 		return
 	}
-	fixture, binding, marker, _, _, _ := newInstalledTargetVerificationFixtureWithProbe(t)
+	fixture, binding, marker, _, _, _ := newInstalledTargetVerificationFixtureWithProfile(
+		t, []byte(targetVerifyProfileYAML), false, 0, true,
+	)
 	output, err := executeCommand(
 		"target", "verify", "invented-app%2Fmod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
@@ -844,6 +853,96 @@ func TestTargetVerifyDoesNotRunVersionProbe(t *testing.T) {
 	if record.HostVersion != "" || record.HostVersionStatus != "unknown" ||
 		record.Check != "initial-load" || record.Outcome != "pass" || record.EvidenceSource != "target-verify" {
 		t.Fatalf("verification record = %#v", record)
+	}
+}
+
+// spec: target-profile-place/target-verify-records-probed-host-version-status
+func TestTargetVerifyRecordsHostVersionStatus(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, binding, marker, _, _, _ := newInstalledTargetVerificationFixtureWithProbe(t)
+	output, err := executeCommand(
+		"target", "verify", "invented-app%2Fmod/sample",
+		"--installation", pipeline.PlaceInstallationID(binding),
+	)
+	if data, readErr := os.ReadFile(marker); readErr != nil || string(data) != "version\ncheck\n" {
+		t.Fatalf("target verify command order = %q, %v; want version probe then named check", data, readErr)
+	}
+	if err != nil || !strings.Contains(output, "host version 1.2.3 (verified)") ||
+		!strings.Contains(output, fixture.identity.RevisionDigest) || strings.Contains(output, "sensitive") {
+		t.Fatalf("verification with a version probe = %v, %q", err, output)
+	}
+	owner, err := ownership.Open(binding.CanonicalRoot, ownership.WithStateRoot(binding.CanonicalStateRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := owner.SnapshotState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 1 || projection.Packages[0].Verification == nil {
+		t.Fatalf("version verification projection = %#v, %v", projection, err)
+	}
+	record := projection.Packages[0].Verification
+	if record.HostVersion != "1.2.3" || record.HostVersionStatus != "verified" ||
+		record.Check != "initial-load" || record.Scope != "eager-package-load" ||
+		record.Outcome != "pass" || record.EvidenceSource != "target-verify" {
+		t.Fatalf("verification record = %#v", record)
+	}
+}
+
+// spec: herdr-app-target/theme-without-a-host-check-reports-not-configured-and-unverified
+func TestTargetVerifyRefusesHerdrThemeWithoutConfiguredCheck(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	profileBytes, _, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := newTargetApprovalFixtureWithProfile(t, profileBytes)
+	t.Setenv("HERDR_APP_HOME", fixture.targetRoot)
+	hostDir := filepath.Join(fixture.home, "bin")
+	if err := os.Mkdir(hostDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hostPath := filepath.Join(hostDir, "herdr-app")
+	if err := os.WriteFile(hostPath, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", hostDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	warmTargetApprovalProfileCache(t, fixture)
+	binding, err := pipeline.PrepareDeployedPlaceApproval(context.Background(), mustTargetWorkspace(t, fixture), "herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targetprofile.RecordApproval(binding); err != nil {
+		t.Fatal(err)
+	}
+	files := []targetprofile.PackageFile{{
+		SourcePath: "theme.json", DestinationPath: "themes/midnight-theme.json",
+		Mode: 0o644, Bytes: []byte(`{"background":"#101010"}`),
+	}}
+	_, pkg := resolvedTargetApprovalPackageKindWithFiles(t, fixture, "herdr-app/theme", "midnight-theme", files)
+	if _, err := pipeline.CommitPlaceUpserts(
+		context.Background(), binding, profileBytes, targetApprovalEnvironment(t, fixture),
+		[]marketplace.ResolvedPlacePackage{pkg},
+	); err != nil {
+		t.Fatalf("install theme package: %v", err)
+	}
+	marker := filepath.Join(fixture.home, "verify-invoked")
+	output, err := executeCommand(
+		"target", "verify", "herdr-app%2Ftheme/midnight-theme",
+		"--installation", pipeline.PlaceInstallationID(binding),
+	)
+	if err == nil || !strings.Contains(err.Error(), "target.place.check-unavailable") ||
+		strings.Contains(output, "Verified") {
+		t.Fatalf("verify without a theme check = %v\n%s", err, output)
+	}
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unconfigured theme check ran a host command: %v", err)
 	}
 }
 
@@ -1288,6 +1387,15 @@ func resolvedTargetApprovalPackageWithFiles(
 	fixture targetApprovalFixture,
 	files []targetprofile.PackageFile,
 ) ([]targetprofile.PackageFile, marketplace.ResolvedPlacePackage) {
+	return resolvedTargetApprovalPackageKindWithFiles(t, fixture, "invented-app/mod", "sample", files)
+}
+
+func resolvedTargetApprovalPackageKindWithFiles(
+	t *testing.T,
+	fixture targetApprovalFixture,
+	kind, name string,
+	files []targetprofile.PackageFile,
+) ([]targetprofile.PackageFile, marketplace.ResolvedPlacePackage) {
 	t.Helper()
 	hostBinding, err := targetprofile.BuildBinding(fixture.identity, files)
 	if err != nil {
@@ -1295,7 +1403,7 @@ func resolvedTargetApprovalPackageWithFiles(
 	}
 	coordinate := store.ResourceCoordinate{
 		Marketplace: store.MarketplaceID("market-id"), Registry: store.RegistryID("tools-id"),
-		Kind: "invented-app/mod", Name: "sample",
+		Kind: kind, Name: name,
 	}
 	archiveDigest := store.ArchiveDigest("sha256:" + strings.Repeat("c", 64))
 	assessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{

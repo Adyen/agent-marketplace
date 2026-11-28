@@ -485,7 +485,17 @@ type ResourceRevision struct {
 	// Requires is the canonical JSON array of ResourceRequirement declarations
 	// recorded at publication. An empty string means the revision predates
 	// prerequisite indexing (SQL NULL); "[]" means indexed with none.
-	Requires string `json:"-"`
+	Requires    string   `json:"-"`
+	ManualSetup []string `json:"-"`
+}
+
+func ResourceRevisionEqual(left, right ResourceRevision) bool {
+	return left.Coordinate == right.Coordinate &&
+		left.ContentDigest == right.ContentDigest &&
+		left.ArchiveDigest == right.ArchiveDigest &&
+		left.License == right.License &&
+		left.Description == right.Description &&
+		left.Requires == right.Requires
 }
 
 // RequirementCandidate is a current-head skill, command, subagent, or scoped revision

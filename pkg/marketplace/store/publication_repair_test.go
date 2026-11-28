@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -213,7 +214,7 @@ func TestPublicationDriftedLicenseOrDescriptionStillConflicts(t *testing.T) {
 				if err != nil {
 					t.Fatalf("visible revision unreadable after refused write: %v", err)
 				}
-				if stored.ResourceRevision != rev {
+				if !reflect.DeepEqual(stored.ResourceRevision, rev) {
 					t.Fatalf("stored revision changed: %+v, want %+v", stored.ResourceRevision, rev)
 				}
 			})

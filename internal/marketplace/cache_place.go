@@ -23,6 +23,7 @@ import (
 type cachedPlaceRevision struct {
 	store.AssessedResourceRevision
 	IndexedRequires json.RawMessage `json:"requires,omitempty"`
+	ManualSetup     []string        `json:"manual_setup,omitempty"`
 }
 
 // ReadLockedPlacePackage verifies a lock-bound place package using cache data only.
@@ -92,10 +93,11 @@ func (c *Cache) ReadLockedPlacePackage(endpoint string, instanceID store.Marketp
 		}
 		return fail(fmt.Errorf("read cached placeholder archive: %w", err))
 	}
-	files, err := verifyPlacePackageArchive(rev, profile, raw)
+	files, manualSetup, err := verifyPlacePackageArchive(rev, profile, raw)
 	if err != nil {
 		return fail(err)
 	}
+	rev.ManualSetup = manualSetup
 	return rev, files, nil
 }
 
@@ -190,10 +192,11 @@ func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, end
 	if err := matchLockedPlaceEvidence(rev, locked); err != nil {
 		return fail(err)
 	}
-	files, raw, err := fetchPlaceArchive(ctx, client, rev, profile)
+	files, manualSetup, raw, err := fetchPlaceArchive(ctx, client, rev, profile)
 	if err != nil {
 		return fail(err)
 	}
+	rev.ManualSetup = manualSetup
 	_, err = cachefs.WithCacheMutationLockWithContext(ctx, func() (struct{}, error) {
 		if _, err := c.writeArchiveLocked(placeholderForm, string(locked.ArchiveDigest), raw); err != nil {
 			return struct{}{}, err
@@ -203,6 +206,7 @@ func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, end
 			cachedPlaceRevision{
 				AssessedResourceRevision: rev,
 				IndexedRequires:          json.RawMessage(rev.Requires),
+				ManualSetup:              manualSetup,
 			},
 		)
 		return struct{}{}, err

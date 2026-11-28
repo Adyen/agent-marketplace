@@ -180,6 +180,9 @@ func formatFlatItem(it flatItem, width int, compact bool) string {
 	case flatArtifact:
 		indent := strings.Repeat("  ", it.Depth)
 		r := it.Row
+		if r.PlaceTarget != nil || r.PlacePackage != nil {
+			return fmt.Sprintf("%s%s %s", indent, placeRowGlyph(r), sanitizeTerminalData(placeListRowText(r), terminalSingleLine))
+		}
 		g := statusSymbol(r)
 		badge := scopeBadgeColumn(r)
 		name := resourceLabel(r)
@@ -214,6 +217,10 @@ func stylizeFlatItem(it flatItem, width int, compact bool) string {
 	case flatArtifact:
 		indent := strings.Repeat("  ", it.Depth)
 		r := it.Row
+		if r.PlaceTarget != nil || r.PlacePackage != nil {
+			glyph := glyphStyle(placeRowGlyph(r)).Render(placeRowGlyph(r))
+			return fmt.Sprintf("%s%s %s", indent, glyph, sanitizeTerminalData(placeListRowText(r), terminalSingleLine))
+		}
 		g := statusSymbol(r)
 		name := resourceLabel(r)
 		if it.PluginParent {

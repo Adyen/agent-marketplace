@@ -29,6 +29,16 @@ func deployedPlaceProfileReader(intent config.Intent, evidence config.Evidence, 
 		if err != nil {
 			return nil, err
 		}
+		if source.Kind == "builtin" {
+			raw, expected, err := targetprofile.BuiltinProfile(identity.TargetID)
+			if err != nil {
+				return nil, err
+			}
+			if identity != expected {
+				return nil, fmt.Errorf("marketplace.profile.digest-mismatch: built-in profile identity does not match target %s", identity.TargetID)
+			}
+			return raw, nil
+		}
 		if source.Kind == "git" && hasDeclaredGitPlaceProfileSource(intent, source) {
 			return readGit(ctx, identity, mode)
 		}

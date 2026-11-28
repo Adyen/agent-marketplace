@@ -22,7 +22,10 @@ export const KIND_ICONS: Record<ResourceKind, string> = {
 }
 
 export function kindLabel(kind: ResourceKind): string {
-  return KIND_LABELS[kind]
+  if (kind === 'target-profile') return 'Target profile'
+  const scoped = kind.match(/^([a-z0-9][a-z0-9-]*)\/(mod|layout|theme)$/)
+  if (scoped) return `${scoped[1]} ${scoped[2]}`
+  return KIND_LABELS[kind as keyof typeof KIND_LABELS]
 }
 
 export function kindIcon(kind: ResourceKind): string {

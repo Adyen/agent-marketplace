@@ -2,7 +2,7 @@ import type { components, operations } from '~/generated/api'
 
 export const RESOURCE_KINDS = ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection'] as const
 
-export type ResourceKind = (typeof RESOURCE_KINDS)[number]
+export type ResourceKind = (typeof RESOURCE_KINDS)[number] | 'target-profile' | `${string}/${'mod' | 'layout' | 'theme'}`
 
 type Schemas = components['schemas']
 type JsonResponse<Operation extends keyof operations> = operations[Operation]['responses'] extends Record<200, { content: { 'application/json': infer Response } }>
@@ -23,7 +23,20 @@ export type RegistrySummary = Schemas['RegistrySummary']
 export type RegistryOccurrence = Schemas['RegistryOccurrence']
 export type ExactRegistryOccurrence = Schemas['ExactRegistryOccurrence']
 
-export type ResourceListItem = Schemas['ResourceListItem']
+export type PublishedEvidence = {
+  target_id: string
+  profile_revision: string
+  package_revision: string
+  host_observations?: { range: string; date: string; evidence: string }[]
+  check?: { name: string; scope: string }
+  verification: { outcome: 'declared' | 'not-configured'; verified: false }
+  manual_setup?: string[]
+  requires?: ResourceRequirement[]
+  findings?: { code: string; severity: string; message?: string }[]
+}
+export type ResourceListItem = Omit<Schemas['ResourceListItem'], 'published_evidence'> & {
+  published_evidence?: PublishedEvidence
+}
 export type InspectionManifest = Schemas['InspectionManifest']
 export type InspectionFile = Schemas['InspectionFile']
 export type AssessmentFinding = Schemas['AssessmentFinding']
@@ -38,8 +51,9 @@ type GeneratedResourceRevision = JsonResponse<'getResource'>
 
 // Findings are rendered defensively so clients can retain byte-range fields
 // from schema revisions where source_range is richer than today's string.
-export type ResourceRevision = Omit<GeneratedResourceRevision, 'assessment'> & {
+export type ResourceRevision = Omit<GeneratedResourceRevision, 'assessment' | 'published_evidence'> & {
   assessment: Omit<GeneratedResourceRevision['assessment'], 'findings'> & { findings?: unknown[] }
+  published_evidence?: PublishedEvidence
 }
 
 export interface SearchParams {

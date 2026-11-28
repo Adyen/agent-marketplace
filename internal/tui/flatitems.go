@@ -39,6 +39,30 @@ func (m *Model) currentFoldState() map[string]bool {
 // state is untouched and restored as soon as the filter clears.
 func (m *Model) rebuildFlatItems() {
 	m.flatItems = buildGroupedTree(m.filteredRows, m.viewSettings, m.currentFoldState())
+	placeRows := m.placeRows()
+	if m.filter != "" {
+		query := strings.ToLower(strings.TrimSpace(m.filter))
+		filtered := placeRows[:0]
+		for _, r := range placeRows {
+			if strings.Contains(strings.ToLower(placeRowSearchText(r)), query) {
+				filtered = append(filtered, r)
+			}
+		}
+		placeRows = filtered
+	}
+	if len(placeRows) > 0 {
+		folded := m.currentFoldState()
+		m.flatItems = append(m.flatItems, flatItem{
+			Kind: flatSection, SectionPath: "place:targets",
+			SectionTitle: "Place targets", SectionCount: len(placeRows),
+			Collapsed: folded["place:targets"],
+		})
+		if !folded["place:targets"] {
+			for _, r := range placeRows {
+				m.flatItems = append(m.flatItems, flatItem{Kind: flatArtifact, Row: r, Depth: 1})
+			}
+		}
+	}
 	m.listHeightPrefix = m.listHeightPrefix[:0]
 }
 
@@ -201,6 +225,12 @@ func (m *Model) expandAllSections() {
 // Registry coordinates disambiguate same-name resources while the source path
 // keeps malformed and otherwise unattributed rows distinct.
 func rowKey(r row) string {
+	if r.PlaceTarget != nil {
+		return "place-target\x00" + r.PlaceTarget.TargetID
+	}
+	if r.PlacePackage != nil {
+		return "place-package\x00" + placePackageViewKey(r.PlacePackage.TargetID, r.PlacePackage.Kind, r.PlacePackage.Name)
+	}
 	if d := r.MarketplaceDiscovery; d != nil {
 		return "marketplace-discovery\x00" + d.Endpoint.InstanceID + "\x00" + d.Item.RegistryID + "\x00" + d.Item.Kind + "\x00" + d.Item.Name + "\x00" + d.Item.Revision + "\x00" + d.Item.ContentDigest
 	}
@@ -230,6 +260,11 @@ func (m Model) rowByKey(key string) (row, bool) {
 			}
 		}
 	}
+	for _, resource := range m.placeRows() {
+		if rowKey(resource) == key {
+			return resource, true
+		}
+	}
 	return row{}, false
 }
 
@@ -238,6 +273,9 @@ func (m Model) rowByKey(key string) (row, bool) {
 // snapshot, or to a newer locked commit, which changes its catalog key and
 // cache path but not the resource the user selected.
 func rowSelectionIdentity(r row) string {
+	if r.PlaceTarget != nil || r.PlacePackage != nil {
+		return rowKey(r)
+	}
 	if r.MarketplaceDiscovery != nil {
 		return rowKey(r)
 	}

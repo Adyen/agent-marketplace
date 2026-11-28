@@ -7,8 +7,10 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
@@ -16,6 +18,12 @@ import (
 )
 
 const packageSidecarLimit int64 = 1 << 20
+
+var (
+	herdrPlaceholderPattern    = regexp.MustCompile(`@@[A-Z][A-Z0-9_]*@@`)
+	herdrRelativeHelperPattern = regexp.MustCompile(`["']((?:\.\.?/)[^"' \r\n]+\.(?:py|js))["']`)
+	herdrExternalScriptPattern = regexp.MustCompile(`["']((?:scripts|bin)/[^"'\s]+\.(?:py|sh))["']`)
+)
 
 const (
 	packageInvalidCode            = "marketplace.package.invalid"
@@ -84,6 +92,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	if err != nil {
 		return LoadedPackage{}, err
 	}
+	if slices.Contains(profile.Host.Shipped[localKind], name) {
+		return LoadedPackage{}, fmt.Errorf("marketplace.package.shipped-name: package %q is shipped by target %s", name, targetID)
+	}
 	pkg, err := registry.OpenPath(path.Join("packages", targetID, localKind, name))
 	if err != nil {
 		return LoadedPackage{}, fmt.Errorf("%s: open exact package: %w", packageInvalidCode, err)
@@ -96,6 +107,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	sidecar, err := decodePackageSidecar(raw)
 	if err != nil {
 		return LoadedPackage{}, err
+	}
+	if err := ValidateManualSetup(sidecar.Metadata.ManualSetup); err != nil {
+		return LoadedPackage{}, fmt.Errorf("%s: invalid metadata.manual_setup: %w", packageSidecarInvalidCode, err)
 	}
 	if sidecar.TargetID != targetID || sidecar.Kind != kind || sidecar.Name != name {
 		return LoadedPackage{}, fmt.Errorf("%s: sidecar identity does not match request", packageSidecarInvalidCode)
@@ -142,6 +156,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	if len(mapped) != 0 {
 		return LoadedPackage{}, fmt.Errorf("%s: mapped payload file is missing", packagePayloadInvalidCode)
 	}
+	if err := validateCuratedPayload(kind, name, files); err != nil {
+		return LoadedPackage{}, err
+	}
 	binding, err := BuildBinding(profileIdentity, files)
 	if err != nil {
 		return LoadedPackage{}, err
@@ -151,6 +168,53 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 		return LoadedPackage{}, fmt.Errorf("%s: claimed digest does not match package", packageClaimMismatchCode)
 	}
 	return LoadedPackage{Binding: binding, Files: files, Metadata: sidecar.Metadata}, nil
+}
+
+func ValidateManualSetup(notes []string) error {
+	for _, note := range notes {
+		if strings.TrimSpace(note) == "" || strings.ContainsFunc(note, func(r rune) bool {
+			return r != '\n' && r != '\r' && unicode.IsControl(r)
+		}) {
+			return fmt.Errorf("setup notes must be non-empty control-free text")
+		}
+	}
+	return nil
+}
+
+func validateCuratedPayload(kind, name string, files []PackageFile) error {
+	if kind != "herdr-app/mod" && kind != "herdr-app/layout" {
+		return nil
+	}
+	destinations := make(map[string]struct{}, len(files))
+	for _, file := range files {
+		destinations[file.DestinationPath] = struct{}{}
+	}
+	for _, file := range files {
+		if kind == "herdr-app/layout" && herdrPlaceholderPattern.Match(file.Bytes) {
+			return fmt.Errorf("marketplace.package.layout-incomplete: unresolved layout placeholder")
+		}
+		if kind == "herdr-app/layout" {
+			for _, match := range herdrExternalScriptPattern.FindAllSubmatch(file.Bytes, -1) {
+				if _, ok := destinations[string(match[1])]; !ok {
+					return fmt.Errorf("marketplace.package.layout-incomplete: referenced package script is not bundled")
+				}
+			}
+		}
+		if kind != "herdr-app/mod" {
+			continue
+		}
+		packageRoot := "mods/" + name
+		for _, match := range herdrRelativeHelperPattern.FindAllSubmatch(file.Bytes, -1) {
+			referenced := path.Clean(path.Join(path.Dir(file.DestinationPath), string(match[1])))
+			if !strings.HasPrefix(referenced, packageRoot+"/") {
+				return fmt.Errorf("marketplace.package.helper-unbundled: helper reference escapes package payload")
+			}
+			if _, ok := destinations[referenced]; !ok {
+				return fmt.Errorf("marketplace.package.helper-unbundled: referenced helper is not bundled")
+			}
+		}
+	}
+	return nil
 }
 
 // ValidatePackageDestinations checks scoped package destinations against the profile.

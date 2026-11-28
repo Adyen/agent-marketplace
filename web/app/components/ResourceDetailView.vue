@@ -6,6 +6,7 @@ import { useResourceInspectionPreview } from '~/composables/useResourceInspectio
 import { isResourceKind } from '~/lib/api'
 import { marketplaceDocsUrl } from '~/lib/site'
 import { installCommand, kindLabel, requirementBadge, resourceAvailability, resourceAvailabilityCopy, resourceLatestRoute, resourceRelationRoute, resourceRoute, shortDigest, sourceBrowseUrl, sourceRepositoryLabel } from '~/lib/presentation'
+import { RESOURCE_KINDS } from '~/types/marketplace'
 import type { InspectionFile, InspectionManifest, Marketplace, Registry, ResourceKind, ResourceListItem, ResourceRequirement, ResourceRevision } from '~/types/marketplace'
 
 type Props = {
@@ -38,6 +39,7 @@ const DESCRIPTION_PREVIEW_LENGTH = 320
 
 const props = defineProps<Props>()
 const docsURL = marketplaceDocsUrl(useRuntimeConfig().public.docsEnabled)
+const isNavigableResourceKind = (kind: string): kind is ResourceKind => RESOURCE_KINDS.includes(kind as ResourceKind)
 const activeTab = ref<Tab>(props.initialTab || 'content')
 const contentMode = ref<ContentMode>('preview')
 const descriptionExpanded = ref(false)
@@ -279,6 +281,28 @@ function formatValue(value: unknown): string {
     </header>
     <p class="sr-only" aria-live="polite">Install status for {{ name }}: {{ availabilityCopy.label }}.</p>
 
+    <section v-if="resource.published_evidence" data-testid="published-evidence" class="mt-6 rounded border border-default bg-(--am-color-bg-subtle) p-4" aria-labelledby="published-evidence-heading">
+      <h2 id="published-evidence-heading" class="text-sm font-semibold text-highlighted">Published evidence</h2>
+      <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+        <div><dt class="text-muted">Target</dt><dd class="font-mono text-toned">{{ resource.published_evidence.target_id }}</dd></div>
+        <div><dt class="text-muted">Profile revision</dt><dd class="font-mono text-toned">{{ resource.published_evidence.profile_revision }}</dd></div>
+        <div><dt class="text-muted">Package revision</dt><dd class="font-mono text-toned">{{ resource.published_evidence.package_revision }}</dd></div>
+        <div><dt class="text-muted">Verification</dt><dd class="text-toned">{{ resource.published_evidence.check ? `${resource.published_evidence.check.name} (${resource.published_evidence.check.scope}), declared only` : 'not-configured, unverified' }}</dd></div>
+      </dl>
+      <p v-if="resource.published_evidence.host_observations?.length" class="mt-3 text-sm text-toned">Declared host observations: {{ resource.published_evidence.host_observations.map(item => `${item.range} (${item.date})`).join(', ') }}</p>
+      <section class="mt-3" aria-label="Published manual setup">
+        <h3 class="text-sm font-medium text-highlighted">Manual setup</h3>
+        <ul v-if="resource.published_evidence.manual_setup?.length" class="list-disc pl-5 text-sm text-toned"><li v-for="item in resource.published_evidence.manual_setup" :key="item">{{ item }}</li></ul>
+        <p v-else class="text-sm text-muted">None declared.</p>
+      </section>
+      <section v-if="resource.published_evidence.requires?.length" class="mt-3" aria-label="Published prerequisites">
+        <h3 class="text-sm font-medium text-highlighted">Requires</h3>
+        <p v-for="item in resource.published_evidence.requires" :key="`${item.kind}/${item.name}`" class="font-mono text-sm text-toned">{{ item.kind }}/{{ item.name }}</p>
+      </section>
+      <ul v-if="findings.length" class="mt-3 space-y-1 text-sm text-warning" aria-label="Published assessment findings">
+        <li v-for="finding in findings" :key="finding.code">{{ finding.code }}: {{ finding.message }}</li>
+      </ul>
+    </section>
     <section data-testid="installation-panel" class="marketplace-installation" aria-labelledby="installation-heading">
       <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 id="installation-heading" class="text-sm font-semibold text-highlighted">Install</h2>
@@ -368,8 +392,8 @@ function formatValue(value: unknown): string {
           <h2 id="required-by-heading" class="text-sm font-semibold text-highlighted">Required by</h2>
           <ul v-if="resource.required_by?.length" class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
             <li v-for="dependent in resource.required_by" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="flex min-w-0 items-baseline gap-3 py-3">
-              <span class="shrink-0 text-xs font-medium text-muted">{{ isResourceKind(dependent.kind) ? kindLabel(dependent.kind) : dependent.kind }}</span>
-              <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
+              <span class="shrink-0 text-xs font-medium text-muted">{{ isNavigableResourceKind(dependent.kind) ? kindLabel(dependent.kind) : dependent.kind }}</span>
+              <NuxtLink v-if="isNavigableResourceKind(dependent.kind) && resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
               <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
             </li>
           </ul>

@@ -541,7 +541,7 @@ func planPlaceUpsert(
 	if revision.Assessment.Decision == store.AssessmentDecisionReject {
 		return placeUpsert{}, fmt.Errorf("place package %s assessment is rejected", pin.Name)
 	}
-	requires, err := placeIndexedPrerequisiteIDs(endpoint, expected, revision.Requires)
+	requires, declaredRequires, err := placeIndexedPrerequisiteDetails(endpoint, expected, revision.Requires)
 	if err != nil {
 		return placeUpsert{}, fmt.Errorf("place package %s/%s: %w", pin.Kind, pin.Name, err)
 	}
@@ -572,6 +572,7 @@ func planPlaceUpsert(
 	owner := ownership.PlacePackage{
 		ID: id, Kind: pin.Kind, Name: pin.Name, Binding: pin.LockHostPackageIdentity,
 		GenerationKey: generation.Key, Requires: requires,
+		DeclaredRequires: declaredRequires, ManualSetup: append([]string(nil), resolved.ManualSetup...),
 	}
 	sourceFiles := make(map[string]targetprofile.PackageFile, len(resolved.Files))
 	for _, file := range resolved.Files {
@@ -594,8 +595,13 @@ func placePackageID(endpoint string, coordinate store.ResourceCoordinate) string
 }
 
 func placeIndexedPrerequisiteIDs(endpoint string, coordinate store.ResourceCoordinate, raw string) ([]string, error) {
+	ids, _, err := placeIndexedPrerequisiteDetails(endpoint, coordinate, raw)
+	return ids, err
+}
+
+func placeIndexedPrerequisiteDetails(endpoint string, coordinate store.ResourceCoordinate, raw string) ([]string, []string, error) {
 	if raw == "" || raw == "[]" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("marketplace.package.prerequisites-invalid: "+format, args...)
@@ -604,46 +610,49 @@ func placeIndexedPrerequisiteIDs(endpoint string, coordinate store.ResourceCoord
 	decoder.DisallowUnknownFields()
 	var requirements []store.ResourceRequirement
 	if err := decoder.Decode(&requirements); err != nil {
-		return nil, invalid("%v", err)
+		return nil, nil, invalid("%v", err)
 	}
 	if requirements == nil {
-		return nil, invalid("expected an array")
+		return nil, nil, invalid("expected an array")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
-			return nil, invalid("unexpected trailing JSON value")
+			return nil, nil, invalid("unexpected trailing JSON value")
 		}
-		return nil, invalid("%v", err)
+		return nil, nil, invalid("%v", err)
 	}
 	targetID, _, scoped := nameutil.SplitPlaceKind(coordinate.Kind)
 	if !scoped || !nameutil.IsPlacePackageName(coordinate.Name) {
-		return nil, invalid("package coordinate is not a valid scoped package")
+		return nil, nil, invalid("package coordinate is not a valid scoped package")
 	}
 	selfID := placePackageID(endpoint, coordinate)
 	seen := make(map[string]struct{}, len(requirements))
 	ids := make([]string, 0, len(requirements))
+	declared := make([]string, 0, len(requirements))
 	for i, requirement := range requirements {
 		requiredTargetID, _, requiredScoped := nameutil.SplitPlaceKind(requirement.Kind)
 		if !requiredScoped || requiredTargetID == "" || requiredTargetID != targetID ||
 			!nameutil.IsPlacePackageName(requirement.Name) || requirement.Registry != "" || requirement.Path != "" {
-			return nil, invalid("requirement %d must be a same-target scoped package without registry or path hints", i)
+			return nil, nil, invalid("requirement %d must be a same-target scoped package without registry or path hints", i)
 		}
 		requiredCoordinate := coordinate
 		requiredCoordinate.Kind = requirement.Kind
 		requiredCoordinate.Name = requirement.Name
 		id := placePackageID(endpoint, requiredCoordinate)
 		if id == selfID {
-			return nil, invalid("requirement %d depends on itself", i)
+			return nil, nil, invalid("requirement %d depends on itself", i)
 		}
 		if _, duplicate := seen[id]; duplicate {
 			continue
 		}
 		seen[id] = struct{}{}
 		ids = append(ids, id)
+		declared = append(declared, requirement.Kind+"/"+requirement.Name)
 	}
 	sort.Strings(ids)
-	return ids, nil
+	sort.Strings(declared)
+	return ids, declared, nil
 }
 
 func projectionPlacePackage(pkg ownership.PlacePackage) place.Package {

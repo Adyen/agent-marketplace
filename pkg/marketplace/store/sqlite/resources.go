@@ -160,14 +160,14 @@ func (s *Store) putResourceRevision(ctx context.Context, rev store.ResourceRevis
 	if err != nil {
 		return err
 	}
-	if existing != rev {
+	if !store.ResourceRevisionEqual(existing, rev) {
 		repaired := existing
 		repaired.ArchiveDigest = rev.ArchiveDigest
 		fillRequires := existing.Requires == "" && rev.Requires != ""
 		if fillRequires {
 			repaired.Requires = rev.Requires
 		}
-		if repaired != rev {
+		if !store.ResourceRevisionEqual(repaired, rev) {
 			return fmt.Errorf("%w: resource revision %q already has different immutable metadata", store.ErrConflict, rev.ContentDigest)
 		}
 		if _, err := s.q.ExecContext(ctx, `UPDATE resource_revisions SET archive_digest=NULLIF(?, '')

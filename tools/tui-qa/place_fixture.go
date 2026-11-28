@@ -1,0 +1,298 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"gopkg.in/yaml.v3"
+)
+
+type cachedPlaceRevision struct {
+	store.AssessedResourceRevision
+	IndexedRequires json.RawMessage `json:"requires,omitempty"`
+	ManualSetup     []string        `json:"manual_setup,omitempty"`
+}
+
+type packageFixture struct {
+	kind, name, destination, body string
+	setup                         []string
+	requires                      []string
+	verified                      bool
+}
+
+func main() {
+	if err := seed(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func seed() error {
+	if len(os.Args) != 10 {
+		return fmt.Errorf("expected fixture root, home, state root, target root, cache root, and Marketplace identity")
+	}
+	fixtureRoot, home, stateRoot, targetRoot, cacheRoot := os.Args[1], os.Args[2], os.Args[3], os.Args[4], os.Args[5]
+	marketplaceURL, marketplaceID, registryID, registryName := os.Args[6], os.Args[7], os.Args[8], os.Args[9]
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	stateRoot, err = filepath.EvalSymlinks(stateRoot)
+	if err != nil {
+		return err
+	}
+	xdgConfig, err := filepath.EvalSymlinks(os.Getenv("XDG_CONFIG_HOME"))
+	if err != nil {
+		return err
+	}
+	bin := filepath.Join(fixtureRoot, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		return err
+	}
+	executable := filepath.Join(bin, "herdr-app")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		return err
+	}
+	_ = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	profileBytes, identity, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		return err
+	}
+	profile, err := targetprofile.Parse(profileBytes, identity)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(targetRoot, 0o700); err != nil {
+		return err
+	}
+	targetRoot, err = filepath.EvalSymlinks(targetRoot)
+	if err != nil {
+		return err
+	}
+	platform := runtime.GOOS
+	if platform == "darwin" {
+		platform = "macos"
+	}
+	environment := targetprofile.ApprovalEnvironment{
+		Platform: platform, Home: home, XDGConfig: xdgConfig,
+		CanonicalStateRoot: stateRoot, Override: &targetRoot,
+	}
+	binding, err := targetprofile.ResolveApprovalBinding(profile, identity, environment)
+	if err != nil {
+		return err
+	}
+	if err := targetprofile.RecordApproval(binding); err != nil {
+		return err
+	}
+
+	packages := []packageFixture{
+		{"herdr-app/mod", "pane-switcher", "mods/pane-switcher/main.js", "export const pane = true\n", []string{"Enable pane-switcher in Herdr settings."}, nil, true},
+		{"herdr-app/layout", "workspace-bundle", "layouts/workspace-bundle/layout.json", "{\"layout\":\"workspace\"}\n", nil, []string{"herdr-app/mod/link-opener"}, false},
+		{"herdr-app/theme", "midnight-theme", "themes/midnight-theme/theme.css", ":root { color-scheme: dark; }\n", nil, nil, false},
+		{"herdr-app/mod", "queue-board", "mods/queue-board/main.js", "export const queue = true\n", nil, nil, false},
+	}
+	resources := []lockfile.MarketplaceResourceLock{{
+		RegistryName: registryName, RegistryID: registryID, Kind: "target-profile", Name: identity.TargetID,
+		Revision: identity.RevisionDigest, ContentDigest: lockfile.Digest(identity.RevisionDigest),
+		ProfileIdentity: &identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
+	}}
+	type packageState struct {
+		owner ownership.PlacePackage
+	}
+	var installed []packageState
+	cache := marketplace.NewCache(cacheRoot)
+	for i, pkg := range packages {
+		files := []targetprofile.PackageFile{{
+			SourcePath: "payload/" + filepath.Base(pkg.destination), DestinationPath: pkg.destination,
+			Mode: 0o644, Bytes: []byte(pkg.body),
+		}}
+		artifact, err := hccartifact.NewPlaceArtifactWithMetadata(pkg.kind, pkg.name, identity, files, pkg.setup)
+		if err != nil {
+			return err
+		}
+		_, placeholder, archiveDigest, err := hccartifact.EncodeArchives(artifact)
+		if err != nil {
+			return err
+		}
+		coordinate := store.ResourceCoordinate{
+			Marketplace: store.MarketplaceID(marketplaceID), Registry: store.RegistryID(registryID),
+			Kind: pkg.kind, Name: pkg.name,
+		}
+		assessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{
+			Coordinate: coordinate, ContentDigest: store.RevisionDigest(artifact.Manifest.ContentDigest),
+			AnalyzerVersion: "tui-qa/v1", PolicyDigest: store.PolicyDigest(hash("policy")),
+			Decision:                 store.AssessmentDecisionAllow,
+			InspectionManifestDigest: store.RevisionDigest(hash("inspection")),
+			AssessedAt:               time.Unix(1, 0).UTC(), HostPackageIdentity: artifact.Manifest.HostPackageIdentity,
+		})
+		if err != nil {
+			return err
+		}
+		revision := store.AssessedResourceRevision{
+			ResourceRevision: store.ResourceRevision{
+				Coordinate: coordinate, ContentDigest: store.RevisionDigest(artifact.Manifest.ContentDigest),
+				ArchiveDigest: store.ArchiveDigest(archiveDigest), Requires: "[]",
+			},
+			Assessment: assessment,
+			Occurrence: store.ResourceOccurrence{
+				Coordinate: coordinate, ContentDigest: store.RevisionDigest(artifact.Manifest.ContentDigest),
+				Commit: strings.Repeat("e", 40), ManifestDigest: store.RevisionDigest(hash("registry-manifest")),
+			},
+		}
+		lock := lockfile.MarketplaceResourceLock{
+			RegistryName: registryName, RegistryID: registryID, Kind: pkg.kind, Name: pkg.name,
+			Revision: string(revision.ContentDigest), ContentDigest: lockfile.Digest(revision.ContentDigest),
+			ArchiveDigest:       lockfile.Digest(revision.ArchiveDigest),
+			AssessmentDigest:    lockfile.Digest(assessment.AssessmentDigest),
+			HostPackageIdentity: artifact.Manifest.HostPackageIdentity,
+			Acquisition:         lockfile.MarketplaceAcquisitionMirror,
+		}
+		resources = append(resources, lock)
+		encoded, err := json.Marshal(cachedPlaceRevision{
+			AssessedResourceRevision: revision, IndexedRequires: json.RawMessage(revision.Requires),
+			ManualSetup: pkg.setup,
+		})
+		if err != nil {
+			return err
+		}
+		key := strings.Join([]string{
+			marketplaceURL, marketplaceID, registryID, pkg.kind, pkg.name,
+			lock.Revision, string(lock.ArchiveDigest), string(lock.AssessmentDigest),
+		}, "\x00")
+		metadataDigest := sha256.Sum256([]byte(key))
+		metadataPath := filepath.Join(cacheRoot, "place-metadata", hex.EncodeToString(metadataDigest[:])+".json")
+		if err := os.MkdirAll(filepath.Dir(metadataPath), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(metadataPath, encoded, 0o600); err != nil {
+			return err
+		}
+		archivePath := cache.PlaceholderArchivePath(archiveDigest)
+		if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(archivePath, placeholder, 0o600); err != nil {
+			return err
+		}
+		if i == 3 {
+			collisionPath := filepath.Join(targetRoot, filepath.FromSlash(pkg.destination))
+			if err := os.MkdirAll(filepath.Dir(collisionPath), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(collisionPath, []byte("unmanaged queue-board file\n"), 0o600); err != nil {
+				return err
+			}
+			continue
+		}
+		binding := *artifact.Manifest.HostPackageIdentity
+		generation := hash("generation/" + pkg.name)
+		packageID := hash(strings.Join([]string{
+			"agent-marketplace/place-package/v1", marketplaceURL, marketplaceID,
+			registryID, pkg.kind, pkg.name,
+		}, "\x00"))
+		file := ownership.PlaceFile{Path: pkg.destination, Digest: ownership.Digest([]byte(pkg.body)), Mode: 0o644}
+		ownerPkg := ownership.PlacePackage{
+			ID: strings.TrimPrefix(packageID, "sha256:"), Kind: pkg.kind, Name: pkg.name,
+			Binding: binding, GenerationKey: strings.TrimPrefix(generation, "sha256:"),
+			Files: []ownership.PlaceFile{file}, DeclaredRequires: pkg.requires, ManualSetup: pkg.setup,
+		}
+		if pkg.verified {
+			ownerPkg.Verification = &ownership.PlaceVerification{
+				Binding: binding, GenerationKey: ownerPkg.GenerationKey, Check: "initial-load",
+				Scope: "eager-package-load", HostVersion: "1.2.3", HostVersionStatus: "verified",
+				Outcome: "pass", EvidenceSource: "initial-load",
+			}
+		}
+		installed = append(installed, packageState{owner: ownerPkg})
+		if err := writePlaceFile(targetRoot, pkg.destination, []byte(pkg.body)); err != nil {
+			return err
+		}
+	}
+
+	doc, err := lockfile.Normalize(lockfile.Document{
+		APIVersion: lockfile.APIVersionV2, Scope: lockfile.ScopeUser,
+		Marketplaces: []lockfile.MarketplaceLock{{
+			URL: marketplaceURL, InstanceID: marketplaceID,
+			RegistryBindings: []lockfile.MarketplaceRegistryBinding{{Name: registryName, RegistryID: registryID}},
+			Resources:        resources,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	configPath := filepath.Join(home, ".agents", "config.yaml")
+	configData := []byte(fmt.Sprintf(`apiVersion: agent-marketplace/v4
+targets: [factory, herdr-app]
+sources:
+  m:
+    marketplace: %s
+resources:
+  m:
+    include:
+      - %s/target-profile/herdr-app
+      - %s/herdr-app%%2Fmod/pane-switcher
+      - %s/herdr-app%%2Flayout/workspace-bundle
+      - %s/herdr-app%%2Ftheme/midnight-theme
+      - %s/herdr-app%%2Fmod/queue-board
+`, marketplaceURL, registryName, registryName, registryName, registryName, registryName))
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		return err
+	}
+	lockData, err := yaml.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(home, ".agents", "lock.yaml"), lockData, 0o600); err != nil {
+		return err
+	}
+	owner, err := ownership.Open(targetRoot, ownership.WithStateRoot(stateRoot))
+	if err != nil {
+		return err
+	}
+	snapshot, err := owner.SnapshotState()
+	if err != nil {
+		return err
+	}
+	projection := ownership.PlaceProjection{}
+	for _, pkg := range installed {
+		projection.Packages = append(projection.Packages, pkg.owner)
+	}
+	desired, err := owner.PreparePlace(snapshot, projection)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(desired.Path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(desired.Path, desired.Bytes, desired.Mode)
+}
+
+func writePlaceFile(root, relative string, bytes []byte) error {
+	file := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(file, bytes, 0o644)
+}
+
+func hash(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

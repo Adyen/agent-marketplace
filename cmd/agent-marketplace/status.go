@@ -996,6 +996,25 @@ func writeStatusSections(out io.Writer, view statusView) error {
 			placeStatusRowsToCells(placePackages)); err != nil {
 			return err
 		}
+		for _, row := range placePackages {
+			evidence := config.PlacePackageEvidence{
+				TargetID: row.TargetID, ApprovalStatus: row.ApprovalStatus, CanonicalRoot: row.CanonicalRoot,
+				InstallationID: row.InstallationID, ProfileRevision: row.ProfileRevision,
+				PackageRevision: row.PackageRevision, Placement: row.Placement, CheckName: row.CheckName,
+				CheckScope: row.CheckScope, Verification: row.Verification, Verified: row.Verified,
+				HostVersion: row.HostVersion, HostVersionStatus: row.HostVersionStatus,
+				ManualSetup: row.ManualSetup, UnmetRequires: row.UnmetRequires, Drift: row.Drift,
+				RuntimeEvidence: row.RuntimeEvidence,
+			}
+			for _, line := range config.FormatPlacePackageEvidence(evidence) {
+				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", row.Kind, row.Name, line); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := fmt.Fprintln(out); err != nil {
+			return err
+		}
 	}
 
 	if len(pluginRevisions) > 0 {
