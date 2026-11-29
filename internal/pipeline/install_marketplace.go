@@ -622,11 +622,21 @@ func marketplaceInstallPins(plan *marketplace.PreparedInstall) []config.Marketpl
 
 func marketplaceInstallIdentities(plan *marketplace.PreparedInstall) []resourceIdentity {
 	if len(plan.CollectionMembers) == 0 {
-		return []resourceIdentity{{kind: plan.Resolved.Kind, name: plan.Pin.Name}}
+		var placeKind string
+		if _, _, scoped := nameutil.SplitPlaceKind(plan.Pin.Kind); scoped {
+			placeKind = plan.Pin.Kind
+		}
+		return []resourceIdentity{{kind: plan.Resolved.Kind, placeKind: placeKind, name: plan.Pin.Name}}
 	}
 	identities := make([]resourceIdentity, 0, len(plan.CollectionMembers))
 	for _, member := range plan.CollectionMembers {
-		identities = append(identities, resourceIdentity{kind: member.Resolved.Kind, name: member.Pin.Name})
+		var placeKind string
+		if _, _, scoped := nameutil.SplitPlaceKind(member.Pin.Kind); scoped {
+			placeKind = member.Pin.Kind
+		}
+		identities = append(identities, resourceIdentity{
+			kind: member.Resolved.Kind, placeKind: placeKind, name: member.Pin.Name,
+		})
 	}
 	return identities
 }

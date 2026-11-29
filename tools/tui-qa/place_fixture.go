@@ -110,10 +110,7 @@ func seed() error {
 		Revision: identity.RevisionDigest, ContentDigest: lockfile.Digest(identity.RevisionDigest),
 		ProfileIdentity: &identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	}}
-	type packageState struct {
-		owner ownership.PlacePackage
-	}
-	var installed []packageState
+	var installed []ownership.PlacePackage
 	cache := marketplace.NewCache(cacheRoot)
 	for i, pkg := range packages {
 		files := []targetprofile.PackageFile{{
@@ -217,7 +214,7 @@ func seed() error {
 				Outcome: "pass", EvidenceSource: "initial-load",
 			}
 		}
-		installed = append(installed, packageState{owner: ownerPkg})
+		installed = append(installed, ownerPkg)
 		if err := writePlaceFile(targetRoot, pkg.destination, []byte(pkg.body)); err != nil {
 			return err
 		}
@@ -270,9 +267,8 @@ resources:
 	if err != nil {
 		return err
 	}
-	projection := ownership.PlaceProjection{}
-	for _, pkg := range installed {
-		projection.Packages = append(projection.Packages, pkg.owner)
+	projection := ownership.PlaceProjection{
+		Packages: installed,
 	}
 	desired, err := owner.PreparePlace(snapshot, projection)
 	if err != nil {

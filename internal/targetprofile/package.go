@@ -22,7 +22,7 @@ const packageSidecarLimit int64 = 1 << 20
 var (
 	herdrPlaceholderPattern    = regexp.MustCompile(`@@[A-Z][A-Z0-9_]*@@`)
 	herdrRelativeHelperPattern = regexp.MustCompile(`["']((?:\.\.?/)[^"' \r\n]+\.(?:py|js))["']`)
-	herdrExternalScriptPattern = regexp.MustCompile(`["']((?:scripts|bin)/[^"'\s]+\.(?:py|sh))["']`)
+	herdrExternalScriptPattern = regexp.MustCompile(`(?:^|[\s"'=:(,])((?:\.\.?/)?(?:scripts|bin)/[^"'\s,}\])]+\.(?:py|sh))`)
 )
 
 const (
@@ -193,11 +193,13 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 		if kind == "herdr-app/layout" && herdrPlaceholderPattern.Match(file.Bytes) {
 			return fmt.Errorf("marketplace.package.layout-incomplete: unresolved layout placeholder")
 		}
-		if kind == "herdr-app/layout" {
-			for _, match := range herdrExternalScriptPattern.FindAllSubmatch(file.Bytes, -1) {
-				if _, ok := destinations[string(match[1])]; !ok {
-					return fmt.Errorf("marketplace.package.layout-incomplete: referenced package script is not bundled")
+		for _, match := range herdrExternalScriptPattern.FindAllSubmatch(file.Bytes, -1) {
+			if _, ok := destinations[path.Clean(string(match[1]))]; !ok {
+				code := "marketplace.package.helper-unbundled"
+				if kind == "herdr-app/layout" {
+					code = "marketplace.package.layout-incomplete"
 				}
+				return fmt.Errorf("%s: referenced package script is not bundled", code)
 			}
 		}
 		if kind != "herdr-app/mod" {

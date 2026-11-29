@@ -5,6 +5,7 @@ import ResourceDetailView from '../app/components/ResourceDetailView.vue'
 import ResourceRow from '../app/components/ResourceRow.vue'
 import ResourceFingerprint from '../app/components/ResourceFingerprint.vue'
 import CommandBlock from '../app/components/CommandBlock.vue'
+import { ApiValidationError, normalizeResourceListItem } from '~/lib/validation'
 
 const digest = `sha256:${'c'.repeat(64)}`
 const coordinate = { marketplace: 'marketplace', registry: 'team/tools', kind: 'herdr-app/theme', name: 'midnight-theme' }
@@ -84,5 +85,29 @@ describe('published target profile evidence', () => {
     expect(visible).toContain('executable-script')
     expect(visible).not.toMatch(/Local (?:target|verification|executable)|ready[- ]to[- ]run|functional readiness|\/Users\/|\/home\//i)
     vi.unstubAllGlobals()
+  })
+
+  // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+  it('rejects verified or unsupported published verification outcomes', () => {
+    for (const verification of [
+      { outcome: 'declared', verified: true },
+      { outcome: 'passed', verified: false },
+    ]) {
+      let thrown: unknown
+      try {
+        normalizeResourceListItem({
+          registry_id: 'tools-id',
+          kind: 'skill',
+          name: coordinate.name,
+          revision: digest,
+          content_digest: digest,
+          published_evidence: { ...evidence, verification },
+        })
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBeInstanceOf(ApiValidationError)
+      expect((thrown as Error).message).toMatch(/must remain unverified/)
+    }
   })
 })

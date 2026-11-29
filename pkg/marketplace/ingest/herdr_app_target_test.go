@@ -16,6 +16,7 @@ import (
 
 // spec: herdr-app-target/curated-herdr-source-shapes-place-through-the-generic-engine
 // spec: herdr-app-target/shipped-herdr-names-and-undeclared-destinations-refuse-before-placement
+// spec: resource-prerequisites/sidecar-host-prerequisite-is-accepted-and-reported-when-unmet
 func TestHerdrAppSourceShapesAndShippedNameRefusal(t *testing.T) {
 	profileBytes, identity, err := targetprofile.BuiltinProfile("herdr-app")
 	if err != nil {
@@ -95,7 +96,7 @@ files:
 				result.result.Artifact.Manifest.HostPackageIdentity == nil {
 				t.Fatalf("accepted package artifact = %#v", result.result.Artifact.Manifest)
 			}
-			if tc.name == "workspace-bundle" && !strings.Contains(result.requires, `"herdr-app/mod"`) {
+			if tc.name == "workspace-bundle" && result.requires != `[{"kind":"herdr-app/mod","name":"pane-switcher"}]` {
 				t.Fatalf("host-scoped requirement = %s", result.requires)
 			}
 		})
@@ -105,6 +106,22 @@ files:
 	_, err = buildHerdrIngestResult(t, root, identity, profileBytes, "herdr-app/mod", profile.Host.Shipped["mod"][0])
 	if err == nil || !strings.Contains(err.Error(), "marketplace.package.shipped-name") {
 		t.Fatalf("shipped-name package error = %v", err)
+	}
+
+	root = t.TempDir()
+	undeclared := `target_id: herdr-app
+kind: herdr-app/theme
+name: midnight-theme
+files:
+  - source_path: theme.json
+    destination_path: mods/midnight-theme/theme.json
+`
+	writeHerdrIngestPackage(t, root, "herdr-app/theme", "midnight-theme", undeclared, map[string]string{
+		"theme.json": `{"background":"#101010"}`,
+	})
+	_, err = buildHerdrIngestResult(t, root, identity, profileBytes, "herdr-app/theme", "midnight-theme")
+	if err == nil || !strings.Contains(err.Error(), "marketplace.package.destination-invalid") {
+		t.Fatalf("undeclared destination error = %v", err)
 	}
 }
 
@@ -156,6 +173,50 @@ files:
 	_, err = buildHerdrIngestResult(t, root, identity, profileBytes, "herdr-app/layout", "queue-board")
 	if err == nil || !strings.Contains(err.Error(), "marketplace.package.layout-incomplete") {
 		t.Fatalf("unresolved layout error = %v", err)
+	}
+
+	root = t.TempDir()
+	writeHerdrIngestPackage(t, root, "herdr-app/layout", "queue-board", layout, map[string]string{
+		"queue.json": `{"script":"scripts/queue-board.py"}`,
+	})
+	_, err = buildHerdrIngestResult(t, root, identity, profileBytes, "herdr-app/layout", "queue-board")
+	if err == nil || !strings.Contains(err.Error(), "marketplace.package.layout-incomplete") ||
+		!strings.Contains(err.Error(), "not bundled") {
+		t.Fatalf("unbundled layout script error = %v", err)
+	}
+
+	for _, tc := range []struct {
+		name, kind, manifest, packageName, filename, payload, wantCode string
+	}{
+		{
+			name: "leading-dot-slash-layout-script", kind: "herdr-app/layout",
+			manifest: layout, packageName: "queue-board", filename: "queue.json", payload: `{"run":"./scripts/queue-board.py"}`,
+			wantCode: "marketplace.package.layout-incomplete",
+		},
+		{
+			name: "unquoted-layout-script", kind: "herdr-app/layout",
+			manifest: layout, packageName: "queue-board", filename: "queue.json", payload: "run: scripts/queue-board.py\n",
+			wantCode: "marketplace.package.layout-incomplete",
+		},
+		{
+			name: "unbundled-mod-script", kind: "herdr-app/mod",
+			manifest: raw, packageName: "link-opener", filename: "main.py", payload: `open("scripts/helper.py")`,
+			wantCode: "marketplace.package.helper-unbundled",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeHerdrIngestPackage(t, root, tc.kind, tc.packageName, tc.manifest, map[string]string{
+				tc.filename: tc.payload,
+			})
+			_, err := buildHerdrIngestResult(t, root, identity, profileBytes, tc.kind, tc.packageName)
+			if err == nil || !strings.Contains(err.Error(), tc.wantCode) {
+				t.Fatalf("incomplete package error = %v, want %s", err, tc.wantCode)
+			}
+			if tc.kind == "herdr-app/layout" && !strings.Contains(err.Error(), "not bundled") {
+				t.Fatalf("incomplete layout script error = %v, want not bundled", err)
+			}
+		})
 	}
 }
 

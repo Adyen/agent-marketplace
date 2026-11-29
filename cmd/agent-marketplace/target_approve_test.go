@@ -893,6 +893,7 @@ func TestTargetVerifyRecordsHostVersionStatus(t *testing.T) {
 	}
 }
 
+// spec: herdr-app-target/curated-herdr-source-shapes-place-through-the-generic-engine
 // spec: herdr-app-target/theme-without-a-host-check-reports-not-configured-and-unverified
 func TestTargetVerifyRefusesHerdrThemeWithoutConfiguredCheck(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -909,7 +910,8 @@ func TestTargetVerifyRefusesHerdrThemeWithoutConfiguredCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	hostPath := filepath.Join(hostDir, "herdr-app")
-	if err := os.WriteFile(hostPath, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	marker := filepath.Join(fixture.home, "verify-invoked")
+	if err := os.WriteFile(hostPath, []byte("#!/bin/sh\nprintf invoked > \"$HOME/verify-invoked\"\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", hostDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -921,18 +923,59 @@ func TestTargetVerifyRefusesHerdrThemeWithoutConfiguredCheck(t *testing.T) {
 	if err := targetprofile.RecordApproval(binding); err != nil {
 		t.Fatal(err)
 	}
-	files := []targetprofile.PackageFile{{
+	modFiles := []targetprofile.PackageFile{{
+		SourcePath: "main.js", DestinationPath: "mods/pane-switcher/main.js",
+		Mode: 0o644, Bytes: []byte("export const pane = true\n"),
+	}}
+	layoutFiles := []targetprofile.PackageFile{
+		{
+			SourcePath: "workspace.json", DestinationPath: "layouts/workspace-bundle.json",
+			Mode: 0o644, Bytes: []byte(`{"mods":["pane-switcher"]}`),
+		},
+		{
+			SourcePath: "review-prompt.md", DestinationPath: "review-prompt.md",
+			Mode: 0o644, Bytes: []byte("Review prompt\n"),
+		},
+	}
+	themeFiles := []targetprofile.PackageFile{{
 		SourcePath: "theme.json", DestinationPath: "themes/midnight-theme.json",
 		Mode: 0o644, Bytes: []byte(`{"background":"#101010"}`),
 	}}
-	_, pkg := resolvedTargetApprovalPackageKindWithFiles(t, fixture, "herdr-app/theme", "midnight-theme", files)
+	_, modPkg := resolvedTargetApprovalPackageKindWithFiles(t, fixture, "herdr-app/mod", "pane-switcher", modFiles)
+	_, layoutPkg := resolvedTargetApprovalPackageKindWithFiles(t, fixture, "herdr-app/layout", "workspace-bundle", layoutFiles)
+	_, themePkg := resolvedTargetApprovalPackageKindWithFiles(t, fixture, "herdr-app/theme", "midnight-theme", themeFiles)
+	neighbourPath := filepath.Join(fixture.targetRoot, "themes", "unmanaged-neighbour.json")
+	neighbourBytes := []byte("{\"owner\":\"outside-agent-marketplace\"}\n")
+	if err := os.MkdirAll(filepath.Dir(neighbourPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(neighbourPath, neighbourBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pipeline.CommitPlaceUpserts(
 		context.Background(), binding, profileBytes, targetApprovalEnvironment(t, fixture),
-		[]marketplace.ResolvedPlacePackage{pkg},
+		[]marketplace.ResolvedPlacePackage{modPkg, layoutPkg, themePkg},
 	); err != nil {
-		t.Fatalf("install theme package: %v", err)
+		t.Fatalf("install Herdr packages: %v", err)
 	}
-	marker := filepath.Join(fixture.home, "verify-invoked")
+	for _, placed := range []struct {
+		path string
+		data []byte
+	}{
+		{path: "mods/pane-switcher/main.js", data: modFiles[0].Bytes},
+		{path: "layouts/workspace-bundle.json", data: layoutFiles[0].Bytes},
+		{path: "review-prompt.md", data: layoutFiles[1].Bytes},
+		{path: "themes/midnight-theme.json", data: themeFiles[0].Bytes},
+	} {
+		got, err := os.ReadFile(filepath.Join(fixture.targetRoot, filepath.FromSlash(placed.path)))
+		if err != nil || !bytes.Equal(got, placed.data) {
+			t.Fatalf("placed %s bytes = %q, %v", placed.path, got, err)
+		}
+	}
+	afterNeighbour, err := os.ReadFile(neighbourPath)
+	if err != nil || !bytes.Equal(afterNeighbour, neighbourBytes) {
+		t.Fatalf("unmanaged neighbour bytes = %q, %v", afterNeighbour, err)
+	}
 	output, err := executeCommand(
 		"target", "verify", "herdr-app%2Ftheme/midnight-theme",
 		"--installation", pipeline.PlaceInstallationID(binding),

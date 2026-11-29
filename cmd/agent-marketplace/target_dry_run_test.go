@@ -735,6 +735,15 @@ mappings:
 	if err == nil {
 		t.Fatalf("unowned collision was accepted: stdout=%s stderr=%s", stdout, stderr)
 	}
+	if err := json.Unmarshal(stdout, &report); err != nil {
+		t.Fatalf("unowned collision report JSON = %s: %v", stdout, err)
+	}
+	if len(report.DestinationCheck.Conflicts) != 1 ||
+		report.DestinationCheck.Conflicts[0].DestinationPath != "mods/pane-switcher/main.js" ||
+		report.DestinationCheck.Conflicts[0].Reason != "unowned path is occupied" ||
+		len(report.DestinationCheck.OwnershipChanges) != 0 {
+		t.Fatalf("unowned collision report = %#v", report.DestinationCheck)
+	}
 	if after, readErr := os.ReadFile(collision); readErr != nil || !bytes.Equal(after, unowned) {
 		t.Fatalf("unowned collision changed file = %q, %v", after, readErr)
 	}
