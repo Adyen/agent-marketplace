@@ -107,7 +107,7 @@ func resolveToggleScope(r row, s scope) (scope, bool, string) {
 			return 0, false, "organization Marketplace item has no user exclusion pin"
 		}
 		if s == scopeProject || s == scopeLocal {
-			return 0, false, "organization Marketplace items can be disabled with [g]"
+			return 0, false, "use [g] to disable or restore this organization default"
 		}
 	}
 	switch s {

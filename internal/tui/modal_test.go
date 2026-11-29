@@ -229,6 +229,41 @@ func TestModalGKeyDisablesAndRestoresOptionalOrganizationDefault(t *testing.T) {
 	}
 }
 
+// spec: tui-interactions/global-key-disables-and-restores-an-optional-organization-default
+func TestModalUnsupportedOrganizationScopesRecommendGlobalOverride(t *testing.T) {
+	r := mkRow("review", withGlobal)
+	r.Artifact.IsMarketplace = true
+	r.Artifact.Source = config.Organization
+	r.MarketplaceSelections = map[config.Source]marketplaceSelection{
+		config.Organization: {
+			Entry: config.MarketplaceEntry{URL: "https://market.example", Source: config.Organization},
+			Pin:   config.MarketplaceResourcePin{RegistrySlug: "tools", Kind: "skill", Name: "review"},
+		},
+	}
+
+	for _, key := range []string{"p", "l"} {
+		t.Run(key, func(t *testing.T) {
+			m := NewModel("/repo", "/home")
+			m.pane = paneToggleModal
+			m.modalSkill = r
+
+			_, cmd := m.Update(keyPress(rune(key[0])))
+			if cmd == nil {
+				t.Fatal("unsupported organization scope did not explain the available action")
+			}
+			msg := cmd()
+			toast, ok := msg.(toastMsg)
+			if !ok {
+				t.Fatalf("unsupported organization scope result = %T, want toastMsg", msg)
+			}
+			const want = "use [g] to disable or restore this organization default"
+			if toast.text != want {
+				t.Fatalf("unsupported organization scope toast = %q, want %q", toast.text, want)
+			}
+		})
+	}
+}
+
 func TestModalGlobalRepoRelativeSelectionFailsBeforeWrite(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
