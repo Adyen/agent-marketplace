@@ -17,6 +17,18 @@ const configDigest = `sha256:${'1'.repeat(64)}`
 const primaryContent = '# Safe review\n\n[docs](https://example.com/docs)\n\nRun `agent-marketplace status` first.\n\n```sh\nagent-marketplace install example\n```\n\n![remote image](https://evil.invalid/pixel.png)\n\n<div>raw HTML</div>\n<script>alert("xss")</script>\n'
 const notesContent = '# Additional notes\n\n<script>alert("support-xss")</script>\n'
 const configContent = '{"html":"<script>escaped</script>"}'
+const scopedTheme = {
+  registry_id: 'team-tools', registry_slug: 'team-tools', kind: 'herdr-app/theme', name: 'midnight-theme',
+  revision: `sha256:${'b'.repeat(64)}`, content_digest: `sha256:${'b'.repeat(64)}`,
+  description: 'A curated Herdr theme.',
+  published_evidence: {
+    target_id: 'herdr-app', profile_revision: `sha256:${'1'.repeat(64)}`, package_revision: `sha256:${'2'.repeat(64)}`,
+    verification: { outcome: 'not-configured', verified: false },
+    manual_setup: ['Select the theme in Herdr app settings'],
+    requires: [{ kind: 'herdr-app/mod', name: 'pane-switcher' }],
+    findings: [{ code: 'executable-script', severity: 'warn', message: 'Review the shipped script.' }],
+  },
+}
 
 const items = landingFixtures?.items ?? [
   {
@@ -92,6 +104,7 @@ function resource(item, contentDigest = item.content_digest, revocation, prerequ
     archive_digest: `sha256:${'c'.repeat(64)}`,
     license: 'MIT',
     description: item.description,
+    ...(item.published_evidence ? { published_evidence: item.published_evidence } : {}),
     assessment: item.assessment
       ? { ...item.assessment, coordinate, content_digest: contentDigest }
       : {
@@ -126,7 +139,7 @@ function sendJson(response, status, payload) {
   response.writeHead(status, {
     'Access-Control-Allow-Origin': appOrigin,
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'content-type',
+    'Access-Control-Allow-Headers': 'content-type, X-Agent-Marketplace-Features',
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
   })
@@ -141,13 +154,14 @@ function decodeSegment(value) {
   }
 }
 
-function search(url) {
+function search(url, allowPlace) {
   const q = (url.searchParams.get('q') || '').trim().toLowerCase()
   const kind = url.searchParams.get('kind') || ''
   const registryIDs = url.searchParams.getAll('registry').map(value => value.trim()).filter(Boolean)
   const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0)
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 12), 1), 100)
-  const filtered = items.filter(item => {
+  const candidates = !landingFixtures && allowPlace && q === scopedTheme.name ? [...items, scopedTheme] : items
+  const filtered = candidates.filter(item => {
     const matchesQuery = !q || `${item.name} ${item.description}`.toLowerCase().includes(q)
     return matchesQuery && (!kind || item.kind === kind) && (!registryIDs.length || registryIDs.includes(item.registry_id))
   })
@@ -159,7 +173,11 @@ function search(url) {
 
 const server = createServer((request, response) => {
   if (request.method === 'OPTIONS') {
-    response.writeHead(204, { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Methods': 'GET, OPTIONS' })
+    response.writeHead(204, {
+      'Access-Control-Allow-Origin': appOrigin,
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'content-type, X-Agent-Marketplace-Features',
+    })
     response.end()
     return
   }
@@ -170,8 +188,9 @@ const server = createServer((request, response) => {
 
   const url = new URL(request.url || '/', `http://127.0.0.1:${port}`)
   const parts = url.pathname.split('/').filter(Boolean).map(decodeSegment)
+  const allowPlace = request.headers['x-agent-marketplace-features'] === 'target-profile-place-v1'
   if (url.pathname === '/.well-known/agent-marketplace.json') return sendJson(response, 200, wellKnown)
-  if (parts.join('/') === 'api/v1/search') return sendJson(response, 200, search(url))
+  if (parts.join('/') === 'api/v1/search') return sendJson(response, 200, search(url, allowPlace))
   if (parts.join('/') === 'api/v1/instance') return sendJson(response, 200, { id: 'e2e-operator', name: 'E2E Marketplace', canonical_url: landingFixtures?.canonical_url ?? appOrigin, version: 'v4.0.0-e2e' })
   if (parts.join('/') === 'api/v1/registries') return sendJson(response, 200, registrySummaries)
   if (parts.length === 4 && parts[0] === 'api' && parts[1] === 'v1' && parts[2] === 'registries') {
@@ -182,7 +201,14 @@ const server = createServer((request, response) => {
     return registries.some(candidate => candidate.id === parts[3]) ? sendJson(response, 200, []) : sendJson(response, 404, { error: 'registry not found' })
   }
   if (parts.length >= 6 && parts[0] === 'api' && parts[1] === 'v1' && parts[2] === 'resources') {
-    const item = items.find(candidate => candidate.registry_id === parts[3] && candidate.kind === parts[4] && candidate.name === parts[5])
+    const scopedRequest = !landingFixtures
+      && allowPlace
+      && parts[3] === scopedTheme.registry_id
+      && url.pathname.split('/')[5] === 'herdr-app%2Ftheme'
+      && parts[5] === scopedTheme.name
+    const item = scopedRequest
+      ? scopedTheme
+      : items.find(candidate => candidate.registry_id === parts[3] && candidate.kind === parts[4] && candidate.name === parts[5])
     if (!item) return sendJson(response, 404, { error: 'resource not found' })
     const previousDigest = `sha256:${'9'.repeat(64)}`
     const requestedRevision = parts[6] === 'revisions' ? (parts[7] || item.content_digest) : item.content_digest

@@ -299,8 +299,8 @@ function formatValue(value: unknown): string {
         <h3 class="text-sm font-medium text-highlighted">Requires</h3>
         <p v-for="item in resource.published_evidence.requires" :key="`${item.kind}/${item.name}`" class="font-mono text-sm text-toned">{{ item.kind }}/{{ item.name }}</p>
       </section>
-      <ul v-if="findings.length" class="mt-3 space-y-1 text-sm text-warning" aria-label="Published assessment findings">
-        <li v-for="finding in findings" :key="finding.code">{{ finding.code }}: {{ finding.message }}</li>
+      <ul v-if="(resource.published_evidence.findings ?? findings).length" class="mt-3 space-y-1 text-sm text-warning" aria-label="Published assessment findings">
+        <li v-for="finding in resource.published_evidence.findings ?? findings" :key="finding.code">{{ finding.code }}<template v-if="finding.message">: {{ finding.message }}</template></li>
       </ul>
     </section>
     <section data-testid="installation-panel" class="marketplace-installation" aria-labelledby="installation-heading">

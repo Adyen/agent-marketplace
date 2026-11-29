@@ -2,7 +2,8 @@ import type { components, operations } from '~/generated/api'
 
 export const RESOURCE_KINDS = ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection'] as const
 
-export type ResourceKind = (typeof RESOURCE_KINDS)[number] | 'target-profile' | `${string}/${'mod' | 'layout' | 'theme'}`
+export type ScopedResourceKind = `${string}/${string}`
+export type ResourceKind = (typeof RESOURCE_KINDS)[number] | 'target-profile' | ScopedResourceKind
 
 type Schemas = components['schemas']
 type JsonResponse<Operation extends keyof operations> = operations[Operation]['responses'] extends Record<200, { content: { 'application/json': infer Response } }>
@@ -70,6 +71,7 @@ export interface SearchParams {
 export interface FetchOptions {
   query?: Record<string, string | number | string[]>
   responseType?: 'json' | 'text' | 'blob'
+  headers?: Record<string, string>
 }
 
 export type ApiFetcher = <T>(request: string, options?: FetchOptions) => Promise<T>

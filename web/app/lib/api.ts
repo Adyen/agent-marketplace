@@ -1,14 +1,21 @@
-import { RESOURCE_KINDS } from '~/types/marketplace'
 import type {
   ApiFetcher,
   InspectionFile,
   ResourceKind,
   SearchParams,
 } from '~/types/marketplace'
+import { isScopedResourceKind } from '~/lib/resource-kind'
 import { normalizeInspectionManifest, normalizeMarketplace, normalizeResourceRevision, normalizeResourceRevisions, normalizeSearchResult, normalizeRegistry, normalizeRegistryHistory, normalizeRegistrySummaries, normalizeWellKnown } from '~/lib/validation'
 import { apiPath, devApiProxyTargets, isAbsoluteApiBase, wellKnownPath } from '~/lib/api-base'
 
 export { apiPath, devApiProxyTargets, isAbsoluteApiBase, normalizeApiBase, wellKnownPath } from '~/lib/api-base'
+export { isResourceKind } from '~/lib/resource-kind'
+
+const placeHeaders = { 'X-Agent-Marketplace-Features': 'target-profile-place-v1' }
+
+function placeReadOptions(kind: ResourceKind) {
+  return kind === 'target-profile' || isScopedResourceKind(kind) ? { headers: placeHeaders } : undefined
+}
 
 export function selectMarketplacePublicApiBase(isDev: boolean, publicBase: string | undefined): string | undefined {
   return isDev && devApiProxyTargets(publicBase) ? '/' : publicBase
@@ -45,13 +52,14 @@ export function createMarketplaceApi(fetcher: ApiFetcher, apiBase?: string) {
     search: (params: SearchParams) =>
       fetcher<unknown>(apiPath(apiBase, '/search'), {
         query: serializeSearchQuery(params),
+        headers: placeHeaders,
       }).then(normalizeSearchResult),
     getResource: (registry: string, kind: ResourceKind, name: string) =>
-      fetcher<unknown>(resourcePath(apiBase, registry, kind, name)).then(payload => normalizeResourceRevision(payload, { registry, kind, name })),
+      fetcher<unknown>(resourcePath(apiBase, registry, kind, name), placeReadOptions(kind)).then(payload => normalizeResourceRevision(payload, { registry, kind, name })),
     listResourceRevisions: (registry: string, kind: ResourceKind, name: string) =>
-      fetcher<unknown>(resourceRevisionsPath(apiBase, registry, kind, name)).then(payload => normalizeResourceRevisions(payload, { kind, name })),
+      fetcher<unknown>(resourceRevisionsPath(apiBase, registry, kind, name), placeReadOptions(kind)).then(payload => normalizeResourceRevisions(payload, { kind, name })),
     getResourceRevision: (registry: string, kind: ResourceKind, name: string, revision: string) =>
-      fetcher<unknown>(resourceRevisionPath(apiBase, registry, kind, name, revision)).then(payload => normalizeResourceRevision(payload, { registry, kind, name, contentDigest: revision })),
+      fetcher<unknown>(resourceRevisionPath(apiBase, registry, kind, name, revision), placeReadOptions(kind)).then(payload => normalizeResourceRevision(payload, { registry, kind, name, contentDigest: revision })),
     getResourceInspection: (registry: string, kind: ResourceKind, name: string, revision: string) =>
       fetcher<unknown>(resourceInspectionPath(apiBase, registry, kind, name, revision)).then(payload => normalizeInspectionManifest(payload, { registry, kind, name, contentDigest: revision })),
     getResourceInspectionContent: (registry: string, kind: ResourceKind, name: string, revision: string, mediaType: InspectionFile['media_type'] = 'text/plain') =>
@@ -63,12 +71,6 @@ export function createMarketplaceApi(fetcher: ApiFetcher, apiBase?: string) {
 
 export function isRasterMediaType(value: string | undefined): boolean {
   return value === 'image/png' || value === 'image/jpeg' || value === 'image/gif' || value === 'image/webp'
-}
-
-export function isResourceKind(value: string): value is ResourceKind {
-  return (RESOURCE_KINDS as readonly string[]).includes(value) ||
-    value === 'target-profile' ||
-    /^[a-z0-9][a-z0-9-]*\/(mod|layout|theme)$/.test(value)
 }
 
 export function registryPath(apiBase: string | undefined, registry: string): string {

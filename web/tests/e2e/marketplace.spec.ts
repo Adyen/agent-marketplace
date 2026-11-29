@@ -108,6 +108,37 @@ test.describe('Marketplace browser discovery', () => {
     expect(instanceRequests).toEqual([])
   })
 
+  // spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
+  // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+  test('opens scoped package evidence from browse and a direct link', async ({ page }) => {
+    await page.goto('/')
+    await page.getByLabel('Search', { exact: true }).fill('midnight-theme')
+    const link = page.getByRole('link', { name: 'team-tools/midnight-theme', exact: true })
+    await expect(link).toBeVisible()
+    await expect(page.getByTestId('published-evidence-row')).toContainText('not-configured / unverified')
+    await link.click()
+    const latest = '/r/team-tools/herdr-app%2Ftheme/midnight-theme'
+    const exact = `${latest}/revisions/sha256%3A${'b'.repeat(64)}`
+    await expect(page).toHaveURL(`${appURL}${exact}`)
+    const evidence = page.getByTestId('published-evidence')
+    await expect(evidence).toContainText('Published evidence')
+    await expect(evidence.getByRole('list', { name: 'Published assessment findings' })).toHaveCount(1)
+    for (const text of ['not-configured, unverified', 'Select the theme in Herdr app settings', 'herdr-app/mod/pane-switcher', 'executable-script']) {
+      await expect(evidence).toContainText(text)
+    }
+    await expect(evidence).not.toContainText(/local verification|ready[- ]to[- ]run/i)
+    await page.reload()
+    await expect(evidence).toBeVisible()
+    await page.goto(latest)
+    await expect(evidence).toBeVisible()
+    for (const token of ['herdr-app%2ftheme', 'herdr-app%252Ftheme', 'herdr-app/theme']) {
+      const response = await page.goto(`/r/team-tools/${token}/midnight-theme`)
+      expect(response?.status(), token).toBe(404)
+    }
+    await page.goto(`${relativeAppBaseURL}r/team-tools/herdr-app%2Ftheme/midnight-theme`)
+    await expect(page.getByTestId('published-evidence')).toBeVisible()
+  })
+
   test('streams additional search results while scrolling', async ({ page }) => {
     const { offsets } = await routeStreamingSearch(page)
     await page.goto('/')

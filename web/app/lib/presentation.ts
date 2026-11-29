@@ -1,5 +1,6 @@
 import type { ResourceKind, ResourceListItem, ResourceRelation, ResourceRequirement, ResourceRevision, ResourceSource } from '~/types/marketplace'
 import { isResourceKind } from '~/lib/api'
+import { isScopedResourceKind } from '~/lib/resource-kind'
 import { isSafeRouteToken, isSafeResourceRoute } from '~/lib/routes'
 import { isSha256Digest } from '~/lib/validation'
 
@@ -23,8 +24,7 @@ export const KIND_ICONS: Partial<Record<ResourceKind, string>> = {
 
 export function kindLabel(kind: ResourceKind): string {
   if (kind === 'target-profile') return 'Target profile'
-  const scoped = kind.match(/^([a-z0-9][a-z0-9-]*)\/(mod|layout|theme)$/)
-  if (scoped) return `${scoped[1]} ${scoped[2]}`
+  if (isScopedResourceKind(kind)) return kind.replace('/', ' ')
   return KIND_LABELS[kind] ?? kind
 }
 

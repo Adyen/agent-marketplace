@@ -200,10 +200,14 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /unowned\s+collision/).expect();
   });
   await step("inspect the unowned collision", () => terminal.write("\r"), async () => {
-    await locate(terminal, /mods\/\s*queue-board\/main\.js/).unique().expect();
+    await locate(terminal, "unowned collision:").unique().expect();
+    const screen = await terminal.text();
+    assert.ok(screen.replace(/\s+/g, "").includes(`unownedcollision:${collisionPath.replace(/\s+/g, "")}`), screen);
   });
   await step("view collision remediation", () => terminal.write("\x1b[6~"), async () => {
-    await locate(terminal, /will no\s+t adopt or overwrite it/).unique().expect();
+    await locate(terminal, /adopt or overwrite it\./).unique().expect();
+    const screen = await terminal.text();
+    assert.ok(screen.replace(/\s+/g, "").includes("AgentMarketplacewillnotadoptoroverwriteit."), screen);
   });
   await step("return to the list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Place targets").unique().expect();

@@ -1,5 +1,6 @@
 import { RESOURCE_KINDS } from '~/types/marketplace'
 import type { Capabilities, InspectionFile, InspectionManifest, Marketplace, ResourceKind, ResourceListItem, ResourceRelation, ResourceRequirement, ResourceRevision, SearchResult, Registry, RegistryOccurrence, RegistrySummary, WellKnown } from '~/types/marketplace'
+import { isBaseResourceKind, isResourceKind, isScopedResourceKind } from '~/lib/resource-kind'
 
 const MAX_STRING_LENGTH = 4096
 const MAX_ARRAY_LENGTH = 100
@@ -350,7 +351,7 @@ const REQUIREMENT_KINDS = RESOURCE_KINDS.filter(kind => kind !== 'collection')
 function normalizeResourceRelation(input: unknown, label: string): ResourceRelation {
   const object = asObject(input, label)
   const kind = requiredString(object.kind, `${label}.kind`)
-  if (!isResourceKind(kind)) throw new ApiValidationError(`${label}.kind is unsupported`)
+  if (!isBaseResourceKind(kind) && !isScopedResourceKind(kind)) throw new ApiValidationError(`${label}.kind is unsupported`)
   return {
     registry: requiredString(object.registry, `${label}.registry`),
     kind,
@@ -361,7 +362,7 @@ function normalizeResourceRelation(input: unknown, label: string): ResourceRelat
 function normalizeResourceRequirement(input: unknown, label: string): ResourceRequirement {
   const object = asObject(input, label)
   const kind = requiredString(object.kind, `${label}.kind`)
-  if (!(REQUIREMENT_KINDS as readonly string[]).includes(kind)) throw new ApiValidationError(`${label}.kind is unsupported`)
+  if (!(REQUIREMENT_KINDS as readonly string[]).includes(kind) && !isScopedResourceKind(kind)) throw new ApiValidationError(`${label}.kind is unsupported`)
   return {
     kind: kind as ResourceRequirement['kind'],
     name: requiredString(object.name, `${label}.name`),
@@ -400,7 +401,7 @@ export function normalizeInspectionManifest(input: unknown, expected?: ExpectedR
   const coordinate = stringRecord(object.coordinate, 'coordinate') as InspectionManifest['coordinate']
   for (const [field, value] of Object.entries(coordinate)) requiredString(value, `coordinate.${field}`)
   const coordinateKind = requiredString(coordinate.kind, 'coordinate.kind')
-  if (!isResourceKind(coordinateKind)) throw new ApiValidationError('inspection kind is unsupported')
+  if (!isBaseResourceKind(coordinateKind)) throw new ApiValidationError('inspection kind is unsupported')
   const revision = requiredDigest(object.revision_digest, 'revision_digest')
   if (expected?.contentDigest !== undefined && revision !== expected.contentDigest) throw new ApiValidationError('inspection revision does not match request')
   validateRequestedCoordinate(coordinate, expected)
@@ -628,8 +629,4 @@ function boundedInteger(value: unknown, label: string, max = 1_000_000_000): num
 function boundedNumber(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1_000_000_000) throw new ApiValidationError(`${label} must be a bounded number`)
   return value
-}
-
-function isResourceKind(value: string): value is ResourceKind {
-  return (RESOURCE_KINDS as readonly string[]).includes(value)
 }
