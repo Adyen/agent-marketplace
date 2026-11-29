@@ -121,6 +121,20 @@ for (const relative of [false, true]) {
       });
     };
 
+    if (relative) {
+      await select("beta-skill");
+      await step("relative directory source keeps the local override", () => terminal.write(" "), async () => {
+        await locate(terminal, "Local exclude: no").unique().expect();
+        await locate(terminal, "disable locally").unique().expect();
+      });
+      await step("close the relative source toggle", () => terminal.write("\x1b"), async () => {
+        await locate(terminal, "disable locally").expect({ not: true });
+        await locate(terminal, /Name:\s+beta-skill/).unique().expect();
+      });
+      await clear();
+      unchanged();
+    }
+
     await select("alpha-skill");
     await step("open the source primary, not the consumer copy", () => terminal.write("\r"), async () => {
       await locate(terminal, "SKILL.md").unique().expect();
