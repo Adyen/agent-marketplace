@@ -34,7 +34,8 @@ export type PublishedEvidence = {
   requires?: ResourceRequirement[]
   findings?: { code: string; severity: string; message?: string }[]
 }
-export type ResourceListItem = Omit<Schemas['ResourceListItem'], 'published_evidence'> & {
+export type ResourceListItem = Omit<Schemas['ResourceListItem'], 'kind' | 'published_evidence'> & {
+  kind: ResourceKind
   published_evidence?: PublishedEvidence
 }
 export type InspectionManifest = Schemas['InspectionManifest']
@@ -43,7 +44,9 @@ export type AssessmentFinding = Schemas['AssessmentFinding']
 export type ResourceAssessment = Schemas['ResourceAssessment']
 export type ResourceOccurrence = Schemas['ResourceOccurrence']
 export type ResourceSource = Schemas['CatalogSource']
-export type SearchResult = JsonResponse<'searchResources'>
+export type SearchResult = Omit<JsonResponse<'searchResources'>, 'items'> & {
+  items: ResourceListItem[]
+}
 export type ResourceRequirement = Schemas['ResourceRequirement']
 export type ResourceRelation = Schemas['ResourceRelation']
 

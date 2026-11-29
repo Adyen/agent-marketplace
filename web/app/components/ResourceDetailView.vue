@@ -39,7 +39,7 @@ const DESCRIPTION_PREVIEW_LENGTH = 320
 
 const props = defineProps<Props>()
 const docsURL = marketplaceDocsUrl(useRuntimeConfig().public.docsEnabled)
-const isNavigableResourceKind = (kind: string): kind is ResourceKind => RESOURCE_KINDS.includes(kind as ResourceKind)
+const isNavigableResourceKind = (kind: string): kind is typeof RESOURCE_KINDS[number] => (RESOURCE_KINDS as readonly string[]).includes(kind)
 const activeTab = ref<Tab>(props.initialTab || 'content')
 const contentMode = ref<ContentMode>('preview')
 const descriptionExpanded = ref(false)

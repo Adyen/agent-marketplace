@@ -3,7 +3,7 @@ import { isResourceKind } from '~/lib/api'
 import { isSafeRouteToken, isSafeResourceRoute } from '~/lib/routes'
 import { isSha256Digest } from '~/lib/validation'
 
-export const KIND_LABELS: Record<ResourceKind, string> = {
+export const KIND_LABELS: Partial<Record<ResourceKind, string>> = {
   skill: 'Skill',
   command: 'Command',
   subagent: 'Subagent',
@@ -12,7 +12,7 @@ export const KIND_LABELS: Record<ResourceKind, string> = {
   collection: 'Collection',
 }
 
-export const KIND_ICONS: Record<ResourceKind, string> = {
+export const KIND_ICONS: Partial<Record<ResourceKind, string>> = {
   skill: 'i-lucide-sparkles',
   command: 'i-lucide-terminal',
   subagent: 'i-lucide-bot',
@@ -25,11 +25,11 @@ export function kindLabel(kind: ResourceKind): string {
   if (kind === 'target-profile') return 'Target profile'
   const scoped = kind.match(/^([a-z0-9][a-z0-9-]*)\/(mod|layout|theme)$/)
   if (scoped) return `${scoped[1]} ${scoped[2]}`
-  return KIND_LABELS[kind as keyof typeof KIND_LABELS]
+  return KIND_LABELS[kind] ?? kind
 }
 
 export function kindIcon(kind: ResourceKind): string {
-  return KIND_ICONS[kind]
+  return KIND_ICONS[kind] ?? 'i-lucide-file'
 }
 
 export function registryLabel(item: ResourceListItem): string {

@@ -1026,6 +1026,32 @@ export interface components {
             /** @description Resolved version of the running Marketplace server binary. */
             version: string;
         };
+        PublishedCheck: {
+            name: string;
+            scope: string;
+        };
+        PublishedEvidence: {
+            check?: components["schemas"]["PublishedCheck"];
+            findings?: components["schemas"]["AssessmentFinding"][];
+            host_observations?: components["schemas"]["PublishedHostObservation"][];
+            manual_setup?: string[];
+            package_revision: string;
+            profile_revision: string;
+            requires?: components["schemas"]["ResourceRequirement"][];
+            target_id: string;
+            verification: components["schemas"]["PublishedVerification"];
+        };
+        PublishedHostObservation: {
+            date: string;
+            evidence: string;
+            range: string;
+        };
+        PublishedVerification: {
+            /** @enum {string} */
+            outcome: "declared" | "not-configured";
+            /** @enum {boolean} */
+            verified: false;
+        };
         /** @description Public publisher metadata; unsafe legacy URLs are omitted. */
         Publisher: {
             name?: string;
@@ -1108,6 +1134,7 @@ export interface components {
                 [key: string]: string;
             };
             name: string;
+            published_evidence?: components["schemas"]["PublishedEvidence"];
             registry_id: string;
             registry_slug?: string;
             revision: string;
@@ -1150,6 +1177,7 @@ export interface components {
             description?: string;
             license?: string;
             occurrence: components["schemas"]["ResourceOccurrence"];
+            published_evidence?: components["schemas"]["PublishedEvidence"];
             /** @description Optional; populated only by the latest resource detail response. The visible, in-scope current-head resources of this Marketplace whose indexed prerequisites resolve to this resource, sorted by registry slug, kind, and name. Absent when a visible in-scope unindexed revision leaves the dependent set unknown. */
             required_by?: components["schemas"]["ResourceRelation"][];
             /** @description Optional; populated by the latest resource detail response. For an opted-in exact Place package revision, it instead contains that exact revision's stored kind/name declarations only; it never includes hints or resolved targets. The prerequisites this revision declared at publication, in declaration order. Registry and path hints are credential-redacted before storage and are echoed redacted. An absent field means the revision predates prerequisite indexing; an empty array means it was indexed and declares none. */

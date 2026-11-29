@@ -605,6 +605,49 @@ func TestOpenAPIResourceRevisionRequiresCompleteCoordinate(t *testing.T) {
 	}
 }
 
+// spec: marketplace-api/openapi-document-declares-the-marketplace-paths-and-schemas
+func TestOpenAPIDeclaresPublishedEvidenceOnResourceResponses(t *testing.T) {
+	schemas := readOpenAPIDocument(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	for _, schemaName := range []string{"ResourceListItem", "ResourceRevision"} {
+		schema := schemas[schemaName].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		publishedEvidence, ok := properties["published_evidence"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s does not declare published_evidence", schemaName)
+		}
+		if publishedEvidence["$ref"] != "#/components/schemas/PublishedEvidence" {
+			t.Errorf("%s.published_evidence ref = %#v, want PublishedEvidence", schemaName, publishedEvidence["$ref"])
+		}
+		if slices.Contains(requiredFields(schema), "published_evidence") {
+			t.Errorf("%s.published_evidence must remain optional", schemaName)
+		}
+	}
+
+	publishedEvidence := schemas["PublishedEvidence"].(map[string]any)
+	if publishedEvidence["additionalProperties"] != false {
+		t.Errorf("PublishedEvidence.additionalProperties = %#v, want false", publishedEvidence["additionalProperties"])
+	}
+	evidenceProperties := publishedEvidence["properties"].(map[string]any)
+	if evidenceProperties["verification"].(map[string]any)["$ref"] != "#/components/schemas/PublishedVerification" {
+		t.Errorf("PublishedEvidence.verification ref = %#v, want PublishedVerification", evidenceProperties["verification"])
+	}
+
+	verification := schemas["PublishedVerification"].(map[string]any)
+	if verification["additionalProperties"] != false {
+		t.Errorf("PublishedVerification.additionalProperties = %#v, want false", verification["additionalProperties"])
+	}
+	properties := verification["properties"].(map[string]any)
+	outcome := properties["outcome"].(map[string]any)
+	if outcome["type"] != "string" || !sameAnyStrings(outcome["enum"].([]any), []string{"declared", "not-configured"}) {
+		t.Errorf("PublishedVerification.outcome = %#v, want declared or not-configured", outcome)
+	}
+	verified := properties["verified"].(map[string]any)
+	verifiedEnum, ok := verified["enum"].([]any)
+	if verified["type"] != "boolean" || !ok || len(verifiedEnum) != 1 || verifiedEnum[0] != false {
+		t.Errorf("PublishedVerification.verified = %#v, want boolean false", verified)
+	}
+}
+
 func TestOpenAPIPublicURLSchemasDescribeSanitizedValues(t *testing.T) {
 	doc := readOpenAPIDocument(t)
 	components := doc["components"].(map[string]any)

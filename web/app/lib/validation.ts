@@ -443,6 +443,7 @@ function inspectionPrimaryPath(kind: ResourceKind): InspectionManifest['primary_
     case 'hook': return 'HOOK.md'
     case 'mcpserver': return '.mcp.json'
     case 'collection': return 'COLLECTION.json'
+    default: throw new ApiValidationError('inspection kind is unsupported')
   }
 }
 
@@ -456,6 +457,7 @@ function inspectionPrimaryMediaPolicy(kind: ResourceKind): [string, InspectionFi
     case 'mcpserver':
     case 'collection':
       return ['application/json', 'text']
+    default: throw new ApiValidationError('inspection kind is unsupported')
   }
 }
 
