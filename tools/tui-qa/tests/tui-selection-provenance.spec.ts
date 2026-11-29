@@ -35,7 +35,7 @@ journey.test("optional organization Git collection member shows its selection pr
   });
 
   await step("open search", () => terminal.write("/"), async () => {
-    await locate(terminal, /\/ {20,}/).unique().expect();
+    await locate(terminal, "enter apply · esc cancel").unique().expect();
   });
 
   await step("filter to the collection member", () => terminal.write("alpha-skill"), async () => {
@@ -55,7 +55,7 @@ journey.test("optional organization Git collection member shows its selection pr
   });
 
   await step("open search for the required user resource", () => terminal.write("/"), async () => {
-    await locate(terminal, /\/ {20,}/).unique().expect();
+    await locate(terminal, "enter apply · esc cancel").unique().expect();
   });
 
   await step("filter to the required user resource", () => terminal.write("beta-skill"), async () => {
