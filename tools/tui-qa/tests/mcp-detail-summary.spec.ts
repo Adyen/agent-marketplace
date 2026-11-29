@@ -39,7 +39,7 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
     await locate(terminal, "Command: npx").expect();
     for (const hidden of [
       "MCP Tools",
-      "-y",
+      "--synthetic-standalone-flag",
       "@org/mcp-server",
       "--token",
       "synthetic-argument-secret",
