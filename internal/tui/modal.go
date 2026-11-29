@@ -87,6 +87,12 @@ func toggleScopeForKey(r row, key string) (scope, bool, string) {
 }
 
 func resolveToggleScope(r row, s scope) (scope, bool, string) {
+	if !r.Artifact.IsMarketplace &&
+		r.Artifact.PluginPackage == nil &&
+		strings.TrimSpace(r.RegistryURL) == "" &&
+		(s == scopeLocalExclude || (s == scopeLocal && localExcludeSupported(r))) {
+		return 0, false, "local overrides require a configured source"
+	}
 	if s == scopeLocalExclude {
 		switch {
 		case r.CanOverrideMarketplace():

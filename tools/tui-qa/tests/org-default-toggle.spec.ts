@@ -38,6 +38,7 @@ journey.test("g excludes and restores an optional organization default", async (
   });
   await step("apply the search", () => terminal.write("\r"), async () => {
     await locate(terminal, /Name:\s+org-review/).unique().expect();
+    await locate(terminal, "esc clear · / edit").unique().expect();
   });
   await step("open the organization default toggle", () => terminal.write(" "), async () => {
     await locate(terminal, "User override: no").unique().expect();
@@ -64,6 +65,7 @@ journey.test("g excludes and restores an optional organization default", async (
     });
     await step("apply org-review search after sync", () => terminal.write("\r"), async () => {
       await locate(terminal, /Name:\s+org-review/).unique().expect();
+      await locate(terminal, "esc clear · / edit").unique().expect();
     });
   }
   await step("open its restore action", () => terminal.write(" "), async () => {

@@ -157,6 +157,42 @@ func TestBulkEligibilityMatchesSingleRowGuards(t *testing.T) {
 }
 
 // spec: tui-interactions/filtered-folded-descendants-and-skipped-rows
+func TestBulkExcludeRequiresConfiguredSourceForLocalOverrides(t *testing.T) {
+	f := newBulkFixture(t)
+	cases := []struct {
+		name       string
+		row        row
+		wantScope  scope
+		wantReason string
+	}{
+		{name: "source-free", row: mkRow("source-free", withProject), wantReason: "local overrides require a configured source"},
+		{name: "whitespace source", row: mkRow("whitespace", withProject, withRegistry(" \t ", "blank")), wantReason: "local overrides require a configured source"},
+		{name: "relative directory", row: mkRow("relative", withProject, withRegistry("./registry", "registry")), wantScope: scopeLocalExclude},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newViewModel(t, []row{tc.row})
+			m.workspace = f.workspace
+			m.bulkModal = bulkModalState{sectionPath: "status:enabled", scope: scopeLocalExclude, scopeSet: true, direction: bulkDirDisable}
+
+			acts, reasons, err := m.evaluateBulkActions(m.bulkModal)
+			if err != nil {
+				t.Fatalf("evaluate local exclusion batch: %v", err)
+			}
+			if tc.wantReason != "" {
+				if len(acts) != 0 || reasons[tc.wantReason] != 1 {
+					t.Fatalf("source-free exclusion = acts=%+v skips=%v, want one configured-source skip", acts, reasons)
+				}
+				return
+			}
+			if len(acts) != 1 || acts[0].scope != tc.wantScope || len(reasons) != 0 {
+				t.Fatalf("relative directory exclusion = acts=%+v skips=%v, want scope %v", acts, reasons, tc.wantScope)
+			}
+		})
+	}
+}
+
+// spec: tui-interactions/filtered-folded-descendants-and-skipped-rows
 func TestBulkFoldedSectionMemberSetIsExact(t *testing.T) {
 	rows := groupingTestRows()
 	m := newViewModel(t, rows)

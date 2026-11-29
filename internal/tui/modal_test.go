@@ -155,6 +155,44 @@ func TestRenderToggleModalShowsPerScopeState(t *testing.T) {
 	}
 }
 
+// spec: tui-interactions/local-key-disables-and-restores-a-project-committed-resource-locally
+func TestSourceFreeProjectSkillCannotBeLocallyExcluded(t *testing.T) {
+	for _, r := range []row{mkRow("project", withProject), mkRow("excluded", withExcluded)} {
+		t.Run(r.Artifact.Name, func(t *testing.T) {
+			m := newViewModel(t, []row{r})
+			m.pane = paneToggleModal
+			m.modalSkill = r
+
+			out := ansi.Strip(renderToggleModal(m))
+			if strings.Contains(out, "[l]") {
+				t.Fatalf("source-free row offered a local override:\n%s", out)
+			}
+			updated, cmd := m.Update(keyPress('l'))
+			m = updated.(Model)
+			if m.pane != paneToggleModal || cmd == nil {
+				t.Fatalf("source-free local override should be refused without closing the modal: pane=%v cmd=%v", m.pane, cmd)
+			}
+			toast, ok := cmd().(toastMsg)
+			if !ok || toast.text != "local overrides require a configured source" {
+				t.Fatalf("source-free local override result = %#v, want configured-source explanation", toast)
+			}
+		})
+	}
+}
+
+// spec: tui-interactions/local-key-disables-and-restores-a-project-committed-resource-locally
+func TestRelativeDirectorySourceKeepsLocalOverride(t *testing.T) {
+	r := mkRow("audit", withProject, withRegistry("./registry", "registry"))
+	m := newViewModel(t, []row{r})
+	m.pane = paneToggleModal
+	m.modalSkill = r
+
+	out := ansi.Strip(renderToggleModal(m))
+	if !strings.Contains(out, "[l]") || !strings.Contains(out, "disable locally") {
+		t.Fatalf("relative directory source lost its local override:\n%s", out)
+	}
+}
+
 func TestModalGkeyTogglesGlobalByCurrentState(t *testing.T) {
 	// Not enabled globally: g should schedule an Add.
 	m := NewModel("/repo", "/home")

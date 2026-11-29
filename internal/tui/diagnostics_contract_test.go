@@ -230,7 +230,7 @@ func TestSnapshotDiagnosticsDeduplicateStableIdentity(t *testing.T) {
 }
 
 func TestBrokenSnapshotRowsCanOpenMutationModal(t *testing.T) {
-	r := mkRow("unsafe", withProject)
+	r := mkRow("unsafe", withProject, withRegistry("https://example.invalid/registry.git", "registry"))
 	m := modelWithSelectedRow(t, r)
 	m.pane = paneList
 
