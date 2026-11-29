@@ -2007,8 +2007,6 @@ func (m Model) viewContent() string {
 		return m.applyPreviewSelection(fitTerminalWithFooter(m.errorsViewport.View(), "↑/↓ or ctrl-d/u scroll · esc/e close · Ctrl+C quit", m.width, m.height))
 	case paneConfirm:
 		return fitTerminal(renderConfirm(m), m.width, m.height)
-	case paneMarketplaceConsent:
-		return fitTerminalWithFooter(renderMarketplaceConsent(m), "↑/↓/page · y install · n/esc cancel · ^C quit", m.width, m.height)
 	case paneDetail:
 		listWidth, previewWidth := paneWidths(m.width)
 		bodyHeight := max(1, m.height-1)
@@ -2025,6 +2023,11 @@ func (m Model) viewContent() string {
 	}
 
 	base := m.renderBaseScreen()
+
+	if m.pane == paneMarketplaceConsent {
+		base = compositeToasts(base, m.layeredToasts(), m.width, m.height)
+		return fitTerminal(compositeModal(base, renderMarketplaceConsent(m), m.width, m.height), m.width, m.height)
+	}
 
 	// The command palette renders as a Lip Gloss layer over the list
 	// without hiding the underlying controls.

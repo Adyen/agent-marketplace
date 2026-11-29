@@ -10,9 +10,46 @@ import { runAM } from "./process-helpers.js";
 // spec: tui-interactions/marketplace-findings-require-consent-before-install
 // spec: tui-interactions/marketplace-install-keeps-locked-sources-at-their-locked-revision
 // spec: tui-mouse-navigation/scrollable-overlays-move-by-one-line
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
 const journey = defineFixture("marketplace-install-consent", ["tui"], 80, 24, { marketplaceDiscovery: "findings" });
 before(journey.setup);
 after(journey.cleanup);
+
+const consentFrameRows = (screen: string, columns: number, rows: number): string[] => {
+  const lines = screen.split("\n");
+  const title = lines.findIndex((line) => line.includes("1 security finding"));
+  assert.notEqual(title, -1, `finding count is missing:\n${screen}`);
+  let top = title;
+  while (top >= 0 && !lines[top].includes("╭")) top--;
+  let bottom = title;
+  while (bottom < lines.length && !lines[bottom].includes("╰")) bottom++;
+  assert.ok(top >= 0 && bottom < lines.length, `consent frame borders are missing:\n${screen}`);
+
+  const left = lines[top].indexOf("╭");
+  const right = lines[top].lastIndexOf("╮");
+  const frame = lines.slice(top, bottom + 1).map((line) => line.slice(left, right + 1));
+  assert.equal(frame.length, rows, `consent frame is ${frame.length} rows in a ${rows}-row terminal`);
+  assert.ok(frame[0].startsWith("╭") && frame[0].endsWith("╮"), `consent top border is incomplete:\n${frame.join("\n")}`);
+  assert.ok(frame.at(-1)?.startsWith("╰") && frame.at(-1)?.endsWith("╯"), `consent bottom border is incomplete:\n${frame.join("\n")}`);
+  for (const line of frame.slice(1, -1)) {
+    assert.ok(line.startsWith("│") && line.endsWith("│"), `consent row escapes its frame: ${line}`);
+  }
+  for (const required of ["Review before installing this revision.", "[Y] Install", "[N] Cancel"]) {
+    assert.ok(frame.some((line) => line.includes(required)), `consent frame omits ${required}:\n${frame.join("\n")}`);
+  }
+  assert.ok(frame[0].length <= columns, `consent frame exceeds ${columns} columns:\n${frame.join("\n")}`);
+  return frame;
+};
+
+const consentPreviewRows = (frame: string[]): string[] => {
+  const reason = frame.findIndex((line) => line.includes("Review before installing this revision."));
+  const actions = frame.findIndex((line) => line.includes("[Y] Install") && line.includes("[N] Cancel"));
+  assert.ok(reason >= 0 && actions > reason, `consent frame does not separate its preview and controls:\n${frame.join("\n")}`);
+  return frame.slice(reason + 1, actions);
+};
+
+const screenPattern = (screen: string): RegExp =>
+  new RegExp(screen.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*"));
 
 journey.test("a Marketplace skill with findings installs only after consent", async (terminal) => {
   const fixture = journey.current();
@@ -22,6 +59,7 @@ journey.test("a Marketplace skill with findings installs only after consent", as
   const userLock = path.join(fixture.home, ".agents", "lock.yaml");
   const betaSkill = path.join(fixture.repo, ".factory", "skills", "beta-skill", "SKILL.md");
   const installed = path.join(fixture.repo, ".factory", "skills", "org-review");
+  const userInstalled = path.join(fixture.home, ".factory", "skills", "org-review");
 
   await step("settled fixture baseline", () => {}, async () => {
     await locate(terminal, "beta-skill").expect();
@@ -44,58 +82,97 @@ journey.test("a Marketplace skill with findings installs only after consent", as
     await step(`${attempt}: open the install scopes`, () => terminal.write(" "), async () => {
       await locate(terminal, "toggle project").unique().expect();
     });
-    await step(`${attempt}: the verified plan asks for consent and shows its finding`, () => terminal.write("p"), async () => {
-      await locate(terminal, "Verified Marketplace install").unique().expect({ timeout: 30_000 });
+    await step(`${attempt}: the verified plan asks for consent with its finding count`, () => terminal.write("p"), async () => {
+      await locate(terminal, "1 security finding").unique().expect({ timeout: 30_000 });
       await locate(terminal, "findings (1):").unique().expect();
-      await locate(terminal, installFinding.message).unique().expect();
-      await locate(terminal, "y install · n/esc cancel").expect();
+      consentFrameRows(await terminal.text(), 80, 24);
     });
   };
 
   await requestInstall("first request");
   await step("resize consent to an overflowing 50x12 viewport", () => terminal.resize(50, 12), async () => {
-    await locate(terminal, "Verified Marketplace install").unique().expect();
-    await locate(terminal, "n/esc cancel").unique().expect();
+    await locate(terminal, /╭─{44}╮/).unique().expect();
+    await locate(terminal, "1 security finding").unique().expect();
+    consentFrameRows(await terminal.text(), 50, 12);
     assert.equal((await terminal.getSize()).rows, 12);
   });
-  const consentTop = await terminal.text();
-  let consentDown = "";
+  const consentTopScreen = await terminal.text();
+  const consentTop = consentFrameRows(consentTopScreen, 50, 12);
+  await step("keyboard scrolling reveals the verified finding", async () => {
+    await terminal.write("G");
+    await locate(terminal, "provenance:").unique().expect();
+    await terminal.write("\x1b[A\x1b[A\x1b[A");
+    await locate(terminal, installFinding.code).unique().expect();
+  }, async () => {
+    const screen = await terminal.text();
+    assert.notDeepEqual(consentPreviewRows(consentFrameRows(screen, 50, 12)), consentPreviewRows(consentTop));
+  });
+  await step("keyboard scrolling returns to the top", async () => {
+    const old = locate(terminal, screenPattern(await terminal.text()));
+    await old.expect();
+    await terminal.write("\x1b[H");
+    await old.expect({ not: true });
+  }, async () => {
+    assert.deepEqual(consentFrameRows(await terminal.text(), 50, 12), consentTop);
+  });
+  let consentDown: string[] = [];
   for (const code of [65, 64, 69, 68]) {
     const before = await terminal.text();
-    const old = locate(terminal, new RegExp(before.trim().split(/\s+/)
-      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*")));
+    const previous = consentFrameRows(before, 50, 12);
+    const old = locate(terminal, screenPattern(before));
     await old.expect();
     await step(`wheel ${code} scrolls consent by exactly one line`, () => terminal.write(sgr(code, 25, 5, "M")), async () => {
       await old.expect({ not: true });
-      const screen = await terminal.text();
-      const current = screen.split("\n");
-      const previous = before.split("\n");
-      assert.deepEqual(current.slice(0, 2), previous.slice(0, 2), "consent title and question must remain fixed");
-      assert.equal(current.at(-1), previous.at(-1), "consent controls must remain fixed");
+      const current = consentFrameRows(await terminal.text(), 50, 12);
+      const currentBody = consentPreviewRows(current);
+      const previousBody = consentPreviewRows(previous);
+      assert.deepEqual(current.slice(0, 3), previous.slice(0, 3), "consent title and reason must remain fixed");
+      assert.deepEqual(current.slice(-2), previous.slice(-2), "consent controls and border must remain fixed");
       const down = code === 65 || code === 69;
       assert.deepEqual(
-        down ? current.slice(2, -2) : current.slice(3, -1),
-        down ? previous.slice(3, -1) : previous.slice(2, -2),
+        down ? currentBody.slice(0, -1) : currentBody.slice(1),
+        down ? previousBody.slice(1) : previousBody.slice(0, -1),
         "only the consent body may scroll, one line per event"
       );
-      if (code === 65) consentDown = screen;
-      else assert.equal(screen, down ? consentDown : consentTop, "reversal and Shift must preserve vertical wheel behavior");
+      if (code === 65) consentDown = current;
+      else assert.deepEqual(current, down ? consentDown : consentTop, "reversal and Shift must preserve vertical wheel behavior");
     });
   }
-  await step("restore the consent terminal size", () => terminal.resize(80, 24), async () => {
-    await locate(terminal, installFinding.message).unique().expect();
-    await locate(terminal, "y install · n/esc cancel").expect();
+  await step("resize consent to 120x34", () => terminal.resize(120, 34), async () => {
+    await locate(terminal, "provenance:").unique().expect();
+    consentFrameRows(await terminal.text(), 120, 34);
   });
+  await step("restore the consent terminal size", () => terminal.resize(80, 24), async () => {
+    await locate(terminal, "provenance:").expect({ not: true });
+    consentFrameRows(await terminal.text(), 80, 24);
+  });
+  const assertCancelledWithoutWrites = (): void => {
+    for (const { file, bytes } of unchangedByDecline) {
+      assert.deepEqual(fs.readFileSync(file), bytes, `cancelling changed ${file}`);
+    }
+    assert.equal(fs.lstatSync(installed, { throwIfNoEntry: false }), undefined, "cancelling installed the project skill");
+    assert.equal(fs.lstatSync(userInstalled, { throwIfNoEntry: false }), undefined, "cancelling installed a user skill");
+  };
   await step("decline the install", () => terminal.write("n"), async () => {
-    await locate(terminal, "Verified Marketplace install").expect({ not: true });
+    await locate(terminal, "1 security finding").expect({ not: true });
     await locate(terminal, /Status:\s+available via Marketplace/).unique().expect();
   });
-  for (const { file, bytes } of unchangedByDecline) {
-    assert.deepEqual(fs.readFileSync(file), bytes, `declining changed ${file}`);
-  }
-  assert.equal(fs.lstatSync(installed, { throwIfNoEntry: false }), undefined, "declining installed the skill");
+  assertCancelledWithoutWrites();
 
   await requestInstall("second request");
+  await step("cancel the second install with Escape", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "1 security finding").expect({ not: true });
+    await locate(terminal, /Status:\s+available via Marketplace/).unique().expect();
+  });
+  assertCancelledWithoutWrites();
+
+  await requestInstall("final request");
+  await step("review the exact finding before confirmation", async () => {
+    await terminal.write("G");
+    await locate(terminal, installFinding.message).unique().expect();
+  }, async () => {
+    consentFrameRows(await terminal.text(), 80, 24);
+  });
   await step("accept the install", () => terminal.write("y"), async () => {
     await locate(terminal, /Enabled\s+\(1\)/).unique().expect({ timeout: 30_000 });
     await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
@@ -106,6 +183,9 @@ journey.test("a Marketplace skill with findings installs only after consent", as
   assert.equal(lockedGitCommit(lock), commitBefore, "the consented install moved the Git source's locked commit");
   assert.equal(fs.readFileSync(betaSkill, "utf8"), fixture.expectedBetaSkillContent, "beta-skill left its locked revision");
   assert.equal(fs.readFileSync(path.join(installed, "SKILL.md"), "utf8"), fixture.expectedOrgSkillContent);
+  assert.equal(fs.lstatSync(userInstalled, { throwIfNoEntry: false }), undefined, "the project consent installed a user skill");
+  assert.deepEqual(fs.readFileSync(userConfig), unchangedByDecline.find(({ file }) => file === userConfig)?.bytes);
+  assert.deepEqual(fs.readFileSync(userLock), unchangedByDecline.find(({ file }) => file === userLock)?.bytes);
 
   await step("quit", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);

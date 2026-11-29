@@ -45,7 +45,7 @@ journey.test("installs a discovered Marketplace skill while locked Git sources s
   await step("install at project scope without a consent prompt", () => terminal.write("p"), async () => {
     await locate(terminal, /Enabled\s+\(1\)/).unique().expect({ timeout: 30_000 });
     await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
-    await locate(terminal, "Verified Marketplace install").expect({ not: true });
+    await locate(terminal, "[Y] Install").expect({ not: true });
   });
 
   const config = fs.readFileSync(repoConfig, "utf8");

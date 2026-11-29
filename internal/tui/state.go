@@ -157,24 +157,25 @@ type Model struct {
 	// modalSkill is the row whose state is displayed in paneToggleModal.
 	// Captured at modal-open time so rapid reloads can't change what the
 	// user is acting on mid-interaction.
-	modalSkill                  row
-	marketplaceInstallOptions   pipeline.InstallOptions
-	mutationPendingWarnings     []error
-	mutationPendingReport       *materialize.Report
-	marketplacePreparedInstall  *pipeline.PreparedMarketplaceInstall
-	marketplaceInstallOperation operationID
-	marketplaceInstallIsSource  bool
-	marketplaceInstallReload    requestGeneration
-	installSource               installSourceModal
-	marketplaceInstallPreview   string
-	harnessModal                harnessModalState
-	initModal                   initModalState
-	operations                  operationState
-	operationGate               *session.OperationGate
-	externalOperation           operationID
-	dependencyOperation         operationID
-	pendingToggleOperation      operationID
-	pendingToggleReload         requestGeneration
+	modalSkill                     row
+	marketplaceInstallOptions      pipeline.InstallOptions
+	mutationPendingWarnings        []error
+	mutationPendingReport          *materialize.Report
+	marketplacePreparedInstall     *pipeline.PreparedMarketplaceInstall
+	marketplaceInstallOperation    operationID
+	marketplaceInstallIsSource     bool
+	marketplaceInstallReload       requestGeneration
+	installSource                  installSourceModal
+	marketplaceInstallPreview      string
+	marketplaceConsentFindingCount int
+	harnessModal                   harnessModalState
+	initModal                      initModalState
+	operations                     operationState
+	operationGate                  *session.OperationGate
+	externalOperation              operationID
+	dependencyOperation            operationID
+	pendingToggleOperation         operationID
+	pendingToggleReload            requestGeneration
 	// updateReload is the superseding snapshot generation that must be
 	// accepted (or fail) before a stale updateDoneMsg's operation ends;
 	// updatePendingErr retains that update's own error for the verdict.

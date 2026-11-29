@@ -89,6 +89,33 @@ func TestEveryModalRendersOneBoundedFrame(t *testing.T) {
 	}
 }
 
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
+func TestMarketplaceConsentModalAtCommonSizes(t *testing.T) {
+	for _, size := range [][2]int{{50, 12}, {80, 24}, {120, 34}} {
+		label := fmt.Sprintf("marketplace consent %dx%d", size[0], size[1])
+		m := NewModel(t.TempDir(), t.TempDir())
+		m.width, m.height = size[0], size[1]
+		m.setMarketplaceConsentPreview("synthetic preview evidence")
+
+		lines := assertCompleteFrame(t, label, renderMarketplaceConsent(m), size[0])
+		if len(lines) > size[1] {
+			t.Fatalf("%s: modal is %d rows in a %d-row terminal", label, len(lines), size[1])
+		}
+		interior := strings.Join(lines[1:len(lines)-1], "\n")
+		for _, required := range []string{
+			"0 security findings",
+			"Review before installing this revision.",
+			"synthetic preview evidence",
+			"[Y] Install",
+			"[N] Cancel",
+		} {
+			if !strings.Contains(interior, required) {
+				t.Fatalf("%s: modal omitted %q before its bottom border:\n%s", label, required, strings.Join(lines, "\n"))
+			}
+		}
+	}
+}
+
 // spec: tui-rendering/modal-at-common-sizes
 func TestConfirmViewShowsEachAcceleratorOnce(t *testing.T) {
 	m := NewModel(t.TempDir(), t.TempDir())

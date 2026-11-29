@@ -26,6 +26,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
@@ -736,6 +737,7 @@ func TestHostileMarketplaceDiscoveryRenderingUsesTerminalSanitizer(t *testing.T)
 	}
 }
 
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
 func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 	m := newTestModel()
 	m.width, m.height = 50, 12
@@ -763,11 +765,12 @@ func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 
 	initial := m.View().Content
 	assertTerminalBounds(t, initial, 50, 12)
-	if strings.Contains(initial, "security:") || strings.Contains(initial, "provenance:") {
+	plainInitial := ansi.Strip(initial)
+	if strings.Contains(plainInitial, "security:") || strings.Contains(plainInitial, "provenance:") {
 		t.Fatalf("long preview did not start at the top:\n%s", initial)
 	}
-	for _, required := range []string{"Verified Marketplace install", "Install this exact verified revision?", "↑/↓/page", "y install", "n/esc cancel", "^C quit"} {
-		if !strings.Contains(initial, required) {
+	for _, required := range []string{"0 security findings", "Review before installing this revision.", "↑↓", "[Y] Install", "[N] Cancel"} {
+		if !strings.Contains(plainInitial, required) {
 			t.Fatalf("initial consent omitted %q:\n%s", required, initial)
 		}
 	}
@@ -792,9 +795,10 @@ func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 		m = updated.(Model)
 	}
 	scrolled := m.View().Content
+	plainScrolled := ansi.Strip(scrolled)
 	assertTerminalBounds(t, scrolled, 50, 12)
-	for _, required := range []string{"security:", "provenance:", "y install", "n/esc cancel"} {
-		if !strings.Contains(scrolled, required) {
+	for _, required := range []string{"security:", "provenance:", "Review before installing this revision.", "[Y] Install", "[N] Cancel"} {
+		if !strings.Contains(plainScrolled, required) {
 			t.Fatalf("scrolled consent omitted %q:\n%s", required, scrolled)
 		}
 	}
