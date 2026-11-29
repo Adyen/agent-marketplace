@@ -14,6 +14,102 @@ import (
 
 // spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
 // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+func TestPublishedPlaceEvidenceOmitAndRefuseBranches(t *testing.T) {
+	server, _, _, _, _ := managedRouteFixture(t)
+	_, identity, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []targetprofile.PackageFile{{
+		SourcePath: "theme.json", DestinationPath: "themes/midnight-theme.json",
+		Mode: 0o644, Bytes: []byte(`{"background":"#101010"}`),
+	}}
+	artifact, err := hccartifact.NewPlaceArtifact("herdr-app/theme", "midnight-theme", identity, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, archive, archiveDigest, err := hccartifact.EncodeArchives(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.blobs.Put(t.Context(), store.ArchiveDigest(archiveDigest), archive); err != nil {
+		t.Fatal(err)
+	}
+
+	revisionFor := func(profile targetprofile.Identity, kind string, digest store.ArchiveDigest) store.AssessedResourceRevision {
+		return store.AssessedResourceRevision{
+			ResourceRevision: store.ResourceRevision{
+				Coordinate: store.ResourceCoordinate{
+					Marketplace: "market", Registry: "reg", Kind: kind, Name: "midnight-theme",
+				},
+				ContentDigest: store.RevisionDigest(artifact.Manifest.ContentDigest),
+				ArchiveDigest: digest,
+			},
+			Assessment: store.ResourceAssessment{
+				HostPackageIdentity: &targetprofile.Binding{ProfileIdentity: profile},
+			},
+		}
+	}
+	unknownTarget := targetprofile.Identity{
+		TargetID: "invented-app", SourceID: "builtin:agent-marketplace",
+		RevisionDigest: "sha256:" + strings.Repeat("a", 64),
+	}
+	mismatchedIdentity := identity
+	mismatchedIdentity.RevisionDigest = "sha256:" + strings.Repeat("b", 64)
+	missingArchiveDigest := store.ArchiveDigest("sha256:" + strings.Repeat("f", 64))
+
+	tests := []struct {
+		name        string
+		revision    store.AssessedResourceRevision
+		wantOmitted bool
+		wantError   bool
+	}{
+		{
+			name:        "unknown built-in target",
+			revision:    revisionFor(unknownTarget, "invented-app/mod", store.ArchiveDigest(archiveDigest)),
+			wantOmitted: true,
+		},
+		{
+			name:        "profile identity mismatch",
+			revision:    revisionFor(mismatchedIdentity, "herdr-app/theme", store.ArchiveDigest(archiveDigest)),
+			wantOmitted: true,
+		},
+		{
+			name:        "missing archive blob",
+			revision:    revisionFor(identity, "herdr-app/theme", missingArchiveDigest),
+			wantOmitted: true,
+		},
+		{
+			name:      "unscoped kind",
+			revision:  revisionFor(identity, "skill", store.ArchiveDigest(archiveDigest)),
+			wantError: true,
+		},
+		{
+			name:      "target mismatch",
+			revision:  revisionFor(identity, "other-app/theme", store.ArchiveDigest(archiveDigest)),
+			wantError: true,
+		},
+		{
+			name:      "unknown local kind",
+			revision:  revisionFor(identity, "herdr-app/unknown", store.ArchiveDigest(archiveDigest)),
+			wantError: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			evidence, err := server.publishedPlaceEvidence(t.Context(), test.revision)
+			if (err != nil) != test.wantError {
+				t.Fatalf("publishedPlaceEvidence error = %v, wantError %t", err, test.wantError)
+			}
+			if !test.wantError && (evidence == nil) != test.wantOmitted {
+				t.Fatalf("publishedPlaceEvidence = %#v, wantOmitted %t", evidence, test.wantOmitted)
+			}
+		})
+	}
+}
+
+// spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
+// spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
 func TestScopedRevisionPublishesOnlyDeclaredEvidenceWhenOptedIn(t *testing.T) {
 	server, meta, _, handler, _ := managedRouteFixture(t)
 	server.cfg.Management.Mode = "file"

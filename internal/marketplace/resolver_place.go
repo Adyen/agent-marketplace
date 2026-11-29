@@ -101,8 +101,7 @@ func (r *Resolver) ResolvePlacePackages(ctx context.Context, cfg *config.Config,
 		var files []targetprofile.PackageFile
 		var manualSetup []string
 		if mode == resolver.MarketplaceResolveModeCachedNoFetch {
-			rev, files, err = cache.ReadLockedPlacePackage(plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
-			manualSetup = rev.ManualSetup
+			rev, files, manualSetup, err = cache.ReadLockedPlacePackage(plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
 		} else {
 			var client *Client
 			client, err = r.clientForEntry(plan.entry)
@@ -110,8 +109,7 @@ func (r *Resolver) ResolvePlacePackages(ctx context.Context, cfg *config.Config,
 				_, err = acquireMarketplaceIdentity(ctx, client, plan.entry)
 			}
 			if err == nil {
-				rev, files, err = cache.FetchLockedPlacePackage(ctx, client, plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
-				manualSetup = rev.ManualSetup
+				rev, files, manualSetup, err = cache.FetchLockedPlacePackage(ctx, client, plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
 			}
 		}
 		if err != nil {

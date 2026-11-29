@@ -44,13 +44,17 @@ func (s *Server) publishedPlaceEvidence(ctx context.Context, revision store.Asse
 	if !scoped || targetID != identity.TargetID {
 		return nil, fmt.Errorf("place revision kind does not match its profile")
 	}
+	kind, ok := profile.Kinds[localKind]
+	if !ok {
+		return nil, fmt.Errorf("place revision kind %q is not supported by its profile", revision.Coordinate.Kind)
+	}
 	evidence := &PublishedEvidence{
 		TargetID: targetID, ProfileRevision: identity.RevisionDigest,
 		PackageRevision: string(revision.ContentDigest), ManualSetup: manualSetup,
 		Verification: PublishedVerification{Outcome: "not-configured", Verified: false},
 		Findings:     append([]store.Finding(nil), revision.Assessment.Findings...),
 	}
-	if kind, ok := profile.Kinds[localKind]; ok && kind.Verify != "" {
+	if kind.Verify != "" {
 		if check, exists := profile.Checks[kind.Verify]; exists {
 			evidence.Check = &PublishedCheck{Name: kind.Verify, Scope: check.Scope}
 			evidence.Verification.Outcome = "declared"

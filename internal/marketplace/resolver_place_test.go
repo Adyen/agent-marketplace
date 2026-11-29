@@ -24,7 +24,8 @@ func TestResolvePlacePackagesUsesExactOfflineEvidence(t *testing.T) {
 	identity := placeAcquireProfileIdentity(profileBytes)
 	files := []targetprofile.PackageFile{{SourcePath: "payload/instructions.md", DestinationPath: "mods/sample/instructions.md", Mode: 0o644, Bytes: []byte("resolver place\n")}}
 	coordinate := store.ResourceCoordinate{Marketplace: "mp", Registry: "tools-id", Kind: "invented-app/mod", Name: "sample"}
-	artifact, err := hccartifact.NewPlaceArtifact(coordinate.Kind, coordinate.Name, identity, files)
+	manualSetup := []string{"Enable the sample mod in Herdr"}
+	artifact, err := hccartifact.NewPlaceArtifactWithMetadata(coordinate.Kind, coordinate.Name, identity, files, manualSetup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,8 @@ func TestResolvePlacePackagesUsesExactOfflineEvidence(t *testing.T) {
 	}
 	if len(resolved) != 1 || resolved[0].Pin.Name != pin.Name ||
 		resolved[0].Revision.Assessment.AssessmentDigest != revision.Assessment.AssessmentDigest ||
-		len(resolved[0].Files) != 1 || string(resolved[0].Files[0].Bytes) != string(files[0].Bytes) {
+		len(resolved[0].Files) != 1 || string(resolved[0].Files[0].Bytes) != string(files[0].Bytes) ||
+		len(resolved[0].ManualSetup) != 1 || resolved[0].ManualSetup[0] != manualSetup[0] {
 		t.Fatalf("resolved place packages = %+v", resolved)
 	}
 	if transport.requests.Load() != 0 {

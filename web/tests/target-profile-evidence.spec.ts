@@ -110,4 +110,45 @@ describe('published target profile evidence', () => {
       expect((thrown as Error).message).toMatch(/must remain unverified/)
     }
   })
+
+  // spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
+  // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+  it.each([
+    {
+      name: 'malformed profile revision digest',
+      publishedEvidence: { ...evidence, profile_revision: 'not-a-digest' },
+    },
+    {
+      name: 'malformed package revision digest',
+      publishedEvidence: { ...evidence, package_revision: 'not-a-digest' },
+    },
+    {
+      name: 'oversized manual setup array',
+      publishedEvidence: { ...evidence, manual_setup: Array.from({ length: 101 }, () => 'setup') },
+    },
+    {
+      name: 'oversized requires array',
+      publishedEvidence: {
+        ...evidence,
+        requires: Array.from({ length: 257 }, () => ({ kind: 'herdr-app/mod', name: 'pane-switcher' })),
+      },
+    },
+    {
+      name: 'non-object requirement item',
+      publishedEvidence: { ...evidence, requires: ['herdr-app/mod'] },
+    },
+    {
+      name: 'requirement item without name',
+      publishedEvidence: { ...evidence, requires: [{ kind: 'herdr-app/mod' }] },
+    },
+  ])('rejects $name', ({ publishedEvidence }) => {
+    expect(() => normalizeResourceListItem({
+      registry_id: 'tools-id',
+      kind: 'skill',
+      name: coordinate.name,
+      revision: digest,
+      content_digest: digest,
+      published_evidence: publishedEvidence,
+    })).toThrow(ApiValidationError)
+  })
 })

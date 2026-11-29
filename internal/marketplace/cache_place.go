@@ -23,13 +23,12 @@ import (
 type cachedPlaceRevision struct {
 	store.AssessedResourceRevision
 	IndexedRequires json.RawMessage `json:"requires,omitempty"`
-	ManualSetup     []string        `json:"manual_setup,omitempty"`
 }
 
 // ReadLockedPlacePackage verifies a lock-bound place package using cache data only.
-func (c *Cache) ReadLockedPlacePackage(endpoint string, instanceID store.MarketplaceID, locked lockfile.MarketplaceResourceLock, selected targetprofile.Identity, profileBytes []byte) (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
-	fail := func(err error) (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
-		return store.AssessedResourceRevision{}, nil, err
+func (c *Cache) ReadLockedPlacePackage(endpoint string, instanceID store.MarketplaceID, locked lockfile.MarketplaceResourceLock, selected targetprofile.Identity, profileBytes []byte) (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
+	fail := func(err error) (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
+		return store.AssessedResourceRevision{}, nil, nil, err
 	}
 	normalizedEndpoint, err := urlutil.NormalizeEndpointURL(endpoint)
 	if err != nil {
@@ -97,8 +96,7 @@ func (c *Cache) ReadLockedPlacePackage(endpoint string, instanceID store.Marketp
 	if err != nil {
 		return fail(err)
 	}
-	rev.ManualSetup = manualSetup
-	return rev, files, nil
+	return rev, files, manualSetup, nil
 }
 
 func validateLockedPlacePackage(instanceID store.MarketplaceID, locked lockfile.MarketplaceResourceLock, selected targetprofile.Identity, profileBytes []byte) (store.ResourceCoordinate, targetprofile.Profile, error) {
@@ -166,9 +164,9 @@ func (c *Cache) placeMetadataPath(endpoint string, instanceID store.MarketplaceI
 }
 
 // FetchLockedPlacePackage fills exact lock-keyed metadata and placeholder bytes after verifying them online.
-func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, endpoint string, instanceID store.MarketplaceID, locked lockfile.MarketplaceResourceLock, selected targetprofile.Identity, profileBytes []byte) (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
-	fail := func(err error) (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
-		return store.AssessedResourceRevision{}, nil, err
+func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, endpoint string, instanceID store.MarketplaceID, locked lockfile.MarketplaceResourceLock, selected targetprofile.Identity, profileBytes []byte) (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
+	fail := func(err error) (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
+		return store.AssessedResourceRevision{}, nil, nil, err
 	}
 	if client == nil || client.baseURL == nil {
 		return fail(fmt.Errorf("missing Marketplace client"))
@@ -196,7 +194,6 @@ func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, end
 	if err != nil {
 		return fail(err)
 	}
-	rev.ManualSetup = manualSetup
 	_, err = cachefs.WithCacheMutationLockWithContext(ctx, func() (struct{}, error) {
 		if _, err := c.writeArchiveLocked(placeholderForm, string(locked.ArchiveDigest), raw); err != nil {
 			return struct{}{}, err
@@ -206,7 +203,6 @@ func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, end
 			cachedPlaceRevision{
 				AssessedResourceRevision: rev,
 				IndexedRequires:          json.RawMessage(rev.Requires),
-				ManualSetup:              manualSetup,
 			},
 		)
 		return struct{}{}, err
@@ -214,5 +210,5 @@ func (c *Cache) FetchLockedPlacePackage(ctx context.Context, client *Client, end
 	if err != nil {
 		return fail(fmt.Errorf("cache verified place package: %w", err))
 	}
-	return rev, files, nil
+	return rev, files, manualSetup, nil
 }

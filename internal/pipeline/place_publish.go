@@ -594,11 +594,6 @@ func placePackageID(endpoint string, coordinate store.ResourceCoordinate) string
 	}, "\x00")))
 }
 
-func placeIndexedPrerequisiteIDs(endpoint string, coordinate store.ResourceCoordinate, raw string) ([]string, error) {
-	ids, _, err := placeIndexedPrerequisiteDetails(endpoint, coordinate, raw)
-	return ids, err
-}
-
 func placeIndexedPrerequisiteDetails(endpoint string, coordinate store.ResourceCoordinate, raw string) ([]string, []string, error) {
 	if raw == "" || raw == "[]" {
 		return nil, nil, nil
