@@ -10,6 +10,8 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
+var mcpDescriptionTargets = []Target{TargetClaude, TargetFactory, TargetCursor, TargetWindsurf, TargetGemini, TargetDevin, TargetCodex, TargetOpenCode}
+
 // spec: harness-compilation/mcp-server-description-propagates-to-catalog-without-breaking-native-mcp-compilation
 func TestMCPDescriptionIngestsWithoutChangingNativeOutput(t *testing.T) {
 	const description = "Reads project documentation."
@@ -62,39 +64,107 @@ func TestMCPDescriptionIngestsWithoutChangingNativeOutput(t *testing.T) {
 		t.Fatal("decoded description remained an untyped MCP extra")
 	}
 
-	targets := []Target{TargetClaude, TargetFactory, TargetCursor, TargetWindsurf, TargetGemini, TargetDevin, TargetCodex, TargetOpenCode}
-	for _, target := range targets {
+	for _, target := range mcpDescriptionTargets {
 		t.Run(string(target), func(t *testing.T) {
-			plain, err := Compile(undescribedServers[0], target)
-			if err != nil {
-				t.Fatalf("Compile undescribed MCP: %v", err)
-			}
-			got, err := Compile(describedServers[0], target)
-			if err != nil {
-				t.Fatalf("Compile described MCP: %v", err)
-			}
-			if len(got.Artifacts) != len(plain.Artifacts) || len(got.Artifacts) == 0 {
-				t.Fatalf("artifact count = %d, want %d non-empty artifacts", len(got.Artifacts), len(plain.Artifacts))
-			}
-			for i := range plain.Artifacts {
-				if got.Artifacts[i].Path != plain.Artifacts[i].Path || !bytes.Equal(got.Artifacts[i].Bytes, plain.Artifacts[i].Bytes) {
-					t.Fatalf("description changed native MCP output for %s", target)
-				}
-			}
+			assertSameMcpNativeOutput(t, target, undescribedServers[0], describedServers[0])
 			if target != TargetOpenCode {
-				legacyOutput, err := Compile(legacy, target)
-				if err != nil {
-					t.Fatalf("Compile legacy description extra: %v", err)
-				}
-				if len(legacyOutput.Artifacts) != len(plain.Artifacts) || len(legacyOutput.Artifacts) == 0 {
-					t.Fatalf("legacy artifact count = %d, want %d non-empty artifacts", len(legacyOutput.Artifacts), len(plain.Artifacts))
-				}
-				for i := range plain.Artifacts {
-					if legacyOutput.Artifacts[i].Path != plain.Artifacts[i].Path || !bytes.Equal(legacyOutput.Artifacts[i].Bytes, plain.Artifacts[i].Bytes) {
-						t.Fatalf("legacy description extra changed native MCP output for %s", target)
-					}
-				}
+				assertSameMcpNativeOutput(t, target, undescribedServers[0], legacy)
 			}
 		})
+	}
+}
+
+func TestMCPExplicitEmptyDescriptionKeepsLegacyCanonicalPayload(t *testing.T) {
+	source := fstest.MapFS{".mcp.json": {Data: []byte(`{"mcpServers":{"server":{"command":"node","description":""}}}`)}}
+	servers, err := bundle.LoadMcpServers(source, ".mcp.json")
+	if err != nil {
+		t.Fatalf("LoadMcpServers explicit empty fixture: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Description != "" || !servers[0].DescriptionSet {
+		t.Fatalf("explicit empty MCP description = %#v", servers)
+	}
+	if _, retained := servers[0].Extra["description"]; retained {
+		t.Fatal("explicit empty description remained an untyped MCP extra")
+	}
+
+	legacy := ir.NewMcpServer("server", "node", nil, nil, map[string]any{"description": ""}, ir.SourceRef{File: ".mcp.json"})
+	legacyArtifact, err := hccartifact.FromIR(legacy)
+	if err != nil {
+		t.Fatalf("FromIR legacy explicit empty: %v", err)
+	}
+	artifact, err := hccartifact.FromIR(servers[0])
+	if err != nil {
+		t.Fatalf("FromIR explicit empty: %v", err)
+	}
+	if !bytes.Equal(legacyArtifact.Payload, artifact.Payload) || legacyArtifact.Manifest.ContentDigest != artifact.Manifest.ContentDigest {
+		t.Fatalf("explicit empty description changed canonical payload: %s", artifact.Payload)
+	}
+	if !bytes.Contains(artifact.Payload, []byte(`"description":""`)) {
+		t.Fatalf("explicit empty description omitted from payload: %s", artifact.Payload)
+	}
+
+	decoded, err := hccartifact.DecodeResource(artifact.Manifest.Kind, artifact.Payload)
+	if err != nil {
+		t.Fatalf("DecodeResource explicit empty: %v", err)
+	}
+	decodedServer, ok := decoded.(*ir.McpServer)
+	if !ok || decodedServer.Description != "" || !decodedServer.DescriptionSet {
+		t.Fatalf("decoded explicit empty MCP = %#v", decoded)
+	}
+	roundTrip, err := hccartifact.FromIR(decodedServer)
+	if err != nil {
+		t.Fatalf("FromIR decoded explicit empty: %v", err)
+	}
+	if !bytes.Equal(roundTrip.Payload, artifact.Payload) {
+		t.Fatalf("round-trip changed payload: %s", roundTrip.Payload)
+	}
+
+	absentSource := fstest.MapFS{".mcp.json": {Data: []byte(`{"mcpServers":{"server":{"command":"node"}}}`)}}
+	absentServers, err := bundle.LoadMcpServers(absentSource, ".mcp.json")
+	if err != nil {
+		t.Fatalf("LoadMcpServers absent fixture: %v", err)
+	}
+	if absentServers[0].DescriptionSet {
+		t.Fatal("absent description marked as set")
+	}
+	absentArtifact, err := hccartifact.FromIR(absentServers[0])
+	if err != nil {
+		t.Fatalf("FromIR absent description: %v", err)
+	}
+	if bytes.Contains(absentArtifact.Payload, []byte(`"description"`)) {
+		t.Fatalf("absent description emitted in payload: %s", absentArtifact.Payload)
+	}
+	absentDecoded, err := hccartifact.DecodeResource(absentArtifact.Manifest.Kind, absentArtifact.Payload)
+	if err != nil {
+		t.Fatalf("DecodeResource absent description: %v", err)
+	}
+	if absentDecoded.(*ir.McpServer).DescriptionSet {
+		t.Fatal("decoded absent description marked as set")
+	}
+
+	for _, target := range mcpDescriptionTargets {
+		t.Run(string(target), func(t *testing.T) {
+			assertSameMcpNativeOutput(t, target, absentServers[0], servers[0])
+		})
+	}
+}
+
+func assertSameMcpNativeOutput(t *testing.T, target Target, want, got ir.Resource) {
+	t.Helper()
+	plain, err := Compile(want, target)
+	if err != nil {
+		t.Fatalf("Compile reference MCP: %v", err)
+	}
+	output, err := Compile(got, target)
+	if err != nil {
+		t.Fatalf("Compile described MCP: %v", err)
+	}
+	if len(output.Artifacts) != len(plain.Artifacts) || len(output.Artifacts) == 0 {
+		t.Fatalf("artifact count = %d, want %d non-empty artifacts", len(output.Artifacts), len(plain.Artifacts))
+	}
+	for i := range plain.Artifacts {
+		if output.Artifacts[i].Path != plain.Artifacts[i].Path || !bytes.Equal(output.Artifacts[i].Bytes, plain.Artifacts[i].Bytes) {
+			t.Fatalf("description changed native MCP output for %s", target)
+		}
 	}
 }

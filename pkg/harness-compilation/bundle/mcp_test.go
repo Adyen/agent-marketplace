@@ -300,17 +300,17 @@ func TestMcpServerEntryUnmarshal(t *testing.T) {
 
 func TestMcpServerEntryUnmarshalResetsState(t *testing.T) {
 	var entry mcpServerEntry
-	if err := json.Unmarshal([]byte(`{"command":"echo","disabled":true,"custom":"keep"}`), &entry); err != nil {
+	if err := json.Unmarshal([]byte(`{"command":"echo","description":"","disabled":true,"custom":"keep"}`), &entry); err != nil {
 		t.Fatal(err)
 	}
-	if !entry.DisabledSet || entry.Extra["custom"] != "keep" {
-		t.Fatalf("initial state: disabledSet=%v extra=%v", entry.DisabledSet, entry.Extra)
+	if !entry.DisabledSet || !entry.DescriptionSet || entry.Extra["custom"] != "keep" {
+		t.Fatalf("initial state: disabledSet=%v descriptionSet=%v extra=%v", entry.DisabledSet, entry.DescriptionSet, entry.Extra)
 	}
 	if err := json.Unmarshal([]byte(`{"command":"echo"}`), &entry); err != nil {
 		t.Fatal(err)
 	}
-	if entry.DisabledSet || entry.Extra != nil {
-		t.Fatalf("reused state: disabledSet=%v extra=%v", entry.DisabledSet, entry.Extra)
+	if entry.DisabledSet || entry.DescriptionSet || entry.Extra != nil {
+		t.Fatalf("reused state: disabledSet=%v descriptionSet=%v extra=%v", entry.DisabledSet, entry.DescriptionSet, entry.Extra)
 	}
 }
 

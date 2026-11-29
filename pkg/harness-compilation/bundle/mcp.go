@@ -73,7 +73,10 @@ func LoadMcpServers(src fs.FS, path string) ([]*ir.McpServer, error) {
 		}
 
 		source := ir.SourceRef{File: path, Line: 0}
-		options := []ir.McpServerOption{ir.WithMcpDescription(entry.Description), ir.WithMcpURL(entry.URL), ir.WithMcpTransport(entry.Transport), ir.WithMcpHeaders(entry.Headers), ir.WithMcpOAuth(entry.OAuthClientID, entry.OAuthClientSecret, entry.OAuthResource)}
+		options := []ir.McpServerOption{ir.WithMcpURL(entry.URL), ir.WithMcpTransport(entry.Transport), ir.WithMcpHeaders(entry.Headers), ir.WithMcpOAuth(entry.OAuthClientID, entry.OAuthClientSecret, entry.OAuthResource)}
+		if entry.DescriptionSet {
+			options = append(options, ir.WithMcpDescription(entry.Description))
+		}
 		if entry.DisabledSet {
 			options = append(options, ir.WithMcpDisabled(entry.Disabled))
 		}
@@ -112,6 +115,7 @@ func NormalizeMcpServerRootToken(server *ir.McpServer, nativeToken string) {
 // and preserves unknown fields in Extra.
 type mcpServerEntry struct {
 	Description       string            `json:"description"`
+	DescriptionSet    bool              `json:"-"`
 	Command           string            `json:"command"`
 	Args              []string          `json:"args"`
 	Env               map[string]string `json:"env"`
@@ -158,6 +162,7 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
 	}
+	e.DescriptionSet = false
 	e.DisabledSet = false
 	e.Extra = nil
 	knownKeys := []string{"description", "command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
@@ -165,6 +170,9 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 		for _, knownKey := range knownKeys {
 			if !strings.EqualFold(key, knownKey) {
 				continue
+			}
+			if knownKey == "description" && strings.TrimSpace(string(all[key])) != "null" {
+				e.DescriptionSet = true
 			}
 			if knownKey == "disabled" {
 				e.DisabledSet = true

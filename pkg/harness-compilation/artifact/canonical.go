@@ -1045,6 +1045,9 @@ func resourceJSON(r ir.Resource) ([]byte, error) {
 		return nil, fmt.Errorf("unmarshal resource: %w", err)
 	}
 	delete(m, "Extra")
+	if mcp, ok := r.(*ir.McpServer); ok && mcp.DescriptionSet && mcp.Description == "" {
+		m["description"] = ""
+	}
 
 	extra, err := extractExtra(r)
 	if err != nil {

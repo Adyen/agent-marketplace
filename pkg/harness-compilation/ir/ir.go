@@ -446,6 +446,7 @@ func (h *Hook) SetSourceDefinitionDigest(digest string) { h.sourceDefinitionDige
 type McpServer struct {
 	name              string            // Unique kebab-case name
 	Description       string            `json:"description,omitempty"`
+	DescriptionSet    bool              `json:"-"`
 	Command           string            // Executable command (stdio)
 	Args              []string          // Command arguments (stdio)
 	Cwd               string            // Working directory for the process (stdio)
@@ -468,7 +469,7 @@ type McpServerOption func(*McpServer)
 
 // WithMcpDescription sets the author-written MCP server description.
 func WithMcpDescription(v string) McpServerOption {
-	return func(m *McpServer) { m.Description = v }
+	return func(m *McpServer) { m.Description, m.DescriptionSet = v, true }
 }
 
 // WithMcpURL sets the remote MCP endpoint URL.

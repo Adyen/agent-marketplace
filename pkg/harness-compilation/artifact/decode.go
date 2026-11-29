@@ -58,6 +58,11 @@ func DecodeResource(kind string, payload []byte) (ir.Resource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("populate %s: %w", kind, err)
 	}
+	if mcp, ok := resource.(*ir.McpServer); ok {
+		if val, _, present := findValue(raw, "description"); present && val != nil {
+			mcp.DescriptionSet = true
+		}
+	}
 
 	setName(resource, name)
 	setExtra(resource, extra)
