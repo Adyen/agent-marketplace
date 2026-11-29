@@ -230,7 +230,7 @@ func TestSnapshotDiagnosticsDeduplicateStableIdentity(t *testing.T) {
 }
 
 func TestBrokenSnapshotRowsCanOpenMutationModal(t *testing.T) {
-	r := mkRow("unsafe", withProject)
+	r := mkRow("unsafe", withProject, withRegistry("https://example.invalid/registry.git", "registry"))
 	m := modelWithSelectedRow(t, r)
 	m.pane = paneList
 
@@ -246,7 +246,7 @@ func TestBrokenSnapshotRowsCanOpenMutationModal(t *testing.T) {
 		t.Fatal("opening the toggle modal must not emit a command")
 	}
 	out := renderToggleModal(m)
-	for _, action := range []string{"toggle global", "toggle project", "toggle local", "toggle skill exclude"} {
+	for _, action := range []string{"toggle global", "toggle project", "disable locally"} {
 		if !strings.Contains(out, action) {
 			t.Fatalf("toggle modal omits %q: %q", action, out)
 		}
