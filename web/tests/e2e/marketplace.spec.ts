@@ -110,6 +110,8 @@ test.describe('Marketplace browser discovery', () => {
 
   // spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
   // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+  // spec: marketplace-web-ui/record-hierarchy-preserves-inspection-and-recovery
+  // spec: marketplace-api/scoped-package-routes-use-a-single-kind-escape
   test('opens scoped package evidence from browse and a direct link', async ({ page }) => {
     await page.goto('/')
     await page.getByLabel('Search', { exact: true }).fill('midnight-theme')
@@ -121,16 +123,19 @@ test.describe('Marketplace browser discovery', () => {
     const exact = `${latest}/revisions/sha256%3A${'b'.repeat(64)}`
     await expect(page).toHaveURL(`${appURL}${exact}`)
     const evidence = page.getByTestId('published-evidence')
+    const primaryContent = page.getByRole('tabpanel', { name: 'Content' }).getByTestId('escaped-raw')
     await expect(evidence).toContainText('Published evidence')
     await expect(evidence.getByRole('list', { name: 'Published assessment findings' })).toHaveCount(1)
     for (const text of ['not-configured, unverified', 'Select the theme in Herdr app settings', 'herdr-app/mod/pane-switcher', 'executable-script']) {
       await expect(evidence).toContainText(text)
     }
     await expect(evidence).not.toContainText(/local verification|ready[- ]to[- ]run/i)
+    await expect(primaryContent).toHaveText('{"name":"midnight-theme"}')
     await page.reload()
     await expect(evidence).toBeVisible()
     await page.goto(latest)
     await expect(evidence).toBeVisible()
+    await expect(primaryContent).toHaveText('{"name":"midnight-theme"}')
     for (const token of ['herdr-app%2ftheme', 'herdr-app%252Ftheme', 'herdr-app/theme']) {
       const response = await page.goto(`/r/team-tools/${token}/midnight-theme`)
       expect(response?.status(), token).toBe(404)

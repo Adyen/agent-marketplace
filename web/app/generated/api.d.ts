@@ -1007,7 +1007,7 @@ export interface components {
             coordinate: components["schemas"]["ResourceCoordinate"];
             files: components["schemas"]["InspectionFile"][];
             /** @enum {string} */
-            primary_path: "SKILL.md" | "COMMAND.md" | "AGENT.md" | "HOOK.md" | ".mcp.json" | "COLLECTION.json";
+            primary_path: "SKILL.md" | "COMMAND.md" | "AGENT.md" | "HOOK.md" | ".mcp.json" | "COLLECTION.json" | "PLACE-PACKAGE.json";
             revision_digest: string;
             /** @enum {string} */
             schema_version: "v1";

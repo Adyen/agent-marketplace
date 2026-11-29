@@ -401,7 +401,7 @@ export function normalizeInspectionManifest(input: unknown, expected?: ExpectedR
   const coordinate = stringRecord(object.coordinate, 'coordinate') as InspectionManifest['coordinate']
   for (const [field, value] of Object.entries(coordinate)) requiredString(value, `coordinate.${field}`)
   const coordinateKind = requiredString(coordinate.kind, 'coordinate.kind')
-  if (!isBaseResourceKind(coordinateKind)) throw new ApiValidationError('inspection kind is unsupported')
+  if (!isBaseResourceKind(coordinateKind) && !isScopedResourceKind(coordinateKind)) throw new ApiValidationError('inspection kind is unsupported')
   const revision = requiredDigest(object.revision_digest, 'revision_digest')
   if (expected?.contentDigest !== undefined && revision !== expected.contentDigest) throw new ApiValidationError('inspection revision does not match request')
   validateRequestedCoordinate(coordinate, expected)
@@ -436,7 +436,8 @@ export function normalizeInspectionManifest(input: unknown, expected?: ExpectedR
   return { schema_version: 'v1', coordinate, revision_digest: revision, primary_path: primaryPath, files }
 }
 
-function inspectionPrimaryPath(kind: ResourceKind): InspectionManifest['primary_path'] {
+function inspectionPrimaryPath(kind: Exclude<ResourceKind, 'target-profile'>): InspectionManifest['primary_path'] {
+  if (isScopedResourceKind(kind)) return 'PLACE-PACKAGE.json'
   switch (kind) {
     case 'skill': return 'SKILL.md'
     case 'command': return 'COMMAND.md'
@@ -448,7 +449,8 @@ function inspectionPrimaryPath(kind: ResourceKind): InspectionManifest['primary_
   }
 }
 
-function inspectionPrimaryMediaPolicy(kind: ResourceKind): [string, InspectionFile['inspection_class']] {
+function inspectionPrimaryMediaPolicy(kind: Exclude<ResourceKind, 'target-profile'>): [string, InspectionFile['inspection_class']] {
+  if (isScopedResourceKind(kind)) return ['application/json', 'text']
   switch (kind) {
     case 'skill':
     case 'command':

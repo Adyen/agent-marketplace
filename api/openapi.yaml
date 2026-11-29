@@ -1889,7 +1889,7 @@ components:
         revision_digest:
           type: string
           pattern: "^sha256:[0-9a-f]{64}$"
-        primary_path: { type: string, enum: [SKILL.md, COMMAND.md, AGENT.md, HOOK.md, .mcp.json, COLLECTION.json] }
+        primary_path: { type: string, enum: [SKILL.md, COMMAND.md, AGENT.md, HOOK.md, .mcp.json, COLLECTION.json, PLACE-PACKAGE.json] }
         files:
           type: array
           items: { $ref: "#/components/schemas/InspectionFile" }

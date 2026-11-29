@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -29,6 +30,8 @@ const scopedTheme = {
     findings: [{ code: 'executable-script', severity: 'warn', message: 'Review the shipped script.' }],
   },
 }
+const scopedThemeContent = JSON.stringify({ name: scopedTheme.name })
+const scopedThemeContentDigest = `sha256:${createHash('sha256').update(scopedThemeContent).digest('hex')}`
 
 const items = landingFixtures?.items ?? [
   {
@@ -217,6 +220,19 @@ const server = createServer((request, response) => {
     }
     if (parts[6] === 'revisions' && ![item.content_digest, previousDigest].includes(requestedRevision)) return sendJson(response, 404, { error: 'revision not found' })
     if (parts[8] === 'inspection') {
+      if (scopedRequest) {
+        if (parts[9] === 'content') {
+          if (parts[10] !== undefined && parts[10] !== scopedThemeContentDigest) return sendJson(response, 404, { error: 'content not found' })
+          return sendJson(response, 200, { name: scopedTheme.name })
+        }
+        return sendJson(response, 200, {
+          schema_version: 'v1',
+          coordinate: { marketplace: 'e2e-marketplace', registry: scopedTheme.registry_id, kind: scopedTheme.kind, name: scopedTheme.name },
+          revision_digest: requestedRevision,
+          primary_path: 'PLACE-PACKAGE.json',
+          files: [{ path: 'PLACE-PACKAGE.json', content_digest: scopedThemeContentDigest, media_type: 'application/json', size: Buffer.byteLength(scopedThemeContent), inspection_class: 'text' }],
+        })
+      }
       if (parts[9] === 'content') {
         if (parts[10] === notesDigest) {
           response.writeHead(200, { 'Access-Control-Allow-Origin': appOrigin, 'Content-Type': 'text/markdown', 'X-Content-Type-Options': 'nosniff' })

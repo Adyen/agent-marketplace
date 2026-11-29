@@ -11,10 +11,14 @@ import { apiPath, devApiProxyTargets, isAbsoluteApiBase, wellKnownPath } from '~
 export { apiPath, devApiProxyTargets, isAbsoluteApiBase, normalizeApiBase, wellKnownPath } from '~/lib/api-base'
 export { isResourceKind } from '~/lib/resource-kind'
 
-const placeHeaders = { 'X-Agent-Marketplace-Features': 'target-profile-place-v1' }
+const placeRead = { headers: { 'X-Agent-Marketplace-Features': 'target-profile-place-v1' } }
 
 function placeReadOptions(kind: ResourceKind) {
-  return kind === 'target-profile' || isScopedResourceKind(kind) ? { headers: placeHeaders } : undefined
+  return kind === 'target-profile' || isScopedResourceKind(kind) ? placeRead : undefined
+}
+
+function scopedInspectionOptions(kind: ResourceKind) {
+  return isScopedResourceKind(kind) ? placeRead : undefined
 }
 
 export function selectMarketplacePublicApiBase(isDev: boolean, publicBase: string | undefined): string | undefined {
@@ -51,8 +55,8 @@ export function createMarketplaceApi(fetcher: ApiFetcher, apiBase?: string) {
     getRegistryHistory: (registry: string) => fetcher<unknown>(registryHistoryPath(apiBase, registry)).then(normalizeRegistryHistory),
     search: (params: SearchParams) =>
       fetcher<unknown>(apiPath(apiBase, '/search'), {
+        ...placeRead,
         query: serializeSearchQuery(params),
-        headers: placeHeaders,
       }).then(normalizeSearchResult),
     getResource: (registry: string, kind: ResourceKind, name: string) =>
       fetcher<unknown>(resourcePath(apiBase, registry, kind, name), placeReadOptions(kind)).then(payload => normalizeResourceRevision(payload, { registry, kind, name })),
@@ -61,11 +65,11 @@ export function createMarketplaceApi(fetcher: ApiFetcher, apiBase?: string) {
     getResourceRevision: (registry: string, kind: ResourceKind, name: string, revision: string) =>
       fetcher<unknown>(resourceRevisionPath(apiBase, registry, kind, name, revision), placeReadOptions(kind)).then(payload => normalizeResourceRevision(payload, { registry, kind, name, contentDigest: revision })),
     getResourceInspection: (registry: string, kind: ResourceKind, name: string, revision: string) =>
-      fetcher<unknown>(resourceInspectionPath(apiBase, registry, kind, name, revision)).then(payload => normalizeInspectionManifest(payload, { registry, kind, name, contentDigest: revision })),
+      fetcher<unknown>(resourceInspectionPath(apiBase, registry, kind, name, revision), scopedInspectionOptions(kind)).then(payload => normalizeInspectionManifest(payload, { registry, kind, name, contentDigest: revision })),
     getResourceInspectionContent: (registry: string, kind: ResourceKind, name: string, revision: string, mediaType: InspectionFile['media_type'] = 'text/plain') =>
-      fetcher<string | Blob>(resourceInspectionContentPath(apiBase, registry, kind, name, revision), { responseType: isRasterMediaType(mediaType) ? 'blob' : 'text' }),
+      fetcher<string | Blob>(resourceInspectionContentPath(apiBase, registry, kind, name, revision), { ...scopedInspectionOptions(kind), responseType: isRasterMediaType(mediaType) ? 'blob' : 'text' }),
     getResourceInspectionFile: (registry: string, kind: ResourceKind, name: string, revision: string, digest: string, mediaType?: InspectionFile['media_type']) =>
-      fetcher<string | Blob>(resourceInspectionFilePath(apiBase, registry, kind, name, revision, digest), { responseType: isRasterMediaType(mediaType) ? 'blob' : 'text' }),
+      fetcher<string | Blob>(resourceInspectionFilePath(apiBase, registry, kind, name, revision, digest), { ...scopedInspectionOptions(kind), responseType: isRasterMediaType(mediaType) ? 'blob' : 'text' }),
   }
 }
 
