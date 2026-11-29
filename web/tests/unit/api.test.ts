@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { apiPath, createMarketplaceApi, devApiProxyTargets, isRasterMediaType, isResourceKind, normalizeApiBase, resourceInspectionContentPath, resourceInspectionPath, resourcePath, resourceRevisionPath, resourceRevisionsPath, selectMarketplaceApiBase, selectMarketplaceFetcher, selectMarketplacePublicApiBase, serializeSearchQuery, registryHistoryPath, registryPath, wellKnownPath } from '../../app/lib/api'
 import { RESOURCE_KINDS } from '../../app/types/marketplace'
 import { ApiValidationError, MAX_ASSESSMENT_FINDINGS, MAX_RESOURCE_REQUIREMENTS, MAX_RESOURCE_REVISION_ENTRIES, MAX_REGISTRY_HISTORY_ENTRIES, normalizeInspectionManifest, normalizeMarketplace, normalizeResourceRevision, normalizeResourceRevisions, normalizeSearchResult, normalizeRegistry, normalizeRegistryHistory, normalizeRegistrySummaries, normalizeWellKnown } from '../../app/lib/validation'
-import type { ApiFetcher, SearchParams } from '../../app/types/marketplace'
+import type { ApiFetcher, FetchOptions, SearchParams } from '../../app/types/marketplace'
 
 function revisionPayload(contentDigest: string, overrides: Record<string, unknown> = {}) {
   const coordinate = { marketplace: 'marketplace', registry: 'team/tools', kind: 'skill', name: 'code review' }
@@ -268,6 +268,48 @@ describe('Marketplace API URL handling', () => {
     expect(() => normalizeInspectionManifest({ ...payload, files: [{ ...payload.files[0], media_type: 'text/plain' }] })).toThrow(/primary media policy/)
     expect(() => normalizeInspectionManifest({ ...payload, files: [{ ...payload.files[0] }, { ...payload.files[0], path: 'support/COMMAND.md' }] })).toThrow(/path is not canonical/)
     expect(() => normalizeInspectionManifest({ ...payload, findings: [{ code: 'warn', severity: 'warn' }] })).toThrow(/findings are unsupported/)
+  })
+
+  describe('scoped package inspection', () => {
+    const revision = `sha256:${'f'.repeat(64)}`
+    const scoped = { registry: 'registry', kind: 'herdr-app/theme', name: 'midnight-theme' } as const
+    const ordinary = { registry: 'registry', kind: 'skill', name: 'review' } as const
+    const makeManifest = (coordinate = scoped as typeof scoped | typeof ordinary, primaryPath = 'PLACE-PACKAGE.json') => ({
+      schema_version: 'v1', coordinate: { marketplace: 'marketplace', ...coordinate }, revision_digest: revision, primary_path: primaryPath,
+      files: [{ path: primaryPath, content_digest: revision, media_type: 'application/json', size: 25, inspection_class: 'text' }],
+    })
+    const manifest = makeManifest()
+    const expected = { ...scoped, contentDigest: revision }
+
+    it.each([
+      ['a target profile', { coordinate: { ...manifest.coordinate, kind: 'target-profile' } }, /inspection kind is unsupported/],
+      ['a noncanonical primary path', { primary_path: 'SKILL.md', files: [{ ...manifest.files[0], path: 'SKILL.md' }] }, /inspection primary path is invalid/],
+      ['a noncanonical primary media type', { files: [{ ...manifest.files[0], media_type: 'text/markdown' }] }, /primary media policy is not canonical/],
+      ['a different scoped kind', { coordinate: { ...manifest.coordinate, kind: 'herdr-app/mod' } }, /coordinate.kind does not match/],
+      ['a different name', { coordinate: { ...manifest.coordinate, name: 'other-theme' } }, /coordinate.name does not match/],
+    ])('rejects %s even if the rest of the scoped manifest is valid', (_label, overrides, message) => {
+      expect(() => normalizeInspectionManifest({ ...manifest, ...overrides }, expected)).toThrow(message)
+    })
+
+    it('opts into each scoped inspection read without changing ordinary reads', async () => {
+      const calls: Array<{ request: string, options?: FetchOptions }> = []
+      const fetcher: ApiFetcher = async <T>(request: string, options?: FetchOptions) => {
+        calls.push({ request, options })
+        if (!request.endsWith('/inspection')) return 'body' as T
+        if (request.includes('/herdr-app%2Ftheme/')) return manifest as T
+        const baseManifest = makeManifest(ordinary, 'SKILL.md')
+        baseManifest.files[0]!.media_type = 'text/markdown'
+        return baseManifest as T
+      }
+      const api = createMarketplaceApi(fetcher, '/api/v1')
+      for (const { registry, kind, name } of [scoped, ordinary]) {
+        await expect(api.getResourceInspection(registry, kind, name, revision)).resolves.toMatchObject({ coordinate: { kind, name }, primary_path: kind === 'skill' ? 'SKILL.md' : 'PLACE-PACKAGE.json' })
+        await api.getResourceInspectionContent(registry, kind, name, revision)
+        await api.getResourceInspectionFile(registry, kind, name, revision, revision)
+      }
+      const feature = { 'X-Agent-Marketplace-Features': 'target-profile-place-v1' }
+      expect(calls.map(({ options }) => options?.headers)).toEqual([feature, feature, feature, undefined, undefined, undefined])
+    })
   })
 
   it('accepts API-only well-known metadata without browser templates', () => {
