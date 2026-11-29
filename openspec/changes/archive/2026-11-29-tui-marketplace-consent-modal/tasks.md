@@ -7,4 +7,4 @@
 
 - [x] 2.1 Add spec-annotated Go tests in `internal/tui/discovery_test.go`, `internal/tui/modal_frame_test.go`, and `internal/tui/terminal_size_contract_test.go`.
 - [x] 2.2 Add or extend a real-terminal TUI QA journey under `tools/tui-qa/tests/` proving the framed consent modal, scroll, cancel, and confirm flows, and update `tools/tui-qa/README.md`.
-- [ ] 2.3 Run `make validate`, `make spec-check`, and `make tui-qa`.
+- [x] 2.3 Run `make validate`, `make spec-check`, and `make tui-qa`.
