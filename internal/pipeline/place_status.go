@@ -127,13 +127,13 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		if bindErr == nil && targetprofile.RequireApproval(binding) == nil {
 			approval = "approved"
 			approvedRoots[targetID] = root
+			approvedProfiles[identity] = append([]byte(nil), raw...)
 		}
 		view.Targets = append(view.Targets, PlaceTargetView{
 			TargetID: targetID, Enabled: true, ApprovalStatus: approval, CanonicalRoot: root,
 			InstallationID:  placeInstallationID(targetID, root, environment.CanonicalStateRoot),
 			ProfileRevision: identity.RevisionDigest,
 		})
-		approvedProfiles[identity] = append([]byte(nil), raw...)
 	}
 	if len(approvedRoots) == 0 || len(approvedProfiles) == 0 {
 		return view, warnings

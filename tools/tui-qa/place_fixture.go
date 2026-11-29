@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,7 +31,7 @@ type packageFixture struct {
 	kind, name, destination, body string
 	setup                         []string
 	requires                      []string
-	verified                      bool
+	outcome                       string
 }
 
 func main() {
@@ -98,18 +99,55 @@ func seed() error {
 	if err := targetprofile.RecordApproval(binding); err != nil {
 		return err
 	}
+	pendingProfile := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+id: pending-app
+label: Pending App
+platforms: [macos, linux]
+roots:
+  user:
+    default:
+      macos: {base: home, path: pending-app}
+      linux: {base: home, path: pending-app}
+    allowed_bases: [home]
+kinds:
+  mod: {deliver: place, into: [mods/]}
+`)
+	pendingIdentity := targetprofile.Identity{
+		TargetID: "pending-app",
+		SourceID: fmt.Sprintf("marketplace:%s#%s/%s/%s",
+			url.QueryEscape(marketplaceURL), url.QueryEscape(marketplaceID),
+			url.QueryEscape(registryID), url.QueryEscape("profiles/pending-app.yaml")),
+		RevisionDigest: hash(string(pendingProfile)),
+	}
+	if _, err := targetprofile.Parse(pendingProfile, pendingIdentity); err != nil {
+		return err
+	}
+	pendingRoot := filepath.Join(home, "pending-app")
+	if err := os.MkdirAll(pendingRoot, 0o700); err != nil {
+		return err
+	}
+	if err := writeTargetProfileCache(cacheRoot, marketplaceURL, marketplaceID, registryID, pendingIdentity, pendingProfile); err != nil {
+		return err
+	}
 
 	packages := []packageFixture{
-		{"herdr-app/mod", "pane-switcher", "mods/pane-switcher/main.js", "export const pane = true\n", []string{"Enable pane-switcher in Herdr settings."}, nil, true},
-		{"herdr-app/layout", "workspace-bundle", "layouts/workspace-bundle/layout.json", "{\"layout\":\"workspace\"}\n", nil, []string{"herdr-app/mod/link-opener"}, false},
-		{"herdr-app/theme", "midnight-theme", "themes/midnight-theme/theme.css", ":root { color-scheme: dark; }\n", nil, nil, false},
-		{"herdr-app/mod", "queue-board", "mods/queue-board/main.js", "export const queue = true\n", nil, nil, false},
+		{"herdr-app/mod", "pane-switcher", "mods/pane-switcher/main.js", "export const pane = true\n", []string{"Enable pane-switcher in Herdr settings."}, nil, "pass"},
+		{"herdr-app/layout", "workspace-bundle", "layouts/workspace-bundle/layout.json", "{\"layout\":\"workspace\"}\n", nil, []string{"herdr-app/mod/link-opener"}, ""},
+		{"herdr-app/theme", "midnight-theme", "themes/midnight-theme/theme.css", ":root { color-scheme: dark; }\n", nil, nil, ""},
+		{"herdr-app/mod", "queue-board", "mods/queue-board/main.js", "export const queue = true\n", nil, nil, ""},
+		{"herdr-app/mod", "helper-preview", "mods/helper-preview/main.js", "export const helperPreview = true\n", nil, nil, "fail"},
+		{"pending-app/mod", "pending-helper", "mods/pending-helper/main.js", "export const pendingHelper = true\n", nil, nil, ""},
 	}
 	resources := []lockfile.MarketplaceResourceLock{{
 		RegistryName: registryName, RegistryID: registryID, Kind: "target-profile", Name: identity.TargetID,
 		Revision: identity.RevisionDigest, ContentDigest: lockfile.Digest(identity.RevisionDigest),
 		ProfileIdentity: &identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	}}
+	resources = append(resources, lockfile.MarketplaceResourceLock{
+		RegistryName: registryName, RegistryID: registryID, Kind: "target-profile", Name: pendingIdentity.TargetID,
+		Revision: pendingIdentity.RevisionDigest, ContentDigest: lockfile.Digest(pendingIdentity.RevisionDigest),
+		ProfileIdentity: &pendingIdentity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
+	})
 	var installed []ownership.PlacePackage
 	cache := marketplace.NewCache(cacheRoot)
 	for i, pkg := range packages {
@@ -117,7 +155,11 @@ func seed() error {
 			SourcePath: "payload/" + filepath.Base(pkg.destination), DestinationPath: pkg.destination,
 			Mode: 0o644, Bytes: []byte(pkg.body),
 		}}
-		artifact, err := hccartifact.NewPlaceArtifactWithMetadata(pkg.kind, pkg.name, identity, files, pkg.setup)
+		packageIdentity := identity
+		if pkg.kind == "pending-app/mod" {
+			packageIdentity = pendingIdentity
+		}
+		artifact, err := hccartifact.NewPlaceArtifactWithMetadata(pkg.kind, pkg.name, packageIdentity, files, pkg.setup)
 		if err != nil {
 			return err
 		}
@@ -178,6 +220,9 @@ func seed() error {
 		if err := os.WriteFile(metadataPath, encoded, 0o600); err != nil {
 			return err
 		}
+		if packageIdentity == pendingIdentity {
+			continue
+		}
 		archivePath := cache.PlaceholderArchivePath(archiveDigest)
 		if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
 			return err
@@ -207,11 +252,11 @@ func seed() error {
 			Binding: binding, GenerationKey: strings.TrimPrefix(generation, "sha256:"),
 			Files: []ownership.PlaceFile{file}, DeclaredRequires: pkg.requires, ManualSetup: pkg.setup,
 		}
-		if pkg.verified {
+		if pkg.outcome != "" {
 			ownerPkg.Verification = &ownership.PlaceVerification{
 				Binding: binding, GenerationKey: ownerPkg.GenerationKey, Check: "initial-load",
 				Scope: "eager-package-load", HostVersion: "1.2.3", HostVersionStatus: "verified",
-				Outcome: "pass", EvidenceSource: "initial-load",
+				Outcome: pkg.outcome, EvidenceSource: "initial-load",
 			}
 		}
 		installed = append(installed, ownerPkg)
@@ -219,7 +264,6 @@ func seed() error {
 			return err
 		}
 	}
-
 	doc, err := lockfile.Normalize(lockfile.Document{
 		APIVersion: lockfile.APIVersionV2, Scope: lockfile.ScopeUser,
 		Marketplaces: []lockfile.MarketplaceLock{{
@@ -233,7 +277,7 @@ func seed() error {
 	}
 	configPath := filepath.Join(home, ".agents", "config.yaml")
 	configData := []byte(fmt.Sprintf(`apiVersion: agent-marketplace/v4
-targets: [factory, herdr-app]
+targets: [factory, herdr-app, pending-app]
 sources:
   m:
     marketplace: %s
@@ -241,11 +285,14 @@ resources:
   m:
     include:
       - %s/target-profile/herdr-app
+      - %s/target-profile/pending-app
       - %s/herdr-app%%2Fmod/pane-switcher
       - %s/herdr-app%%2Flayout/workspace-bundle
       - %s/herdr-app%%2Ftheme/midnight-theme
       - %s/herdr-app%%2Fmod/queue-board
-`, marketplaceURL, registryName, registryName, registryName, registryName, registryName))
+      - %s/herdr-app%%2Fmod/helper-preview
+      - %s/pending-app%%2Fmod/pending-helper
+`, marketplaceURL, registryName, registryName, registryName, registryName, registryName, registryName, registryName, registryName))
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		return err
 	}
@@ -286,6 +333,18 @@ func writePlaceFile(root, relative string, bytes []byte) error {
 		return err
 	}
 	return os.WriteFile(file, bytes, 0o644)
+}
+
+func writeTargetProfileCache(cacheRoot, endpoint, instanceID, registryID string, identity targetprofile.Identity, raw []byte) error {
+	key := strings.Join([]string{
+		endpoint, instanceID, registryID, identity.TargetID, identity.SourceID, identity.RevisionDigest,
+	}, "\x00")
+	sum := sha256.Sum256([]byte(key))
+	path := filepath.Join(cacheRoot, "target-profiles", hex.EncodeToString(sum[:])+".yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
 }
 
 func hash(value string) string {

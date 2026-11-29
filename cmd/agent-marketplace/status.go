@@ -30,6 +30,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/skill"
+	"github.com/Adyen/agent-marketplace/internal/tui"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
@@ -1007,7 +1008,7 @@ func writeStatusSections(out io.Writer, view statusView) error {
 				RuntimeEvidence: row.RuntimeEvidence,
 			}
 			for _, line := range config.FormatPlacePackageEvidence(evidence) {
-				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", row.Kind, row.Name, line); err != nil {
+				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", row.Kind, row.Name, tui.TerminalSafeLine(line)); err != nil {
 					return err
 				}
 			}

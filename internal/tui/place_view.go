@@ -85,6 +85,8 @@ func placePackageListStatus(pkg *pipeline.PlaceStatusRow, collisions []pipeline.
 		status = append(status, "not-configured")
 	} else if pkg.Verification == "verification-pending" {
 		status = append(status, "verification pending")
+	} else if pkg.Verification == "failed" {
+		status = append(status, "verification failed")
 	} else if pkg.Verification == "passed" {
 		status = append(status, "passed")
 	}
@@ -123,6 +125,9 @@ func placeRowGlyph(r row) string {
 	}
 	if len(r.PlaceCollisions) > 0 || r.PlacePackage.Verification == "not-configured" {
 		return "!"
+	}
+	if r.PlacePackage.Verification == "failed" {
+		return "✗"
 	}
 	if r.PlacePackage.Verification == "passed" {
 		return "●"

@@ -66,7 +66,16 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "beta-skill").expect({ timeout: 30_000 });
     await locate(terminal, "~ in sync").unique().expect();
   });
+  await step("pending profile skips its uncached package archive", () => terminal.write("e"), async () => {
+    await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+    const screen = await terminal.text();
+    assert.doesNotMatch(screen, /pending-helper|place-archive-missing/);
+  });
+  await step("return from baseline warnings", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+  });
   const fixture = journey.current();
+  const acquisitionRequests = marketplaceStub?.acquisitionDataRequestCount() ?? 0;
   const collisionPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "queue-board", "main.js");
   const unmanaged = fs.readFileSync(collisionPath);
   await step("selected place target and package states appear in the list", () => {}, async () => {
@@ -81,6 +90,29 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "not-configured").expect();
     await locate(terminal, "unowned collision").expect();
   });
+  await step("open pending target search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter for pending target", () => terminal.write("pending-app"), async () => {
+    await locate(terminal, "/ pending-app").unique().expect();
+  });
+  await step("apply pending target filter", () => terminal.write("\r"), async () => {
+    await locate(terminal, "Target pending-app").unique().expect();
+    await locate(terminal, "pending-approval").expect();
+  });
+  await step("inspect pending target root", () => terminal.write("\r"), async () => {
+    await locate(terminal, "target: pending-app").unique().expect();
+    await locate(terminal, "approval: pending-approval").unique().expect();
+    await locate(terminal, "home/pending-app").unique().expect();
+  });
+  await step("return to Place target list", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+  });
+  await step("clear pending target filter", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "/ pending-app").expect({ not: true });
+  });
+  assert.equal(marketplaceStub?.acquisitionDataRequestCount() ?? 0, acquisitionRequests,
+    "cached pending profile inspection must not request Marketplace data");
   await step("harness modal shows the selected place target", () => terminal.write("H"), async () => {
     await locate(terminal, "herdr-app").unique().expect();
   });
@@ -186,6 +218,29 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("clear the theme filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ midnight-theme").expect({ not: true });
   });
+  await step("open failed package search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter by failed package name", () => terminal.write("helper-preview"), async () => {
+    await locate(terminal, "/ helper-preview").unique().expect();
+  });
+  await step("show failed verification in the selected row", () => terminal.write("\r"), async () => {
+    await locate(terminal, "helper-preview").expect();
+    await locate(terminal, "verification failed").expect();
+    await locate(terminal, "✗").unique().expect();
+    await locate(terminal, /Status:\s*verification failed/).unique().expect();
+  });
+  await step("inspect failed package evidence", () => terminal.write("\r"), async () => {
+    await locate(terminal, "failed").expect();
+    await locate(terminal, "unverified").expect();
+    await locate(terminal, "runtime evidence: not exercised").unique().expect();
+  });
+  await step("return to failed package list", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+  });
+  await step("clear failed package filter", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "/ helper-preview").expect({ not: true });
+  });
   await step("open collision search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
   });
@@ -214,6 +269,38 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("clear the collision filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ queue-board").expect({ not: true });
+  });
+  const repositoryConfigPath = path.join(fixture.repo, ".agents", "config.yaml");
+  const repositoryLockPath = path.join(fixture.repo, ".agents", "lock.yaml");
+  const userLockPath = path.join(fixture.home, ".agents", "lock.yaml");
+  const repositoryConfig = fs.readFileSync(repositoryConfigPath);
+  const repositoryLock = fs.readFileSync(repositoryLockPath);
+  const userLock = fs.readFileSync(userLockPath);
+  const missingSelectionConfig = repositoryConfig.toString("utf8").replace(
+    "      - skill/beta-skill\n",
+    "      - skill/beta-skill\n      - skill/missing-place-warning\n",
+  );
+  assert.notEqual(missingSelectionConfig, repositoryConfig.toString("utf8"));
+  const movedRoot = path.join(fixture.root, "herdr-app-unavailable");
+  fs.writeFileSync(repositoryConfigPath, missingSelectionConfig);
+  fs.renameSync(fixture.env.HERDR_APP_HOME!, movedRoot);
+  await step("reload with independent inspection warnings", () => terminal.write("r"), async () => {
+    await locate(terminal, "missing-place-warning").unique().expect();
+  });
+  await step("open both inspection warnings", () => terminal.write("e"), async () => {
+    await locate(terminal, "missing-place-warning").unique().expect();
+    await locate(terminal, "target.place.ownership-unavailable").unique().expect();
+    assert.deepEqual(fs.readFileSync(repositoryLockPath), repositoryLock);
+    assert.deepEqual(fs.readFileSync(userLockPath), userLock);
+    assert.deepEqual(fs.readFileSync(path.join(movedRoot, "mods", "queue-board", "main.js")), unmanaged);
+  });
+  await step("close inspection warnings", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+  });
+  fs.renameSync(movedRoot, fixture.env.HERDR_APP_HOME!);
+  fs.writeFileSync(repositoryConfigPath, repositoryConfig);
+  await step("reload restored fixture", () => terminal.write("r"), async () => {
+    await locate(terminal, "~ in sync").unique().expect();
   });
   await step("quit", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);

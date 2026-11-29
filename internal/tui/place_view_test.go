@@ -37,6 +37,12 @@ func TestPlaceTargetsPackagesAndDetails(t *testing.T) {
 					Placement: "placed", ProfileRevision: "profile-1", PackageRevision: "package-3",
 					Verification: "not-configured", RuntimeEvidence: "not exercised",
 				},
+				{
+					TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "helper-preview",
+					Placement: "placed", ProfileRevision: "profile-1", PackageRevision: "package-4",
+					CheckName: "initial-load", CheckScope: "eager-package-load",
+					Verification: "failed", RuntimeEvidence: "not exercised",
+				},
 			},
 			Collisions: []pipeline.PlaceCollision{{
 				TargetID: "herdr-app", PackageID: "package-2", Kind: "herdr-app/layout",
@@ -50,11 +56,19 @@ func TestPlaceTargetsPackagesAndDetails(t *testing.T) {
 	for _, want := range []string{
 		"Place targets", "herdr-app", "enabled", "approved", "pane-switcher",
 		"passed", "manual setup pending", "workspace-bundle", "unmet prerequisite",
-		"midnight-theme", "not-configured", "unowned collision",
+		"midnight-theme", "not-configured", "helper-preview", "verification failed", "unowned collision",
 	} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("place list is missing %q:\n%s", want, list)
 		}
+	}
+	selectPlaceRow(t, &m, "helper-preview", false)
+	failedRow := m.flatItems[m.cursor].Row
+	if failedRow.StatusText() != "verification failed" || failedRow.Glyph() != "[x]" ||
+		placeRowGlyph(failedRow) != "✗" ||
+		!strings.Contains(placeListRowText(failedRow), "verification failed") {
+		t.Fatalf("failed Place status text/glyph/list = %q/%q/%q",
+			failedRow.StatusText(), failedRow.Glyph(), placeListRowText(failedRow))
 	}
 
 	selectPlaceRow(t, &m, "herdr-app", true)

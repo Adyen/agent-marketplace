@@ -257,6 +257,8 @@ func (r row) status() rowStatus {
 			return rowStatus{"[*]", "●", "verified check passed"}
 		case "not-configured":
 			return rowStatus{"[!]", "⚠", "verification not-configured"}
+		case "failed":
+			return rowStatus{"[x]", "✗", "verification failed"}
 		case "verification-pending":
 			return rowStatus{"[*]", "◐", "verification pending"}
 		default:

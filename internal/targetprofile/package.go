@@ -189,12 +189,21 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 	for _, file := range files {
 		destinations[file.DestinationPath] = struct{}{}
 	}
+	packageRoot := "mods/" + name
 	for _, file := range files {
 		if kind == "herdr-app/layout" && herdrPlaceholderPattern.Match(file.Bytes) {
 			return fmt.Errorf("marketplace.package.layout-incomplete: unresolved layout placeholder")
 		}
 		for _, match := range herdrExternalScriptPattern.FindAllSubmatch(file.Bytes, -1) {
-			if _, ok := destinations[path.Clean(string(match[1]))]; !ok {
+			reference := string(match[1])
+			referenced := path.Clean(reference)
+			if kind == "herdr-app/mod" && (strings.HasPrefix(reference, "./") || strings.HasPrefix(reference, "../")) {
+				referenced = path.Join(path.Dir(file.DestinationPath), reference)
+				if !strings.HasPrefix(referenced, packageRoot+"/") {
+					return fmt.Errorf("marketplace.package.helper-unbundled: helper reference escapes package payload")
+				}
+			}
+			if _, ok := destinations[referenced]; !ok {
 				code := "marketplace.package.helper-unbundled"
 				if kind == "herdr-app/layout" {
 					code = "marketplace.package.layout-incomplete"
@@ -205,7 +214,6 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 		if kind != "herdr-app/mod" {
 			continue
 		}
-		packageRoot := "mods/" + name
 		for _, match := range herdrRelativeHelperPattern.FindAllSubmatch(file.Bytes, -1) {
 			referenced := path.Clean(path.Join(path.Dir(file.DestinationPath), string(match[1])))
 			if !strings.HasPrefix(referenced, packageRoot+"/") {

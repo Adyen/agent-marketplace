@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,20 +24,25 @@ func (s *Server) publishedPlaceEvidence(ctx context.Context, revision store.Asse
 	if err != nil {
 		return nil, err
 	}
-	raw, err := s.readPayloadBlob(ctx, revision.ArchiveDigest, s.artifactLimit())
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil
+	limit := s.artifactLimit()
+	raw, err := s.readPayloadBlob(ctx, revision.ArchiveDigest, limit)
+	var manualSetup []string
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, nil
+	case errors.Is(err, errPayloadReadLimit):
+		// The profile and indexed revision still provide evidence.
+	case err != nil:
+		return nil, err
+	case int64(len(raw)) <= limit:
+		archive, err := hccartifact.DecodeContentArchive(raw)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
-	archive, _, err := hccartifact.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	manualSetup, err := archive.PlaceManualSetup()
-	if err != nil {
-		return nil, err
+		manualSetup, err = archive.PlaceManualSetup()
+		if err != nil {
+			return nil, err
+		}
 	}
 	targetID, localKind, scoped := nameutil.SplitPlaceKind(revision.Coordinate.Kind)
 	if !scoped || targetID != identity.TargetID {

@@ -1128,8 +1128,8 @@ export interface components {
             description?: string;
             /** @description Optional. How many distinct reporting installations enabled this resource in their latest reported configuration within the last 30 days, derived from inventory telemetry matched by Git identity or explicit coordinates from this Marketplace. Counts describe enabled configuration, not verified installation events or unique users, and can undercount non-reporting installations. Present only when the instance reports adoption for this registry; absent means unknown rather than zero. */
             installation_count?: number;
-            /** @enum {string} */
-            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+            /** @description Scoped Place kinds and target-profile are returned only with X-Agent-Marketplace-Features set to target-profile-place-v1. */
+            kind: ("skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection") | string | "target-profile";
             metadata?: {
                 [key: string]: string;
             };

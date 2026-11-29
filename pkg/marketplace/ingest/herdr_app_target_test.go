@@ -150,9 +150,9 @@ files:
 
 	root = t.TempDir()
 	repaired := strings.Replace(raw, "main.py", "mods/link-opener/main.py", 1)
-	repaired = strings.Replace(repaired, "destination_path: mods/link-opener/main.py", "destination_path: mods/link-opener/main.py\n  - source_path: helper.py\n    destination_path: mods/link-opener/helper.py", 1)
+	repaired = strings.Replace(repaired, "destination_path: mods/link-opener/main.py", "destination_path: mods/link-opener/main.py\n  - source_path: helper.py\n    destination_path: mods/link-opener/scripts/helper.py", 1)
 	writeHerdrIngestPackage(t, root, "herdr-app/mod", "link-opener", repaired, map[string]string{
-		"mods/link-opener/main.py": `open("./helper.py")`,
+		"mods/link-opener/main.py": `Path(__file__).parent / "./scripts/helper.py"`,
 		"helper.py":                "def open_link():\n    return True\n",
 	})
 	if _, err := buildHerdrIngestResult(t, root, identity, profileBytes, "herdr-app/mod", "link-opener"); err != nil {

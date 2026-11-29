@@ -87,6 +87,29 @@ describe('published target profile evidence', () => {
     vi.unstubAllGlobals()
   })
 
+  // spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
+  it('does not claim manual setup was not declared when archive notes are absent', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { docsEnabled: false } }))
+    const detail = mount(ResourceDetailView, {
+      props: {
+        resource: {
+          ...resource,
+          published_evidence: { ...evidence, manual_setup: undefined },
+        },
+        registry: 'tools',
+        kind: coordinate.kind,
+        name: coordinate.name,
+        canonicalUrl: 'https://market.example',
+        browserBase: '',
+      },
+      global: { stubs },
+    })
+    const published = detail.get('[data-testid="published-evidence"]')
+    expect(published.text()).not.toContain('Manual setup')
+    expect(published.text()).not.toContain('None declared')
+    vi.unstubAllGlobals()
+  })
+
   // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
   it('rejects verified or unsupported published verification outcomes', () => {
     for (const verification of [

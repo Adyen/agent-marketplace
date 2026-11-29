@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,7 +19,6 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
 func syncDeployedPlace(ctx context.Context, resolved ResolveResult, offline bool, repoRoot string) (PlaceSyncResult, error) {
@@ -227,9 +225,14 @@ func syncPlaceUpserts(
 		}
 		requirementWarnings, err := placeRequirementWarnings(group)
 		if err != nil {
-			return result, fmt.Errorf("read place prerequisites for target %s: %w", group.identity.TargetID, err)
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			result.RequirementWarnings = append(result.RequirementWarnings,
+				fmt.Errorf("target.place.prerequisite-evidence-unavailable: target %s: %w", group.identity.TargetID, err))
+		} else {
+			result.RequirementWarnings = append(result.RequirementWarnings, requirementWarnings...)
 		}
-		result.RequirementWarnings = append(result.RequirementWarnings, requirementWarnings...)
 	}
 	if repoRoot != "" {
 		result.VerificationWarnings, err = runPlaceInitialLoadChecks(ctx, groups, environment, repoRoot)
@@ -242,6 +245,9 @@ func syncPlaceUpserts(
 }
 
 func placeRequirementWarnings(group *placeSyncGroup) ([]error, error) {
+	if len(group.packages) == 0 {
+		return nil, nil
+	}
 	owner, err := ownership.Open(group.binding.CanonicalRoot, ownership.WithStateRoot(group.binding.CanonicalStateRoot))
 	if err != nil {
 		return nil, err
@@ -254,28 +260,28 @@ func placeRequirementWarnings(group *placeSyncGroup) ([]error, error) {
 	if err != nil {
 		return nil, err
 	}
-	installed := make(map[string]struct{}, len(projection.Packages)+len(group.packages))
-	for _, pkg := range projection.Packages {
-		installed[pkg.Kind+"/"+pkg.Name] = struct{}{}
-	}
-	for _, pkg := range group.packages {
-		installed[pkg.Pin.Kind+"/"+pkg.Pin.Name] = struct{}{}
+	installed := make(map[string]struct{}, len(projection.Packages))
+	byID := make(map[string]ownership.PlacePackage, len(projection.Packages))
+	for _, owned := range projection.Packages {
+		installed[owned.Kind+"/"+owned.Name] = struct{}{}
+		byID[owned.ID] = owned
 	}
 	var warnings []error
 	for _, pkg := range group.packages {
-		var requirements []store.ResourceRequirement
-		if strings.TrimSpace(pkg.Revision.Requires) != "" {
-			if err := json.Unmarshal([]byte(pkg.Revision.Requires), &requirements); err != nil {
-				return nil, fmt.Errorf("decode requirements for %s/%s: %w", pkg.Pin.Kind, pkg.Pin.Name, err)
-			}
+		owned, ok := byID[placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)]
+		if !ok || owned.Binding != pkg.Pin.LockHostPackageIdentity {
+			return nil, fmt.Errorf("selected package %s/%s is missing from the committed ownership projection",
+				pkg.Pin.Kind, pkg.Pin.Name)
 		}
-		for _, requirement := range requirements {
-			if _, ok := installed[requirement.Kind+"/"+requirement.Name]; ok {
+		for _, requirement := range owned.DeclaredRequires {
+			if _, ok := installed[requirement]; ok {
 				continue
 			}
+			separator := strings.LastIndexByte(requirement, '/')
+			requirementKind, requirementName := requirement[:separator], requirement[separator+1:]
 			warnings = append(warnings, &PlaceUnmetRequirementWarning{
 				ResourceKind: pkg.Pin.Kind, ResourceName: pkg.Pin.Name,
-				RequirementKind: requirement.Kind, RequirementName: requirement.Name,
+				RequirementKind: requirementKind, RequirementName: requirementName,
 			})
 		}
 	}

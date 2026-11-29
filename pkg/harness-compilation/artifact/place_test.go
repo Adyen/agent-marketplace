@@ -134,12 +134,13 @@ func TestPlaceArtifactPersistsManualSetupWithoutChangingEmptyMetadata(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	empty, err := NewPlaceArtifactWithMetadata("herdr-app/mod", "pane-switcher", profile, files, nil)
+	empty, err := NewPlaceArtifactWithMetadata("herdr-app/mod", "pane-switcher", profile, files, []string{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(legacy.Payload, empty.Payload) {
-		t.Fatalf("empty manual_setup changed canonical bytes:\n%s\n%s", legacy.Payload, empty.Payload)
+	const preMetadataPayload = `{"name":"pane-switcher","files":[{"source_path":"main.js","destination_path":"mods/pane-switcher/main.js","mode":420,"bytes":"ZXhwb3J0IGNvbnN0IHBhbmUgPSB0cnVlCg=="}]}`
+	if string(legacy.Payload) != preMetadataPayload || string(empty.Payload) != preMetadataPayload {
+		t.Fatalf("empty manual_setup changed pre-metadata canonical bytes:\nlegacy=%s\nexplicit=%s", legacy.Payload, empty.Payload)
 	}
 
 	withSetup, err := NewPlaceArtifactWithMetadata(

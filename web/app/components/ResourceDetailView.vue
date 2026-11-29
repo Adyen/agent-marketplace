@@ -290,10 +290,9 @@ function formatValue(value: unknown): string {
         <div><dt class="text-muted">Verification</dt><dd class="text-toned">{{ resource.published_evidence.check ? `${resource.published_evidence.check.name} (${resource.published_evidence.check.scope}), declared only` : 'not-configured, unverified' }}</dd></div>
       </dl>
       <p v-if="resource.published_evidence.host_observations?.length" class="mt-3 text-sm text-toned">Declared host observations: {{ resource.published_evidence.host_observations.map(item => `${item.range} (${item.date})`).join(', ') }}</p>
-      <section class="mt-3" aria-label="Published manual setup">
+      <section v-if="resource.published_evidence.manual_setup?.length" class="mt-3" aria-label="Published manual setup">
         <h3 class="text-sm font-medium text-highlighted">Manual setup</h3>
-        <ul v-if="resource.published_evidence.manual_setup?.length" class="list-disc pl-5 text-sm text-toned"><li v-for="item in resource.published_evidence.manual_setup" :key="item">{{ item }}</li></ul>
-        <p v-else class="text-sm text-muted">None declared.</p>
+        <ul class="list-disc pl-5 text-sm text-toned"><li v-for="item in resource.published_evidence.manual_setup" :key="item">{{ item }}</li></ul>
       </section>
       <section v-if="resource.published_evidence.requires?.length" class="mt-3" aria-label="Published prerequisites">
         <h3 class="text-sm font-medium text-highlighted">Requires</h3>
