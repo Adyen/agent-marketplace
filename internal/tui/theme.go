@@ -192,10 +192,6 @@ var (
 	styleWarningMsg = lipgloss.NewStyle().
 			Foreground(paletteMuted)
 
-	styleConfirmTitle = lipgloss.NewStyle().
-				Bold(true).
-				Foreground(paletteWarn)
-
 	styleFooterPending    = lipgloss.NewStyle().Foreground(paletteWarn)
 	styleFooterRefreshing = lipgloss.NewStyle().Foreground(paletteAccent)
 	styleFooterError      = lipgloss.NewStyle().Foreground(paletteErr)

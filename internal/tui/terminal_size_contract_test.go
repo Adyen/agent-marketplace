@@ -157,3 +157,27 @@ func TestCoreViewsFitSupportedMinimumWithRecoveryActions(t *testing.T) {
 		})
 	}
 }
+
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
+func TestMarketplaceConsentComposedViewFitsCommonSizes(t *testing.T) {
+	m := NewModel(t.TempDir(), t.TempDir())
+	m.pane = paneMarketplaceConsent
+	for _, size := range [][2]int{{50, 12}, {80, 24}, {120, 34}} {
+		m.width, m.height = size[0], size[1]
+		m.setMarketplaceConsentPreview("synthetic preview evidence")
+		output := ansi.Strip(m.View().Content)
+		assertTerminalBounds(t, output, size[0], size[1])
+		for _, required := range []string{
+			"Review before installing this revision.",
+			"[Y] Install",
+		} {
+			if !strings.Contains(output, required) {
+				t.Fatalf("consent view at %dx%d omitted %q:\n%s", size[0], size[1], required, output)
+			}
+		}
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if !cmdProducesQuitMsg(cmd) {
+		t.Fatal("Ctrl+C did not quit from Marketplace consent")
+	}
+}

@@ -130,8 +130,8 @@ func (m *Model) finishMarketplaceInstallReload(generation requestGeneration, err
 }
 
 func (m *Model) resizeMarketplaceConsentViewport(reset bool) {
-	m.marketplaceConsentViewport.SetWidth(max(1, m.width))
-	m.marketplaceConsentViewport.SetHeight(max(1, m.height-3))
+	m.marketplaceConsentViewport.SetWidth(modalInnerWidth(*m))
+	m.marketplaceConsentViewport.SetHeight(max(1, m.height-modalFrameRows-2))
 	m.marketplaceConsentViewport.SetContent(ansi.Hardwrap(m.marketplaceInstallPreview, m.marketplaceConsentViewport.Width(), true))
 	if reset {
 		m.marketplaceConsentViewport.GotoTop()
@@ -140,6 +140,7 @@ func (m *Model) resizeMarketplaceConsentViewport(reset bool) {
 
 func (m *Model) setMarketplaceConsentPreview(preview string) {
 	m.marketplaceInstallPreview = sanitizeTerminalData(preview, terminalMarkdownBody)
+	m.marketplaceConsentFindingCount = m.marketplacePreparedInstall.RiskFindingCount()
 	m.resizeMarketplaceConsentViewport(true)
 }
 
@@ -150,12 +151,24 @@ func (m *Model) clearMarketplaceConsent() {
 	m.marketplaceInstallIsSource = false
 	m.marketplacePreparedInstall = nil
 	m.marketplaceInstallPreview = ""
+	m.marketplaceConsentFindingCount = 0
 	m.marketplaceConsentViewport.SetContent("")
 	m.marketplaceConsentViewport.GotoTop()
 }
 
 func renderMarketplaceConsent(m Model) string {
-	return styleConfirmTitle.Render("Verified Marketplace install") + "\nInstall this exact verified revision?\n" + m.marketplaceConsentViewport.View()
+	t := m.currentTheme()
+	finding := "security findings"
+	if m.marketplaceConsentFindingCount == 1 {
+		finding = "security finding"
+	}
+	title := warnBoldStyle(t).Render(fmt.Sprintf("%d %s", m.marketplaceConsentFindingCount, finding))
+	return modalFrame(m, t.warn, title, []string{
+		"Review before installing this revision.",
+		m.marketplaceConsentViewport.View(),
+	}, []footerHint{
+		{"[Y]", "Install"}, {"[N]", "Cancel"}, {"Esc", "back"}, {"↑↓", ""}, {"Ctrl+C", "quit"},
+	})
 }
 
 func (m Model) handleMarketplaceConsentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
