@@ -58,7 +58,7 @@ journey.test("filtered command palette actions run sync, fold and clear-search",
   );
   assert.equal(fs.existsSync(alphaSkill), false, "alpha-skill was installed before the palette sync");
 
-  await runAction("sync", "Sync pending changes", async () => {
+  await runAction("sync pending", "Sync pending changes", async () => {
     await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
   });
   assert.equal(fs.readFileSync(alphaSkill, "utf8"), fixture.expectedAlphaSkillContent);

@@ -33,6 +33,7 @@ const (
 	actionEditConfig    paletteActionID = "edit-config"
 	actionHelp          paletteActionID = "help"
 	actionDiagnostics   paletteActionID = "diagnostics"
+	actionActivityLog   paletteActionID = "activity-log"
 	actionFoldToggle    paletteActionID = "fold-toggle"
 	actionFoldAll       paletteActionID = "fold-all"
 	actionExpandAll     paletteActionID = "expand-all"
@@ -67,6 +68,7 @@ func paletteActions() []paletteAction {
 		{actionEditConfig, "Edit config", "E"},
 		{actionHelp, "Help", "?"},
 		{actionDiagnostics, "View errors and diagnostics", "e"},
+		{actionActivityLog, "Activity / Sync Log", "N"},
 		{actionFoldToggle, "Toggle current fold", "za"},
 		{actionFoldAll, "Collapse all folds", "zM"},
 		{actionExpandAll, "Expand all folds", "zR"},
@@ -252,10 +254,7 @@ const paletteVisibleRows = 8
 // paletteTop is the row the palette layer hangs from: below the header and
 // the search row when a filter is applied.
 func (m Model) paletteTop() int {
-	if m.searchRowVisible() {
-		return 2
-	}
-	return 1
+	return m.screenLayout().listTop()
 }
 
 // paletteVisibleLimit bounds the visible action window to the terminal: the

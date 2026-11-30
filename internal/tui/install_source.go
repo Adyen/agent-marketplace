@@ -911,7 +911,7 @@ func (m Model) updateInstallSourceInstall(msg installSourceInstallMsg) (tea.Mode
 		m.finishInstallSourceOperation(msg.operation)
 		m.recordOperationFailure(operationMutation, diagnosticMutation, msg.err)
 		m.finishMutationReview()
-		m.pushToast("Source install failed: "+sanitizeTerminalData(msg.err.Error(), terminalSingleLine), 5*time.Second)
+		m.pushToastWithHistory("Source install failed: "+sanitizeTerminalData(msg.err.Error(), terminalSingleLine), "Source install failed", 5*time.Second)
 		return m, toastExpiryCmd(5 * time.Second)
 	}
 	generation := m.beginRequest(requestSnapshot)

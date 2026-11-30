@@ -88,7 +88,7 @@ func (m Model) handleViewSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if sel != original {
 			if err := saveViewPreferences(m.homeDir, sel); err != nil {
 				return m, func() tea.Msg {
-					return toastMsg{text: fmt.Sprintf("view preferences not saved: %v", err), duration: 5e9}
+					return toastMsg{text: fmt.Sprintf("view preferences not saved: %v", err), historyText: "View preferences could not be saved", duration: 5e9}
 				}
 			}
 		}

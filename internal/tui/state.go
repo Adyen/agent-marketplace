@@ -35,6 +35,7 @@ const (
 	paneViewSettings
 	paneBulkToggle
 	paneInstallSource
+	paneActivityLog
 )
 
 // rowLabelMemo is TUI view state cached on a row's opaque LabelMemo slot.
@@ -127,7 +128,7 @@ type Model struct {
 	foldedSections map[viewSettings]map[string]bool
 
 	// viewPrefsWarning holds the startup preference-load warning; it is
-	// surfaced once as a footer toast without touching authored config.
+	// surfaced once as a transient notification without touching authored config.
 	viewPrefsWarning string
 
 	// viewModal is the View settings modal state: the focused field and the
@@ -205,6 +206,7 @@ type Model struct {
 	helpViewport               viewport.Model
 	errorsViewport             viewport.Model
 	marketplaceConsentViewport viewport.Model
+	activityViewport           viewport.Model
 
 	// detailKey is the stable row identity of the resource whose full detail
 	// pane is open. It keeps an accepted snapshot rebuild anchored to the same
@@ -220,12 +222,12 @@ type Model struct {
 	previewSel   previewSelection
 	pendingClick pendingClick
 
-	// toast/toastExp mirror the newest visible toast for the single-line
-	// footer segment; toastQueue holds the whole visible stack (newest
-	// last, bounded by toastStackMax) rendered as a top-right layer.
-	toast      string
-	toastExp   time.Time
-	toastQueue []queuedToast
+	// toast/toastExp mirror the newest visible toast; toastQueue holds the
+	// whole visible stack (newest last, bounded by toastStackMax).
+	toast       string
+	toastExp    time.Time
+	toastQueue  []queuedToast
+	activityLog []activityEntry
 
 	// progress is the active operation's phase observation source;
 	// operationPhase is the newest accepted phase label (empty = generic

@@ -212,6 +212,7 @@ func TestSyncQuitWaitsForAuthoritativeReload(t *testing.T) {
 }
 
 // spec: tui-feedback/remaining-drift-after-sync-keeps-tui-open-with-diagnostics
+// spec: tui-feedback/sync-reports-change-counts-and-records-them-in-the-activity-log-modal
 func TestSyncQuitWithRemainingDriftStaysOpenWithDiagnostics(t *testing.T) {
 	m := beginSyncOperation(t)
 	m.quitAfterSync = true
@@ -249,6 +250,18 @@ func TestSyncQuitWithRemainingDriftStaysOpenWithDiagnostics(t *testing.T) {
 	}
 	if want := "sync complete with 1 changes still pending"; m.toast != want {
 		t.Fatalf("unresolved post-sync drift toast = %q, want %q", m.toast, want)
+	}
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	history := m.View().Content
+	if !strings.Contains(history, "Sync incomplete:") {
+		t.Fatalf("activity log did not record an incomplete sync:\n%s", history)
+	}
+	if !strings.Contains(history, "1 warnings") {
+		t.Fatalf("activity log did not record the remaining-drift warning count:\n%s", history)
+	}
+	if strings.Contains(history, "Sync complete:") {
+		t.Fatalf("activity log labeled a sync with remaining drift complete:\n%s", history)
 	}
 }
 
