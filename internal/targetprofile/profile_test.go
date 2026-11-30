@@ -23,6 +23,16 @@ func profileIdentity(data []byte, targetID string) Identity {
 	return Identity{TargetID: targetID, SourceID: "builtin:agent-marketplace", RevisionDigest: "sha256:" + hex.EncodeToString(digest[:])}
 }
 
+func profileWithAggregateDeclarations() []byte {
+	return []byte(strings.Replace(
+		validProfileYAML,
+		"kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}",
+		"aggregates: {keys: {file: keys.json, format: json, fragment: keys.json, containers: [global, \"mod:*\"], on_edit: cede}}\n"+
+			"kinds: {mod: {deliver: place, into: [mods/], verify: initial-load, aggregates: [keys]}, shortcuts: {deliver: place, aggregates: [keys]}}",
+		1,
+	))
+}
+
 func replaceProfileText(t *testing.T, before, after string) []byte {
 	t.Helper()
 	if strings.Count(validProfileYAML, before) != 1 {
@@ -59,6 +69,14 @@ func TestTargetProfileParse(t *testing.T) {
 	oversized := append([]byte(validProfileYAML), bytes.Repeat([]byte{'#'}, MaxProfileBytes)...)
 	if _, err := Parse(oversized, profileIdentity(oversized, "invented-app")); err == nil {
 		t.Fatal("Parse() accepted input larger than the profile limit")
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestTargetProfileParseAcceptsDeclaredAggregatesAndFragmentOnlyKinds(t *testing.T) {
+	data := profileWithAggregateDeclarations()
+	if _, err := Parse(data, profileIdentity(data, "invented-app")); err != nil {
+		t.Fatalf("Parse() rejected a declared JSON aggregate and fragment-only kind: %v", err)
 	}
 }
 

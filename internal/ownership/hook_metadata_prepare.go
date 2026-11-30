@@ -148,6 +148,7 @@ func cloneRecord(record *Record) *Record {
 	clone := *record
 	clone.PlacePackages = clonePlacePackages(record.PlacePackages)
 	clone.PlaceDirectories = append([]dependencytxn.PlaceDirectory(nil), record.PlaceDirectories...)
+	clone.CededProfileEntries = append([]CededProfileEntry(nil), record.CededProfileEntries...)
 	clone.Files = make(map[string]FileState, len(record.Files))
 	for rel, file := range record.Files {
 		file.Entries = append([]Entry(nil), file.Entries...)

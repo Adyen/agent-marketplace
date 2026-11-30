@@ -117,6 +117,7 @@ type PlaceSyncResult struct {
 	Skipped              []error
 	Committed            map[string]dependencytxn.PlaceResult
 	Ceded                map[string][]string
+	AggregateWarnings    []error
 	RequirementWarnings  []error
 	VerificationWarnings []error
 }
@@ -217,6 +218,9 @@ func syncPlaceUpserts(
 			return result, fmt.Errorf("commit place upserts for target %s: %w", group.identity.TargetID, err)
 		}
 		result.Committed[group.identity.TargetID] = committed
+		for _, warning := range committed.Warnings {
+			result.AggregateWarnings = append(result.AggregateWarnings, errors.New(warning))
+		}
 		if len(ceded) > 0 {
 			if result.Ceded == nil {
 				result.Ceded = make(map[string][]string)
@@ -520,7 +524,7 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		if err != nil {
 			return result, fmt.Errorf("check place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		if prepared.changed {
+		if prepared.changed || len(prepared.profileAggregates.Refused) != 0 {
 			result.Drift = append(result.Drift, group.identity.TargetID)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
@@ -122,6 +123,47 @@ func (s *Store) BackupOnly(rel, absFile string, reason Reason) (string, error) {
 		return backupErr
 	})
 	return path, err
+}
+
+// BackupPlaceSnapshot backs up the bytes and absence proof admitted by a place write.
+func (s *Store) BackupPlaceSnapshot(
+	rel, absFile string,
+	expected dependencytxn.Generation,
+	raw []byte,
+) (string, error) {
+	priorAbsent := !expected.Exists
+	if expected.Exists && expected.Digest != dependencytxn.Digest(raw) ||
+		priorAbsent && (expected.Digest != "" || len(raw) != 0) {
+		return "", dependencytxn.ErrGenerationConflict
+	}
+	mutation := Mutation{
+		Rel: rel, AbsFile: absFile, Reason: ReasonSync,
+	}
+	if err := validateMutation(mutation); err != nil {
+		return "", err
+	}
+	if err := s.ensureUnderRoot(absFile); err != nil {
+		return "", err
+	}
+	var backupPath string
+	err := s.withMutation("backup-place-snapshot", func() error {
+		if err := s.prepareStateDirectory(filepath.Join(ownershipDirName, s.rootKey)); err != nil {
+			return fmt.Errorf("ownership: create state directory: %w", err)
+		}
+		generation := uint64(0)
+		if current, err := s.Load(); err == nil && current != nil {
+			generation = current.Generation
+		}
+		var err error
+		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(
+			rel, absFile, generation, ReasonSync, nil, raw, priorAbsent,
+		)
+		if err != nil {
+			return err
+		}
+		return s.pruneSafetyBackups(s.SafetyBackupDir(rel))
+	})
+	return backupPath, err
 }
 
 // backupOnlyLocked is BackupOnly's body, running with the per-root lock held.

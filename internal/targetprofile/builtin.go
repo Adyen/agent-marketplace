@@ -26,10 +26,15 @@ host:
     layout: [default]
 checks:
   initial-load: {scope: eager-package-load, argv: [check, "{subject}"], subject: {under: mods, component: package-name}}
+aggregates:
+  keys: {file: keys.json, format: json, fragment: keys.json, containers: [global, terminal, "layout:*", "mod:*"], on_edit: cede}
+  programs: {file: programs.json, format: json, fragment: programs.json, containers: [programs], on_edit: restore}
 kinds:
-  mod: {deliver: place, into: [mods/], verify: initial-load}
-  layout: {deliver: place, into: [layouts/, mods/], support_files: [review-prompt.md]}
+  mod: {deliver: place, into: [mods/], verify: initial-load, aggregates: [keys]}
+  layout: {deliver: place, into: [layouts/, mods/], support_files: [review-prompt.md], aggregates: [keys]}
   theme: {deliver: place, into: [themes/]}
+  icons: {deliver: place, into: [icons/], aggregates: [programs]}
+  shortcuts: {deliver: place, aggregates: [keys]}
 `
 
 // BuiltinProfile returns the exact bytes and identity of a shipped target profile.

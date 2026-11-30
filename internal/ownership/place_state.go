@@ -52,8 +52,12 @@ type PlaceVerification struct {
 }
 
 type PlaceProjection struct {
-	Packages    []PlacePackage
-	Directories []dependencytxn.PlaceDirectory
+	Packages            []PlacePackage
+	Directories         []dependencytxn.PlaceDirectory
+	ProfileEntries      []ProfileEntry
+	AggregateDigests    map[string]string
+	CededProfileEntries []CededProfileEntry
+	HerdrKeysWarning    bool
 }
 
 func (s *Store) PlaceFromSnapshot(snapshot StateSnapshot) (PlaceProjection, error) {
@@ -64,7 +68,21 @@ func (s *Store) PlaceFromSnapshot(snapshot StateSnapshot) (PlaceProjection, erro
 	if record == nil {
 		return PlaceProjection{}, nil
 	}
-	return PlaceProjection{Packages: record.PlacePackages, Directories: record.PlaceDirectories}, nil
+	projection := PlaceProjection{
+		Packages: record.PlacePackages, Directories: record.PlaceDirectories,
+		HerdrKeysWarning: record.HerdrKeysWarning,
+	}
+	projection.CededProfileEntries = append(projection.CededProfileEntries, record.CededProfileEntries...)
+	for rel, file := range record.Files {
+		for _, entry := range file.Entries {
+			if entry.Kind == KindProfileEntry {
+				projection.ProfileEntries = append(projection.ProfileEntries, ProfileEntry{
+					File: rel, ContentDigest: file.ContentDigest, Entry: entry,
+				})
+			}
+		}
+	}
+	return projection, nil
 }
 
 func (s *Store) PreparePlace(snapshot StateSnapshot, next PlaceProjection) (dependencytxn.DesiredFile, error) {
@@ -87,6 +105,33 @@ func (s *Store) PreparePlace(snapshot StateSnapshot, next PlaceProjection) (depe
 	current.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	current.PlacePackages = clonePlacePackages(next.Packages)
 	current.PlaceDirectories = append([]dependencytxn.PlaceDirectory(nil), next.Directories...)
+	if next.ProfileEntries != nil {
+		for rel, file := range current.Files {
+			entries := file.Entries[:0]
+			for _, entry := range file.Entries {
+				if entry.Kind != KindProfileEntry {
+					entries = append(entries, entry)
+				}
+			}
+			file.Entries = entries
+			current.Files[rel] = file
+		}
+		for _, profileEntry := range next.ProfileEntries {
+			file := current.Files[profileEntry.File]
+			file.ContentDigest = profileEntry.ContentDigest
+			file.Entries = append(file.Entries, profileEntry.Entry)
+			current.Files[profileEntry.File] = file
+		}
+	}
+	for rel, digest := range next.AggregateDigests {
+		file := current.Files[rel]
+		file.ContentDigest = digest
+		current.Files[rel] = file
+	}
+	if next.CededProfileEntries != nil {
+		current.CededProfileEntries = append([]CededProfileEntry(nil), next.CededProfileEntries...)
+	}
+	current.HerdrKeysWarning = next.HerdrKeysWarning
 	if err := validateRecord(current, s.canonicalRoot, s.rootKey); err != nil {
 		return dependencytxn.DesiredFile{}, coded(diag.CodeOwnershipStateUnsafeValue, "", err)
 	}
@@ -177,9 +222,6 @@ func validatePlaceProjection(projection PlaceProjection) error {
 			return invalid("duplicate package identity")
 		}
 		packageIDs[pkg.ID] = struct{}{}
-		if len(pkg.Files) == 0 {
-			return invalid("package has no files")
-		}
 		for _, file := range pkg.Files {
 			if !validPlaceStatePath(file.Path) || !digestPattern.MatchString(file.Digest) ||
 				(file.Mode != 0o644 && file.Mode != 0o755) {

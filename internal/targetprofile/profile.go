@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 )
 
@@ -45,14 +47,15 @@ func IsCanonicalHostCoreVersion(version string) bool {
 
 type (
 	Profile struct {
-		APIVersion string           `yaml:"apiVersion"`
-		ID         string           `yaml:"id"`
-		Label      string           `yaml:"label"`
-		Platforms  []string         `yaml:"platforms"`
-		Roots      Roots            `yaml:"roots"`
-		Host       Host             `yaml:"host"`
-		Checks     map[string]Check `yaml:"checks"`
-		Kinds      map[string]Kind  `yaml:"kinds"`
+		APIVersion string               `yaml:"apiVersion"`
+		ID         string               `yaml:"id"`
+		Label      string               `yaml:"label"`
+		Platforms  []string             `yaml:"platforms"`
+		Roots      Roots                `yaml:"roots"`
+		Host       Host                 `yaml:"host"`
+		Checks     map[string]Check     `yaml:"checks"`
+		Aggregates map[string]Aggregate `yaml:"aggregates"`
+		Kinds      map[string]Kind      `yaml:"kinds"`
 	}
 	Roots struct {
 		User UserRoot `yaml:"user"`
@@ -94,7 +97,15 @@ type (
 		Deliver      string   `yaml:"deliver"`
 		Into         []string `yaml:"into"`
 		SupportFiles []string `yaml:"support_files"`
+		Aggregates   []string `yaml:"aggregates"`
 		Verify       string   `yaml:"verify"`
+	}
+	Aggregate struct {
+		File       string   `yaml:"file"`
+		Format     string   `yaml:"format"`
+		Fragment   string   `yaml:"fragment"`
+		Containers []string `yaml:"containers"`
+		OnEdit     string   `yaml:"on_edit"`
 	}
 )
 
@@ -253,7 +264,10 @@ func validateProfile(profile Profile, expectedTargetID string) error {
 	if err := validateChecks(profile.Checks); err != nil {
 		return err
 	}
-	return validateKinds(profile.Kinds, profile.Checks)
+	if err := validateAggregates(profile.Aggregates); err != nil {
+		return err
+	}
+	return validateKinds(profile.Kinds, profile.Checks, profile.Aggregates)
 }
 
 func validatePlatforms(platforms []string) error {
@@ -343,14 +357,17 @@ func validateChecks(checks map[string]Check) error {
 	return nil
 }
 
-func validateKinds(kinds map[string]Kind, checks map[string]Check) error {
+func validateKinds(kinds map[string]Kind, checks map[string]Check, aggregates map[string]Aggregate) error {
 	if len(kinds) == 0 {
 		return fmt.Errorf("%s: at least one place kind is required", profileInvalidCode)
 	}
 	for _, name := range slices.Sorted(maps.Keys(kinds)) {
 		kind := kinds[name]
-		if !nameutil.IsTargetIdentifier(name) || kind.Deliver != "place" || len(kind.Into) == 0 {
+		if !nameutil.IsTargetIdentifier(name) || kind.Deliver != "place" {
 			return fmt.Errorf("%s: invalid local place kind", profileInvalidCode)
+		}
+		if len(kind.Into) == 0 && len(kind.Aggregates) == 0 {
+			return fmt.Errorf("%s: place kind requires destinations or aggregates", profileInvalidCode)
 		}
 		seen := map[string]bool{}
 		for _, prefix := range kind.Into {
@@ -366,6 +383,16 @@ func validateKinds(kinds map[string]Kind, checks map[string]Check) error {
 			}
 			seen[file] = true
 		}
+		seen = map[string]bool{}
+		for _, aggregate := range kind.Aggregates {
+			if _, ok := aggregates[aggregate]; !ok {
+				return fmt.Errorf("%s: kind references an undefined aggregate", profileInvalidCode)
+			}
+			if seen[aggregate] {
+				return fmt.Errorf("%s: kind references a duplicate aggregate", profileInvalidCode)
+			}
+			seen[aggregate] = true
+		}
 		if kind.Verify != "" {
 			if _, ok := checks[kind.Verify]; !ok {
 				return fmt.Errorf("%s: kind references an undefined check", profileInvalidCode)
@@ -373,6 +400,52 @@ func validateKinds(kinds map[string]Kind, checks map[string]Check) error {
 		}
 	}
 	return nil
+}
+
+func validateAggregates(aggregates map[string]Aggregate) error {
+	paths := make([]string, 0, len(aggregates))
+	for _, name := range slices.Sorted(maps.Keys(aggregates)) {
+		aggregate := aggregates[name]
+		if !nameutil.IsTargetIdentifier(name) || !validProfileRelativePath(aggregate.File) ||
+			!validProfileRelativePath(aggregate.Fragment) || aggregate.Format != "json" ||
+			(aggregate.OnEdit != "cede" && aggregate.OnEdit != "restore") || len(aggregate.Containers) == 0 {
+			return fmt.Errorf("%s: invalid aggregate declaration", profileInvalidCode)
+		}
+		seen := make(map[string]bool, len(aggregate.Containers))
+		for _, container := range aggregate.Containers {
+			if !validAggregateContainerPattern(container) || seen[container] {
+				return fmt.Errorf("%s: invalid or duplicate aggregate container", profileInvalidCode)
+			}
+			seen[container] = true
+		}
+		for _, prior := range paths {
+			if aggregatePathsConflict(prior, aggregate.File) {
+				return fmt.Errorf("%s: aggregate files overlap", profileInvalidCode)
+			}
+		}
+		paths = append(paths, aggregate.File)
+	}
+	return nil
+}
+
+func validAggregateContainerPattern(value string) bool {
+	if strings.HasSuffix(value, ":*") {
+		return nameutil.IsTargetIdentifier(strings.TrimSuffix(value, ":*"))
+	}
+	return nameutil.IsTargetIdentifier(value)
+}
+
+func aggregatePathsConflict(left, right string) bool {
+	leftParts, rightParts := strings.Split(left, "/"), strings.Split(right, "/")
+	limit := min(len(leftParts), len(rightParts))
+	for index := range limit {
+		leftPart := norm.NFC.String(cases.Fold().String(norm.NFD.String(leftParts[index])))
+		rightPart := norm.NFC.String(cases.Fold().String(norm.NFD.String(rightParts[index])))
+		if leftPart != rightPart {
+			return false
+		}
+	}
+	return true
 }
 
 func validateLiteralArgv(argv []string, requireSubject bool) error {

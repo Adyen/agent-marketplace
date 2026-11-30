@@ -528,6 +528,59 @@ mappings:
 	})
 }
 
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestTargetDryRunReportsFragmentOnlyAggregateImport(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	profile := []byte(strings.Replace(
+		targetApproveProfileYAML,
+		"kinds: {mod: {deliver: place, into: [mods/]}}",
+		"aggregates: {keys: {file: keys.json, format: json, fragment: keys.json, containers: [global, \"mod:*\"], on_edit: cede}}\nkinds: {mod: {deliver: place, into: [mods/]}, shortcuts: {deliver: place, aggregates: [keys]}}",
+		1,
+	))
+	manifest := `apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/shortcuts
+name: sample-shortcuts
+fragments:
+  - aggregate: keys
+    source_path: keys.json
+`
+	fixture := newTargetDryRunFixture(t, profile, manifest)
+	writeTargetDryRunFile(t, filepath.Join(fixture.source, "keys.json"), []byte(`{"global":{"sample":{"key":"alt+x"}}}`), 0o644)
+	refreshTargetDryRunSnapshot(t, &fixture)
+	stdout, stderr, err := executeTargetDryRun(fixture, true)
+	if err != nil {
+		t.Fatalf("target dry-run rejected aggregate fragment: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	var report targetDryRunReport
+	if err := json.Unmarshal(stdout, &report); err != nil {
+		t.Fatalf("decode target dry-run report: %v\nstdout:\n%s", err, stdout)
+	}
+	if report.Status != "valid" || len(report.Mappings) != 0 || len(report.Fragments) != 1 ||
+		report.Fragments[0].Aggregate != "keys" || report.DestinationCheck.Status != "checked" {
+		t.Fatalf("fragment dry-run report = %#v", report)
+	}
+	assertTargetDryRunFixtureUnchanged(t, fixture)
+
+	refused := newTargetDryRunFixture(t, profile, manifest)
+	writeTargetDryRunFile(t, filepath.Join(refused.source, "keys.json"), []byte(`{"shells":{"sample":{"key":"alt+x"}}}`), 0o644)
+	refreshTargetDryRunSnapshot(t, &refused)
+	stdout, _, err = executeTargetDryRun(refused, false)
+	if err == nil {
+		t.Fatalf("target dry-run accepted an undeclared aggregate container:\n%s", stdout)
+	}
+	if err := json.Unmarshal(stdout, &report); err != nil {
+		t.Fatalf("decode refused aggregate report: %v\nstdout:\n%s", err, stdout)
+	}
+	if report.Status != "refused" || len(report.Diagnostics) != 1 ||
+		report.Diagnostics[0].Code != "target.import.destination-invalid" {
+		t.Fatalf("undeclared-container report = %#v", report)
+	}
+	assertTargetDryRunFixtureUnchanged(t, refused)
+}
+
 func newTargetDryRunFixture(t *testing.T, profile []byte, manifest string) targetDryRunFixture {
 	t.Helper()
 	root := t.TempDir()

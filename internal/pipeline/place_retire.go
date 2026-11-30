@@ -12,6 +12,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/place"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -20,6 +21,8 @@ import (
 type placeRetirementPlan struct {
 	Projection ownership.PlaceProjection
 	Prunes     []dependencytxn.PlacePrune
+	Writes     []dependencytxn.PlaceWrite
+	Backups    []placeAggregateBackup
 	Ceded      []string
 	// Unproven paths must block committing Projection and preserve their files.
 	Unproven []string
@@ -174,8 +177,11 @@ func planPlacePackageRemoval(
 	}
 	retiring := make([]ownership.PlacePackage, 0)
 	next := ownership.PlaceProjection{
-		Packages:    make([]ownership.PlacePackage, 0, len(installed.Packages)),
-		Directories: append([]dependencytxn.PlaceDirectory(nil), installed.Directories...),
+		Packages:            make([]ownership.PlacePackage, 0, len(installed.Packages)),
+		Directories:         append([]dependencytxn.PlaceDirectory(nil), installed.Directories...),
+		ProfileEntries:      append([]ownership.ProfileEntry(nil), installed.ProfileEntries...),
+		CededProfileEntries: append([]ownership.CededProfileEntry(nil), installed.CededProfileEntries...),
+		HerdrKeysWarning:    installed.HerdrKeysWarning,
 	}
 	retiredIDs := make(map[string]struct{})
 	for _, pkg := range installed.Packages {
@@ -192,6 +198,71 @@ func planPlacePackageRemoval(
 			return placeRetirementPlan{}, err
 		}
 		return result, nil
+	}
+	removed := make(map[string]struct{}, len(retiredIDs))
+	for id := range retiredIDs {
+		removed[id] = struct{}{}
+	}
+	documents := make(map[string]materialize.ProfileAggregateDocument)
+	aggregateState := make(map[string]dependencytxn.PlaceWrite)
+	for _, entry := range installed.ProfileEntries {
+		raw, identity, readErr := root.ReadFile(filepath.FromSlash(entry.File), dependencytxn.PlaceFileLimit)
+		if errors.Is(readErr, fs.ErrNotExist) {
+			documents[entry.File] = materialize.ProfileAggregateDocument{}
+			continue
+		}
+		if readErr != nil {
+			return placeRetirementPlan{}, fmt.Errorf("read profile aggregate %s for retirement: %w", entry.File, readErr)
+		}
+		documents[entry.File] = materialize.ProfileAggregateDocument{Bytes: raw, Exists: true}
+		parent := root.Identity()
+		parentPath := filepath.Dir(filepath.FromSlash(entry.File))
+		if parentPath != "." {
+			parentDir, err := root.OpenPath(parentPath)
+			if err != nil {
+				return placeRetirementPlan{}, err
+			}
+			parent = parentDir.Identity()
+			if err := parentDir.Close(); err != nil {
+				return placeRetirementPlan{}, err
+			}
+		}
+		aggregateState[entry.File] = dependencytxn.PlaceWrite{
+			Path: entry.File, Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+			ExpectedMode: identity.Mode.Perm(), Mode: identity.Mode.Perm(), Parent: &parent,
+		}
+	}
+	aggregatePlan, err := materialize.PlanProfileAggregates(
+		targetprofile.Profile{}, nil, installed.ProfileEntries, installed.CededProfileEntries, documents,
+		removed, installed.HerdrKeysWarning,
+	)
+	if err != nil {
+		return placeRetirementPlan{}, err
+	}
+	next.ProfileEntries = aggregatePlan.Entries
+	next.CededProfileEntries = aggregatePlan.Tombstones
+	if len(next.ProfileEntries) == 0 {
+		next.ProfileEntries = nil
+		if len(installed.ProfileEntries) > 0 {
+			next.ProfileEntries = []ownership.ProfileEntry{}
+		}
+	}
+	if len(next.CededProfileEntries) == 0 {
+		next.CededProfileEntries = nil
+		if len(installed.CededProfileEntries) > 0 {
+			next.CededProfileEntries = []ownership.CededProfileEntry{}
+		}
+	}
+	if len(aggregatePlan.Writes) > 0 {
+		next.AggregateDigests = make(map[string]string, len(aggregatePlan.Writes))
+	}
+	for rel, raw := range aggregatePlan.Writes {
+		write := aggregateState[rel]
+		write.Digest = dependencytxn.Digest(raw)
+		write.Size = int64(len(raw))
+		write.GeneratedBytes = raw
+		aggregateState[rel] = write
+		next.AggregateDigests[rel] = ownership.Digest(raw)
 	}
 	sort.Slice(retiring, func(i, j int) bool { return retiring[i].ID < retiring[j].ID })
 	for _, pkg := range next.Packages {
@@ -267,6 +338,16 @@ func planPlacePackageRemoval(
 		return placeRetirementPlan{}, fmt.Errorf("plan installed place retirement: package paths have conflicting ownership")
 	}
 	result := placeRetirementPlan{Projection: next, Unproven: unproven}
+	for rel := range aggregatePlan.Writes {
+		result.Writes = append(result.Writes, aggregateState[rel])
+		document := documents[rel]
+		result.Backups = append(result.Backups, placeAggregateBackup{
+			Path: rel, Expected: aggregateState[rel].Expected, Raw: append([]byte(nil), document.Bytes...),
+		})
+	}
+	sort.Slice(result.Writes, func(i, j int) bool { return result.Writes[i].Path < result.Writes[j].Path })
+	sort.Slice(result.Backups, func(i, j int) bool { return result.Backups[i].Path < result.Backups[j].Path })
+	result.Ceded = append(result.Ceded, aggregatePlan.Ceded...)
 	for _, ceded := range planned.Ceded {
 		if _, proven := provenParents[ceded.File.Path]; proven {
 			result.Ceded = append(result.Ceded, ceded.File.Path)

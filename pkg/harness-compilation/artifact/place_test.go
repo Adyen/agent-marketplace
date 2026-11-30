@@ -121,6 +121,41 @@ func TestPlaceArchiveBindsExactPackage(t *testing.T) {
 	}
 }
 
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestPlaceArchiveRetainsAggregateRole(t *testing.T) {
+	profile := targetprofile.Identity{
+		TargetID: "herdr-app", SourceID: "builtin:agent-marketplace",
+		RevisionDigest: "sha256:" + strings.Repeat("a", 64),
+	}
+	file := targetprofile.PackageFile{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys",
+		Mode: 0o644, Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`),
+	}
+	artifact, err := NewPlaceArtifact("herdr-app/shortcuts", "sample", profile, []targetprofile.PackageFile{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, placeholderRaw, digest, err := EncodeArchives(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeholder, err := VerifyPlaceholderArchive(placeholderRaw, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := VerifyFinalAgainstPlaceholder(final, placeholder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := verified.PlaceFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || !reflect.DeepEqual(files[0], file) || files[0].Aggregate != "keys" {
+		t.Fatalf("aggregate role round trip = %#v, want %#v", files, file)
+	}
+}
+
 func TestPlaceArtifactPersistsManualSetupWithoutChangingEmptyMetadata(t *testing.T) {
 	profile := targetprofile.Identity{
 		TargetID: "herdr-app", SourceID: "builtin:agent-marketplace",

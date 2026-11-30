@@ -157,6 +157,93 @@ func TestImportLocalPackagePreservesMappingsAndNormalizesForLoadPackage(t *testi
 	}
 }
 
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestImportLocalPackageLoadsFragmentOnlyAggregatePackage(t *testing.T) {
+	profileBytes := profileWithAggregateDeclarations()
+	source := t.TempDir()
+	fragment := []byte("{\"global\":{\"escape\":{\"key\":\"alt+x\"}}}\n")
+	if err := os.WriteFile(filepath.Join(source, "keys.json"), fragment, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/shortcuts
+name: sample-shortcuts
+fragments:
+  - aggregate: keys
+    source_path: keys.json
+`)
+	imported, err := ImportLocalPackage(profileBytes, source, manifest, importTestLimits())
+	if err != nil {
+		t.Fatalf("ImportLocalPackage() rejected a fragment-only package: %v", err)
+	}
+	if imported.Kind != "invented-app/shortcuts" || len(imported.Files) != 1 ||
+		imported.Files[0].SourcePath != "keys.json" || imported.Files[0].DestinationPath != "keys.json" ||
+		string(imported.Files[0].Bytes) != string(fragment) {
+		t.Fatalf("imported fragment = %#v", imported)
+	}
+	aggregateRole := reflect.ValueOf(imported.Files[0]).FieldByName("Aggregate")
+	if !aggregateRole.IsValid() || aggregateRole.Kind() != reflect.String || aggregateRole.String() != "keys" {
+		t.Fatalf("fragment aggregate role = %v, want keys", aggregateRole)
+	}
+
+	registryPath := t.TempDir()
+	packageRoot := filepath.Join(registryPath, "packages", "invented-app", "shortcuts", "sample-shortcuts")
+	if err := os.MkdirAll(filepath.Join(packageRoot, "payload"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packageRoot, "payload", "keys.json"), fragment, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := []byte(`target_id: invented-app
+kind: invented-app/shortcuts
+name: sample-shortcuts
+files: []
+fragments:
+  - aggregate: keys
+    source_path: keys.json
+content_digest: "` + imported.Binding.PackageContentDigest + `"
+mapping_digest: "` + imported.Binding.DeliveryMappingDigest + `"
+`)
+	if err := os.WriteFile(filepath.Join(packageRoot, "agent-marketplace.yaml"), sidecar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := fsboundary.OpenDir(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = registry.Close() }()
+	loaded, err := LoadPackage(registry, imported.Kind, imported.Name, profileBytes, imported.Identity, importTestLimits())
+	if err != nil {
+		t.Fatalf("LoadPackage() rejected the curated fragment: %v", err)
+	}
+	if !reflect.DeepEqual(loaded.Files, imported.Files) || loaded.Binding != imported.Binding {
+		t.Fatalf("loaded fragment = %#v; imported = %#v", loaded, imported)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
+func TestImportLocalPackageRejectsUndeclaredAggregateContainer(t *testing.T) {
+	profileBytes := profileWithAggregateDeclarations()
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "keys.json"), []byte(`{"shells":{"user":{"key":"alt+x"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/shortcuts
+name: sample-shortcuts
+fragments:
+  - aggregate: keys
+    source_path: keys.json
+`)
+	_, err := ImportLocalPackage(profileBytes, source, manifest, importTestLimits())
+	var importErr *ImportError
+	if !errors.As(err, &importErr) || importErr.Code != "target.import.destination-invalid" {
+		t.Fatalf("ImportLocalPackage() error = %v, want target.import.destination-invalid", err)
+	}
+}
+
 // spec: target-profile-import/payload-mappings-preserve-bytes-and-list-source-exclusions
 func TestImportLocalPackageListsUnselectedFilesBeyondPackageLimit(t *testing.T) {
 	source := newImportTestSource(t)

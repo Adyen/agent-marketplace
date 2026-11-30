@@ -27,6 +27,7 @@ func classify(t *testing.T, st *Store) (code string, uninitialized bool, missing
 	return code, errors.Is(err, ErrStateUninitialized), errors.Is(err, ErrStateMissing), errors.Is(err, ErrStateCorrupt)
 }
 
+// spec: target-profile-aggregates/missing-or-corrupt-ownership-state-fails-closed-for-profile-aggregates
 // TestAbsenceFlavoursAreNeverMisclassifiedAsFirstUse walks every way a record
 // can be absent or unusable and pins that ONLY a genuine first use is downgraded
 // to ErrStateUninitialized. Anything that had, or could have had, a record must

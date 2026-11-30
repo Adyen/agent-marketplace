@@ -123,3 +123,23 @@ func TestTargetPlaceBinding(t *testing.T) {
 		})
 	}
 }
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestTargetPlaceBindingSeparatesAggregateRole(t *testing.T) {
+	profile := Identity{TargetID: "herdr-app", SourceID: "builtin:agent-marketplace",
+		RevisionDigest: "sha256:" + strings.Repeat("a", 64)}
+	file := PackageFile{SourcePath: "payload/keys.json", DestinationPath: "keys.json",
+		Mode: 0o644, Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`)}
+	ordinary, err := BuildBinding(profile, []PackageFile{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Aggregate = "keys"
+	fragment, err := BuildBinding(profile, []PackageFile{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ordinary.PackageContentDigest != fragment.PackageContentDigest || ordinary.DeliveryMappingDigest == fragment.DeliveryMappingDigest {
+		t.Fatalf("ordinary=%#v fragment=%#v", ordinary, fragment)
+	}
+}

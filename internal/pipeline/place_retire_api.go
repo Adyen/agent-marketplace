@@ -35,6 +35,7 @@ type PreparedPlaceRetirement struct {
 	stateDir      string
 	stateIdentity fsboundary.Identity
 	plan          dependencytxn.PlacePlan
+	backups       []placeAggregateBackup
 }
 
 // Preview returns a copy of the retirement summary.
@@ -117,7 +118,8 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 	}
 	plan := dependencytxn.PlacePlan{
 		Root: root.Path(), RootIdentity: root.Identity(),
-		Ownership: desired, Prunes: append([]dependencytxn.PlacePrune(nil), planned.Prunes...),
+		Ownership: desired, Writes: append([]dependencytxn.PlaceWrite(nil), planned.Writes...),
+		Prunes: append([]dependencytxn.PlacePrune(nil), planned.Prunes...),
 	}
 	stateRootNow, err := openCanonicalPlaceSyncRoot(stateRoot)
 	if err != nil {
@@ -133,6 +135,7 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 	}
 	return PreparedPlaceRetirement{
 		preview: preview, stateDir: stateDir, stateIdentity: stateIdentity, plan: plan,
+		backups: append([]placeAggregateBackup(nil), planned.Backups...),
 	}, nil
 }
 
@@ -151,11 +154,22 @@ func CommitPreparedPlaceRetirement(ctx context.Context, prepared PreparedPlaceRe
 		current.plan.Ownership.Expected != prepared.plan.Ownership.Expected ||
 		current.plan.Ownership.ExpectedMode != prepared.plan.Ownership.ExpectedMode ||
 		current.plan.Ownership.Mode != prepared.plan.Ownership.Mode ||
-		!reflect.DeepEqual(current.plan.Prunes, prepared.plan.Prunes) {
+		!reflect.DeepEqual(current.plan.Prunes, prepared.plan.Prunes) ||
+		!reflect.DeepEqual(current.plan.Writes, prepared.plan.Writes) ||
+		!reflect.DeepEqual(current.backups, prepared.backups) {
 		return PlaceRetirementResult{}, fmt.Errorf("target.place.retirement-context-changed: recorded installation changed during confirmation")
 	}
 	if err := ctx.Err(); err != nil {
 		return PlaceRetirementResult{}, err
+	}
+	if len(current.backups) > 0 {
+		store, err := ownership.Open(current.plan.Root, ownership.WithStateRoot(filepath.Dir(current.stateDir)))
+		if err != nil {
+			return PlaceRetirementResult{}, err
+		}
+		if err := backupPlaceAggregateSnapshots(store, current.plan.Root, current.backups); err != nil {
+			return PlaceRetirementResult{}, err
+		}
 	}
 	committed, err := dependencytxn.CommitPlace(ctx, current.stateDir, current.plan)
 	if err != nil {
