@@ -471,7 +471,10 @@ func TestSyncActivityLogRetainsFailedReportOutputs(t *testing.T) {
 			Removed: []string{".claude/skills/old/SKILL.md"},
 		}},
 	}
-	next, _ := m.Update(syncDoneMsg{err: errors.New("materialization failed token=private"), report: report})
+	next, _ := m.Update(syncDoneMsg{err: errors.Join(
+		errors.New("materialization failed token=private"),
+		fmt.Errorf("second phase: %w", errors.New("another failure")),
+	), report: report})
 	m = next.(Model)
 	reload := m.requests.Active(requestSnapshot)
 	next, _ = m.Update(healthyAuthoritativeSnapshot(reload))
@@ -483,7 +486,7 @@ func TestSyncActivityLogRetainsFailedReportOutputs(t *testing.T) {
 	next, _ = m.Update(keyPress('N'))
 	m = next.(Model)
 	view := ansi.Strip(m.viewContent())
-	for _, want := range []string{"Sync failed: 1 installed, 1 removed, 0 warnings, 1 error", ".claude/skills/partial/SKILL.md", ".claude/skills/old/SKILL.md"} {
+	for _, want := range []string{"Sync failed: 1 installed, 1 removed, 0 warnings, 2 errors", ".claude/skills/partial/SKILL.md", ".claude/skills/old/SKILL.md"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("failed Activity / Sync Log missing %q:\n%s", want, view)
 		}

@@ -277,14 +277,12 @@ func (m *Model) finishSyncReload(generation requestGeneration, reloadErr error, 
 	pendingWarnings := m.syncPendingWarnings
 	report := m.syncPendingReport
 	m.syncPendingReport = nil
-	errorCount := 0
+	errorCount := activityErrorCount(pendingErr) + activityErrorCount(reloadErr)
 	outcome := "Sync complete"
 	if pendingErr != nil {
-		errorCount++
 		outcome = "Sync failed"
 	}
 	if reloadErr != nil {
-		errorCount++
 		if pendingErr == nil {
 			outcome = "Sync reload failed"
 		}

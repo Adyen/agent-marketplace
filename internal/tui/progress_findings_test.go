@@ -185,6 +185,28 @@ func TestLiveNotificationStrip(t *testing.T) {
 	}
 }
 
+// spec: tui-rendering/live-notifications-do-not-cover-detail-pane-content
+func TestLiveNotificationsKeepModalUnobscured(t *testing.T) {
+	for _, size := range [][2]int{{50, 12}, {80, 24}, {120, 34}} {
+		m := modelWithSelectedRow(t, mkRow("modal-resource", withGlobal))
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		next, _ = next.Update(keyPress('v'))
+		before := ansi.Strip(next.View().Content)
+		left, top := cellOf(t, before, "╭")
+		right, bottom := cellOf(t, before, "╯")
+		for _, word := range []string{"alpha ", "beta ", "gamma "} {
+			next, _ = next.Update(toastMsg{text: strings.Repeat(word, size[0]/len(word)-1), duration: time.Minute})
+		}
+		oldRows := strings.Split(before, "\n")
+		rows := strings.Split(ansi.Strip(next.View().Content), "\n")
+		for y := top; y <= bottom; y++ {
+			if got, want := ansi.Cut(rows[y], left, right+1), ansi.Cut(oldRows[y], left, right+1); got != want {
+				t.Fatalf("%dx%d modal row %d changed under live notices: got %q, want %q", size[0], size[1], y, got, want)
+			}
+		}
+	}
+}
+
 // TestToastStackExpiresOnTick proves stacked toasts expire independently on
 // tea.Tick: the expired entry leaves the visible stack while newer entries
 // remain and re-arm their own expiry.

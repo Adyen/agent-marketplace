@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -56,6 +57,23 @@ func (m *Model) refreshActivityLogViewport() {
 	if m.pane == paneActivityLog {
 		m.activityViewport.SetContent(strings.Join(m.activityLogLines(), "\n"))
 	}
+}
+
+func activityErrorCount(err error) int {
+	if err == nil {
+		return 0
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		total := 0
+		for _, child := range joined.Unwrap() {
+			total += activityErrorCount(child)
+		}
+		return total
+	}
+	if wrapped := errors.Unwrap(err); wrapped != nil {
+		return activityErrorCount(wrapped)
+	}
+	return 1
 }
 
 func (m *Model) recordSyncHistory(report *materialize.Report, warnings, errors int, state string) string {
