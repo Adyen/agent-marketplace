@@ -97,7 +97,7 @@ With Go 1.27.4 or newer, you can install the newest code from the main branch:
 go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@latest
 ```
 
-This builds the latest commit on `main`, which may be newer than the latest release. Go can't select release tags for this module, so `@latest` never means a release. To install a release, build it from source (next section).
+This builds the latest commit on `main`, which may be newer than the latest release. Go can't select release tags for this module, so `@latest` never means a release. To install a release, either pin its commit with `go install` (below) or build it from source (next section).
 
 To pin a specific release with `go install`, pass the commit of the release tag instead. For example, `v5.1.1` is commit `216362b4ef53`:
 
