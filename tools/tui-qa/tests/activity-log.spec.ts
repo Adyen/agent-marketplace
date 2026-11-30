@@ -12,6 +12,16 @@ after(journey.cleanup);
 
 journey.test("sync changes stay inspectable in the Activity / Sync Log", async (terminal) => {
   const fixture = journey.current();
+  const localConfig = path.join(fixture.repo, ".agents", "config.local.yaml");
+  const otherConfigs = [
+    path.join(fixture.repo, ".agents", "config.yaml"),
+    path.join(fixture.home, ".agents", "config.yaml"),
+  ].map((file) => ({ file, bytes: fs.readFileSync(file) }));
+  const assertOtherConfigsUnchanged = () => {
+    for (const { file, bytes } of otherConfigs) {
+      assert.deepEqual(fs.readFileSync(file), bytes, `local toggle changed ${file}`);
+    }
+  };
   const generatedSkill = path.join(fixture.repo, ".factory", "skills", "alpha-skill");
   const generatedContent = path.join(generatedSkill, "SKILL.md");
 
@@ -34,6 +44,8 @@ journey.test("sync changes stay inspectable in the Activity / Sync Log", async (
     await locate(terminal, /Pending sync\s+\(1\)/).unique().expect({ timeout: 30_000 });
     await locate(terminal, "~ 1 out of sync").unique().expect({ timeout: 30_000 });
   });
+  assert.equal(fs.readFileSync(localConfig, "utf8"), fixture.expectedLocalConfig);
+  assertOtherConfigsUnchanged();
   assert.equal(fs.lstatSync(generatedSkill, { throwIfNoEntry: false }), undefined);
 
   await step("sync installs alpha-skill with concrete counts", () => terminal.write("s"), async () => {
@@ -71,6 +83,10 @@ journey.test("sync changes stay inspectable in the Activity / Sync Log", async (
     await locate(terminal, "~ 1 out of sync").unique().expect({ timeout: 30_000 });
     await locate(terminal, /Available\s+\(1\)/).unique().expect();
   });
+  const disabledConfig = fs.readFileSync(localConfig, "utf8");
+  assert.match(disabledConfig, /^    exclude:\n      - skill\/alpha-skill$/m);
+  assert.equal(disabledConfig.match(/^      - skill\/alpha-skill$/gm)?.length, 1, "disabled skill is still included");
+  assertOtherConfigsUnchanged();
   await step("sync removes alpha-skill with concrete counts", () => terminal.write("s"), async () => {
     await locate(terminal, /Sync complete: 0 installed, 1 removed/).unique().expect({ timeout: 30_000 });
     await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });

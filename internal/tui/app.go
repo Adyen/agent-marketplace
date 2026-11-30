@@ -142,13 +142,13 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(loadSnapshotProgressive(ctxOrBackground(m.ctx), m.workspace, m.homeDir, m.requests.Active(requestSnapshot)), m.spinner.Tick, warningCmd, m.upgradeNotice)
 }
 
-func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) {
+func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) tea.Cmd {
 	assessment := msg.driftAssessment
 	if msg.stage != snapshotStageFinal {
 		m.driftAssessment = assessment
 		m.replaceSnapshotDiagnostics(msg.diagnostics, msg.errs, msg.warnings)
 		m.rowsStale = len(diagnosticValues(m.diagnostics.Snapshot, diagnosticError)) > 0
-		return
+		return nil
 	}
 	if assessment == driftUnknown {
 		if len(msg.errs) > 0 || len(diagnosticErrors(msg.diagnostics)) > 0 {
@@ -169,7 +169,7 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) {
 	}
 	m.dismissInvalidConfigMutationPane()
 	if m.pendingToggleReload == 0 || msg.generation < m.pendingToggleReload {
-		return
+		return nil
 	}
 	m.finishOperation(m.pendingToggleOperation)
 	m.pendingToggleOperation = 0
@@ -178,13 +178,13 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) {
 	if !m.rowsStale {
 		m.recordOperationSuccess(operationMutation)
 		m.finishMutationReview()
-		return
+		return nil
 	}
 	msg.driftAssessment = m.driftAssessment
 	failure := snapshotAcceptanceError(msg)
 	m.recordOperationFailure(operationMutation, diagnosticMutation, failure)
 	m.finishMutationReview()
-	m.pushToastWithHistory(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
+	return m.enqueueToast(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
 }
 
 func (m *Model) dismissInvalidConfigMutationPane() bool {
@@ -414,16 +414,16 @@ func (m Model) handleSnapshotLoaded(msg snapshotLoadedMsg) (tea.Model, tea.Cmd) 
 		}
 		m.loading = false
 		m.assessmentPending = true
-		m.applySnapshotStatus(msg)
+		statusCmd := m.applySnapshotStatus(msg)
 		m.applySnapshotData(msg)
-		return m, waitSnapshotStages(msg.stages)
+		return m, tea.Batch(waitSnapshotStages(msg.stages), statusCmd)
 	}
 	if !m.acceptsRequest(requestSnapshot, msg.generation) {
 		return m, nil
 	}
 	m.loading = false
 	m.assessmentPending = false
-	m.applySnapshotStatus(msg)
+	statusCmd := m.applySnapshotStatus(msg)
 	updateCmd := m.finishUpdateReload(msg.generation, snapshotAcceptanceError(msg))
 	syncCmd, syncQuitting := m.finishSyncReload(msg.generation, snapshotAcceptanceError(msg), msg.driftReport)
 	if msg.mergedCfg == nil && len(m.errs) > 0 {
@@ -431,7 +431,7 @@ func (m Model) handleSnapshotLoaded(msg snapshotLoadedMsg) (tea.Model, tea.Cmd) 
 		m.provisionalRows = nil
 		m.refreshing = false
 		m.clearMarketplaceDiscovery(true)
-		return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd)
+		return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd, statusCmd)
 	}
 	m.applySnapshotData(msg)
 	var discoveryCmd tea.Cmd
@@ -445,13 +445,13 @@ func (m Model) handleSnapshotLoaded(msg snapshotLoadedMsg) (tea.Model, tea.Cmd) 
 	if msg.refreshAfterLoad && !syncQuitting {
 		m.refreshing = true
 		generation := m.beginRequest(requestSnapshot)
-		return m, tea.Batch(refreshSnapshot(ctxOrBackground(m.ctx), m.workspace, m.homeDir, generation), discoveryCmd, installCmd, updateCmd, syncCmd, m.spinner.Tick, toastExpiryCmd(2*time.Second))
+		return m, tea.Batch(refreshSnapshot(ctxOrBackground(m.ctx), m.workspace, m.homeDir, generation), discoveryCmd, installCmd, updateCmd, syncCmd, statusCmd, m.spinner.Tick, toastExpiryCmd(2*time.Second))
 	}
 	m.refreshing = false
 	if msg.forceMarketplaceBrowse {
-		return m, tea.Batch(toastExpiryCmd(2*time.Second), discoveryCmd, installCmd, updateCmd, syncCmd)
+		return m, tea.Batch(toastExpiryCmd(2*time.Second), discoveryCmd, installCmd, updateCmd, syncCmd, statusCmd)
 	}
-	return m, tea.Batch(discoveryCmd, installCmd, updateCmd, syncCmd)
+	return m, tea.Batch(discoveryCmd, installCmd, updateCmd, syncCmd, statusCmd)
 }
 
 // Update delegates to update and closes the palette whenever the pane
@@ -592,21 +592,21 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshing = false
 		m.assessmentPending = false
-		m.applySnapshotStatus(msg.snapshotLoadedMsg)
+		statusCmd := m.applySnapshotStatus(msg.snapshotLoadedMsg)
 		updateCmd := m.finishUpdateReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg))
 		syncCmd, syncQuitting := m.finishSyncReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg), msg.driftReport)
 		if msg.mergedCfg == nil && len(m.errs) > 0 {
 			m.pendingInventory.set(nil)
 			m.provisionalRows = nil
 			m.clearMarketplaceDiscovery(true)
-			return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd)
+			return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd, statusCmd)
 		}
 		m.applySnapshotData(msg.snapshotLoadedMsg)
 		var marketplaceCmd tea.Cmd
 		if !syncQuitting {
 			marketplaceCmd = m.beginMarketplaceRefresh(false)
 		}
-		return m, tea.Batch(marketplaceCmd, m.finishMarketplaceInstallReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg)), updateCmd, syncCmd)
+		return m, tea.Batch(marketplaceCmd, m.finishMarketplaceInstallReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg)), updateCmd, syncCmd, statusCmd)
 
 	case reloadMsg:
 		snapshot := snapshotLoadedMsg(msg)
@@ -877,9 +877,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncing = false
 		m.clearOperationProgress()
 		m.finishDependencyOperation()
-		var installCmd tea.Cmd
+		var installCmd, statusCmd tea.Cmd
 		if msg.snapshot.generation != 0 {
-			m.applySnapshotStatus(msg.snapshot)
+			statusCmd = m.applySnapshotStatus(msg.snapshot)
 			m.applySnapshotData(msg.snapshot)
 			if msg.snapshot.mergedCfg == nil && len(m.errs) > 0 {
 				m.clearMarketplaceDiscovery(true)
@@ -902,7 +902,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.report != nil {
 				m.presentHookReview()
 			}
-			return m, tea.Batch(toastExpiryCmd(5*time.Second), installCmd)
+			return m, tea.Batch(toastExpiryCmd(5*time.Second), installCmd, statusCmd)
 		} else {
 			m.recordOperationSuccess(operationUpdate)
 			if len(msg.warnings) > 0 {
@@ -921,7 +921,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.report != nil {
 			m.presentHookReview()
 		}
-		return m, tea.Batch(toastExpiryCmd(2*time.Second), installCmd)
+		return m, tea.Batch(toastExpiryCmd(2*time.Second), installCmd, statusCmd)
 
 	case editConfigPathMsg:
 		if !m.acceptsOperation(msg.operation) {
