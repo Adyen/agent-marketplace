@@ -98,15 +98,21 @@ journey.test("a Marketplace skill with findings installs only after consent", as
   });
   const consentTopScreen = await terminal.text();
   const consentTop = consentFrameRows(consentTopScreen, 50, 12);
-  await step("keyboard scrolling reveals the verified finding", async () => {
-    await terminal.write("G");
+  await step("jump to the end of the consent preview", () => terminal.write("G"), async () => {
     await locate(terminal, "provenance:").unique().expect();
-    await terminal.write("\x1b[A\x1b[A\x1b[A");
-    await locate(terminal, installFinding.code).unique().expect();
-  }, async () => {
-    const screen = await terminal.text();
-    assert.notDeepEqual(consentPreviewRows(consentFrameRows(screen, 50, 12)), consentPreviewRows(consentTop));
   });
+  for (let press = 1; press <= 3; press++) {
+    const before = await terminal.text();
+    const previous = consentPreviewRows(consentFrameRows(before, 50, 12));
+    const old = locate(terminal, screenPattern(before));
+    await old.expect();
+    await step(`Up press ${press} scrolls consent by exactly one line`, () => terminal.write("\x1b[A"), async () => {
+      await old.expect({ not: true });
+      const current = consentPreviewRows(consentFrameRows(await terminal.text(), 50, 12));
+      assert.deepEqual(current.slice(1), previous.slice(0, -1), "Up moves the consent preview up by one line");
+    });
+  }
+  await locate(terminal, installFinding.code).unique().expect();
   await step("keyboard scrolling returns to the top", async () => {
     const old = locate(terminal, screenPattern(await terminal.text()));
     await old.expect();
