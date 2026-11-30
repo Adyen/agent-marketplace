@@ -17,11 +17,11 @@ type pendingClick struct {
 // routeNavigationClick consumes press, motion, and release events that belong
 // to a navigation click. It reports handled=false for every other event so the
 // right-hand text-selection path still receives them.
-func (m *Model) routeNavigationClick(msg tea.Msg, snap previewSelectionView) (tea.Model, tea.Cmd, bool) {
+func (m *Model) routeNavigationClick(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch ev := msg.(type) {
 	case tea.MouseClickMsg:
 		m.pendingClick = pendingClick{}
-		if !m.clickTargetsNavigation(ev.Mouse(), snap) {
+		if !m.clickTargetsNavigation(ev.Mouse()) {
 			return *m, nil, false
 		}
 		m.pendingClick = pendingClick{pane: m.pane, x: ev.X, y: ev.Y, active: true}
@@ -44,7 +44,7 @@ func (m *Model) routeNavigationClick(msg tea.Msg, snap previewSelectionView) (te
 		// was a left click.
 		target := ev.Mouse()
 		target.Button = tea.MouseLeft
-		if ev.X != press.x || ev.Y != press.y || press.pane != m.pane || !m.clickTargetsNavigation(target, snap) {
+		if ev.X != press.x || ev.Y != press.y || press.pane != m.pane || !m.clickTargetsNavigation(target) {
 			return *m, nil, true
 		}
 		switch m.pane {
@@ -60,7 +60,7 @@ func (m *Model) routeNavigationClick(msg tea.Msg, snap previewSelectionView) (te
 	return *m, nil, false
 }
 
-func (m Model) clickTargetsNavigation(ev tea.Mouse, snap previewSelectionView) bool {
+func (m Model) clickTargetsNavigation(ev tea.Mouse) bool {
 	if ev.Button != tea.MouseLeft || ev.Mod != 0 {
 		return false
 	}
@@ -74,7 +74,7 @@ func (m Model) clickTargetsNavigation(ev tea.Mouse, snap previewSelectionView) b
 	switch m.pane {
 	case paneList:
 		top, height, ok := m.resourceListRows()
-		return ok && ev.Y >= top && ev.Y < top+height && !snap.masked(ev.X, ev.Y)
+		return ok && ev.Y >= top && ev.Y < top+height
 	case paneDetail:
 		return m.bundle != nil && ev.Y >= 1 && ev.Y < max(1, m.height-1)
 	}
@@ -84,14 +84,11 @@ func (m Model) clickTargetsNavigation(ev tea.Mouse, snap previewSelectionView) b
 // resourceListRows returns the first screen row and height of the resource
 // list, mirroring renderBaseScreen.
 func (m Model) resourceListRows() (top, height int, ok bool) {
-	layout := screenLayoutFor(m.height, m.searchRowVisible())
+	layout := m.screenLayout()
 	if !layout.header || layout.mainHeight <= 0 {
 		return 0, 0, false
 	}
-	top = 1
-	if layout.search {
-		top++
-	}
+	top = layout.listTop()
 	return top, layout.mainHeight, true
 }
 

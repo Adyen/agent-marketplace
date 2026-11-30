@@ -43,7 +43,6 @@ const (
 	rankCritical = iota // startup progress, error count
 	rankQuit
 	rankRecovery // error diagnostics and reload
-	rankToast
 	rankPalette
 	rankHelp
 	rankStatus // status segments, offset by their order
@@ -89,7 +88,7 @@ func (m Model) footerFloor() []footerItem {
 // footerActionHints lists the optional list-pane hints in priority order;
 // they drop individually from the end when the footer runs out of room.
 func (m Model) footerActionHints() []footerItem {
-	actions := [][2]string{{"/", "search"}, {"space", "toggle"}, {"s", "sync"}, {"H", "harnesses"}, {"E", "config"}, {"v", "view"}, {"i", "install from source"}}
+	actions := [][2]string{{"/", "search"}, {"space", "toggle"}, {"s", "sync"}, {"H", "harnesses"}, {"E", "config"}, {"v", "view"}, {"N", "activity log"}, {"i", "install from source"}}
 	if r, ok := m.selectedRow(); ok && rowToggleDenial(r) != toggleEligible {
 		actions = slices.DeleteFunc(actions, func(a [2]string) bool { return a[0] == "space" })
 	}
@@ -130,9 +129,6 @@ func renderFooter(m Model) string {
 		items = append(items, m.footerActionHints()...)
 	}
 	items = append(items, m.footerFloor()...)
-	if m.toast != "" && !m.toastExp.IsZero() {
-		items = append(items, footerItem{text: styleToast.Render(sanitizeTerminalData(m.toast, terminalSingleLine)), rank: rankToast, clip: true})
-	}
 	return layoutFooter(m.width, items)
 }
 

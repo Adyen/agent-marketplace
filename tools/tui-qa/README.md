@@ -98,6 +98,7 @@ the pre-selected harness into the v4 user configuration.
 68. `tests/tui-selection-provenance.spec.ts` selects an optional organization default through a real Git collection, and verifies its `O` badge, `Source layer:` and `Included via:` detail fields.
 69. `tests/transparent-collections.spec.ts` opens a Git collection's source browser, verifies its normalized members alongside the original manifest, and proves a same-path consumer decoy is not shown; it then returns to the collection sidebar, expands it under View → Kind, checks its MCP server and skill in the indented list, and installs only the selected MCP server directly in the project.
 70. `tests/org-default-toggle.spec.ts` starts with an optional organization Marketplace default and a published lock. It checks the installed skill bytes, that `g` writes the user exclusion, that sync removes the excluded skill, and that `g` restores it; a subsequent CLI sync restores the skill bytes and `sync --check` passes, while repository and organization config and lock bytes remain unchanged.
+71. `tests/activity-log.spec.ts` runs at 50x12, installs and then removes `alpha-skill`, checks the independent detail/footer rows and concrete sync counts, waits for the install notice to expire, opens the Activity / Sync Log with `N`, and uses the palette to scroll to the recorded removal before closing with `N`.
 
 `tests/target-pid.test.ts` is a helper test. It checks that the PID lookup used by the SIGTERM journey waits for the launcher to publish the PID.
 

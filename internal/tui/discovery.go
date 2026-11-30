@@ -76,7 +76,9 @@ func commitDiscoveryInstall(ctx context.Context, operation operationID, options 
 func (m Model) startDiscoveryInstall(r row, s scope) (tea.Model, tea.Cmd) {
 	options, err := discoveryInstallOptions(m.repoRoot, r, s)
 	if err != nil {
-		return m, func() tea.Msg { return toastMsg{text: err.Error(), duration: 3 * time.Second} }
+		return m, func() tea.Msg {
+			return toastMsg{text: err.Error(), historyText: "Marketplace install could not start", duration: 3 * time.Second}
+		}
 	}
 	options.DependencyReconcile = m.dependencyLifecycle.InstallReconcile
 	operation, ok := m.beginOperation(operationMutation)
@@ -110,9 +112,13 @@ func (m *Model) finishMarketplaceInstallReload(generation requestGeneration, err
 		if m.marketplaceInstallIsSource {
 			message = "Source install reload failed: " + err.Error()
 		}
+		history := "Marketplace install reload failed"
+		if m.marketplaceInstallIsSource {
+			history = "Source install reload failed"
+		}
 		m.marketplaceInstallIsSource = false
 		m.finishMutationReview()
-		m.pushToast(message, 5*time.Second)
+		m.pushToastWithHistory(message, history, 5*time.Second)
 		return toastExpiryCmd(5 * time.Second)
 	}
 	m.recordOperationSuccess(operationMutation)

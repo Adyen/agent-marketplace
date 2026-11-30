@@ -2,11 +2,16 @@ package tui
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
@@ -130,26 +135,52 @@ func TestStaleUpdateReloadFailureEndsOperation(t *testing.T) {
 	}
 }
 
-// TestToastStackRendersTopRightLayer proves up to three toasts are visible
-// simultaneously as a top-right Lip Gloss layer at both supported sizes,
-// without covering footer controls.
-func TestToastStackRendersTopRightLayer(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {50, 12}} {
-		m := progressTestModel(t)
+// spec: tui-rendering/live-notifications-do-not-cover-detail-pane-content
+func TestLiveNotificationStrip(t *testing.T) {
+	for _, size := range [][2]int{{50, 12}, {80, 24}, {120, 34}} {
+		resource := mkRow("notification-detail", withGlobal)
+		resource.Artifact.Description = "DETAIL-PANE-CONTENT"
+		m := modelWithSelectedRow(t, resource)
 		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		m = next.(Model)
-		for _, text := range []string{"alpha-note", "beta-note", "gamma-note"} {
+		for _, text := range []string{"alpha-note", "beta-note", "gamma-note", "delta-note"} {
 			next, _ = m.Update(toastMsg{text: text, duration: time.Minute})
 			m = next.(Model)
 		}
-		view := m.viewContent()
-		for _, text := range []string{"alpha-note", "beta-note", "gamma-note"} {
+		view := ansi.Strip(m.viewContent())
+		lines := strings.Split(view, "\n")
+		for _, text := range []string{"beta-note", "gamma-note", "delta-note"} {
 			if !strings.Contains(view, text) {
-				t.Fatalf("%dx%d view hides stacked toast %q:\n%s", size[0], size[1], text, view)
+				t.Fatalf("%dx%d view hides live notification %q:\n%s", size[0], size[1], text, view)
 			}
 		}
-		if !strings.Contains(view, "quit") {
-			t.Fatalf("%dx%d toast layer obscured footer controls:\n%s", size[0], size[1], view)
+		if strings.Contains(view, "alpha-note") {
+			t.Fatalf("%dx%d view exceeded the three-notification bound:\n%s", size[0], size[1], view)
+		}
+		if strings.Count(view, "delta-note") != 1 {
+			t.Fatalf("%dx%d newest notification appeared more than once:\n%s", size[0], size[1], view)
+		}
+		if len(lines) < 5 || !strings.Contains(lines[1], "beta-note") || !strings.Contains(lines[2], "gamma-note") || !strings.Contains(lines[3], "delta-note") {
+			t.Fatalf("%dx%d notifications did not get their own consecutive rows:\n%s", size[0], size[1], view)
+		}
+		body := strings.Join(lines[4:], "\n")
+		if !strings.Contains(body, "Name:") || !strings.Contains(body, "notification-detail") ||
+			!strings.Contains(body, "DETAIL-PANE-CONTENT") {
+			t.Fatalf("%dx%d notification strip covered detail-pane content:\n%s", size[0], size[1], view)
+		}
+		if !strings.Contains(lines[len(lines)-1], "quit") || strings.Contains(lines[len(lines)-1], "delta-note") {
+			t.Fatalf("%dx%d notification strip obscured or duplicated the footer:\n%s", size[0], size[1], view)
+		}
+
+		m.toastQueue[0].exp = time.Now().Add(-time.Second)
+		next, cmd := m.Update(toastExpiredMsg{})
+		m = next.(Model)
+		view = ansi.Strip(m.viewContent())
+		if strings.Contains(view, "beta-note") || !strings.Contains(view, "gamma-note") || !strings.Contains(view, "delta-note") {
+			t.Fatalf("%dx%d expiry did not remove only the elapsed notification:\n%s", size[0], size[1], view)
+		}
+		if cmd == nil {
+			t.Fatalf("%dx%d remaining notifications were not re-armed for expiry", size[0], size[1])
 		}
 	}
 }
@@ -180,5 +211,132 @@ func TestToastStackExpiresOnTick(t *testing.T) {
 	}
 	if cmd == nil {
 		t.Fatal("remaining toasts were not re-armed for expiry")
+	}
+}
+
+func TestNotificationGrowthKeepsSelectedListRowVisible(t *testing.T) {
+	m := progressTestModel(t)
+	m.width, m.height, m.pane = 50, 12, paneList
+	for i := range 12 {
+		name := fmt.Sprintf("row-%02d", i)
+		if i == 11 {
+			name = "selected-row"
+		}
+		m.flatItems = append(m.flatItems, flatItem{Kind: flatArtifact, Row: mkRow(name, withGlobal), Depth: 1})
+	}
+	m.cursor = len(m.flatItems) - 1
+	m.clampListOffset()
+	listView := func() string {
+		var lines []string
+		listWidth, _ := paneWidths(m.width)
+		for _, line := range strings.Split(m.viewContent(), "\n") {
+			lines = append(lines, ansi.Strip(ansi.Cut(line, 0, listWidth)))
+		}
+		return strings.Join(lines, "\n")
+	}
+	if view := listView(); !strings.Contains(view, "selected-row") {
+		t.Fatalf("setup did not show the selected row:\n%s", view)
+	}
+	for range toastStackMax {
+		next, _ := m.Update(toastMsg{text: "notice", duration: time.Minute})
+		m = next.(Model)
+	}
+	if view := listView(); !strings.Contains(view, "selected-row") {
+		t.Fatalf("notification growth hid the selected list row:\n%s", view)
+	}
+}
+
+func TestNotificationExpiryCancelsPendingListClick(t *testing.T) {
+	model, _ := newFramePacedListModel(t, []string{"alpha", "beta", "gamma", "delta"})
+	next, _ := model.inner.(Model).Update(toastMsg{text: "one-row strip", duration: time.Minute})
+	model.inner = next
+	view := ansi.Strip(model.View().Content)
+	x, y := cellOf(t, view, "beta")
+	if y != 3 {
+		t.Fatalf("beta rendered at row %d, want row 3:\n%s", y, view)
+	}
+	model, _ = updateFramePaced(t, model, tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
+	inner := innerListModel(t, model)
+	if got := inner.flatItems[inner.cursor].Row.Artifact.Name; got != "alpha" {
+		t.Fatalf("press changed selection to %q before release", got)
+	}
+	inner.toastQueue[0].exp = time.Now().Add(-time.Second)
+	inner.toastExp = time.Now().Add(-time.Second)
+	model.inner = inner
+	model, _ = updateFramePaced(t, model, toastExpiredMsg{})
+	expiredView := ansi.Strip(model.View().Content)
+	if !strings.Contains(strings.Split(expiredView, "\n")[y], "gamma") {
+		t.Fatalf("same list cell no longer maps to gamma after expiry:\n%s", expiredView)
+	}
+	model, _ = updateFramePaced(t, model, tea.MouseReleaseMsg{Button: tea.MouseLeft, X: x, Y: y})
+	inner = innerListModel(t, model)
+	if inner.cursor != 0 || inner.pane != paneList {
+		t.Fatalf("expired-strip click selected or activated another row: cursor=%d pane=%d", inner.cursor, inner.pane)
+	}
+}
+
+func TestActivityLogUsesSafeHistoryAtNoticeBoundaries(t *testing.T) {
+	homeFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(homeFile, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", homeFile)
+	m := progressTestModel(t)
+	m.homeDir = homeFile
+	m.openViewSettingsModal()
+	m.viewModal.original = viewSettings{GroupBy: axisStatus}
+	m.viewSettings = viewSettings{GroupBy: axisSource}
+	next, cmd := m.handleViewSettingsKey(keyNamed("enter"))
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("failed preference save did not produce its notice")
+	}
+	raw, ok := cmd().(toastMsg)
+	if !ok || !strings.Contains(raw.text, "view preferences not saved:") {
+		t.Fatalf("preference save returned notice %#v", raw)
+	}
+	next, _ = m.Update(raw)
+	m = next.(Model)
+	if m.toast != raw.text {
+		t.Fatalf("preference error display changed from %q to %q", raw.text, m.toast)
+	}
+	if !strings.Contains(ansi.Strip(m.viewContent()), "view preferences not saved") ||
+		strings.Contains(ansi.Strip(renderFooter(m)), "view preferences") {
+		t.Fatal("preference save error did not stay in the notification strip")
+	}
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	view := ansi.Strip(m.viewContent())
+	if !strings.Contains(view, "View preferences could not be saved") || strings.Contains(view, homeFile) {
+		t.Fatalf("Activity / Sync Log retained the raw preference error:\n%s", view)
+	}
+
+	untrusted := "backend response https://alice:secret@example.test/path\x1b]52;c;c2VjcmV0=\x07"
+	next, _ = m.Update(toastMsg{text: untrusted, duration: time.Minute})
+	m = next.(Model)
+	if m.toast != untrusted {
+		t.Fatalf("notice display changed from %q to %q", untrusted, m.toast)
+	}
+	view = ansi.Strip(m.viewContent())
+	for _, secret := range []string{"alice", "secret", "\x1b", "\x07"} {
+		if strings.Contains(view, secret) {
+			t.Fatalf("Activity / Sync Log retained untrusted payload %q:\n%s", secret, view)
+		}
+	}
+
+	zeroWidth := strings.Repeat("\u0301", 2048)
+	next, _ = m.Update(toastMsg{text: zeroWidth, duration: time.Minute})
+	m = next.(Model)
+	m.toastExp = time.Now().Add(-time.Second)
+	for i := range m.toastQueue {
+		m.toastQueue[i].exp = time.Now().Add(-time.Second)
+	}
+	next, _ = m.Update(toastExpiredMsg{})
+	m = next.(Model)
+	next, _ = m.Update(keyPress('G'))
+	m = next.(Model)
+	view = ansi.Strip(m.viewContent())
+	if marks := strings.Count(view, "\u0301"); marks > 512 || !utf8.ValidString(view) {
+		t.Fatalf("Activity / Sync Log retained %d zero-width marks or invalid UTF-8", marks)
 	}
 }
