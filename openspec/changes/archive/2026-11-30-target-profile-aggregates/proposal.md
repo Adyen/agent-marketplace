@@ -29,3 +29,7 @@ Shared host files also differ from compiled agent-harness aggregates in one crit
 - Affected packages: `internal/targetprofile`, `internal/ownership`, `internal/materialize`, `internal/dependencytxn`, `internal/lifecycle`, `pkg/marketplace/ingest`, and `e2e`.
 - Consumer configuration stays `apiVersion: agent-marketplace/v4`; no consumer config migration is required.
 - Out of scope: register delivery mode, Windows support, whole-file replacement of shared host files, a parallel ownership database, or ownership inference from byte equality.
+
+## Release note
+
+Herdr App packages can now add shortcuts and program icon entries without taking ownership of the whole configuration file. Sync keeps your edits to managed shortcuts and restores managed program entries; unmanaged entries stay untouched. If you already approved the built-in Herdr App profile, approve its new revision before syncing.

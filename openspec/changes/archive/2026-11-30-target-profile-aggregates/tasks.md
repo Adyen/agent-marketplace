@@ -21,4 +21,4 @@
   - `internal/materialize/target_profile_aggregate_test.go`: `TestAggregatePreservesUnownedSameKey`, `TestAggregateEditCedeAndReadd`, `TestUnkeyedProgramListRemainsUnmanaged`.
   - `internal/ownership/target_profile_aggregate_recovery_test.go`: `TestAggregateOwnershipRecoveryAndSelectiveRetirement`.
 - [x] 4.2 Add annotated end-to-end public gate test `e2e/target_profile_aggregates_test.go`: `TestTargetProfileAggregatePublicGate` covering Herdr `keys.json`, `programs.json`, `icons`, fragment-only `shortcuts`, unmanaged collision, edit/cede/re-add, and crash recovery.
-- [ ] 4.3 Run focused witness checks, `make spec-check`, `make validate`, and applicable E2E gates, then archive `target-profile-aggregates` in the final implementation commit targeting `feat/target-profiles`.
+- [x] 4.3 Run focused witness checks, `make spec-check`, `make validate`, and applicable E2E gates, then archive `target-profile-aggregates` in the final implementation commit targeting `feat/target-profiles`.

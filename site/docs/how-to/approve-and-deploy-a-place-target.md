@@ -44,7 +44,7 @@ agent-marketplace target enable example-app
 agent-marketplace sync
 ```
 
-`target enable` adds only the target ID to your user target list (`harnesses:` or `targets:`); it refuses targets that are not selected, unknown, or blocked by organization policy. `sync` then stages each package outside the target root, publishes files in dependency order, commits ownership, and runs the profile's approved initial-load check.
+`target enable` adds only the target ID to your user target list (`harnesses:` or `targets:`); it refuses targets that are not selected, unknown, or blocked by organization policy. `sync` then stages each package outside the target root, publishes files in dependency order, commits ownership, and runs the profile's approved initial-load check. When the profile declares shared aggregate files — the built-in `herdr-app` profile declares `keys.json` and `programs.json` — `sync` merges each package's proven-owned entries into them and preserves unmanaged entries and unkeyed lists; an edited or deleted owned entry follows the aggregate's `on_edit` policy (`cede` keeps your bytes and stops re-adding, `restore` puts the package's value back).
 
 Headless `sync` skips a target that is still waiting for consent and continues other work; `sync --check` stays read-only and reports `target.place.out-of-sync`. Collections keep members for unusable targets and report each skip with its reason.
 
@@ -72,7 +72,7 @@ To remove an installation entirely, retire it by installation ID in a terminal:
 agent-marketplace target retire "<installation-id>"
 ```
 
-The command previews the recorded root, the files it will remove, and the files it will cede, then requires typing `yes`; `--yes` and non-terminal use are refused. Only unchanged owned files are removed — edited and unowned bytes stay byte-for-byte, and edited files are reported as ceded. Selection, receipts, locks, and caches are untouched. If a recorded parent directory cannot be proven, retirement refuses without changing the installation. Disable the target first if you do not want a later sync to reinstall a still-selected package.
+The command previews the recorded root, the files it will remove, and the files it will cede, then requires typing `yes`; `--yes` and non-terminal use are refused. Only unchanged owned files and unchanged proven-owned aggregate entries are removed — edited and unowned bytes stay byte-for-byte, and edited files and entries are reported as ceded. Selection, receipts, locks, and caches are untouched. If a recorded parent directory cannot be proven, retirement refuses without changing the installation. Disable the target first if you do not want a later sync to reinstall a still-selected package.
 
 ## Related documentation
 
