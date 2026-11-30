@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -330,8 +331,7 @@ func detailSummary(r row) string {
 		return "Remote MCP server: " + endpoint
 	}
 	command := filepath.Base(server.Command)
-	if strings.ContainsAny(command, " \t\r\n") || strings.HasPrefix(command, "-") || strings.Contains(server.Command, "=") ||
-		(!filepath.IsAbs(server.Command) && strings.ContainsAny(server.Command, " \t\r\n")) {
+	if strings.IndexFunc(server.Command, unicode.IsSpace) >= 0 || strings.HasPrefix(command, "-") || strings.Contains(server.Command, "=") {
 		return ""
 	}
 	if command == "." || command == string(filepath.Separator) {

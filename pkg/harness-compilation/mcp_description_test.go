@@ -7,10 +7,97 @@ import (
 
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/bundle"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/gemini"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 var mcpDescriptionTargets = []Target{TargetClaude, TargetFactory, TargetCursor, TargetWindsurf, TargetGemini, TargetDevin, TargetCodex, TargetOpenCode}
+
+// spec: harness-compilation/mcp-server-description-propagates-to-catalog-without-breaking-native-mcp-compilation
+func TestMCPLegacyDescriptionCanonicalRoundTrip(t *testing.T) {
+	tests := []struct {
+		name        string
+		rawJSON     string
+		legacyValue any
+		display     string
+		gemini      bool
+	}{
+		{"null", `null`, nil, "", false},
+		{"Gemini null", `null`, nil, "", true},
+		{"legacy object", `{"label":"old"}`, map[string]any{"label": "old"}, "", false},
+		{"Gemini reference", `"Uses $DOCS_ROOT"`, "Uses ${DOCS_ROOT}", "Uses ${DOCS_ROOT}", true},
+		{"shared reference", `"Uses $DOCS_ROOT"`, "Uses $DOCS_ROOT", "Uses $DOCS_ROOT", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			legacy := ir.NewMcpServer("server", "node", nil, nil, map[string]any{"description": tc.legacyValue}, ir.SourceRef{File: "mcp.json"})
+			legacyArtifact, err := hccartifact.FromIR(legacy)
+			if err != nil {
+				t.Fatalf("FromIR legacy description: %v", err)
+			}
+
+			t.Run("source", func(t *testing.T) {
+				source := fstest.MapFS{"mcp.json": {Data: []byte(`{"mcpServers":{"server":{"command":"node","description":` + tc.rawJSON + `}}}`)}}
+				var servers []*ir.McpServer
+				if tc.gemini {
+					servers, _, err = gemini.LoadMcpServers(source, "mcp.json")
+				} else {
+					servers, err = bundle.LoadMcpServers(source, "mcp.json")
+				}
+				if err != nil {
+					t.Fatalf("LoadMcpServers: %v", err)
+				}
+				if len(servers) != 1 {
+					t.Fatalf("LoadMcpServers returned %d resources, want 1", len(servers))
+				}
+				server := servers[0]
+				if server.Description != tc.display {
+					t.Fatalf("typed description = %q, want %q", server.Description, tc.display)
+				}
+				sourceArtifact, err := hccartifact.FromIR(server)
+				if err != nil {
+					t.Fatalf("FromIR source description: %v", err)
+				}
+				if !bytes.Equal(sourceArtifact.Payload, legacyArtifact.Payload) || sourceArtifact.Manifest.ContentDigest != legacyArtifact.Manifest.ContentDigest {
+					t.Fatalf("source changed historical canonical payload or digest:\nsource: %s\nlegacy: %s", sourceArtifact.Payload, legacyArtifact.Payload)
+				}
+
+				if tc.rawJSON == `null` {
+					plain := ir.NewMcpServer("server", "node", nil, nil, nil, ir.SourceRef{File: "mcp.json"})
+					for _, target := range mcpDescriptionTargets {
+						if target == TargetOpenCode {
+							continue
+						}
+						t.Run(string(target), func(t *testing.T) {
+							assertSameMcpNativeOutput(t, target, plain, server)
+						})
+					}
+				}
+			})
+
+			t.Run("archive", func(t *testing.T) {
+				decoded, err := hccartifact.DecodeResource(legacyArtifact.Manifest.Kind, legacyArtifact.Payload)
+				if err != nil {
+					t.Fatalf("DecodeResource legacy description: %v", err)
+				}
+				server, ok := decoded.(*ir.McpServer)
+				if !ok {
+					t.Fatalf("DecodeResource returned %T, want *ir.McpServer", decoded)
+				}
+				if server.Description != tc.display {
+					t.Fatalf("decoded typed description = %q, want %q", server.Description, tc.display)
+				}
+				roundTrip, err := hccartifact.FromIR(server)
+				if err != nil {
+					t.Fatalf("FromIR decoded legacy description: %v", err)
+				}
+				if !bytes.Equal(roundTrip.Payload, legacyArtifact.Payload) || roundTrip.Manifest.ContentDigest != legacyArtifact.Manifest.ContentDigest {
+					t.Fatalf("archive round-trip changed historical canonical payload or digest:\nround-trip: %s\nlegacy: %s", roundTrip.Payload, legacyArtifact.Payload)
+				}
+			})
+		})
+	}
+}
 
 // spec: harness-compilation/mcp-server-description-propagates-to-catalog-without-breaking-native-mcp-compilation
 func TestMCPDescriptionIngestsWithoutChangingNativeOutput(t *testing.T) {

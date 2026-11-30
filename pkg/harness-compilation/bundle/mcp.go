@@ -134,7 +134,7 @@ type mcpServerEntry struct {
 func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	// Unmarshal known fields first.
 	type known struct {
-		Description       string            `json:"description"`
+		Description       *json.RawMessage  `json:"description"`
 		Command           string            `json:"command"`
 		Args              []string          `json:"args"`
 		Env               map[string]string `json:"env"`
@@ -150,7 +150,6 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	if err := jsonutil.Unmarshal("", data, &k); err != nil {
 		return err
 	}
-	e.Description = k.Description
 	e.Command = k.Command
 	e.Args = k.Args
 	e.Env = k.Env
@@ -162,7 +161,12 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
 	}
-	e.DescriptionSet = false
+	e.Description, e.DescriptionSet = "", false
+	if k.Description != nil {
+		if err := json.Unmarshal(*k.Description, &e.Description); err == nil {
+			e.DescriptionSet = true
+		}
+	}
 	e.DisabledSet = false
 	e.Extra = nil
 	knownKeys := []string{"description", "command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
@@ -171,8 +175,8 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 			if !strings.EqualFold(key, knownKey) {
 				continue
 			}
-			if knownKey == "description" && strings.TrimSpace(string(all[key])) != "null" {
-				e.DescriptionSet = true
+			if knownKey == "description" && !e.DescriptionSet {
+				break
 			}
 			if knownKey == "disabled" {
 				e.DisabledSet = true

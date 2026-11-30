@@ -135,9 +135,13 @@ func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
 	)
 	stdio := mkRow("stdio-summary", withKind(ir.KindMcpServer))
 	stdio.Artifact.Resource = ir.NewMcpServer(
-		"stdio-summary", "/opt/MCP Tools/bin/npx",
+		"stdio-summary", "/opt/mcp-tools/bin/npx",
 		[]string{"-y", "@org/mcp-server", "--token", argValue},
 		map[string]string{"TOKEN": envValue}, nil, ir.SourceRef{},
+	)
+	ambiguous := mkRow("ambiguous-summary", withKind(ir.KindMcpServer))
+	ambiguous.Artifact.Resource = ir.NewMcpServer(
+		"ambiguous-summary", "/usr/bin/tool --token base64/"+argValue, nil, nil, nil, ir.SourceRef{},
 	)
 	malformed := mkRow("malformed-summary", withKind(ir.KindMcpServer))
 	malformed.Artifact.Resource = ir.NewMcpServerWithOptions(
@@ -171,7 +175,13 @@ func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
 		})
 		t.Run(renderer.name+"/stdio", func(t *testing.T) {
 			out := ansi.Strip(renderer.view(stdio))
-			assertVisible(t, renderer.name, out, "Command: npx", "MCP Tools", "-y", "@org/mcp-server", "--token", argValue, envValue)
+			assertVisible(t, renderer.name, out, "Command: npx", "mcp-tools", "-y", "@org/mcp-server", "--token", argValue, envValue)
+		})
+		t.Run(renderer.name+"/ambiguous stdio", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(ambiguous))
+			if strings.Contains(out, "Command:") || strings.Contains(out, argValue) {
+				t.Fatalf("%s rendered an ambiguous MCP command", renderer.name)
+			}
 		})
 		t.Run(renderer.name+"/malformed URL", func(t *testing.T) {
 			out := ansi.Strip(renderer.view(malformed))

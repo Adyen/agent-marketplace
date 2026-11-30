@@ -58,11 +58,6 @@ func DecodeResource(kind string, payload []byte) (ir.Resource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("populate %s: %w", kind, err)
 	}
-	if mcp, ok := resource.(*ir.McpServer); ok {
-		if val, _, present := findValue(raw, "description"); present && val != nil {
-			mcp.DescriptionSet = true
-		}
-	}
 
 	setName(resource, name)
 	setExtra(resource, extra)
@@ -145,6 +140,12 @@ func populateStructFromMap(raw map[string]any, v any) (map[string]any, error) {
 		val, matchedKey, ok := findValue(raw, key)
 		if !ok {
 			continue
+		}
+		if mcp, ok := v.(*ir.McpServer); ok && key == "description" {
+			if _, ok := val.(string); !ok {
+				continue
+			}
+			mcp.DescriptionSet = true
 		}
 		used[matchedKey] = struct{}{}
 

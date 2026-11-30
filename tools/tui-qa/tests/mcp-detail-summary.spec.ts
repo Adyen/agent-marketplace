@@ -38,7 +38,7 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
     await locate(terminal, /Name:\s+stdio-summary/).unique().expect();
     await locate(terminal, "Command: npx").expect();
     for (const hidden of [
-      "MCP Tools",
+      "mcp-tools",
       "--synthetic-standalone-flag",
       "@org/mcp-server",
       "--token",
@@ -51,6 +51,17 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
 
   await step("clear the stdio search", () => terminal.write("\u001b"), async () => {
     await locate(terminal, "/ stdio-summary").expect({ not: true });
+    await locate(terminal, "~ in sync").unique().expect();
+  });
+
+  await step("select the MCP server with an ambiguous command", () => terminal.write("/ambiguous-summary\r"), async () => {
+    await locate(terminal, /Name:\s+ambiguous-summary/).unique().expect();
+    await locate(terminal, "Command:").expect({ not: true });
+    await locate(terminal, "synthetic-inline-marker").expect({ not: true });
+  });
+
+  await step("clear the ambiguous command search", () => terminal.write("\u001b"), async () => {
+    await locate(terminal, "/ ambiguous-summary").expect({ not: true });
     await locate(terminal, "~ in sync").unique().expect();
   });
 
