@@ -111,10 +111,12 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 		remove = append(remove, prune.Path)
 	}
 	sort.Strings(remove)
+	ceded := append(append([]string(nil), planned.Ceded...), planned.AggregateCeded...)
+	sort.Strings(ceded)
 	preview := PlaceRetirementPreview{
 		InstallationID: installationID, TargetID: targetID,
 		CanonicalRoot: root.Path(), StateRoot: stateRoot,
-		Remove: remove, Ceded: append([]string(nil), planned.Ceded...),
+		Remove: remove, Ceded: ceded,
 	}
 	plan := dependencytxn.PlacePlan{
 		Root: root.Path(), RootIdentity: root.Identity(),

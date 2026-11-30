@@ -19,11 +19,12 @@ import (
 )
 
 type placeRetirementPlan struct {
-	Projection ownership.PlaceProjection
-	Prunes     []dependencytxn.PlacePrune
-	Writes     []dependencytxn.PlaceWrite
-	Backups    []placeAggregateBackup
-	Ceded      []string
+	Projection     ownership.PlaceProjection
+	Prunes         []dependencytxn.PlacePrune
+	Writes         []dependencytxn.PlaceWrite
+	Backups        []placeAggregateBackup
+	Ceded          []string
+	AggregateCeded []string
 	// Unproven paths must block committing Projection and preserve their files.
 	Unproven []string
 }
@@ -199,6 +200,7 @@ func planPlacePackageRemoval(
 		}
 		return result, nil
 	}
+	sort.Slice(retiring, func(i, j int) bool { return retiring[i].ID < retiring[j].ID })
 	removed := make(map[string]struct{}, len(retiredIDs))
 	for id := range retiredIDs {
 		removed[id] = struct{}{}
@@ -239,6 +241,14 @@ func planPlacePackageRemoval(
 	if err != nil {
 		return placeRetirementPlan{}, err
 	}
+	for _, pkg := range retiring {
+		if reasons := aggregatePlan.Refused[pkg.ID]; len(reasons) != 0 {
+			return placeRetirementPlan{}, fmt.Errorf(
+				"target.place.aggregate-retirement-refused: package %s: %s",
+				pkg.ID, strings.Join(reasons, "; "),
+			)
+		}
+	}
 	next.ProfileEntries = aggregatePlan.Entries
 	next.CededProfileEntries = aggregatePlan.Tombstones
 	if len(next.ProfileEntries) == 0 {
@@ -264,7 +274,6 @@ func planPlacePackageRemoval(
 		aggregateState[rel] = write
 		next.AggregateDigests[rel] = ownership.Digest(raw)
 	}
-	sort.Slice(retiring, func(i, j int) bool { return retiring[i].ID < retiring[j].ID })
 	for _, pkg := range next.Packages {
 		for _, dependencyID := range pkg.Requires {
 			if _, retiresDependency := retiredIDs[dependencyID]; retiresDependency {
@@ -337,7 +346,10 @@ func planPlacePackageRemoval(
 	if len(planned.Refused) > 0 {
 		return placeRetirementPlan{}, fmt.Errorf("plan installed place retirement: package paths have conflicting ownership")
 	}
-	result := placeRetirementPlan{Projection: next, Unproven: unproven}
+	result := placeRetirementPlan{
+		Projection: next, Unproven: unproven,
+		AggregateCeded: append([]string(nil), aggregatePlan.Ceded...),
+	}
 	for rel := range aggregatePlan.Writes {
 		result.Writes = append(result.Writes, aggregateState[rel])
 		document := documents[rel]
@@ -347,7 +359,6 @@ func planPlacePackageRemoval(
 	}
 	sort.Slice(result.Writes, func(i, j int) bool { return result.Writes[i].Path < result.Writes[j].Path })
 	sort.Slice(result.Backups, func(i, j int) bool { return result.Backups[i].Path < result.Backups[j].Path })
-	result.Ceded = append(result.Ceded, aggregatePlan.Ceded...)
 	for _, ceded := range planned.Ceded {
 		if _, proven := provenParents[ceded.File.Path]; proven {
 			result.Ceded = append(result.Ceded, ceded.File.Path)

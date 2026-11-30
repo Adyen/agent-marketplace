@@ -271,10 +271,6 @@ func ValidatePackageDestinations(profile Profile, scopedKind string, files []Pac
 		return fmt.Errorf("%s: profile kind is not place-delivered", packageDestinationInvalidCode)
 	}
 	seen := make(map[string]struct{}, len(files))
-	aggregates := make(map[string]struct{}, len(kind.Aggregates))
-	for _, name := range kind.Aggregates {
-		aggregates[name] = struct{}{}
-	}
 	for _, file := range files {
 		dst := file.DestinationPath
 		if !validProfileRelativePath(dst) {
@@ -297,8 +293,8 @@ func ValidatePackageDestinations(profile Profile, scopedKind string, files []Pac
 			}
 			continue
 		}
-		for aggregate := range aggregates {
-			if aggregatePathsConflict(dst, profile.Aggregates[aggregate].File) {
+		for _, declaration := range profile.Aggregates {
+			if aggregatePathsConflict(dst, declaration.File) {
 				return fmt.Errorf("%s: destination overlaps a declared aggregate file", packageDestinationInvalidCode)
 			}
 		}

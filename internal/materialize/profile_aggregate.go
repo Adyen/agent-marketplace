@@ -2,6 +2,7 @@ package materialize
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 	"strings"
 
@@ -324,9 +325,7 @@ func PlanProfileAggregates(
 		}
 		finalBytes := doc.Bytes()
 		if changed {
-			next := finalBytes
-			plan.Writes[file] = next
-			finalBytes = next
+			plan.Writes[file] = finalBytes
 			if profile.ID == "herdr-app" && file == profile.Aggregates["keys"].File && !plan.KeysWarning {
 				plan.KeysWarning = true
 				plan.KeysWarningEmitted = true
@@ -343,7 +342,7 @@ func PlanProfileAggregates(
 			continue
 		}
 		key := aggregateClaimKey(entry.File, entry.Entry.Container, entry.Entry.Key)
-		if _, already := findProfileOwnership(plan.Entries, key); already {
+		if hasProfileOwnership(plan.Entries, key) {
 			continue
 		}
 		tombstoned := false
@@ -363,7 +362,7 @@ func PlanProfileAggregates(
 	}
 	for i := range plan.Refused {
 		sort.Strings(plan.Refused[i])
-		plan.Refused[i] = slicesCompact(plan.Refused[i])
+		plan.Refused[i] = slices.Compact(plan.Refused[i])
 	}
 	sort.Slice(plan.Entries, func(i, j int) bool {
 		left, right := plan.Entries[i], plan.Entries[j]
@@ -380,9 +379,9 @@ func PlanProfileAggregates(
 			right.PackageID+"\x00"+right.File+"\x00"+right.Container+"\x00"+right.Key
 	})
 	sort.Strings(plan.Ceded)
-	plan.Ceded = slicesCompact(plan.Ceded)
+	plan.Ceded = slices.Compact(plan.Ceded)
 	sort.Strings(plan.CededEntries)
-	plan.CededEntries = slicesCompact(plan.CededEntries)
+	plan.CededEntries = slices.Compact(plan.CededEntries)
 	return plan, nil
 }
 
@@ -455,27 +454,13 @@ func appendCededProfileEntry(entries []ownership.CededProfileEntry, next ownersh
 	return append(entries, next)
 }
 
-func findProfileOwnership(entries []ownership.ProfileEntry, key string) (int, bool) {
-	for i, entry := range entries {
+func hasProfileOwnership(entries []ownership.ProfileEntry, key string) bool {
+	for _, entry := range entries {
 		if aggregateClaimKey(entry.File, entry.Entry.Container, entry.Entry.Key) == key {
-			return i, true
+			return true
 		}
 	}
-	return 0, false
-}
-
-func slicesCompact(values []string) []string {
-	if len(values) == 0 {
-		return values
-	}
-	sort.Strings(values)
-	out := values[:1]
-	for _, value := range values[1:] {
-		if value != out[len(out)-1] {
-			out = append(out, value)
-		}
-	}
-	return out
+	return false
 }
 
 func profileAggregateName(profile targetprofile.Profile, file string) string {

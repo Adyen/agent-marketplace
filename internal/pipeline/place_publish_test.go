@@ -220,6 +220,33 @@ func TestCommitPlaceFragmentOnlyAggregateCedesAndRetires(t *testing.T) {
 	if err != nil || bytes.Contains(retired, []byte("cleanup")) || !bytes.Contains(retired, []byte(`"key":"user"`)) {
 		t.Fatalf("selective aggregate retirement = %s, %v", retired, err)
 	}
+	deselected := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "deselected",
+		[]targetprofile.PackageFile{placePublishAggregateFile("keys",
+			[]byte(`{"global":{"edited":{"key":"alt+e"},"sibling":{"key":"alt+s"}}}`))})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{deselected}); err != nil {
+		t.Fatalf("publish aggregate entries for deselection: %v", err)
+	}
+	userValue := []byte(`{ "key" : "user", "metadata" : [ 1, 2 ] }`)
+	diskEdit := append([]byte(`{"terminal":{"user":{"key":"alt+u"}},"global":{"binding":{"key":"user"},"edited":`), userValue...)
+	diskEdit = append(diskEdit, []byte(`,"sibling":{"key":"alt+s"}}}`)...)
+	if err := os.WriteFile(aggregatePath, diskEdit, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	_, ceded, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
+	if err != nil || !slices.Equal(ceded, []string{"keys.json"}) {
+		t.Fatalf("deselection ceded=%v, err=%v; want keys.json", ceded, err)
+	}
+	deselectedBytes, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(deselectedBytes, userValue) || bytes.Contains(deselectedBytes, []byte("sibling")) {
+		t.Fatalf("deselected aggregate = %s, %v; want exact edited value without sibling", deselectedBytes, err)
+	}
+	owner, snapshot = openPlacePublishOwnership(t, fixture)
+	projection, err = owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 0 || len(projection.ProfileEntries) != 0 ||
+		len(projection.CededProfileEntries) != 0 {
+		t.Fatalf("ownership after deselection = %#v, %v", projection, err)
+	}
 }
 
 // spec: materialization/colliding-aggregate-fragment-refuses-the-package-as-a-unit-before-file-writes
@@ -393,6 +420,177 @@ func TestCommitPlaceRejectsCorruptAggregateOwnershipProof(t *testing.T) {
 	}
 }
 
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestNormalizePlaceAggregateProjectionSortsEntries(t *testing.T) {
+	projection := ownership.PlaceProjection{ProfileEntries: []ownership.ProfileEntry{
+		{File: "programs.json", Entry: ownership.Entry{Container: "programs", Key: "editor"}},
+		{File: "keys.json", Entry: ownership.Entry{Container: "mod:terminal", Key: "b"}},
+		{File: "keys.json", Entry: ownership.Entry{Container: "global", Key: "z"}},
+		{File: "keys.json", Entry: ownership.Entry{Container: "global", Key: "a"}},
+	}}
+	got := normalizePlaceProjection(projection)
+	var order []string
+	for _, entry := range got.ProfileEntries {
+		order = append(order, entry.File+"/"+entry.Entry.Container+"/"+entry.Entry.Key)
+	}
+	want := []string{
+		"keys.json/global/a",
+		"keys.json/global/z",
+		"keys.json/mod:terminal/b",
+		"programs.json/programs/editor",
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("normalized profile-entry order = %v, want %v", order, want)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestPreparePlaceChangesWithTwoAggregatesIsSteady(t *testing.T) {
+	profileBytes := placePublishTwoAggregateProfile()
+	fixture := newPlaceAdmissionFixtureWithProfile(t, profileBytes)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{
+		placePublishAggregateFile("keys", []byte(`{"global":{"binding":{"key":"alt+x"}}}`)),
+		placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`)),
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("publish two aggregate files: %v", err)
+	}
+	owner, _ := openPlacePublishOwnership(t, fixture)
+	stateBefore, err := os.ReadFile(owner.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := preparePlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}, false, nil)
+	if err != nil || prepared.changed {
+		t.Fatalf("steady aggregate preparation changed=%v, err=%v", prepared.changed, err)
+	}
+	stateAfter, err := os.ReadFile(owner.StateFile())
+	if err != nil || !bytes.Equal(stateAfter, stateBefore) {
+		t.Fatalf("steady preparation changed ownership bytes: read err=%v", err)
+	}
+}
+
+// spec: target-profile-aggregates/deselection-prunes-unchanged-owned-entries-and-preserves-edited-and-unowned-values
+func TestPlanPlaceAggregateRemovalRejectsMalformedRetiringPackage(t *testing.T) {
+	fixture := newPlaceAdmissionFixtureWithProfile(t, placePublishTwoAggregateProfile())
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	keysPath := filepath.Join(fixture.root, "keys.json")
+	programsPath := filepath.Join(fixture.root, "programs.json")
+	if err := os.WriteFile(keysPath, []byte(`{"global":{"unmanaged":{"key":"alt+u"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(programsPath, []byte(`{"programs":{"unmanaged":{"command":"shell"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	retiring := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "retiring",
+		[]targetprofile.PackageFile{placePublishAggregateFile("keys", []byte(`{"global":{"binding":{"key":"alt+x"}}}`))})
+	retained := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "retained",
+		[]targetprofile.PackageFile{placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`))})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{retiring, retained}); err != nil {
+		t.Fatalf("publish aggregate packages: %v", err)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	installed, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retainedID := placePackageID(retained.Entry.URL, retained.Revision.Coordinate)
+	selected := map[string]struct{}{retainedID: {}}
+	root, err := fsboundary.OpenDir(fixture.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close target root: %v", err)
+		}
+	}()
+	keysValid, err := os.ReadFile(keysPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	programsValid, err := os.ReadFile(programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateBefore, err := os.ReadFile(owner.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupsBefore, err := owner.SafetyBackups("keys.json")
+	if err != nil || len(backupsBefore) == 0 {
+		t.Fatalf("keys safety backups = %d, err=%v", len(backupsBefore), err)
+	}
+	backupBytesBefore, err := backupsBefore[0].RawBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := func() (placeRetirementPlan, error) {
+		return planPlaceDeselection(context.Background(), root, installed, fixture.identity, selected)
+	}
+
+	t.Run("malformed retiring aggregate refuses without mutation", func(t *testing.T) {
+		defer func() {
+			if err := os.WriteFile(keysPath, keysValid, 0o640); err != nil {
+				t.Errorf("restore valid keys aggregate: %v", err)
+			}
+		}()
+		malformed := []byte(`{"global":`)
+		if err := os.WriteFile(keysPath, malformed, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := plan(); err == nil {
+			t.Fatal("retirement accepted malformed aggregate proof")
+		}
+		keysAfter, keysErr := os.ReadFile(keysPath)
+		programsAfter, programsErr := os.ReadFile(programsPath)
+		stateAfter, stateErr := os.ReadFile(owner.StateFile())
+		backupsAfter, backupErr := owner.SafetyBackups("keys.json")
+		if keysErr != nil || programsErr != nil || stateErr != nil ||
+			!bytes.Equal(keysAfter, malformed) || !bytes.Equal(programsAfter, programsValid) ||
+			!bytes.Equal(stateAfter, stateBefore) || backupErr != nil ||
+			len(backupsAfter) != len(backupsBefore) || len(backupsAfter) == 0 {
+			t.Fatalf("malformed aggregate refusal changed files, state, or backups: keys=%v programs=%v state=%v backups=%v",
+				keysErr, programsErr, stateErr, backupErr)
+		}
+		backupBytesAfter, err := backupsAfter[0].RawBytes()
+		if err != nil || !bytes.Equal(backupBytesAfter, backupBytesBefore) {
+			t.Fatalf("malformed aggregate refusal changed safety backup: %v", err)
+		}
+		if err := os.WriteFile(keysPath, keysValid, 0o640); err != nil {
+			t.Fatalf("restore valid keys aggregate: %v", err)
+		}
+		if _, err := plan(); err != nil {
+			t.Fatalf("retirement after restoring valid aggregate: %v", err)
+		}
+	})
+
+	t.Run("malformed retained aggregate does not block retirement", func(t *testing.T) {
+		if err := os.WriteFile(programsPath, []byte(`{"programs":`), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		planned, err := plan()
+		if err != nil {
+			t.Fatalf("retire sibling with malformed retained aggregate: %v", err)
+		}
+		if len(planned.Projection.Packages) != 1 || planned.Projection.Packages[0].ID != retainedID ||
+			len(planned.Projection.ProfileEntries) != 1 ||
+			planned.Projection.ProfileEntries[0].File != "programs.json" {
+			t.Fatalf("retained package projection after sibling retirement = %#v", planned.Projection)
+		}
+	})
+}
+
 func placePublishAggregateProfile() []byte {
 	return []byte(strings.Replace(
 		placeAdmissionProfileYAML,
@@ -401,6 +599,27 @@ func placePublishAggregateProfile() []byte {
 			"kinds: {mod: {deliver: place, into: [mods/], aggregates: [keys]}, shortcuts: {deliver: place, aggregates: [keys]}}",
 		1,
 	))
+}
+
+func placePublishTwoAggregateProfile() []byte {
+	profile := string(placePublishAggregateProfile())
+	profile = strings.Replace(profile,
+		"containers: [global], on_edit: cede}}\n",
+		"containers: [global], on_edit: cede}, programs: {file: programs.json, format: json, "+
+			"fragment: payload/programs.json, containers: [programs], on_edit: restore}}\n",
+		1,
+	)
+	profile = strings.Replace(profile, "shortcuts: {deliver: place, aggregates: [keys]}",
+		"shortcuts: {deliver: place, aggregates: [keys, programs]}", 1)
+	return []byte(profile)
+}
+
+func placePublishAggregateFile(name string, data []byte) targetprofile.PackageFile {
+	filename := name + ".json"
+	return targetprofile.PackageFile{
+		SourcePath: "payload/" + filename, DestinationPath: filename,
+		Aggregate: name, Mode: 0o644, Bytes: data,
+	}
 }
 
 func newApprovedPlaceAggregateFixture(t *testing.T) placeAdmissionFixture {

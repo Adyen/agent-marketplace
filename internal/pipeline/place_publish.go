@@ -473,7 +473,9 @@ func preparePlaceChanges(
 		if len(pruneByPath) != 0 || len(cededByPath) != 0 {
 			return prepared, fmt.Errorf("combined place plan differs from proven deselection plan")
 		}
+		ceded = append(ceded, deselection.AggregateCeded...)
 		sort.Strings(ceded)
+		ceded = slices.Compact(ceded)
 	} else if len(plan.Removes) != 0 || len(plan.Ceded) != 0 {
 		return prepared, fmt.Errorf("place upsert plan contains unsupported removals")
 	}
@@ -524,9 +526,9 @@ func preparePlaceChanges(
 		}
 		nextProjection.Packages = append(nextProjection.Packages, ownerPkg)
 	}
-	if pruneDeselected && (len(prunes) != 0 || len(ceded) != 0) {
+	if pruneDeselected && (len(prunes) != 0 || len(deselection.Ceded) != 0) {
 		directoryPrunes, err := planPlaceDeselectedDirectories(
-			root, current.Directories, nextProjection.Packages, prunes, ceded,
+			root, current.Directories, nextProjection.Packages, prunes, deselection.Ceded,
 		)
 		if err != nil {
 			return prepared, err
@@ -874,6 +876,16 @@ func normalizePlaceProjection(projection ownership.PlaceProjection) ownership.Pl
 	projection.Directories = append([]dependencytxn.PlaceDirectory(nil), projection.Directories...)
 	if projection.ProfileEntries != nil {
 		projection.ProfileEntries = append([]ownership.ProfileEntry{}, projection.ProfileEntries...)
+		sort.Slice(projection.ProfileEntries, func(i, j int) bool {
+			left, right := projection.ProfileEntries[i], projection.ProfileEntries[j]
+			if left.File != right.File {
+				return left.File < right.File
+			}
+			if left.Entry.Container != right.Entry.Container {
+				return left.Entry.Container < right.Entry.Container
+			}
+			return left.Entry.Key < right.Entry.Key
+		})
 	}
 	if projection.CededProfileEntries != nil {
 		projection.CededProfileEntries = append([]ownership.CededProfileEntry{}, projection.CededProfileEntries...)

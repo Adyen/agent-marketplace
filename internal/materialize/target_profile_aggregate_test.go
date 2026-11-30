@@ -23,7 +23,7 @@ func aggregateTestProfile(t *testing.T) (targetprofile.Profile, targetprofile.Id
 	return profile, identity
 }
 
-func aggregateTestPackage(identity targetprofile.Identity, kind, name, role, source, fragment string) ProfileAggregatePackage {
+func aggregateTestPackage(identity targetprofile.Identity, kind, role, source, fragment string) ProfileAggregatePackage {
 	return ProfileAggregatePackage{
 		ID: strings.Repeat("a", 64), Kind: "herdr-app/" + kind, ProfileDigest: identity.RevisionDigest,
 		Files: []targetprofile.PackageFile{{
@@ -36,9 +36,9 @@ func aggregateTestPackage(identity targetprofile.Identity, kind, name, role, sou
 // spec: target-profile-aggregates/cross-package-key-conflict-refuses-both-packages-independent-of-order
 func TestAggregateCrossPackageConflictRefusesBothIndependentOfOrder(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
-	first := aggregateTestPackage(identity, "shortcuts", "first", "keys", "keys.json",
+	first := aggregateTestPackage(identity, "shortcuts", "keys", "keys.json",
 		`{"global":{"shared":{"key":"alt+x"}}}`)
-	second := aggregateTestPackage(identity, "shortcuts", "second", "keys", "keys.json",
+	second := aggregateTestPackage(identity, "shortcuts", "keys", "keys.json",
 		`{"global":{"shared":{"key":"alt+y"}}}`)
 	second.ID = strings.Repeat("b", 64)
 	documents := map[string]ProfileAggregateDocument{"keys.json": {}}
@@ -63,9 +63,9 @@ func TestAggregateCrossPackageConflictRefusesBothIndependentOfOrder(t *testing.T
 func TestAggregatePatchBytesDoNotDependOnPackageOrder(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
 	packages := []ProfileAggregatePackage{
-		aggregateTestPackage(identity, "shortcuts", "first", "keys", "keys.json",
+		aggregateTestPackage(identity, "shortcuts", "keys", "keys.json",
 			`{"global":{"z":{"key":"alt+z"},"a":{"key":"alt+a"}},"terminal":{"middle":{"key":"alt+m"}}}`),
-		aggregateTestPackage(identity, "shortcuts", "second", "keys", "keys.json",
+		aggregateTestPackage(identity, "shortcuts", "keys", "keys.json",
 			`{"global":{"m":{"key":"alt+m"}},"layout:sample":{"last":{"key":"alt+l"}}}`),
 	}
 	packages[0].ID = strings.Repeat("a", 64)
@@ -96,7 +96,7 @@ func TestAggregatePatchBytesDoNotDependOnPackageOrder(t *testing.T) {
 // spec: materialization/colliding-aggregate-fragment-refuses-the-package-as-a-unit-before-file-writes
 func TestAggregatePreservesUnownedSameKey(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
-	pkg := aggregateTestPackage(identity, "shortcuts", "sample", "keys", "keys.json",
+	pkg := aggregateTestPackage(identity, "shortcuts", "keys", "keys.json",
 		`{"global":{"same":{"key":"alt+x"}}}`)
 	current := []byte(`{"global":{"same":{"key":"alt+x"}}}`)
 	plan, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, nil, nil,
@@ -116,7 +116,7 @@ func TestAggregatePreservesUnownedSameKey(t *testing.T) {
 // spec: target-profile-aggregates/re-adding-a-ceded-entry-requires-package-removal-and-reinstall
 func TestAggregateEditCedeAndReadd(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
-	pkg := aggregateTestPackage(identity, "shortcuts", "sample", "keys", "keys.json",
+	pkg := aggregateTestPackage(identity, "shortcuts", "keys", "keys.json",
 		`{"global":{"binding":{"key":"alt+x"}}}`)
 	installed, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, nil, nil,
 		map[string]ProfileAggregateDocument{"keys.json": {}}, nil, false)
@@ -158,7 +158,7 @@ func TestAggregateEditCedeAndReadd(t *testing.T) {
 // spec: herdr-app-target/herdr-icons-and-shortcuts-merge-without-disturbing-unkeyed-program-lists
 func TestUnkeyedProgramListRemainsUnmanaged(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
-	pkg := aggregateTestPackage(identity, "icons", "sample-icons", "programs", "programs.json",
+	pkg := aggregateTestPackage(identity, "icons", "programs", "programs.json",
 		`{"programs":{"theme":{"icon":"icons/theme.svg"}}}`)
 	current := []byte("{\n  \"shells\": [{\"name\":\"user-shell\"}],\n  \"interpreters\": [{\"name\":\"user-interpreter\"}],\n  \"programs\": {}\n}\n")
 	plan, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, nil, nil,
@@ -183,7 +183,7 @@ func TestUnkeyedProgramListRemainsUnmanaged(t *testing.T) {
 // spec: target-profile-aggregates/drifted-or-deleted-restore-entry-is-restored-on-sync
 func TestAggregateRestorePolicyReplacesDrift(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
-	pkg := aggregateTestPackage(identity, "icons", "sample-icons", "programs", "programs.json",
+	pkg := aggregateTestPackage(identity, "icons", "programs", "programs.json",
 		`{"programs":{"theme":{"icon":"icons/theme.svg"}}}`)
 	first, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, nil, nil,
 		map[string]ProfileAggregateDocument{"programs.json": {}}, nil, false)

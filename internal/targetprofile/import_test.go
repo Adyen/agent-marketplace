@@ -223,6 +223,26 @@ mapping_digest: "` + imported.Binding.DeliveryMappingDigest + `"
 }
 
 // spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
+func TestImportLocalPackageRejectsWholeFileMappingToUnboundAggregate(t *testing.T) {
+	profileBytes := []byte(strings.Replace(string(profileWithAggregateDeclarations()),
+		"verify: initial-load, aggregates: [keys]}", "verify: initial-load, support_files: [keys.json]}", 1))
+	source := newImportTestSource(t)
+	if err := os.WriteFile(filepath.Join(source, "keys.json"), []byte(`{"global":{"user":{"key":"alt+u"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportLocalPackage(profileBytes, source, []byte(validTargetImportYAML), importTestLimits()); err != nil {
+		t.Fatalf("valid non-overlapping mapping control: %v", err)
+	}
+	overlapping := strings.Replace(validTargetImportYAML, "    destination_path: mods/sample-links/mod.json\n",
+		"    destination_path: mods/sample-links/mod.json\n  - source_path: keys.json\n    destination_path: keys.json\n", 1)
+	_, err := ImportLocalPackage(profileBytes, source, []byte(overlapping), importTestLimits())
+	var importErr *ImportError
+	if !errors.As(err, &importErr) || importErr.Code != "target.import.destination-invalid" {
+		t.Fatalf("ImportLocalPackage() error = %v, want target.import.destination-invalid", err)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
 func TestImportLocalPackageRejectsUndeclaredAggregateContainer(t *testing.T) {
 	profileBytes := profileWithAggregateDeclarations()
 	source := t.TempDir()
