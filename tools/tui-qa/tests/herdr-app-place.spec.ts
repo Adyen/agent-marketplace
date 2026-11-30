@@ -289,7 +289,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("open both inspection warnings", () => terminal.write("e"), async () => {
     await locate(terminal, "missing-place-warning").unique().expect();
-    await locate(terminal, "target.place.ownership-unavailable").unique().expect();
+    await locate(terminal, "target.place.ownership-unavailable: target herdr-app:").unique().expect();
     assert.deepEqual(fs.readFileSync(repositoryLockPath), repositoryLock);
     assert.deepEqual(fs.readFileSync(userLockPath), userLock);
     assert.deepEqual(fs.readFileSync(path.join(movedRoot, "mods", "queue-board", "main.js")), unmanaged);
