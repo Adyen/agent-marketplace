@@ -385,6 +385,7 @@ func (m *Model) applySnapshotData(msg snapshotLoadedMsg) {
 	m.authoritativeRows = msg.rows
 	m.provisionalRows = nil
 	m.rows = msg.rows
+	m.placeView = msg.placeView
 	m.driftReport = msg.driftReport
 	m.mergedCfg = msg.mergedCfg
 	m.resolved = msg.resolved
@@ -1874,7 +1875,10 @@ func (m *Model) enterDetailPane() {
 	m.detailSelectedPath = ""
 	if r, ok := m.selectedRow(); ok {
 		m.detailKey = rowKey(r)
-		if r.PendingVerification {
+		if r.PlaceTarget != nil || r.PlacePackage != nil {
+			m.bundle = nil
+			m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(r), m.previewWidth()))
+		} else if r.PendingVerification {
 			m.bundle = nil
 			m.detailViewport.SetContent("Verification pending: " + sanitizeTerminalData(resourceLabel(r), terminalSingleLine) + "\n\nThis selection is configured, but exact-lock and catalog verification have not completed.")
 		} else if r.UnavailableReason != "" {

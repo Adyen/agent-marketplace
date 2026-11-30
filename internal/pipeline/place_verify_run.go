@@ -90,7 +90,7 @@ func runPreparedPlaceVerification(
 		return ownership.PlaceVerification{}, fmt.Errorf("target.approval.home-invalid: approved home is unavailable")
 	}
 	hostVersion, hostVersionStatus := "", "unknown"
-	if evidenceSource == "initial-load" && prepared.profile.Host.VersionProbe != nil {
+	if prepared.profile.Host.VersionProbe != nil {
 		hostVersion, hostVersionStatus, err = probePlaceHostVersion(ctx, binding, prepared.profile, home, binding.CanonicalRoot)
 		if err != nil {
 			return ownership.PlaceVerification{}, err

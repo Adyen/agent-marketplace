@@ -64,6 +64,11 @@ const installationCountLabel = computed(() =>
         </div>
         <p v-if="item.description" class="resource-row__description truncate text-toned">{{ item.description }}</p>
         <p v-else class="resource-row__description truncate italic text-dimmed">No description provided.</p>
+        <p v-if="item.published_evidence" data-testid="published-evidence-row" class="mt-1 wrap-break-word text-xs text-muted">
+          Published evidence · profile {{ item.published_evidence.profile_revision }}
+          · {{ item.published_evidence.check ? `${item.published_evidence.check.name} (${item.published_evidence.check.scope})` : 'not-configured / unverified' }}
+          <template v-if="item.published_evidence.findings?.length"> · warning: {{ item.published_evidence.findings.map(finding => finding.code).join(', ') }}</template>
+        </p>
       </div>
 
       <div class="resource-row__utility">

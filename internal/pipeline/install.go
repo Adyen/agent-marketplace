@@ -118,8 +118,9 @@ type InstallResult struct {
 }
 
 type resourceIdentity struct {
-	kind ir.ResourceKind
-	name string
+	kind      ir.ResourceKind
+	placeKind string
+	name      string
 }
 
 // Install adds resources to the appropriate config layer and re-syncs.
@@ -879,8 +880,14 @@ func filterInstallWarnings(warnings []error, installed []resourceIdentity) []err
 			continue
 		}
 		var requirement *resolver.UnmetRequirementWarning
+		var placeRequirement *PlaceUnmetRequirementWarning
 		var resource resourceIdentity
-		if errors.As(warning, &requirement) && requirement != nil {
+		if errors.As(warning, &placeRequirement) && placeRequirement != nil {
+			resource = resourceIdentity{
+				placeKind: placeRequirement.ResourceKind,
+				name:      strings.TrimSpace(placeRequirement.ResourceName),
+			}
+		} else if errors.As(warning, &requirement) && requirement != nil {
 			resource = resourceIdentity{kind: requirement.ResourceKind, name: strings.TrimSpace(requirement.ResourceName)}
 		} else {
 			var collision *resolver.NameCollisionWarning

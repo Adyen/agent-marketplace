@@ -42,7 +42,9 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 		return placeCheckoutResult{}, fmt.Errorf("encode place inspection primary: %w", err)
 	}
 
-	canonical, err := hccartifact.NewPlaceArtifact(selection.Kind, selection.Name, identity, pkg.Files)
+	canonical, err := hccartifact.NewPlaceArtifactWithMetadata(
+		selection.Kind, selection.Name, identity, pkg.Files, pkg.Metadata.ManualSetup,
+	)
 	if err != nil {
 		return placeCheckoutResult{}, fmt.Errorf("build place artifact %q: %w", selection.Name, err)
 	}
@@ -117,9 +119,25 @@ func buildPlaceCheckoutResult(ctx context.Context, cfg config.Config, registry s
 	defer func() { _ = checkout.Close() }()
 
 	origin := registry.Origins[len(registry.Origins)-1]
-	profileBytes, err := resolveCheckoutAssessmentProfile(checkout, origin, registry.Ref, identity)
+	source, err := targetprofile.ParseSourceID(identity.SourceID)
 	if err != nil {
 		return placeCheckoutResult{}, err
+	}
+	var profileBytes []byte
+	if source.Kind == "builtin" {
+		var expected targetprofile.Identity
+		profileBytes, expected, err = targetprofile.BuiltinProfile(identity.TargetID)
+		if err != nil {
+			return placeCheckoutResult{}, err
+		}
+		if identity != expected {
+			return placeCheckoutResult{}, fmt.Errorf("marketplace.profile.digest-mismatch: built-in profile identity does not match target %s", identity.TargetID)
+		}
+	} else {
+		profileBytes, err = resolveCheckoutAssessmentProfile(checkout, origin, registry.Ref, identity)
+		if err != nil {
+			return placeCheckoutResult{}, err
+		}
 	}
 	place, err := buildPlaceResult(ctx, registry, checkout, selection, identity, profileBytes, policy, limits, license)
 	if err != nil {

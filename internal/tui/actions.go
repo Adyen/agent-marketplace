@@ -39,6 +39,7 @@ type snapshotLoadedMsg struct {
 	stage                  snapshotStage
 	stages                 <-chan snapshotLoadedMsg
 	rows                   []row
+	placeView              pipeline.DeployedPlaceView
 	driftReport            materialize.DriftReport
 	driftAssessment        driftAssessment
 	catalogs               map[string][]catalog.Entry
@@ -382,6 +383,9 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			}
 			base.diagnostics = appendSnapshotDiagnostics(base.diagnostics, severity, diagnosticCategoryFor(issue.Category), err)
 		}
+		placeView, placeWarnings := pipeline.InspectDeployedPlaceView(ctx, resolvedResult)
+		base.placeView = placeView
+		base.diagnostics = appendSnapshotDiagnostics(base.diagnostics, diagnosticWarning, diagnosticMaterialization, placeWarnings...)
 		base.diagnostics = deduplicateDiagnostics(base.diagnostics)
 		base.errs = diagnosticValues(base.diagnostics, diagnosticError)
 		base.warnings = diagnosticValues(base.diagnostics, diagnosticWarning)
@@ -414,6 +418,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			},
 			ReadOnlyExactLocks:        true,
 			AllowMissingReadOnlyLocks: true,
+			EnablePlaceSync:           true,
 		},
 		Resolved: func(result pipeline.InspectionResult) {
 			resolved := result.ResolveResult

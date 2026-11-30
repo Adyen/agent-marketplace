@@ -681,3 +681,137 @@ func assertTargetDryRunRefused(
 	}
 	return report
 }
+
+// spec: herdr-app-target/curated-herdr-source-shapes-place-through-the-generic-engine
+// spec: herdr-app-target/unowned-herdr-destination-collision-refuses-without-adoption
+func TestTargetDryRunUsesBuiltInHerdrProfileAndRefusesUnownedCollision(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	profileBytes, _, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `apiVersion: agent-marketplace.io/target-import/v1
+target_id: herdr-app
+kind: herdr-app/mod
+name: pane-switcher
+mappings:
+  - source_path: mods/pane-switcher/main.js
+    destination_path: mods/pane-switcher/main.js
+`
+	fixture := newTargetDryRunFixture(t, profileBytes, manifest)
+	fixture.profile = "builtin:herdr-app"
+	fixture.destination = filepath.Join(fixture.home, ".config", "herdr-app")
+	if err := os.MkdirAll(fixture.destination, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_APP_HOME", fixture.destination)
+	payload := filepath.Join(fixture.source, "mods", "pane-switcher", "main.js")
+	if err := os.MkdirAll(filepath.Dir(payload), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTargetDryRunFile(t, payload, []byte("export const pane = true\n"), 0o644)
+	refreshTargetDryRunSnapshot(t, &fixture)
+
+	stdout, stderr, err := executeTargetDryRun(fixture, true)
+	if err != nil {
+		t.Fatalf("built-in target dry-run failed: %v\n%s", err, stderr)
+	}
+	var report targetDryRunReport
+	if err := json.Unmarshal(stdout, &report); err != nil || report.Status != "valid" ||
+		report.Profile.ID != "herdr-app" || report.Package.Kind != "herdr-app/mod" {
+		t.Fatalf("built-in target dry-run report = %#v, %v", report, err)
+	}
+
+	collision := filepath.Join(fixture.destination, "mods", "pane-switcher", "main.js")
+	if err := os.MkdirAll(filepath.Dir(collision), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unowned := []byte("unmanaged contents\n")
+	writeTargetDryRunFile(t, collision, unowned, 0o644)
+	refreshTargetDryRunSnapshot(t, &fixture)
+	stdout, stderr, err = executeTargetDryRun(fixture, true)
+	if err == nil {
+		t.Fatalf("unowned collision was accepted: stdout=%s stderr=%s", stdout, stderr)
+	}
+	if err := json.Unmarshal(stdout, &report); err != nil {
+		t.Fatalf("unowned collision report JSON = %s: %v", stdout, err)
+	}
+	if len(report.DestinationCheck.Conflicts) != 1 ||
+		report.DestinationCheck.Conflicts[0].DestinationPath != "mods/pane-switcher/main.js" ||
+		report.DestinationCheck.Conflicts[0].Reason != "unowned path is occupied" ||
+		len(report.DestinationCheck.OwnershipChanges) != 0 {
+		t.Fatalf("unowned collision report = %#v", report.DestinationCheck)
+	}
+	if after, readErr := os.ReadFile(collision); readErr != nil || !bytes.Equal(after, unowned) {
+		t.Fatalf("unowned collision changed file = %q, %v", after, readErr)
+	}
+}
+
+// spec: herdr-app-target/unbundled-helper-dependency-refuses-until-bundled-in-payload
+func TestTargetDryRunHerdrRelativeHelper(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	profileBytes, _, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `apiVersion: agent-marketplace.io/target-import/v1
+target_id: herdr-app
+kind: herdr-app/mod
+name: link-opener
+mappings:
+  - source_path: main.py
+    destination_path: mods/link-opener/main.py
+  - source_path: helper.py
+    destination_path: mods/link-opener/scripts/helper.py
+`
+	fixture := newTargetDryRunFixture(t, profileBytes, manifest)
+	fixture.profile = "builtin:herdr-app"
+	fixture.destination = filepath.Join(fixture.home, ".config", "herdr-app")
+	if err := os.MkdirAll(fixture.destination, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_APP_HOME", fixture.destination)
+	packageSource := filepath.Join(fixture.source, "mods", "link-opener")
+	if err := os.MkdirAll(packageSource, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTargetDryRunFile(t, filepath.Join(fixture.source, "main.py"),
+		[]byte(`Path(__file__).parent / "./scripts/helper.py"`), 0o644)
+	writeTargetDryRunFile(t, filepath.Join(fixture.source, "helper.py"),
+		[]byte("def open_link():\n    return True\n"), 0o644)
+	refreshTargetDryRunSnapshot(t, &fixture)
+
+	stdout, stderr, err := executeTargetDryRun(fixture, true)
+	if err != nil {
+		t.Fatalf("complete Herdr helper dry-run failed: %v\n%s", err, stderr)
+	}
+	var report targetDryRunReport
+	if err := json.Unmarshal(stdout, &report); err != nil || report.Status != "valid" ||
+		report.Profile.ID != "herdr-app" || report.Package.Name != "link-opener" {
+		t.Fatalf("complete Herdr helper report = %#v, %v", report, err)
+	}
+
+	missingHelperManifest := strings.Replace(manifest,
+		"  - source_path: helper.py\n    destination_path: mods/link-opener/scripts/helper.py\n", "", 1)
+	writeTargetDryRunFile(t, fixture.manifest, []byte(missingHelperManifest), 0o600)
+	if err := os.Remove(filepath.Join(fixture.source, "helper.py")); err != nil {
+		t.Fatal(err)
+	}
+	refreshTargetDryRunSnapshot(t, &fixture)
+	stdout, stderr, err = executeTargetDryRun(fixture, true)
+	if err == nil {
+		t.Fatalf("unbundled Herdr helper was accepted: %s", stdout)
+	}
+	if err := json.Unmarshal(stdout, &report); err != nil {
+		t.Fatalf("decode unbundled helper report: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	if report.Status != "refused" || len(report.Diagnostics) != 1 ||
+		report.Diagnostics[0].Code != "target.import.helper-unbundled" {
+		t.Fatalf("unbundled helper diagnostics = %#v", report.Diagnostics)
+	}
+	assertTargetDryRunFixtureUnchanged(t, fixture)
+}

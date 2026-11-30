@@ -101,7 +101,7 @@ func newTargetDryRunCmd() *cobra.Command {
 			if destinationRequested {
 				report.DestinationCheck.Status = "refused"
 			}
-			profileBytes, err := readTargetDryRunInput(profilePath, targetprofile.MaxProfileBytes)
+			profileBytes, err := readTargetDryRunProfile(profilePath)
 			if err != nil {
 				return refuse("target.import.profile-invalid", profilePath, err.Error())
 			}
@@ -188,7 +188,7 @@ func newTargetDryRunCmd() *cobra.Command {
 			return writeTargetDryRunReport(cmd, report, nil)
 		},
 	}
-	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile")
+	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile or builtin:<target-id>")
 	cmd.Flags().StringVar(&sourcePath, "source", "", "Path to the local source directory")
 	cmd.Flags().StringVar(&importPath, "import", "", "Path to the target-import/v1 manifest")
 	cmd.Flags().StringVar(&destinationPath, "destination", "", "Existing admitted target root to preview")
@@ -196,6 +196,14 @@ func newTargetDryRunCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("source")
 	_ = cmd.MarkFlagRequired("import")
 	return cmd
+}
+
+func readTargetDryRunProfile(value string) ([]byte, error) {
+	if targetID, ok := strings.CutPrefix(value, "builtin:"); ok {
+		raw, _, err := targetprofile.BuiltinProfile(targetID)
+		return raw, err
+	}
+	return readTargetDryRunInput(value, targetprofile.MaxProfileBytes)
 }
 
 func writeTargetDryRunReport(cmd *cobra.Command, report targetDryRunReport, resultErr error) error {

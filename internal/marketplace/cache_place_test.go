@@ -37,7 +37,8 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 		SourcePath: "payload/instructions.md", DestinationPath: "mods/sample/instructions.md",
 		Mode: 0o644, Bytes: []byte("locked place bytes\n"),
 	}}
-	artifact, err := hccartifact.NewPlaceArtifact(coordinate.Kind, coordinate.Name, selected, files)
+	manualSetup := []string{"Enable the sample mod in Herdr"}
+	artifact, err := hccartifact.NewPlaceArtifactWithMetadata(coordinate.Kind, coordinate.Name, selected, files, manualSetup)
 	if err != nil {
 		t.Fatalf("build place artifact: %v", err)
 	}
@@ -52,13 +53,13 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 	cache := NewCache(root)
 	writeLockedPlaceCache(t, cache, endpoint, revision, placeholder)
 	before := snapshotPlaceCache(t, root)
-	assertFailure := func(read func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error), want string) {
+	assertFailure := func(read func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error), want string) {
 		t.Helper()
-		rev, files, err := read()
+		rev, files, _, err := read()
 		assertLockedPlaceFailure(t, rev, files, err, want)
 	}
 
-	got, gotFiles, err := cache.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
+	got, gotFiles, gotManualSetup, err := cache.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
 	if err != nil {
 		t.Fatalf("ReadLockedPlacePackage: %v", err)
 	}
@@ -76,6 +77,9 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 	if got.Requires != "[]" {
 		t.Fatalf("historical scoped cache prerequisites = %q, want explicit indexed empty", got.Requires)
 	}
+	if !reflect.DeepEqual(gotManualSetup, manualSetup) {
+		t.Fatalf("read manual setup = %v, want %v", gotManualSetup, manualSetup)
+	}
 	if len(gotFiles) != 1 || gotFiles[0].SourcePath != files[0].SourcePath ||
 		gotFiles[0].DestinationPath != files[0].DestinationPath || gotFiles[0].Mode != files[0].Mode ||
 		!bytes.Equal(gotFiles[0].Bytes, files[0].Bytes) {
@@ -88,7 +92,7 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 
 	missingBinding := locked
 	missingBinding.HostPackageIdentity = nil
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.ReadLockedPlacePackage(endpoint, instanceID, missingBinding, selected, profileBytes)
 	}, "marketplace.cache.profile-binding-missing")
 	assertPlaceCacheUnchanged(t, root, before)
@@ -96,13 +100,13 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 	changedProfile := []byte(strings.Replace(placeAcquireProfileYAML, "evidence: fixture", "evidence: changed fixture", 1))
 	changedSelected := placeAcquireProfileIdentity(changedProfile)
 	missingRoot := NewCache(filepath.Join(t.TempDir(), "not-created"))
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return missingRoot.ReadLockedPlacePackage(endpoint, instanceID, locked, changedSelected, changedProfile)
 	}, "marketplace.profile.revision-mismatch")
 
 	changedAssessment := locked
 	changedAssessment.AssessmentDigest = lockfile.Digest("sha256:" + strings.Repeat("c", 64))
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.ReadLockedPlacePackage(endpoint, instanceID, changedAssessment, selected, profileBytes)
 	}, "")
 	assertPlaceCacheUnchanged(t, root, before)
@@ -111,7 +115,7 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 	mappingBinding := *locked.HostPackageIdentity
 	mappingBinding.DeliveryMappingDigest = "sha256:" + strings.Repeat("c", 64)
 	changedMapping.HostPackageIdentity = &mappingBinding
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.ReadLockedPlacePackage(endpoint, instanceID, changedMapping, selected, profileBytes)
 	}, "")
 	assertPlaceCacheUnchanged(t, root, before)
@@ -122,7 +126,7 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 		t.Fatalf("write metadata without binding: %v", err)
 	}
 	metadataMissingSnapshot := snapshotPlaceCache(t, root)
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
 	}, "marketplace.cache.profile-binding-missing")
 	assertPlaceCacheUnchanged(t, root, metadataMissingSnapshot)
@@ -133,7 +137,7 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 		t.Fatalf("tamper placeholder: %v", err)
 	}
 	tamperedSnapshot := snapshotPlaceCache(t, root)
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
 	}, "")
 	assertPlaceCacheUnchanged(t, root, tamperedSnapshot)
@@ -145,7 +149,7 @@ func TestReadLockedPlacePackageVerifiesAllEvidence(t *testing.T) {
 	if _, err := finalOnly.writeArchive(finalForm, string(revision.ArchiveDigest), placeholder); err != nil {
 		t.Fatalf("write final-form archive: %v", err)
 	}
-	finalRevision, returnedFiles, err := finalOnly.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
+	finalRevision, returnedFiles, _, err := finalOnly.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
 	assertLockedPlaceFailure(t, finalRevision, returnedFiles, err, "")
 }
 
@@ -260,7 +264,8 @@ func TestFetchLockedPlacePackageCachesExactEvidence(t *testing.T) {
 	selected := placeAcquireProfileIdentity(profileBytes)
 	coordinate := store.ResourceCoordinate{Marketplace: "mp", Registry: "reg", Kind: "invented-app/mod", Name: "sample"}
 	files := []targetprofile.PackageFile{{SourcePath: "payload/instructions.md", DestinationPath: "mods/sample/instructions.md", Mode: 0o644, Bytes: []byte("online place\n")}}
-	artifact, err := hccartifact.NewPlaceArtifact(coordinate.Kind, coordinate.Name, selected, files)
+	manualSetup := []string{"Enable the sample mod in Herdr"}
+	artifact, err := hccartifact.NewPlaceArtifactWithMetadata(coordinate.Kind, coordinate.Name, selected, files, manualSetup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,12 +327,12 @@ func TestFetchLockedPlacePackageCachesExactEvidence(t *testing.T) {
 	}
 	cache := NewCache(t.TempDir())
 	ctx := context.Background()
-	got1, _, err := cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, lock1, selected, profileBytes)
+	got1, _, gotManualSetup1, err := cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, lock1, selected, profileBytes)
 	if err != nil {
 		t.Fatalf("fetch first evidence: %v", err)
 	}
 	response.Store(&rev2)
-	got2, _, err := cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, lock2, selected, profileBytes)
+	got2, _, gotManualSetup2, err := cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, lock2, selected, profileBytes)
 	if err != nil {
 		t.Fatalf("fetch second evidence: %v", err)
 	}
@@ -339,15 +344,18 @@ func TestFetchLockedPlacePackageCachesExactEvidence(t *testing.T) {
 	if got1.Requires != indexedRequires || got2.Requires != indexedRequires {
 		t.Fatalf("online indexed prerequisites: first=%q second=%q, want %q", got1.Requires, got2.Requires, indexedRequires)
 	}
+	if !reflect.DeepEqual(gotManualSetup1, manualSetup) || !reflect.DeepEqual(gotManualSetup2, manualSetup) {
+		t.Fatalf("online manual setup: first=%v second=%v, want %v", gotManualSetup1, gotManualSetup2, manualSetup)
+	}
 	before := snapshotPlaceCache(t, cache.root)
-	assertFailure := func(read func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error), want string) {
-		rev, files, err := read()
+	assertFailure := func(read func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error), want string) {
+		rev, files, _, err := read()
 		assertLockedPlaceFailure(t, rev, files, err, want)
 	}
 	badLock := lock2
 	badLock.AssessmentDigest = lockfile.Digest("sha256:" + strings.Repeat("c", 64))
 	revisionsBefore, archivesBefore := revisionRequests.Load(), archiveRequests.Load()
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, badLock, selected, profileBytes)
 	}, "does not match lock evidence")
 	if revisionRequests.Load() != revisionsBefore+1 || archiveRequests.Load() != archivesBefore {
@@ -359,14 +367,14 @@ func TestFetchLockedPlacePackageCachesExactEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	revisionsBefore, archivesBefore = revisionRequests.Load(), archiveRequests.Load()
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.FetchLockedPlacePackage(ctx, wrongClient, peer.URL, coordinate.Marketplace, lock2, selected, profileBytes)
 	}, "")
 	if revisionRequests.Load() != revisionsBefore || archiveRequests.Load() != archivesBefore {
 		t.Fatal("endpoint mismatch issued an HTTP request")
 	}
 	revisionsBefore, archivesBefore = revisionRequests.Load(), archiveRequests.Load()
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, lock2, targetprofile.Identity{}, profileBytes)
 	}, "")
 	if revisionRequests.Load() != revisionsBefore || archiveRequests.Load() != archivesBefore {
@@ -376,7 +384,7 @@ func TestFetchLockedPlacePackageCachesExactEvidence(t *testing.T) {
 	changedIdentity := placeAcquireProfileIdentity(changedProfile)
 	revisionsBefore = revisionRequests.Load()
 	archivesBefore = archiveRequests.Load()
-	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, error) {
+	assertFailure(func() (store.AssessedResourceRevision, []targetprofile.PackageFile, []string, error) {
 		return cache.FetchLockedPlacePackage(ctx, client, peer.URL, coordinate.Marketplace, lock2, changedIdentity, changedProfile)
 	}, "marketplace.profile.revision-mismatch")
 	if revisionRequests.Load() != revisionsBefore || archiveRequests.Load() != archivesBefore {
@@ -385,17 +393,18 @@ func TestFetchLockedPlacePackageCachesExactEvidence(t *testing.T) {
 	assertPlaceCacheUnchanged(t, cache.root, before)
 	peer.Close()
 	closed = true
-	offline1, _, err := cache.ReadLockedPlacePackage(peer.URL, coordinate.Marketplace, lock1, selected, profileBytes)
+	offline1, _, offlineManualSetup1, err := cache.ReadLockedPlacePackage(peer.URL, coordinate.Marketplace, lock1, selected, profileBytes)
 	if err != nil {
 		t.Fatalf("read first evidence offline: %v", err)
 	}
-	offline2, _, err := cache.ReadLockedPlacePackage(peer.URL, coordinate.Marketplace, lock2, selected, profileBytes)
+	offline2, _, offlineManualSetup2, err := cache.ReadLockedPlacePackage(peer.URL, coordinate.Marketplace, lock2, selected, profileBytes)
 	if err != nil {
 		t.Fatalf("read second evidence offline: %v", err)
 	}
 	if offline1.Assessment.AssessmentDigest != rev1.Assessment.AssessmentDigest ||
 		offline2.Assessment.AssessmentDigest != rev2.Assessment.AssessmentDigest ||
-		offline1.Requires != indexedRequires || offline2.Requires != indexedRequires {
+		offline1.Requires != indexedRequires || offline2.Requires != indexedRequires ||
+		!reflect.DeepEqual(offlineManualSetup1, manualSetup) || !reflect.DeepEqual(offlineManualSetup2, manualSetup) {
 		t.Fatalf("offline records did not coexist with prerequisites %q: first=%+v requires=%q second=%+v requires=%q",
 			indexedRequires, offline1.Assessment, offline1.Requires, offline2.Assessment, offline2.Requires)
 	}
@@ -430,7 +439,7 @@ func TestReadLockedPlacePackageRefusesUnknownPrerequisitesBeforeArchive(t *testi
 				t.Fatal(err)
 			}
 			before := snapshotPlaceCache(t, root)
-			got, files, err := cache.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
+			got, files, _, err := cache.ReadLockedPlacePackage(endpoint, instanceID, locked, selected, profileBytes)
 			assertLockedPlaceFailure(t, got, files, err, "marketplace.cache.place-prerequisites-missing")
 			assertPlaceCacheUnchanged(t, root, before)
 		})

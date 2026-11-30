@@ -196,6 +196,13 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 			return ImportedPackage{}, importPathFailure("target.import.display-file-invalid", display, err)
 		}
 	}
+	if err := validateCuratedPayload(manifest.Kind, manifest.Name, files); err != nil {
+		code := "target.import.layout-incomplete"
+		if manifest.Kind == "herdr-app/mod" {
+			code = "target.import.helper-unbundled"
+		}
+		return ImportedPackage{}, importFailure(code, "manifest", err)
+	}
 	sort.Slice(files, func(i, j int) bool { return files[i].SourcePath < files[j].SourcePath })
 	excluded := importExclusions(sourceFiles, sources, displaySet)
 	binding, err := BuildBinding(identity, files)
@@ -384,12 +391,8 @@ func validateImportMetadata(metadata PackageMetadata) error {
 			return importFailure("target.import.manifest-invalid", "manifest.metadata.requires", errors.New("requirement must be a string or mapping"))
 		}
 	}
-	for _, note := range metadata.ManualSetup {
-		if strings.TrimSpace(note) == "" || strings.ContainsFunc(note, func(r rune) bool {
-			return r != '\n' && r != '\r' && unicode.IsControl(r)
-		}) {
-			return importFailure("target.import.manifest-invalid", "manifest.metadata.manual_setup", errors.New("setup notes must be non-empty text"))
-		}
+	if err := ValidateManualSetup(metadata.ManualSetup); err != nil {
+		return importFailure("target.import.manifest-invalid", "manifest.metadata.manual_setup", err)
 	}
 	return nil
 }

@@ -44,7 +44,7 @@ func (c *Client) AcquirePlacePackage(ctx context.Context, coordinate store.Resou
 	if err != nil {
 		return fail(err)
 	}
-	files, _, err := fetchPlaceArchive(ctx, c, rev, profile)
+	files, _, _, err := fetchPlaceArchive(ctx, c, rev, profile)
 	if err != nil {
 		return fail(err)
 	}
@@ -107,41 +107,45 @@ func fetchPlaceRevisionMetadata(ctx context.Context, c *Client, coordinate store
 	return rev, nil
 }
 
-func fetchPlaceArchive(ctx context.Context, c *Client, rev store.AssessedResourceRevision, profile targetprofile.Profile) ([]targetprofile.PackageFile, []byte, error) {
+func fetchPlaceArchive(ctx context.Context, c *Client, rev store.AssessedResourceRevision, profile targetprofile.Profile) ([]targetprofile.PackageFile, []string, []byte, error) {
 	if rev.Requires == "" {
-		return nil, nil, fmt.Errorf("marketplace.place.prerequisites-missing: package %s has no indexed prerequisites", rev.Coordinate.Name)
+		return nil, nil, nil, fmt.Errorf("marketplace.place.prerequisites-missing: package %s has no indexed prerequisites", rev.Coordinate.Name)
 	}
 	raw, err := c.GetPlaceholderArchive(ctx, string(rev.ArchiveDigest))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	files, err := verifyPlacePackageArchive(rev, profile, raw)
-	return files, raw, err
+	files, manualSetup, err := verifyPlacePackageArchive(rev, profile, raw)
+	return files, manualSetup, raw, err
 }
 
-func verifyPlacePackageArchive(rev store.AssessedResourceRevision, profile targetprofile.Profile, raw []byte) ([]targetprofile.PackageFile, error) {
+func verifyPlacePackageArchive(rev store.AssessedResourceRevision, profile targetprofile.Profile, raw []byte) ([]targetprofile.PackageFile, []string, error) {
 	if rev.Assessment.HostPackageIdentity == nil {
-		return nil, fmt.Errorf("place revision has no package identity")
+		return nil, nil, fmt.Errorf("place revision has no package identity")
 	}
 	archive, err := hccartifact.VerifyPlaceholderArchive(raw, string(rev.ArchiveDigest))
 	if err != nil {
-		return nil, fmt.Errorf("verify place package archive: %w", err)
+		return nil, nil, fmt.Errorf("verify place package archive: %w", err)
 	}
 	manifest := archive.Manifest
 	if manifest.Kind != rev.Coordinate.Kind || manifest.Name != rev.Coordinate.Name ||
 		manifest.ContentDigest != string(rev.ContentDigest) ||
 		(manifest.RegistryID != "" && manifest.RegistryID != string(rev.Coordinate.Registry)) {
-		return nil, fmt.Errorf("place package archive manifest does not match requested revision")
+		return nil, nil, fmt.Errorf("place package archive manifest does not match requested revision")
 	}
 	if manifest.HostPackageIdentity == nil || *manifest.HostPackageIdentity != *rev.Assessment.HostPackageIdentity {
-		return nil, fmt.Errorf("place package archive binding does not match assessed revision")
+		return nil, nil, fmt.Errorf("place package archive binding does not match assessed revision")
 	}
 	files, err := archive.PlaceFiles()
 	if err != nil {
-		return nil, fmt.Errorf("decode place package archive: %w", err)
+		return nil, nil, fmt.Errorf("decode place package archive: %w", err)
+	}
+	manualSetup, err := archive.PlaceManualSetup()
+	if err != nil {
+		return nil, nil, fmt.Errorf("decode place package manual setup: %w", err)
 	}
 	if err := targetprofile.ValidatePackageDestinations(profile, rev.Coordinate.Kind, files); err != nil {
-		return nil, fmt.Errorf("validate place package destinations: %w", err)
+		return nil, nil, fmt.Errorf("validate place package destinations: %w", err)
 	}
-	return files, nil
+	return files, manualSetup, nil
 }

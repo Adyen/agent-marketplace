@@ -1594,14 +1594,14 @@ components:
         registry_slug:
           type: string
         kind:
-          type: string
-          enum:
-            - skill
-            - command
-            - subagent
-            - hook
-            - mcpserver
-            - collection
+          description: Scoped Place kinds and target-profile are returned only with X-Agent-Marketplace-Features set to target-profile-place-v1.
+          oneOf:
+            - type: string
+              enum: [skill, command, subagent, hook, mcpserver, collection]
+            - type: string
+              pattern: "^[a-z][a-z0-9-]{0,63}/[a-z][a-z0-9-]{0,63}$"
+            - type: string
+              enum: [target-profile]
         name:
           type: string
         revision:
@@ -1647,6 +1647,8 @@ components:
         score:
           type: number
           description: Server-assigned relevance score for the query.
+        published_evidence:
+          $ref: "#/components/schemas/PublishedEvidence"
         installation_count:
           type: integer
           minimum: 0
@@ -1686,6 +1688,8 @@ components:
           $ref: "#/components/schemas/ResourceAssessment"
         occurrence:
           $ref: "#/components/schemas/ResourceOccurrence"
+        published_evidence:
+          $ref: "#/components/schemas/PublishedEvidence"
         source:
           description: Immutable source provenance. It is omitted when the occurrence lacks trustworthy source provenance.
           allOf:
@@ -1722,6 +1726,56 @@ components:
             whose indexed prerequisites resolve to this resource, sorted by
             registry slug, kind, and name. Absent when a visible in-scope
             unindexed revision leaves the dependent set unknown.
+
+    PublishedCheck:
+      type: object
+      additionalProperties: false
+      required: [name, scope]
+      properties:
+        name: { type: string }
+        scope: { type: string }
+
+    PublishedVerification:
+      type: object
+      additionalProperties: false
+      required: [outcome, verified]
+      properties:
+        outcome: { type: string, enum: [declared, not-configured] }
+        verified: { type: boolean, enum: [false] }
+
+    PublishedHostObservation:
+      type: object
+      additionalProperties: false
+      required: [range, date, evidence]
+      properties:
+        range: { type: string }
+        date: { type: string }
+        evidence: { type: string }
+
+    PublishedEvidence:
+      type: object
+      additionalProperties: false
+      required: [target_id, profile_revision, package_revision, verification]
+      properties:
+        target_id: { type: string }
+        profile_revision: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        package_revision: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        host_observations:
+          type: array
+          items: { $ref: "#/components/schemas/PublishedHostObservation" }
+        check:
+          $ref: "#/components/schemas/PublishedCheck"
+        verification:
+          $ref: "#/components/schemas/PublishedVerification"
+        manual_setup:
+          type: array
+          items: { type: string }
+        requires:
+          type: array
+          items: { $ref: "#/components/schemas/ResourceRequirement" }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/AssessmentFinding" }
 
     ResourceRelation:
       type: object
@@ -1835,7 +1889,7 @@ components:
         revision_digest:
           type: string
           pattern: "^sha256:[0-9a-f]{64}$"
-        primary_path: { type: string, enum: [SKILL.md, COMMAND.md, AGENT.md, HOOK.md, .mcp.json, COLLECTION.json] }
+        primary_path: { type: string, enum: [SKILL.md, COMMAND.md, AGENT.md, HOOK.md, .mcp.json, COLLECTION.json, PLACE-PACKAGE.json] }
         files:
           type: array
           items: { $ref: "#/components/schemas/InspectionFile" }

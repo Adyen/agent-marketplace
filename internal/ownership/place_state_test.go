@@ -74,7 +74,9 @@ func TestPlaceOwnershipProjection(t *testing.T) {
 			Files: []PlaceFile{{
 				Path: "mods/a.txt", Digest: Digest([]byte("payload")), Mode: 0o644, Parent: &parentIdentity,
 			}},
-			Requires: []string{strings.Repeat("d", 64)},
+			Requires:         []string{strings.Repeat("d", 64)},
+			DeclaredRequires: []string{"herdr-app/mod/pane-switcher"},
+			ManualSetup:      []string{"Bind the pane-switcher key"},
 		}},
 		Directories: []dependencytxn.PlaceDirectory{{Path: "mods", Identity: directoryIdentity}},
 	}
@@ -115,6 +117,8 @@ func TestPlaceOwnershipProjection(t *testing.T) {
 	got.Packages[0].Files[0].Path = "changed.txt"
 	got.Packages[0].Files[0].Parent.Inode++
 	got.Packages[0].Requires[0] = strings.Repeat("e", 64)
+	got.Packages[0].DeclaredRequires[0] = "herdr-app/mod/changed"
+	got.Packages[0].ManualSetup[0] = "changed setup"
 	got.Directories[0].Path = "changed"
 	got.Directories[0].Identity.Inode++
 	again, err := st.PlaceFromSnapshot(snapshot)
@@ -131,6 +135,14 @@ func TestPlaceOwnershipProjection(t *testing.T) {
 		invalid.Packages[0].Files[0].Parent = &invalidParent
 		if _, err := st.PreparePlace(snapshot, invalid); !errors.Is(err, ErrUnsafeStateValue) {
 			t.Fatalf("invalid file parent %#v error = %v", invalidParent, err)
+		}
+	}
+	for _, setup := range [][]string{{""}, {" \t"}} {
+		invalid := want
+		invalid.Packages = append([]PlacePackage(nil), want.Packages...)
+		invalid.Packages[0].ManualSetup = setup
+		if _, err := st.PreparePlace(snapshot, invalid); !errors.Is(err, ErrUnsafeStateValue) {
+			t.Fatalf("invalid manual setup %q error = %v", setup, err)
 		}
 	}
 	verification := PlaceVerification{

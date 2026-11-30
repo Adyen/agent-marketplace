@@ -2,7 +2,7 @@
 
 Deploy a Marketplace place package to an application directory the CLI manages by ownership record rather than by harness compilation. A place target is an exact target profile, selected and locked by its full identity, that packages are assessed and placed against. Approval alone does not enable a target or run its checks.
 
-This release ships no real host application profile. Profiles come from a Marketplace that advertises the `target-profile-place-v1` feature and serves `target-profile` records and the packages assessed against them.
+The CLI ships one built-in profile, `herdr-app` (target ID `herdr-app`, usable locally as `builtin:herdr-app`). Other profiles come from a Marketplace that advertises the `target-profile-place-v1` feature and serves `target-profile` records and the packages assessed against them.
 
 ## Prerequisites
 

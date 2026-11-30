@@ -3,7 +3,10 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -192,4 +195,218 @@ func TestSyncPlaceUpsertsOnlineThenOffline(t *testing.T) {
 		t.Fatalf("offline mode issued HTTP: well-known=%d revision=%d archive=%d",
 			wellKnownRequests.Load(), revisionRequests.Load(), archiveRequests.Load())
 	}
+}
+
+// spec: resource-prerequisites/sidecar-host-prerequisite-is-accepted-and-reported-when-unmet
+func TestSyncPlaceUpsertsReportsUnmetHostPrerequisite(t *testing.T) {
+	result := syncHerdrPrerequisitePackages(t, false)
+	var warning *PlaceUnmetRequirementWarning
+	if len(result.RequirementWarnings) != 1 || !errors.As(result.RequirementWarnings[0], &warning) {
+		t.Fatalf("requirement warnings = %v, want one host prerequisite warning", result.RequirementWarnings)
+	}
+	if warning.ResourceKind != "herdr-app/layout" || warning.ResourceName != "workspace-bundle" ||
+		warning.RequirementKind != "herdr-app/mod" || warning.RequirementName != "pane-switcher" {
+		t.Fatalf("host prerequisite warning = %#v", warning)
+	}
+	if message := warning.Error(); !strings.Contains(message, `herdr-app/layout "workspace-bundle"`) ||
+		!strings.Contains(message, `herdr-app/mod "pane-switcher"`) {
+		t.Fatalf("host prerequisite message = %q", message)
+	}
+	if remediation := warning.Remediation(); !strings.Contains(remediation, `herdr-app/mod "pane-switcher"`) {
+		t.Fatalf("host prerequisite remediation = %q", remediation)
+	}
+	matched := filterInstallWarnings(result.RequirementWarnings, []resourceIdentity{{
+		placeKind: "herdr-app/layout", name: "workspace-bundle",
+	}})
+	if len(matched) != 1 || matched[0] != result.RequirementWarnings[0] {
+		t.Fatalf("matching install warning filter = %v", matched)
+	}
+	unmatched := filterInstallWarnings(result.RequirementWarnings, []resourceIdentity{{
+		placeKind: "herdr-app/layout", name: "other-layout",
+	}})
+	if len(unmatched) != 0 {
+		t.Fatalf("unrelated install warning filter = %v", unmatched)
+	}
+
+	installed := syncHerdrPrerequisitePackages(t, true)
+	if len(installed.RequirementWarnings) != 0 {
+		t.Fatalf("installed host prerequisite warnings = %v, want none", installed.RequirementWarnings)
+	}
+}
+
+func syncHerdrPrerequisitePackages(t *testing.T, includeMod bool) PlaceSyncResult {
+	t.Helper()
+	raw := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+id: herdr-app
+label: Herdr App
+platforms: [macos, linux]
+roots:
+  user:
+    override: HERDR_APP_HOME
+    default:
+      macos: {base: home, path: .config/herdr-app}
+      linux: {base: home, path: .config/herdr-app}
+    allowed_bases: [home]
+kinds:
+  mod: {deliver: place, into: [mods/]}
+  layout: {deliver: place, into: [layouts/]}
+`)
+	digest := sha256.Sum256(raw)
+	identity := targetprofile.Identity{
+		TargetID: "herdr-app", SourceID: "builtin:agent-marketplace",
+		RevisionDigest: "sha256:" + hex.EncodeToString(digest[:]),
+	}
+	profile, err := targetprofile.Parse(raw, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(home, ".config", "herdr-app")
+	state := filepath.Join(home, ".local", "state", "agent-marketplace")
+	for _, path := range []string{root, state} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Dir(state))
+	t.Setenv("HERDR_APP_HOME", root)
+	override := root
+	environment := targetprofile.ApprovalEnvironment{
+		Platform: "linux", Home: home, CanonicalStateRoot: state, Override: &override,
+	}
+	binding, err := targetprofile.ResolveApprovalBinding(profile, identity, environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := config.MarketplaceEntry{
+		URL: "https://market.example", InstanceID: "market-id", Source: config.UserPersonal,
+		Resources: []config.MarketplaceResourcePin{
+			{
+				RegistryID: "tools-id", RegistrySlug: "tools", Kind: "target-profile", Name: identity.TargetID,
+				Revision: identity.RevisionDigest, Digest: identity.RevisionDigest,
+				Acquisition: config.MarketplaceAcquisitionMirror, Direct: true, LockProfileIdentity: identity,
+			},
+			{
+				RegistryID: "tools-id", RegistrySlug: "tools", Kind: "invented-app/mod", Name: "sample",
+				Acquisition: config.MarketplaceAcquisitionMirror, Direct: true,
+			},
+		},
+	}
+	fixture := placeAdmissionFixture{
+		raw: raw, identity: identity, binding: binding,
+		config: &config.Config{Marketplaces: []config.MarketplaceEntry{entry}},
+		env:    environment, root: root, state: state,
+	}
+	packages := []marketplace.ResolvedPlacePackage{resolvedPlacePackageKindForPublish(
+		t, fixture, "herdr-app/layout", "workspace-bundle", []targetprofile.PackageFile{{
+			SourcePath: "payload/workspace.json", DestinationPath: "layouts/workspace-bundle.json",
+			Mode: 0o644, Bytes: []byte(`{"layout":"workspace"}`),
+		}},
+	)}
+	packages[0].Revision.Requires = `[{"kind":"herdr-app/mod","name":"pane-switcher"}]`
+	if includeMod {
+		packages = append(packages, resolvedPlacePackageKindForPublish(
+			t, fixture, "herdr-app/mod", "pane-switcher", []targetprofile.PackageFile{{
+				SourcePath: "payload/main.js", DestinationPath: "mods/pane-switcher/main.js",
+				Mode: 0o644, Bytes: []byte("export const pane = true\n"),
+			}},
+		))
+	}
+
+	type revisionResponse struct {
+		store.AssessedResourceRevision
+		CurrentAvailability struct {
+			Availability string `json:"availability"`
+		} `json:"current_availability"`
+		Requires []store.ResourceRequirement `json:"requires"`
+	}
+	revisions := make(map[string]revisionResponse, len(packages))
+	archives := make(map[string][]byte, len(packages))
+	for i := range packages {
+		pkg := packages[i]
+		artifact, err := hccartifact.NewPlaceArtifact(pkg.Pin.Kind, pkg.Pin.Name, identity, pkg.Files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, archive, archiveDigest, err := hccartifact.EncodeArchives(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg.Pin.LockArchiveDigest = string(archiveDigest)
+		pkg.Revision.ArchiveDigest = store.ArchiveDigest(archiveDigest)
+		pkg.Revision.Occurrence = store.ResourceOccurrence{
+			Coordinate: pkg.Revision.Coordinate, ContentDigest: pkg.Revision.ContentDigest,
+			Commit: strings.Repeat("1", 40), ManifestDigest: store.RevisionDigest("sha256:" + strings.Repeat("f", 64)),
+		}
+		revisionPath := "/api/v1/resources/" + url.PathEscape(string(pkg.Pin.RegistryID)) + "/" +
+			url.PathEscape(pkg.Pin.Kind) + "/" + url.PathEscape(pkg.Pin.Name) + "/revisions/" + pkg.Pin.Revision
+		requires := []store.ResourceRequirement{}
+		if pkg.Pin.Name == "workspace-bundle" {
+			requires = []store.ResourceRequirement{{Kind: "herdr-app/mod", Name: "pane-switcher"}}
+		}
+		revision := revisionResponse{
+			AssessedResourceRevision: pkg.Revision,
+			CurrentAvailability: struct {
+				Availability string `json:"availability"`
+			}{Availability: "available"},
+			Requires: requires,
+		}
+		revisions[revisionPath] = revision
+		archives["/api/v1/archives/sha256/"+strings.TrimPrefix(string(archiveDigest), "sha256:")] = archive
+		packages[i] = pkg
+	}
+
+	var peer *httptest.Server
+	peer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.EscapedPath() {
+		case "/.well-known/agent-marketplace.json":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mpapi.DefaultWellKnown("market-id", peer.URL))
+		default:
+			if revision, ok := revisions[req.URL.EscapedPath()]; ok {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(revision)
+				return
+			}
+			if archive, ok := archives[req.URL.EscapedPath()]; ok {
+				_, _ = w.Write(archive)
+				return
+			}
+			http.NotFound(w, req)
+		}
+	}))
+	defer peer.Close()
+
+	entry.URL = peer.URL
+	entry.Resources = entry.Resources[:1]
+	for _, pkg := range packages {
+		pkg.Entry.URL = peer.URL
+		entry.Resources = append(entry.Resources, pkg.Pin)
+	}
+	fixture.config.Marketplaces = []config.MarketplaceEntry{entry}
+	fixture.resolver = &marketplace.Resolver{HTTPClient: peer.Client()}
+	if err := targetprofile.RecordApproval(binding); err != nil {
+		t.Fatal(err)
+	}
+	reader := func(_ context.Context, selected targetprofile.Identity, _ resolver.MarketplaceResolveMode) ([]byte, error) {
+		if selected != identity {
+			t.Fatalf("profile reader identity = %#v, want %#v", selected, identity)
+		}
+		return append([]byte(nil), raw...), nil
+	}
+	result, err := SyncPlaceUpserts(
+		context.Background(), fixture.config, []string{identity.TargetID}, environment,
+		reader, fixture.resolver, resolver.MarketplaceResolveModeRefresh,
+	)
+	if err != nil {
+		t.Fatalf("SyncPlaceUpserts() error = %v", err)
+	}
+	if len(result.Committed) != 1 {
+		t.Fatalf("SyncPlaceUpserts() committed = %v, want one target", result.Committed)
+	}
+	return result
 }

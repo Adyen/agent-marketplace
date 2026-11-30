@@ -121,6 +121,41 @@ func TestPlaceArchiveBindsExactPackage(t *testing.T) {
 	}
 }
 
+func TestPlaceArtifactPersistsManualSetupWithoutChangingEmptyMetadata(t *testing.T) {
+	profile := targetprofile.Identity{
+		TargetID: "herdr-app", SourceID: "builtin:agent-marketplace",
+		RevisionDigest: "sha256:" + strings.Repeat("a", 64),
+	}
+	files := []targetprofile.PackageFile{{
+		SourcePath: "main.js", DestinationPath: "mods/pane-switcher/main.js",
+		Mode: 0o644, Bytes: []byte("export const pane = true\n"),
+	}}
+	legacy, err := NewPlaceArtifact("herdr-app/mod", "pane-switcher", profile, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := NewPlaceArtifactWithMetadata("herdr-app/mod", "pane-switcher", profile, files, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const preMetadataPayload = `{"name":"pane-switcher","files":[{"source_path":"main.js","destination_path":"mods/pane-switcher/main.js","mode":420,"bytes":"ZXhwb3J0IGNvbnN0IHBhbmUgPSB0cnVlCg=="}]}`
+	if string(legacy.Payload) != preMetadataPayload || string(empty.Payload) != preMetadataPayload {
+		t.Fatalf("empty manual_setup changed pre-metadata canonical bytes:\nlegacy=%s\nexplicit=%s", legacy.Payload, empty.Payload)
+	}
+
+	withSetup, err := NewPlaceArtifactWithMetadata(
+		"herdr-app/mod", "pane-switcher", profile, files,
+		[]string{"Bind the pane-switcher key"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := withSetup.PlaceManualSetup()
+	if err != nil || !reflect.DeepEqual(setup, []string{"Bind the pane-switcher key"}) {
+		t.Fatalf("PlaceManualSetup() = %q, %v", setup, err)
+	}
+}
+
 func requirePlaceArchiveRefused(t *testing.T, a CanonicalArtifact, name string) {
 	t.Helper()
 	a.Manifest.ArchiveDigest = archiveDigestPlaceholder

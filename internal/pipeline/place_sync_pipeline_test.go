@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +26,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/sourcerevision"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -33,9 +36,73 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
+type placeEvidenceReadFailure struct {
+	targetID  string
+	statePath string
+	original  []byte
+	injected  bool
+	restored  bool
+	err       error
+}
+
+type placeEvidenceReadFailureHandler struct {
+	slog.Handler
+	failure *placeEvidenceReadFailure
+}
+
+func (h *placeEvidenceReadFailureHandler) Handle(ctx context.Context, record slog.Record) error {
+	if err := h.Handler.Handle(ctx, record); err != nil {
+		return err
+	}
+	state := h.failure
+	if record.Message == "place upsert transaction committed" && !state.injected {
+		var targetID string
+		record.Attrs(func(attr slog.Attr) bool {
+			if attr.Key == "target_id" {
+				targetID = attr.Value.String()
+			}
+			return true
+		})
+		if targetID == state.targetID {
+			state.original, state.err = os.ReadFile(state.statePath)
+			if state.err == nil {
+				state.err = os.WriteFile(state.statePath, []byte("{malformed ownership state"), 0o600)
+			}
+			state.injected = state.err == nil
+		}
+	}
+	if record.Message == "place verification preflight started" && state.injected && !state.restored {
+		var targetID string
+		record.Attrs(func(attr slog.Attr) bool {
+			if attr.Key == "target_id" {
+				targetID = attr.Value.String()
+			}
+			return true
+		})
+		if targetID == state.targetID {
+			state.err = os.WriteFile(state.statePath, state.original, 0o600)
+			state.restored = state.err == nil
+		}
+	}
+	if record.Message == "place sync completed" && state.injected && !state.restored {
+		state.err = os.WriteFile(state.statePath, state.original, 0o600)
+		state.restored = state.err == nil
+	}
+	return nil
+}
+
+func (h *placeEvidenceReadFailureHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &placeEvidenceReadFailureHandler{Handler: h.Handler.WithAttrs(attrs), failure: h.failure}
+}
+
+func (h *placeEvidenceReadFailureHandler) WithGroup(name string) slog.Handler {
+	return &placeEvidenceReadFailureHandler{Handler: h.Handler.WithGroup(name), failure: h.failure}
+}
+
 // spec: target-profile-place/headless-sync-skips-pending-consent-and-continues
 // spec: target-profile-place/failed-verification-keeps-files-and-retries
-func TestSyncUsesDeployedPlaceTargets(t *testing.T) {
+// spec: target-profile-place/unavailable-post-commit-prerequisite-evidence-does-not-stop-sync
+func TestSyncContinuesAfterPlacePrerequisiteReportingFailure(t *testing.T) {
 	ctx := context.Background()
 	gitFixture := newDeployedGitPlaceProfileFixture(t)
 	gitFixture.profile = []byte(strings.Replace(
@@ -458,9 +525,42 @@ target_preapprovals:
 		t.Fatalf("approved place check issued Marketplace requests: before=%v after=%v", warmRequestCounts, got)
 	}
 
+	repoSkillPath := filepath.Join(repo, ".factory", "skills", "review", "SKILL.md")
+	if err := os.Remove(repoSkillPath); err != nil {
+		t.Fatalf("remove compiled control before sync: %v", err)
+	}
+	readFaultOwner, err := ownership.Open(targetRoot, ownership.WithStateRoot(stateRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := &placeEvidenceReadFailure{
+		targetID: gitFixture.identity.TargetID, statePath: readFaultOwner.StateFile(),
+	}
+	priorLogger := slog.Default()
+	slog.SetDefault(slog.New(&placeEvidenceReadFailureHandler{
+		Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}), failure: failure,
+	}))
 	approved := Sync(ctx, opts)
+	slog.SetDefault(priorLogger)
+	if failure.injected && !failure.restored {
+		if err := os.WriteFile(failure.statePath, failure.original, 0o600); err != nil {
+			t.Fatalf("restore committed ownership state: %v", err)
+		}
+		failure.restored = true
+	}
+	if failure.err != nil || !failure.injected || !failure.restored {
+		t.Fatalf("post-commit ownership read failure injection = %#v", failure)
+	}
 	if len(approved.Errors) != 0 {
 		t.Fatalf("approved offline Sync errors = %v", approved.Errors)
+	}
+	if len(approved.PlaceSync.RequirementWarnings) != 1 ||
+		!strings.Contains(approved.PlaceSync.RequirementWarnings[0].Error(),
+			"target.place.prerequisite-evidence-unavailable: target invented-app:") {
+		t.Fatalf("post-commit prerequisite evidence warnings = %v", approved.PlaceSync.RequirementWarnings)
+	}
+	if data, err := os.ReadFile(repoSkillPath); err != nil || !bytes.Contains(data, []byte("compiled control")) {
+		t.Fatalf("ordinary compiled skill was not materialized after Place reporting failure: %q, %v", data, err)
 	}
 	committed, ok := approved.PlaceSync.Committed[gitFixture.identity.TargetID]
 	if !ok || len(committed.Changed) == 0 {

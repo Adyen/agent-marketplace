@@ -1,5 +1,5 @@
 import type { ResourceKind } from '~/types/marketplace'
-import { isResourceKind } from '~/lib/api'
+import { isResourceKind, isScopedResourceKind } from '~/lib/resource-kind'
 
 // Route values are decoded by vue-router/Nuxt before they reach page setup. Keep
 // this grammar deliberately narrower than a general URL segment: a slash (or an
@@ -16,6 +16,19 @@ export function routeParam(value: string | string[] | undefined, label: string):
     throw createError({ statusCode: 404, statusMessage: `Invalid ${label}` })
   }
   return candidate
+}
+
+export function resourceKindRouteParam(value: string | string[] | undefined, path: string, baseURL: string): ResourceKind {
+  const candidate = Array.isArray(value) ? (value.length === 1 ? value[0] : undefined) : value
+  if (typeof candidate === 'string' && isScopedResourceKind(candidate)) {
+    const prefix = `${baseURL.replace(/\/$/, '')}/r/`
+    const rawKind = path.startsWith(prefix) ? path.slice(prefix.length).split('/')[1] : undefined
+    if (rawKind === encodeURIComponent(candidate)) return candidate
+    throw createError({ statusCode: 404, statusMessage: 'Invalid resource kind' })
+  }
+  const kind = routeParam(value, 'resource kind')
+  if (!isResourceKind(kind)) throw createError({ statusCode: 404, statusMessage: 'Resource kind not found' })
+  return kind
 }
 
 export function registryAsyncDataKey(registry: string): string {

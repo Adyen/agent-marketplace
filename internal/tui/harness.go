@@ -136,6 +136,9 @@ func renderHarnessModal(m Model) string {
 	var body []string
 	if compactTerminalLayout(m) {
 		body = append(body, fmt.Sprintf("%s · %s", activeStyle.Render(modal.scope.label()), harnessListLabel(effectiveHarnesses(m), ", ")))
+		if targets := selectedPlaceTargetLabels(m); targets != "" {
+			body = append(body, "Place targets: "+targets)
+		}
 		if modal.form != nil {
 			body = append(body, modal.form.View())
 		}
@@ -148,6 +151,9 @@ func renderHarnessModal(m Model) string {
 		"Global:    "+harnessListLabel(m.globalHarnesses, ", "),
 		"Project:   "+harnessListLabel(m.projectHarnesses, ", "),
 		"")
+	if targets := selectedPlaceTargetLabels(m); targets != "" {
+		body = append(body, "Place targets: "+targets)
+	}
 	if modal.form != nil {
 		body = append(body, modal.form.View())
 	}
@@ -155,6 +161,16 @@ func renderHarnessModal(m Model) string {
 		body = append(body, "", "Other selected: "+sanitizeTerminalData(strings.Join(unknown, ", "), terminalSingleLine))
 	}
 	return modalFrame(m, t.accent, title, body, hints)
+}
+
+func selectedPlaceTargetLabels(m Model) string {
+	var selected []string
+	for _, target := range m.placeView.Targets {
+		if target.Enabled {
+			selected = append(selected, target.TargetID)
+		}
+	}
+	return sanitizeTerminalData(strings.Join(selected, ", "), terminalSingleLine)
 }
 
 func unknownSelectedHarnesses(selected map[string]bool) []string {

@@ -15,6 +15,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
@@ -116,7 +117,30 @@ type PlaceSyncResult struct {
 	Skipped              []error
 	Committed            map[string]dependencytxn.PlaceResult
 	Ceded                map[string][]string
+	RequirementWarnings  []error
 	VerificationWarnings []error
+}
+
+// PlaceUnmetRequirementWarning reports an unmet host-scoped prerequisite
+// declared by an installed place package.
+type PlaceUnmetRequirementWarning struct {
+	ResourceKind    string
+	ResourceName    string
+	RequirementKind string
+	RequirementName string
+}
+
+func (w *PlaceUnmetRequirementWarning) Error() string {
+	return fmt.Sprintf("target.place.unmet-prerequisite: %s %q requires %s %q, which is not installed",
+		w.ResourceKind, w.ResourceName, w.RequirementKind, w.RequirementName)
+}
+
+func (w *PlaceUnmetRequirementWarning) Remediation() string {
+	return fmt.Sprintf("Install %s %q with agent-marketplace", w.RequirementKind, w.RequirementName)
+}
+
+func (w *PlaceUnmetRequirementWarning) Resource() string {
+	return w.ResourceKind + "/" + w.ResourceName
 }
 
 // PlaceCheckResult reports pending approval and target IDs whose place plan
@@ -199,6 +223,16 @@ func syncPlaceUpserts(
 			}
 			result.Ceded[group.identity.TargetID] = append([]string(nil), ceded...)
 		}
+		requirementWarnings, err := placeRequirementWarnings(group)
+		if err != nil {
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			result.RequirementWarnings = append(result.RequirementWarnings,
+				fmt.Errorf("target.place.prerequisite-evidence-unavailable: target %s: %w", group.identity.TargetID, err))
+		} else {
+			result.RequirementWarnings = append(result.RequirementWarnings, requirementWarnings...)
+		}
 	}
 	if repoRoot != "" {
 		result.VerificationWarnings, err = runPlaceInitialLoadChecks(ctx, groups, environment, repoRoot)
@@ -208,6 +242,50 @@ func syncPlaceUpserts(
 	}
 	slog.Info("place sync completed", "pending_profiles", len(result.Pending), "committed_targets", len(result.Committed))
 	return result, nil
+}
+
+func placeRequirementWarnings(group *placeSyncGroup) ([]error, error) {
+	if len(group.packages) == 0 {
+		return nil, nil
+	}
+	owner, err := ownership.Open(group.binding.CanonicalRoot, ownership.WithStateRoot(group.binding.CanonicalStateRoot))
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := owner.SnapshotState()
+	if err != nil {
+		return nil, err
+	}
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	installed := make(map[string]struct{}, len(projection.Packages))
+	byID := make(map[string]ownership.PlacePackage, len(projection.Packages))
+	for _, owned := range projection.Packages {
+		installed[owned.Kind+"/"+owned.Name] = struct{}{}
+		byID[owned.ID] = owned
+	}
+	var warnings []error
+	for _, pkg := range group.packages {
+		owned, ok := byID[placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)]
+		if !ok || owned.Binding != pkg.Pin.LockHostPackageIdentity {
+			return nil, fmt.Errorf("selected package %s/%s is missing from the committed ownership projection",
+				pkg.Pin.Kind, pkg.Pin.Name)
+		}
+		for _, requirement := range owned.DeclaredRequires {
+			if _, ok := installed[requirement]; ok {
+				continue
+			}
+			separator := strings.LastIndexByte(requirement, '/')
+			requirementKind, requirementName := requirement[:separator], requirement[separator+1:]
+			warnings = append(warnings, &PlaceUnmetRequirementWarning{
+				ResourceKind: pkg.Pin.Kind, ResourceName: pkg.Pin.Name,
+				RequirementKind: requirementKind, RequirementName: requirementName,
+			})
+		}
+	}
+	return warnings, nil
 }
 
 func runPlaceInitialLoadChecks(

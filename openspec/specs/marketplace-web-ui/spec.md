@@ -341,6 +341,7 @@ first render.
 - **WHEN** the capture command runs twice on an unchanged tree
 - **THEN** the second run produces no visible difference in the committed images
 - **AND** every committed image is named by the capture manifest
+
 ### Requirement: Resource prerequisite presentation
 
 When the latest resource detail response includes `requires`, the resource page SHALL show a "Requires" list in response order. Each entry SHALL show its kind and name and exactly one badge: `resolved` when the entry includes `resolved`, linking to that resource's latest page; `external` when `resolved` is absent and a `registry` hint is present; and `unresolved` otherwise. An empty `requires` array SHALL state that the resource declares no requirements. Registry-authored hint text SHALL render as plain text and MUST NOT produce markup or links. When `required_by` is present, the page SHALL show a "Required by" list linking each dependent to its latest resource page, and an empty array SHALL show "none". When `requires` is present and `required_by` is absent, the page SHALL state that dependents are unknown because some revisions are not yet indexed. When `requires` is absent, neither section SHALL be shown and existing page behavior SHALL remain unchanged.
@@ -380,3 +381,15 @@ When a resource is installable and declares at least one prerequisite, the insta
 
 - **WHEN** a resource declares no prerequisites, or installation is unavailable
 - **THEN** no prerequisite note MUST be shown and the compact unavailable notice MUST remain unchanged
+
+### Requirement: Host package pages present published evidence only
+Marketplace browse and resource detail views for host target packages SHALL display only published package evidence—such as target profile revision, declared host version observations, named check scope, manual setup notes, prerequisites, and security assessment findings—and SHALL NEVER present local machine paths, local executable discovery, local verification outcomes, or functional readiness claims.
+
+#### Scenario: Published host package detail omits local readiness claims
+- **WHEN** a user views a published `herdr-app` package in the Marketplace web browse or detail UI
+- **THEN** the page renders published target profile metadata, declared manual setup, prerequisites, and security assessment findings clearly labeled as published evidence
+- **AND** the page contains no local target root path, local executable detection, local check status, or ready-to-run badge
+
+#### Scenario: Unverified kind or assessment warning stays visible in Marketplace web UI
+- **WHEN** a published host package has no configured host check (such as `herdr-app/theme`) or carries an assessment warning (such as an executable script finding)
+- **THEN** the Marketplace web UI displays the unverified/not-configured check state and the published security finding without collapsing them into a passing status

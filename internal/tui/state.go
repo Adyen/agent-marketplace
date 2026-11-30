@@ -63,12 +63,15 @@ type marketplaceDiscovery struct {
 }
 
 type row struct {
-	Artifact     resolver.ResolvedArtifact
-	DetailSource *detailSourceSnapshot // immutable bounded copy captured while the exact snapshot lease is held
-	IsAvailable  bool                  // not in resolved (available but not enabled)
-	IsExcluded   bool                  // legacy: skill is in localCfg.Exclude (mirrors ExcludedLocally)
-	IsMalformed  bool
-	MalformedMsg string
+	Artifact        resolver.ResolvedArtifact
+	DetailSource    *detailSourceSnapshot // immutable bounded copy captured while the exact snapshot lease is held
+	PlaceTarget     *pipeline.PlaceTargetView
+	PlacePackage    *pipeline.PlaceStatusRow
+	PlaceCollisions []pipeline.PlaceCollision
+	IsAvailable     bool // not in resolved (available but not enabled)
+	IsExcluded      bool // legacy: skill is in localCfg.Exclude (mirrors ExcludedLocally)
+	IsMalformed     bool
+	MalformedMsg    string
 	// MalformedKind is the kind label of a malformed row, or "unknown".
 	MalformedKind     string
 	UnavailableReason string
@@ -238,6 +241,30 @@ type rowStatus struct {
 }
 
 func (r row) status() rowStatus {
+	if r.PlaceTarget != nil {
+		status := r.PlaceTarget.ApprovalStatus
+		if r.PlaceTarget.Enabled {
+			status = "enabled, " + status
+		}
+		return rowStatus{"[*]", "●", status}
+	}
+	if r.PlacePackage != nil {
+		if len(r.PlaceCollisions) > 0 {
+			return rowStatus{"[!]", "✗", "unowned destination collision"}
+		}
+		switch r.PlacePackage.Verification {
+		case "passed":
+			return rowStatus{"[*]", "●", "verified check passed"}
+		case "not-configured":
+			return rowStatus{"[!]", "⚠", "verification not-configured"}
+		case "failed":
+			return rowStatus{"[x]", "✗", "verification failed"}
+		case "verification-pending":
+			return rowStatus{"[*]", "◐", "verification pending"}
+		default:
+			return rowStatus{"[*]", "◐", "placed; verification unknown"}
+		}
+	}
 	if r.PendingVerification {
 		label := "enabled in config; verification pending"
 		if r.IsExcluded {
@@ -301,6 +328,7 @@ type Model struct {
 	homeDir             string
 	upgradeNotice       tea.Cmd
 	rows                []row
+	placeView           pipeline.DeployedPlaceView
 	authoritativeRows   []row
 	provisionalRows     []row
 	discoveryRows       []row

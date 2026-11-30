@@ -71,16 +71,35 @@ func PlaceCheckoutPaths(cfg config.Config, registry store.Registry) ([]string, e
 		if len(registry.Origins) == 0 {
 			return nil, fmt.Errorf("marketplace.profile.unavailable: registry %q has no origin", registry.ID)
 		}
-		source, err := checkoutAssessmentSource(registry.Origins[len(registry.Origins)-1], registry.Ref, identity)
+		sourceID, err := targetprofile.ParseSourceID(identity.SourceID)
 		if err != nil {
 			return nil, err
+		}
+		profilePath := ""
+		if sourceID.Kind == "builtin" {
+			_, expected, err := targetprofile.BuiltinProfile(identity.TargetID)
+			if err != nil {
+				return nil, err
+			}
+			if identity != expected {
+				return nil, fmt.Errorf("marketplace.profile.digest-mismatch: built-in profile identity does not match target %s", identity.TargetID)
+			}
+		} else {
+			source, err := checkoutAssessmentSource(registry.Origins[len(registry.Origins)-1], registry.Ref, identity)
+			if err != nil {
+				return nil, err
+			}
+			profilePath = source.Root
 		}
 		targetID, localKind, scoped := nameutil.SplitPlaceKind(selection.Kind)
 		if !scoped {
 			return nil, fmt.Errorf("marketplace.profile.unconfigured: %s/%s is not a scoped place kind", selection.Kind, selection.Name)
 		}
 		packagePath := path.Join("packages", targetID, localKind, selection.Name)
-		for _, exact := range []string{source.Root, packagePath} {
+		for _, exact := range []string{profilePath, packagePath} {
+			if exact == "" {
+				continue
+			}
 			if _, ok := seen[exact]; ok {
 				continue
 			}

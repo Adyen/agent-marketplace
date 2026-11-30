@@ -204,10 +204,39 @@ type ResourceListItem struct {
 	// Availability is always populated by this server. It stays omitempty so
 	// the field remains optional in the contract and a peer implementation
 	// that cannot determine availability may leave it out.
-	Availability      Availability      `json:"availability,omitempty"`
-	InstallationCount *int64            `json:"installation_count,omitempty"`
-	Metadata          map[string]string `json:"metadata,omitempty"`
-	Score             float64           `json:"score,omitempty"`
+	Availability      Availability       `json:"availability,omitempty"`
+	InstallationCount *int64             `json:"installation_count,omitempty"`
+	Metadata          map[string]string  `json:"metadata,omitempty"`
+	Score             float64            `json:"score,omitempty"`
+	PublishedEvidence *PublishedEvidence `json:"published_evidence,omitempty"`
+}
+
+type PublishedCheck struct {
+	Name  string `json:"name"`
+	Scope string `json:"scope"`
+}
+
+type PublishedVerification struct {
+	Outcome  string `json:"outcome"`
+	Verified bool   `json:"verified"`
+}
+
+type PublishedHostObservation struct {
+	Range    string `json:"range"`
+	Date     string `json:"date"`
+	Evidence string `json:"evidence"`
+}
+
+type PublishedEvidence struct {
+	TargetID         string                     `json:"target_id"`
+	ProfileRevision  string                     `json:"profile_revision"`
+	PackageRevision  string                     `json:"package_revision"`
+	HostObservations []PublishedHostObservation `json:"host_observations,omitempty"`
+	Check            *PublishedCheck            `json:"check,omitempty"`
+	Verification     PublishedVerification      `json:"verification"`
+	ManualSetup      []string                   `json:"manual_setup,omitempty"`
+	Requires         []ResourceRequirement      `json:"requires,omitempty"`
+	Findings         []store.Finding            `json:"findings,omitempty"`
 }
 
 // ResourceRelation identifies a related Marketplace resource by its registry

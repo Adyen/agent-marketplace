@@ -117,13 +117,13 @@ func TestPlaceIndexedPrerequisiteIDs(t *testing.T) {
 	missing := coordinate
 	missing.Kind, missing.Name = "invented-app/mod", "not-installed"
 	raw := `[{"kind":"invented-app/mod","name":"not-installed"},{"kind":"invented-app/mod","name":"not-installed"}]`
-	got, err := placeIndexedPrerequisiteIDs(endpoint, coordinate, raw)
+	got, _, err := placeIndexedPrerequisiteDetails(endpoint, coordinate, raw)
 	want := placePackageID(endpoint, missing)
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("indexed prerequisites = %v, %v; want deduplicated missing package ID %s", got, err, want)
 	}
 	for _, empty := range []string{"", "[]", " \n [] \n"} {
-		if got, err := placeIndexedPrerequisiteIDs(endpoint, coordinate, empty); err != nil || len(got) != 0 {
+		if got, _, err := placeIndexedPrerequisiteDetails(endpoint, coordinate, empty); err != nil || len(got) != 0 {
 			t.Fatalf("empty requirements %q = %v, %v", empty, got, err)
 		}
 	}
@@ -140,7 +140,7 @@ func TestPlaceIndexedPrerequisiteIDs(t *testing.T) {
 		{name: "self dependency", raw: `[{"kind":"invented-app/layout","name":"layout"}]`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := placeIndexedPrerequisiteIDs(endpoint, coordinate, test.raw); err == nil ||
+			if _, _, err := placeIndexedPrerequisiteDetails(endpoint, coordinate, test.raw); err == nil ||
 				!strings.Contains(err.Error(), "marketplace.package.prerequisites-invalid") {
 				t.Fatalf("invalid prerequisites %q error = %v", test.raw, err)
 			}

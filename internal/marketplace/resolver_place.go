@@ -14,10 +14,11 @@ import (
 
 // ResolvedPlacePackage contains a place package resolved against an exact locked profile.
 type ResolvedPlacePackage struct {
-	Entry    config.MarketplaceEntry
-	Pin      config.MarketplaceResourcePin
-	Revision store.AssessedResourceRevision
-	Files    []targetprofile.PackageFile
+	Entry       config.MarketplaceEntry
+	Pin         config.MarketplaceResourcePin
+	Revision    store.AssessedResourceRevision
+	Files       []targetprofile.PackageFile
+	ManualSetup []string
 }
 
 type placeResolutionPlan struct {
@@ -98,8 +99,9 @@ func (r *Resolver) ResolvePlacePackages(ctx context.Context, cfg *config.Config,
 		}
 		var rev store.AssessedResourceRevision
 		var files []targetprofile.PackageFile
+		var manualSetup []string
 		if mode == resolver.MarketplaceResolveModeCachedNoFetch {
-			rev, files, err = cache.ReadLockedPlacePackage(plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
+			rev, files, manualSetup, err = cache.ReadLockedPlacePackage(plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
 		} else {
 			var client *Client
 			client, err = r.clientForEntry(plan.entry)
@@ -107,13 +109,16 @@ func (r *Resolver) ResolvePlacePackages(ctx context.Context, cfg *config.Config,
 				_, err = acquireMarketplaceIdentity(ctx, client, plan.entry)
 			}
 			if err == nil {
-				rev, files, err = cache.FetchLockedPlacePackage(ctx, client, plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
+				rev, files, manualSetup, err = cache.FetchLockedPlacePackage(ctx, client, plan.entry.URL, store.MarketplaceID(plan.entry.InstanceID), plan.locked, plan.identity, plan.profile)
 			}
 		}
 		if err != nil {
 			return nil, &PinError{Entry: plan.entry, Pin: plan.pin, Err: err}
 		}
-		resolved = append(resolved, ResolvedPlacePackage{Entry: plan.entry, Pin: plan.pin, Revision: rev, Files: files})
+		resolved = append(resolved, ResolvedPlacePackage{
+			Entry: plan.entry, Pin: plan.pin, Revision: rev, Files: files,
+			ManualSetup: manualSetup,
+		})
 	}
 	return resolved, nil
 }

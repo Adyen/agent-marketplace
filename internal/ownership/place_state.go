@@ -27,14 +27,16 @@ type PlaceFile struct {
 }
 
 type PlacePackage struct {
-	ID            string                `json:"id"`
-	Kind          string                `json:"kind"`
-	Name          string                `json:"name"`
-	Binding       targetprofile.Binding `json:"binding"`
-	GenerationKey string                `json:"generation_key"`
-	Files         []PlaceFile           `json:"files"`
-	Requires      []string              `json:"requires,omitempty"`
-	Verification  *PlaceVerification    `json:"verification,omitempty"`
+	ID               string                `json:"id"`
+	Kind             string                `json:"kind"`
+	Name             string                `json:"name"`
+	Binding          targetprofile.Binding `json:"binding"`
+	GenerationKey    string                `json:"generation_key"`
+	Files            []PlaceFile           `json:"files"`
+	Requires         []string              `json:"requires,omitempty"`
+	DeclaredRequires []string              `json:"declared_requires,omitempty"`
+	ManualSetup      []string              `json:"manual_setup,omitempty"`
+	Verification     *PlaceVerification    `json:"verification,omitempty"`
 }
 
 // PlaceVerification records an outcome for one exact installed package generation.
@@ -136,6 +138,8 @@ func clonePlacePackages(packages []PlacePackage) []PlacePackage {
 			}
 		}
 		pkg.Requires = append([]string(nil), pkg.Requires...)
+		pkg.DeclaredRequires = append([]string(nil), pkg.DeclaredRequires...)
+		pkg.ManualSetup = append([]string(nil), pkg.ManualSetup...)
 		if pkg.Verification != nil {
 			verification := *pkg.Verification
 			pkg.Verification = &verification
@@ -160,6 +164,9 @@ func validatePlaceProjection(projection PlaceProjection) error {
 		}
 		if err := pkg.Binding.ValidateFor(pkg.Kind, pkg.Binding.PackageContentDigest); err != nil {
 			return invalid("package profile binding")
+		}
+		if err := targetprofile.ValidateManualSetup(pkg.ManualSetup); err != nil {
+			return invalid("package manual setup")
 		}
 		if pkg.Verification != nil {
 			if err := validatePlaceVerification(pkg, *pkg.Verification); err != nil {
@@ -195,6 +202,24 @@ func validatePlaceProjection(projection PlaceProjection) error {
 				return invalid("duplicate package dependency")
 			}
 			requirements[required] = struct{}{}
+		}
+		declared := make(map[string]struct{}, len(pkg.DeclaredRequires))
+		targetID, _, _ := nameutil.SplitPlaceKind(pkg.Kind)
+		for _, required := range pkg.DeclaredRequires {
+			parts := strings.SplitN(required, "/", 3)
+			if len(parts) != 3 || parts[2] == "" {
+				return invalid("package declared prerequisite")
+			}
+			requiredKind := parts[0] + "/" + parts[1]
+			requiredTarget, _, scoped := nameutil.SplitPlaceKind(requiredKind)
+			if !scoped || requiredTarget != targetID || !nameutil.IsPlacePackageName(parts[2]) ||
+				(requiredKind == pkg.Kind && parts[2] == pkg.Name) {
+				return invalid("package declared prerequisite")
+			}
+			if _, duplicate := declared[required]; duplicate {
+				return invalid("duplicate package declared prerequisite")
+			}
+			declared[required] = struct{}{}
 		}
 	}
 	directoryPaths := make(map[string]struct{}, len(projection.Directories))

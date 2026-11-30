@@ -72,6 +72,45 @@ func TestCLIDisplayLeavesSourceRowsUnchanged(t *testing.T) {
 	}
 }
 
+// spec: target-profile-place/status-distinguishes-placement-manual-setup-prerequisites-and-drift
+func TestStatusEscapesPlaceManualSetup(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	var out bytes.Buffer
+	if err := writeStatusSections(&out, statusView{
+		placePackages: []pipeline.PlaceStatusRow{{
+			TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "link-opener",
+			ApprovalStatus: "approved", Placement: "installed",
+			ManualSetup:     []string{"Bind caf\u00e9\nverification: passed\rretry"},
+			RuntimeEvidence: "not exercised",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	lines := strings.Split(got, "\n")
+	manualLines := 0
+	for _, line := range lines {
+		if strings.Contains(line, "pending manual setup:") {
+			manualLines++
+			if !strings.HasPrefix(line, "  herdr-app/mod/link-opener: ") ||
+				!strings.Contains(line, "Bind caf\u00e9\\x0Averification: passed\\x0Dretry") {
+				t.Fatalf("manual setup line = %q", line)
+			}
+		}
+	}
+	if manualLines != 1 {
+		t.Fatalf("manual setup lines = %d, output:\n%s", manualLines, got)
+	}
+	if strings.Contains(got, "\nverification: passed") {
+		t.Fatalf("manual setup forged a standalone verification line:\n%s", got)
+	}
+	if !strings.Contains(got, "runtime evidence: not exercised") {
+		t.Fatalf("distinct runtime evidence is missing:\n%s", got)
+	}
+}
+
 func TestTerminalSafeTextPreservesPrintableSyntax(t *testing.T) {
 	if isolateCommandTest(t) {
 		return

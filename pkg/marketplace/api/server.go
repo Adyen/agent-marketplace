@@ -861,6 +861,15 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	items := make([]ResourceListItem, 0, len(revs))
 	for _, rev := range revs {
 		item := s.resourceToListItem(rev, registries, relevanceScore(rev.Coordinate.Name, searchQ))
+		if _, _, scoped := nameutil.SplitPlaceKind(rev.Coordinate.Kind); allowPlace && scoped {
+			evidence, err := s.publishedPlaceEvidence(r.Context(), rev)
+			if err != nil {
+				slog.Error("published place evidence failed", "coord", logvalue.Safe(rev.Coordinate), "err", logvalue.Safe(err))
+				writeError(w, http.StatusInternalServerError, "search failed")
+				return
+			}
+			item.PublishedEvidence = evidence
+		}
 		if adoption != nil && adoption.KnownRegistries[rev.Coordinate.Registry] {
 			count := adoption.Counts[installationResourceKey{Registry: rev.Coordinate.Registry, Kind: rev.Coordinate.Kind, Name: rev.Coordinate.Name}]
 			item.InstallationCount = &count
@@ -1192,6 +1201,14 @@ func (s *Server) handleResourceDetail(w http.ResponseWriter, r *http.Request, re
 	}
 	dto.Requires = requires
 	dto.RequiredBy = requiredBy
+	if _, _, scoped := nameutil.SplitPlaceKind(kind); allowPlace && scoped {
+		dto.PublishedEvidence, err = s.publishedPlaceEvidence(r.Context(), rev)
+		if err != nil {
+			slog.Error("published place evidence failed", "coord", logvalue.Safe(coord), "err", logvalue.Safe(err))
+			writeError(w, http.StatusInternalServerError, "failed to load resource")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, dto)
 }
 
@@ -1445,6 +1462,12 @@ func (s *Server) handleResourceRevision(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		dto.Requires = requires
+		dto.PublishedEvidence, err = s.publishedPlaceEvidence(r.Context(), rev)
+		if err != nil {
+			slog.Error("published place evidence failed", "coord", logvalue.Safe(coord), "digest", logvalue.Safe(digest), "err", logvalue.Safe(err))
+			writeError(w, http.StatusInternalServerError, "failed to load revision")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, dto)
 }

@@ -605,6 +605,84 @@ func TestOpenAPIResourceRevisionRequiresCompleteCoordinate(t *testing.T) {
 	}
 }
 
+// spec: marketplace-api/openapi-document-declares-the-marketplace-paths-and-schemas
+func TestOpenAPIDeclaresPublishedEvidenceOnResourceResponses(t *testing.T) {
+	schemas := readOpenAPIDocument(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	kindSchema := schemas["ResourceListItem"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)
+	options, ok := kindSchema["oneOf"].([]any)
+	if !ok || len(options) != 3 {
+		t.Fatalf("ResourceListItem.kind oneOf = %#v, want ordinary, scoped and target-profile alternatives", kindSchema["oneOf"])
+	}
+	ordinary := options[0].(map[string]any)
+	ordinaryKinds, ok := ordinary["enum"].([]any)
+	if ordinary["type"] != "string" || !ok ||
+		!sameAnyStrings(ordinaryKinds, []string{"skill", "command", "subagent", "hook", "mcpserver", "collection"}) {
+		t.Fatalf("ResourceListItem.kind ordinary alternative = %#v", ordinary)
+	}
+	scoped := options[1].(map[string]any)
+	pattern, ok := scoped["pattern"].(string)
+	if scoped["type"] != "string" || !ok {
+		t.Fatalf("ResourceListItem.kind scoped alternative = %#v", scoped)
+	}
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("compile scoped kind pattern: %v", err)
+	}
+	targetProfile := options[2].(map[string]any)
+	if targetProfile["type"] != "string" ||
+		!sameAnyStrings(targetProfile["enum"].([]any), []string{"target-profile"}) {
+		t.Fatalf("ResourceListItem.kind target-profile alternative = %#v", targetProfile)
+	}
+	if !compiled.MatchString("herdr-app/mod") || !slices.Contains(ordinaryKinds, any("skill")) {
+		t.Fatal("ResourceListItem.kind omits a supported kind")
+	}
+	for _, rejected := range []string{"herdr-app/theme/nested", "rule"} {
+		if compiled.MatchString(rejected) || slices.Contains(ordinaryKinds, any(rejected)) ||
+			slices.Contains(targetProfile["enum"].([]any), any(rejected)) {
+			t.Errorf("ResourceListItem.kind accepts unsupported value %q", rejected)
+		}
+	}
+
+	for _, schemaName := range []string{"ResourceListItem", "ResourceRevision"} {
+		schema := schemas[schemaName].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		publishedEvidence, ok := properties["published_evidence"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s does not declare published_evidence", schemaName)
+		}
+		if publishedEvidence["$ref"] != "#/components/schemas/PublishedEvidence" {
+			t.Errorf("%s.published_evidence ref = %#v, want PublishedEvidence", schemaName, publishedEvidence["$ref"])
+		}
+		if slices.Contains(requiredFields(schema), "published_evidence") {
+			t.Errorf("%s.published_evidence must remain optional", schemaName)
+		}
+	}
+
+	publishedEvidence := schemas["PublishedEvidence"].(map[string]any)
+	if publishedEvidence["additionalProperties"] != false {
+		t.Errorf("PublishedEvidence.additionalProperties = %#v, want false", publishedEvidence["additionalProperties"])
+	}
+	evidenceProperties := publishedEvidence["properties"].(map[string]any)
+	if evidenceProperties["verification"].(map[string]any)["$ref"] != "#/components/schemas/PublishedVerification" {
+		t.Errorf("PublishedEvidence.verification ref = %#v, want PublishedVerification", evidenceProperties["verification"])
+	}
+
+	verification := schemas["PublishedVerification"].(map[string]any)
+	if verification["additionalProperties"] != false {
+		t.Errorf("PublishedVerification.additionalProperties = %#v, want false", verification["additionalProperties"])
+	}
+	properties := verification["properties"].(map[string]any)
+	outcome := properties["outcome"].(map[string]any)
+	if outcome["type"] != "string" || !sameAnyStrings(outcome["enum"].([]any), []string{"declared", "not-configured"}) {
+		t.Errorf("PublishedVerification.outcome = %#v, want declared or not-configured", outcome)
+	}
+	verified := properties["verified"].(map[string]any)
+	verifiedEnum, ok := verified["enum"].([]any)
+	if verified["type"] != "boolean" || !ok || len(verifiedEnum) != 1 || verifiedEnum[0] != false {
+		t.Errorf("PublishedVerification.verified = %#v, want boolean false", verified)
+	}
+}
+
 func TestOpenAPIPublicURLSchemasDescribeSanitizedValues(t *testing.T) {
 	doc := readOpenAPIDocument(t)
 	components := doc["components"].(map[string]any)

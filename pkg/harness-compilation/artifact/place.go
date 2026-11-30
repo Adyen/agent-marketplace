@@ -14,8 +14,9 @@ import (
 )
 
 type placePayload struct {
-	Name  string             `json:"name"`
-	Files []placePayloadFile `json:"files"`
+	Name        string             `json:"name"`
+	Files       []placePayloadFile `json:"files"`
+	ManualSetup []string           `json:"manual_setup,omitempty"`
 }
 
 type placePayloadFile struct {
@@ -26,11 +27,23 @@ type placePayloadFile struct {
 }
 
 func NewPlaceArtifact(kind, name string, profile targetprofile.Identity, files []targetprofile.PackageFile) (CanonicalArtifact, error) {
+	return NewPlaceArtifactWithMetadata(kind, name, profile, files, nil)
+}
+
+func NewPlaceArtifactWithMetadata(
+	kind, name string,
+	profile targetprofile.Identity,
+	files []targetprofile.PackageFile,
+	manualSetup []string,
+) (CanonicalArtifact, error) {
+	if err := targetprofile.ValidateManualSetup(manualSetup); err != nil {
+		return CanonicalArtifact{}, fmt.Errorf("invalid place package manual setup: %w", err)
+	}
 	binding, err := targetprofile.BuildBinding(profile, files)
 	if err != nil {
 		return CanonicalArtifact{}, err
 	}
-	payload, err := marshalPlacePayload(name, files)
+	payload, err := marshalPlacePayload(name, files, manualSetup)
 	if err != nil {
 		return CanonicalArtifact{}, fmt.Errorf("marshal place package payload: %w", err)
 	}
@@ -86,6 +99,9 @@ func (a CanonicalArtifact) PlaceFiles() ([]targetprofile.PackageFile, error) {
 	if payload.Name != a.Manifest.Name {
 		return nil, errors.New("place package payload name does not match manifest")
 	}
+	if err := targetprofile.ValidateManualSetup(payload.ManualSetup); err != nil {
+		return nil, fmt.Errorf("invalid place package manual setup: %w", err)
+	}
 	files := make([]targetprofile.PackageFile, len(payload.Files))
 	for i, file := range payload.Files {
 		files[i] = targetprofile.PackageFile{
@@ -102,7 +118,7 @@ func (a CanonicalArtifact) PlaceFiles() ([]targetprofile.PackageFile, error) {
 	if binding != *a.Manifest.HostPackageIdentity {
 		return nil, errors.New("place package identity does not match payload")
 	}
-	canonical, err := marshalPlacePayload(a.Manifest.Name, files)
+	canonical, err := marshalPlacePayload(a.Manifest.Name, files, payload.ManualSetup)
 	if err != nil {
 		return nil, fmt.Errorf("marshal place package payload: %w", err)
 	}
@@ -112,10 +128,22 @@ func (a CanonicalArtifact) PlaceFiles() ([]targetprofile.PackageFile, error) {
 	return files, nil
 }
 
-func marshalPlacePayload(name string, files []targetprofile.PackageFile) ([]byte, error) {
+func (a CanonicalArtifact) PlaceManualSetup() ([]string, error) {
+	if _, err := a.PlaceFiles(); err != nil {
+		return nil, err
+	}
+	var payload placePayload
+	if err := json.Unmarshal(a.Payload, &payload); err != nil {
+		return nil, fmt.Errorf("decode place package payload: %w", err)
+	}
+	return slices.Clone(payload.ManualSetup), nil
+}
+
+func marshalPlacePayload(name string, files []targetprofile.PackageFile, manualSetup []string) ([]byte, error) {
 	payload := placePayload{
-		Name:  name,
-		Files: make([]placePayloadFile, len(files)),
+		Name:        name,
+		Files:       make([]placePayloadFile, len(files)),
+		ManualSetup: slices.Clone(manualSetup),
 	}
 	for i, file := range files {
 		data := file.Bytes
