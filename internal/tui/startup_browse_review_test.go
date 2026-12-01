@@ -363,12 +363,17 @@ func TestFooterShowsFirstPagePendingAndKeepsSearchLimitWarning(t *testing.T) {
 		t.Fatalf("footer omitted the endpoint waiting for its first page: %q", footer)
 	}
 
-	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{{Endpoint: endpoint, Truncated: true}}
+	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{{
+		Endpoint:  endpoint,
+		Items:     make([]mpapi.ResourceListItem, marketplace.DiscoveryPageLimit),
+		Total:     142,
+		Truncated: true,
+	}}
 	m.browseOutcomes = []marketplace.DiscoveryOutcome{{Endpoint: endpoint, Truncated: true}}
-	_, parts = m.footerStatus()
-	footer = ansi.Strip(strings.Join(parts, " "))
-	if !strings.Contains(footer, "Marketplace: 1 loading") || !strings.Contains(footer, "Marketplace: 1 limited") {
-		t.Fatalf("footer hid the search-limit warning during browse loading: %q", footer)
+	footer = ansi.Strip(renderFooter(m))
+	if !strings.Contains(footer, "Marketplace: 1 loading") ||
+		!strings.Contains(footer, "Marketplace search: showing 50 of 142 matches — refine search") {
+		t.Fatalf("footer hid search match guidance during browse loading: %q", footer)
 	}
 	m.cancelMarketplaceBrowse()
 	select {
