@@ -17,6 +17,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -1020,6 +1021,33 @@ func TestPlaceAggregateBackupRetentionFollowsPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	futureNow := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	futureOwner, err := ownership.Open(fixture.binding.CanonicalRoot,
+		ownership.WithStateRoot(fixture.binding.CanonicalStateRoot),
+		ownership.WithClock(func() time.Time {
+			now := futureNow
+			futureNow = futureNow.Add(time.Second)
+			return now
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < ownership.SafetyBackupRetention; i++ {
+		if err := os.WriteFile(aggregatePath, []byte{byte('f' + i)}, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := futureOwner.BackupOnly("keys.json", aggregatePath, ownership.ReasonSync); err != nil {
+			t.Fatalf("seed future-dated backup %d: %v", i, err)
+		}
+	}
+	if err := os.WriteFile(aggregatePath, publishedBytes, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	futurePaths, futureRaw := retainedPlaceAggregateBackups(t, futureOwner)
+	if len(futurePaths) != ownership.SafetyBackupRetention {
+		t.Fatalf("future-dated backups = %v, want %d", futurePaths, ownership.SafetyBackupRetention)
+	}
+
 	upgrade := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{{
 		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
 		Bytes: []byte(`{"global":{"binding":{"key":"alt+y"}}}`),
@@ -1029,6 +1057,7 @@ func TestPlaceAggregateBackupRetentionFollowsPublication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare aggregate recovery: %v", err)
 	}
+	_, beforeReplaySnapshot := openPlacePublishOwnership(t, fixture)
 	crash := errors.New("stop after aggregate publish")
 	err = packagegen.WithPackagesLock(context.Background(), func() error {
 		if err := publishPlaceAggregateGenerationsUnderPackagesLock(replay.aggregatePlanGenerations); err != nil {
@@ -1046,9 +1075,21 @@ func TestPlaceAggregateBackupRetentionFollowsPublication(t *testing.T) {
 	if !errors.Is(err, crash) {
 		t.Fatalf("interrupted aggregate publication = %v, want post-publish fault", err)
 	}
+	_, preRecoverySnapshot := openPlacePublishOwnership(t, fixture)
 	beforeBlockedRecovery, err := os.ReadFile(aggregatePath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if dependencytxn.Digest(beforeBlockedRecovery) != replay.plan.Writes[0].Digest ||
+		!reflect.DeepEqual(preRecoverySnapshot, beforeReplaySnapshot) {
+		t.Fatal("post-publish crash did not preserve the new aggregate and old ownership record")
+	}
+	pendingBackups, pendingRaw := retainedPlaceAggregateBackups(t, futureOwner)
+	if !slices.Equal(pendingBackups, futurePaths) || !reflect.DeepEqual(pendingRaw, futureRaw) {
+		t.Fatalf("unacknowledged publication rotated retained backups: paths=%v want=%v", pendingBackups, futurePaths)
+	}
+	if err := dependencytxn.CheckPending(replay.stateDir); !errors.Is(err, dependencytxn.ErrRecoveryRequired) {
+		t.Fatalf("post-publish journal check = %v, want recovery-required", err)
 	}
 	if err := dependencytxn.Recover(context.Background(), replay.stateDir); !errors.Is(err, dependencytxn.ErrRecoveryBlocked) {
 		t.Fatalf("aggregate recovery without safety callbacks = %v, want fail-closed refusal", err)
@@ -1056,18 +1097,43 @@ func TestPlaceAggregateBackupRetentionFollowsPublication(t *testing.T) {
 	if afterBlockedRecovery, readErr := os.ReadFile(aggregatePath); readErr != nil || !bytes.Equal(afterBlockedRecovery, beforeBlockedRecovery) {
 		t.Fatalf("callback refusal changed aggregate: %s, %v", afterBlockedRecovery, readErr)
 	}
-	if err := dependencytxn.Recover(context.Background(), replay.stateDir, ownership.PlaceSafetyBackupOption()); err != nil {
-		t.Fatalf("recover aggregate publication: %v", err)
+	t.Setenv("HOME", fixture.env.Home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fixture.env.Home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Dir(fixture.binding.CanonicalStateRoot))
+	if stateDir, err := dependencytxn.StateDir(); err != nil || stateDir != replay.stateDir {
+		t.Fatalf("materialize StateDir = %q, %v; want %q", stateDir, err, replay.stateDir)
 	}
-	recoveredPaths, recoveredRaw := retainedPlaceAggregateBackups(t, owner)
+	if _, err := materialize.Run(context.Background(), fixture.env.Home, nil); err != nil {
+		t.Fatalf("materialize recovery of aggregate publication: %v", err)
+	}
+	if err := dependencytxn.CheckPending(replay.stateDir); err != nil {
+		t.Fatalf("materialize recovery left journal: %v", err)
+	}
+	recoveredBytes, err := os.ReadFile(aggregatePath)
+	if err != nil || dependencytxn.Digest(recoveredBytes) != replay.plan.Writes[0].Digest {
+		t.Fatalf("materialized aggregate = %q, %v", recoveredBytes, err)
+	}
+	recoveredOwner, recoveredSnapshot := openPlacePublishOwnership(t, fixture)
+	recoveredProjection, err := recoveredOwner.PlaceFromSnapshot(recoveredSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digestRecorded := false
+	for _, entry := range recoveredProjection.ProfileEntries {
+		digestRecorded = digestRecorded || entry.File == "keys.json" && entry.ContentDigest == ownership.Digest(recoveredBytes)
+	}
+	if !digestRecorded {
+		t.Fatalf("materialize recovery did not advance keys.json ownership digest: %#v", recoveredProjection.ProfileEntries)
+	}
+	recoveredPaths, recoveredRaw := retainedPlaceAggregateBackups(t, futureOwner)
 	if len(recoveredPaths) != ownership.SafetyBackupRetention ||
-		!bytes.Equal(recoveredRaw[len(recoveredRaw)-1], publishedBytes) {
+		!slices.Equal(recoveredPaths, futurePaths) || !reflect.DeepEqual(recoveredRaw, futureRaw) {
 		t.Fatalf("recovered aggregate retention paths=%v raw=%q", recoveredPaths, recoveredRaw)
 	}
-	if err := dependencytxn.Recover(context.Background(), replay.stateDir, ownership.PlaceSafetyBackupOption()); err != nil {
-		t.Fatalf("repeat no-op aggregate recovery: %v", err)
+	if _, err := materialize.Run(context.Background(), fixture.env.Home, nil); err != nil {
+		t.Fatalf("repeat materialize recovery: %v", err)
 	}
-	retriedPaths, retriedRaw := retainedPlaceAggregateBackups(t, owner)
+	retriedPaths, retriedRaw := retainedPlaceAggregateBackups(t, futureOwner)
 	if !slices.Equal(retriedPaths, recoveredPaths) || !reflect.DeepEqual(retriedRaw, recoveredRaw) {
 		t.Fatalf("no-op recovery duplicated aggregate backup: paths=%v", retriedPaths)
 	}

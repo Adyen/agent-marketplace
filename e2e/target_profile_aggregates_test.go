@@ -533,6 +533,24 @@ resources:
 	if err != nil || nestedString(keys, "global", "shortcut", "key") != "user" {
 		t.Fatalf("retirement overwrote the ceded user value: %#v, %v", keys, err)
 	}
+	programs, err = aggregateJSONObject(t, programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, removed := range []struct {
+		file           string
+		data           map[string]any
+		container, key string
+	}{
+		{"keys.json", keys, "global", "extra"},
+		{"keys.json", keys, "mod:sample", "mod-key"},
+		{"programs.json", programs, "programs", "sample-icon"},
+	} {
+		entries, _ := removed.data[removed.container].(map[string]any)
+		if _, exists := entries[removed.key]; exists {
+			t.Fatalf("retirement left %s/%s/%s on disk", removed.file, removed.container, removed.key)
+		}
+	}
 	reapproval := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "herdr-app", "--json")
 	if !json.Valid(reapproval) {
 		t.Fatalf("re-approval returned invalid JSON: %s", reapproval)

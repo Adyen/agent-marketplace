@@ -184,7 +184,7 @@ func requirePlaceSafetyBackups(required bool, backups PlaceSafetyBackups, failur
 }
 
 func requirePlaceSafetyCallbacks(backups PlaceSafetyBackups, failure error) error {
-	if backups.Prepare != nil && backups.Published != nil && backups.Abandon != nil {
+	if backups.Prepare != nil && backups.Published != nil && backups.Retain != nil && backups.Abandon != nil {
 		return nil
 	}
 	return fmt.Errorf("%w: target-profile aggregate safety callbacks are required", failure)
@@ -1936,6 +1936,14 @@ func executePlaceOperations(ctx context.Context, stateDir, stateRoot, journalPat
 			intent.Pending = nil
 			if err := persistPlaceJournal(stateDir, journalPath, j, cfg.syncDir); err != nil {
 				return result, err
+			}
+		}
+	}
+	// A pending write still needs its preimage on replay, even if it sorts oldest.
+	for _, write := range intent.Writes {
+		if write.safetyAggregate() {
+			if err := cfg.placeSafety.Retain(placeSafetyBackup(stateRoot, j.ID, intent, write)); err != nil {
+				return result, placeStop(ErrRecoveryBlocked, journalPath, write.Path, err)
 			}
 		}
 	}

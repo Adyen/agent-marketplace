@@ -778,6 +778,11 @@ func Run(ctx context.Context, repoRoot string, resolved []resolver.ResolvedArtif
 	for _, o := range opts {
 		o(&rc)
 	}
+	if !rc.dryRun {
+		if err := recoverMaterializeDependencyTxn(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if rc.supportCommitFault != nil {
 		ctx = context.WithValue(ctx, nativeRepositorySupportCommitFaultKey{}, rc.supportCommitFault)
 	}

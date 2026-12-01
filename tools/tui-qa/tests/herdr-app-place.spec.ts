@@ -231,9 +231,12 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /Status:\s*verification failed/).unique().expect();
   });
   await step("inspect failed package evidence", () => terminal.write("\r"), async () => {
-    await locate(terminal, "failed").expect();
-    await locate(terminal, "unverified").expect();
     await locate(terminal, "runtime evidence: not exercised").unique().expect();
+    const screen = await terminal.text();
+    assert.ok(
+      screen.replace(/\s+/g, "").includes("check:initial-load(eager-package-load),failed(unverified)"),
+      screen,
+    );
   });
   await step("return to failed package list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Place targets").unique().expect();

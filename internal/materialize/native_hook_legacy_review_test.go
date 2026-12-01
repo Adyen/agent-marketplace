@@ -252,6 +252,9 @@ func TestNativeHookLegacyRemovalSuppressedOnRefusalFaultIncomplete(t *testing.T)
 	assertFileUnchanged(t, legacyPath, legacyBefore, legacyMode, legacyMtime)
 	assertFileUnchanged(t, nativePath, seededNative, nativeMode, nativeMtime)
 
+	if err := recoverMaterializeDependencyTxn(context.Background()); err != nil {
+		t.Fatalf("recover native dependency transaction before direct reconciliation: %v", err)
+	}
 	report = reconcileNativeHookJSON(context.Background(), &Report{}, key, repo, newWork(), optionsFor(), false)
 	if report == nil || diag.HasErrors(report.Diags) {
 		t.Fatalf("recovery reconcile diagnostics = %v", report)

@@ -514,10 +514,16 @@ func validateEntryPath(rel string) error {
 // missing or ordinarily unreadable is skipped; unsafe shapes and cleanup
 // failures refuse. Bytes without recorded provenance are not evidence.
 func (s *Store) SafetyBackups(rel string) ([]RetainedBackup, error) {
-	return s.safetyBackups(rel, false)
+	return s.safetyBackups(rel, safetyBackupSelection{})
 }
 
-func (s *Store) safetyBackups(rel string, includeTentative bool) (out []RetainedBackup, err error) {
+type safetyBackupSelection struct {
+	placeID             string
+	historical          bool
+	includeUnmanifested bool
+}
+
+func (s *Store) safetyBackups(rel string, selection safetyBackupSelection) (out []RetainedBackup, err error) {
 	dir := s.SafetyBackupDir(rel)
 	relative := filepath.Join(safetyDirName, s.rootKey, fileSlug(rel))
 	parent, err := s.captureStateDirectory(relative)
@@ -556,32 +562,55 @@ func (s *Store) safetyBackups(rel string, includeTentative bool) (out []Retained
 	for _, name := range names {
 		path := filepath.Join(dir, name)
 		metaName := strings.TrimSuffix(name, backupSuffix) + metaSuffix
-		_, isPlaceBackup := placeSafetyBackupID(name)
+		id, isPlaceBackup := placeSafetyBackupID(name)
+		if selection.placeID != "" && (!isPlaceBackup || id != selection.placeID) {
+			continue
+		}
 		metaBytes, exists, manifestPin, err := readObservedMetadataFile(parent, metaName)
 		if err != nil {
-			if errors.Is(err, fsboundary.ErrUnsafePath) || errors.Is(err, fsboundary.ErrUnsafeFile) || errors.Is(err, fsboundary.ErrGenerationConflict) || errors.Is(err, fsboundary.ErrTooLarge) || errors.Is(err, errMetadataCleanup) {
+			if selection.placeID != "" ||
+				errors.Is(err, fsboundary.ErrUnsafePath) || errors.Is(err, fsboundary.ErrUnsafeFile) ||
+				errors.Is(err, fsboundary.ErrGenerationConflict) || errors.Is(err, fsboundary.ErrTooLarge) ||
+				errors.Is(err, errMetadataCleanup) {
 				return nil, err
 			}
 			continue
 		}
 		if !exists {
+			if selection.placeID != "" && selection.includeUnmanifested && isPlaceBackup {
+				pin, payloadExists, err := captureSafetyPayload(parent, name)
+				if err != nil {
+					return nil, err
+				}
+				if payloadExists {
+					out = append(out, RetainedBackup{
+						Path: path, source: s, relative: relative, name: name, observed: pin,
+					})
+				}
+			}
 			continue
 		}
 		var manifest BackupManifest
 		if err := json.Unmarshal(metaBytes, &manifest); err != nil {
-			if isPlaceBackup {
+			if selection.historical {
+				continue
+			}
+			if selection.placeID != "" || isPlaceBackup {
 				return nil, fmt.Errorf("ownership: invalid place backup manifest %q", name)
 			}
 			continue
 		}
 		if manifest.Version != 1 || manifest.RootKey != s.rootKey || manifest.File != rel ||
 			isPlaceBackup && manifest.CanonicalRoot != s.canonicalRoot {
-			if isPlaceBackup {
+			if selection.historical {
+				continue
+			}
+			if selection.placeID != "" || isPlaceBackup {
 				return nil, fmt.Errorf("ownership: place backup manifest mismatch %q", name)
 			}
 			continue
 		}
-		if !includeTentative && manifest.Reason == placeBackupPendingReason {
+		if selection.placeID == "" && manifest.Reason == placeBackupPendingReason {
 			continue
 		}
 		pin, exists, err := captureSafetyPayload(parent, name)

@@ -445,6 +445,7 @@ func TestPlaceSafetyRootScopePrecedesParticipantLocks(t *testing.T) {
 				return fn(PlaceSafetyBackups{
 					Prepare:   func(PlaceSafetyBackup, []byte) error { return nil },
 					Published: func(PlaceSafetyBackup) error { return nil },
+					Retain:    func(PlaceSafetyBackup) error { return nil },
 					Abandon:   func(PlaceSafetyBackup) error { return nil },
 				})
 			},

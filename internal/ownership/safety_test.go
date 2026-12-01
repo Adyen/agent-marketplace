@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/backup"
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
@@ -136,7 +137,7 @@ func TestPlaceSafetyBackupPromotionRetryCompletesRetention(t *testing.T) {
 	if err := st.preparePlaceSafetyBackup(backup, preimage); err != nil {
 		t.Fatalf("prepare tentative backup: %v", err)
 	}
-	tentative, err := st.safetyBackups(f.rel, true)
+	tentative, err := st.safetyBackups(f.rel, safetyBackupSelection{placeID: backup.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,11 +151,15 @@ func TestPlaceSafetyBackupPromotionRetryCompletesRetention(t *testing.T) {
 	if attempt == nil || attempt.Manifest.Reason != placeBackupPendingReason {
 		t.Fatalf("prepared attempt = %#v, want pending place backup", attempt)
 	}
-	if err := st.promotePlaceSafetyBackup(*attempt); err != nil {
-		t.Fatalf("promote backup without running retention: %v", err)
-	}
 	if err := st.publishPlaceSafetyBackup(backup); err != nil {
-		t.Fatalf("replay publication callback: %v", err)
+		t.Fatalf("validate published attempt: %v", err)
+	}
+	assertRetainedSafetyBackupsUnchanged(t, st, f.rel, before)
+	if err := st.promotePlaceSafetyBackup(*attempt); err != nil {
+		t.Fatalf("simulate crash after promotion: %v", err)
+	}
+	if err := st.retainPlaceSafetyBackup(backup); err != nil {
+		t.Fatalf("replay retention callback: %v", err)
 	}
 	after := snapshotRetainedSafetyBackups(t, st, f.rel)
 	if len(after) != SafetyBackupRetention || len(after) != len(before) {
@@ -202,6 +207,148 @@ func TestPlaceSafetyBackupRefusesRootReplacement(t *testing.T) {
 	backups, err := st.SafetyBackups(f.rel)
 	if err != nil || len(backups) != 0 {
 		t.Fatalf("root replacement created a safety backup: %#v, %v", backups, err)
+	}
+}
+
+func TestPlaceSafetyBackupAcceptsAdjacentDotsAndRefusesTraversal(t *testing.T) {
+	f := newFixture(t)
+	f.rel = "config..json"
+	f.absFile = filepath.Join(f.targetRoot, f.rel)
+	raw := []byte("exact preimage\n")
+	f.writeAggregate(string(raw))
+	st := f.store()
+	backup := dependencytxn.PlaceSafetyBackup{
+		StateRoot: st.canonicalStateRoot, Root: st.canonicalRoot, RootIdentity: st.rootIdentity,
+		Path: f.rel, ID: strings.Repeat("c", 32),
+		Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+	}
+	if err := st.preparePlaceSafetyBackup(backup, raw); err != nil {
+		t.Fatalf("prepare backup for %q: %v", f.rel, err)
+	}
+	if err := st.publishPlaceSafetyBackup(backup); err != nil {
+		t.Fatalf("validate backup for %q: %v", f.rel, err)
+	}
+	if err := st.retainPlaceSafetyBackup(backup); err != nil {
+		t.Fatalf("retain backup for %q: %v", f.rel, err)
+	}
+	retained, err := st.SafetyBackups(f.rel)
+	if err != nil || len(retained) != 1 {
+		t.Fatalf("retained backup for %q = %#v, %v", f.rel, retained, err)
+	}
+	if got, err := retained[0].RawBytes(); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("retained preimage for %q = %q, %v; want %q", f.rel, got, err, raw)
+	}
+
+	backup.Path = "../keys.json"
+	backup.ID = strings.Repeat("d", 32)
+	backup.Expected = dependencytxn.Generation{}
+	if err := st.preparePlaceSafetyBackup(backup, nil); !errors.Is(err, fsboundary.ErrUnsafePath) {
+		t.Fatalf("prepare traversal backup = %v, want unsafe-path refusal", err)
+	}
+}
+
+func writePlaceSafetyTestMember(t *testing.T, st *Store, rel, id, random string, raw, manifest []byte) string {
+	t.Helper()
+	dir := st.SafetyBackupDir(rel)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format("20060102T150405.000000000Z")
+	path := filepath.Join(dir, stamp+"-place-"+id+"-"+random+backupSuffix)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if manifest != nil {
+		if err := os.WriteFile(metaPathFor(path), manifest, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+func TestPlaceSafetyScannerScopesAttemptsAndHistoricalFallback(t *testing.T) {
+	f := newFixture(t)
+	raw := []byte("known preimage\n")
+	f.writeAggregate(string(raw))
+	st := f.store()
+	otherID := strings.Repeat("e", 32)
+	other := writePlaceSafetyTestMember(t, st, f.rel, otherID, strings.Repeat("1", 32), []byte("unrelated"), []byte("{bad"))
+	backup := dependencytxn.PlaceSafetyBackup{
+		StateRoot: st.canonicalStateRoot, Root: st.canonicalRoot, RootIdentity: st.rootIdentity,
+		Path: f.rel, ID: strings.Repeat("a", 32),
+		Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+	}
+	if err := st.preparePlaceSafetyBackup(backup, raw); err != nil {
+		t.Fatalf("prepare with unrelated malformed manifest: %v", err)
+	}
+	if err := st.abandonPlaceSafetyBackup(backup); err != nil {
+		t.Fatalf("abandon scoped attempt: %v", err)
+	}
+	if got, err := os.ReadFile(other); err != nil || string(got) != "unrelated" {
+		t.Fatalf("unrelated backup after abandonment = %q, %v", got, err)
+	}
+
+	activeID := strings.Repeat("b", 32)
+	activeCorrupt := writePlaceSafetyTestMember(t, st, f.rel, activeID, strings.Repeat("2", 32), raw, []byte("{bad"))
+	active := backup
+	active.ID = activeID
+	if err := st.preparePlaceSafetyBackup(active, raw); err == nil {
+		t.Fatal("prepare adopted an active attempt with a malformed manifest")
+	}
+	if got, err := os.ReadFile(activeCorrupt); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("active malformed payload changed: %q, %v", got, err)
+	}
+
+	if _, err := st.BackupOnly(f.rel, f.absFile, ReasonSync); err != nil {
+		t.Fatalf("create historical backup: %v", err)
+	}
+	historical, err := st.matchingRetainedPlacePreimage(dependencytxn.PlaceSafetyBackup{
+		StateRoot: st.canonicalStateRoot, Root: st.canonicalRoot, RootIdentity: st.rootIdentity,
+		Path: f.rel, ID: strings.Repeat("c", 32),
+		Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+	})
+	if err != nil || historical == nil {
+		t.Fatalf("historical fallback with unrelated malformed manifests = %#v, %v", historical, err)
+	}
+	if got, err := historical.RawBytes(); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("historical preimage = %q, %v; want %q", got, err, raw)
+	}
+}
+
+func TestPlaceSafetyAbandonRemovesOnlyProvenUnmanifestedPayload(t *testing.T) {
+	f := newFixture(t)
+	raw := []byte("known preimage\n")
+	f.writeAggregate(string(raw))
+	st := f.store()
+	backup := dependencytxn.PlaceSafetyBackup{
+		StateRoot: st.canonicalStateRoot, Root: st.canonicalRoot, RootIdentity: st.rootIdentity,
+		Path: f.rel, ID: strings.Repeat("a", 32),
+		Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+	}
+	if err := st.preparePlaceSafetyBackup(backup, raw); err != nil {
+		t.Fatal(err)
+	}
+	complete, err := st.matchingPlaceSafetyBackupByExpected(backup)
+	if err != nil || complete == nil {
+		t.Fatalf("prepared complete snapshot = %#v, %v", complete, err)
+	}
+	if err := st.promotePlaceSafetyBackup(*complete); err != nil {
+		t.Fatal(err)
+	}
+	matchingOrphan := writePlaceSafetyTestMember(t, st, f.rel, backup.ID, strings.Repeat("3", 32), raw, nil)
+	mismatchingOrphan := writePlaceSafetyTestMember(t, st, f.rel, backup.ID, strings.Repeat("4", 32), []byte("unknown"), nil)
+	otherID := strings.Repeat("e", 32)
+	otherOrphan := writePlaceSafetyTestMember(t, st, f.rel, otherID, strings.Repeat("5", 32), raw, nil)
+	if err := st.abandonPlaceSafetyBackup(backup); err != nil {
+		t.Fatalf("abandon with unmanifested payloads: %v", err)
+	}
+	if _, err := os.Stat(matchingOrphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("proved orphan remains: %v", err)
+	}
+	for _, path := range []string{mismatchingOrphan, otherOrphan, complete.Path, metaPathFor(complete.Path)} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("unproved or promoted backup %s changed: %v", path, err)
+		}
 	}
 }
 

@@ -32,6 +32,7 @@ func withPlaceSafetyRoot(ctx context.Context, backup dependencytxn.PlaceSafetyBa
 		return fn(dependencytxn.PlaceSafetyBackups{
 			Prepare:   store.preparePlaceSafetyBackup,
 			Published: store.publishPlaceSafetyBackup,
+			Retain:    store.retainPlaceSafetyBackup,
 			Abandon:   store.abandonPlaceSafetyBackup,
 		})
 	})
@@ -70,11 +71,10 @@ func (s *Store) validatePlaceSafetyBackup(backup dependencytxn.PlaceSafetyBackup
 	if backup.Root != s.canonicalRoot || backup.StateRoot != s.canonicalStateRoot {
 		return "", false, fsboundary.ErrUnsafePath
 	}
-	absFile := filepath.Join(s.canonicalRoot, filepath.FromSlash(backup.Path))
-	mutation := Mutation{Rel: backup.Path, AbsFile: absFile, Reason: ReasonSync}
-	if err := validateMutation(mutation); err != nil {
+	if err := validateEntryPath(backup.Path); err != nil {
 		return "", false, err
 	}
+	absFile := filepath.Join(s.canonicalRoot, filepath.FromSlash(backup.Path))
 	if err := s.ensureUnderRoot(absFile); err != nil {
 		return "", false, err
 	}
@@ -156,12 +156,26 @@ func (store *Store) publishPlaceSafetyBackup(backup dependencytxn.PlaceSafetyBac
 			}
 			return nil
 		}
+		return nil
+	})
+}
+
+func (store *Store) retainPlaceSafetyBackup(backup dependencytxn.PlaceSafetyBackup) error {
+	return store.withMutation("place-safety-backup", func() error {
+		if err := store.verifyPlaceSafetyRoot(backup.RootIdentity); err != nil {
+			return err
+		}
+		retained, err := store.matchingPlaceSafetyBackupByExpected(backup)
+		if err != nil {
+			return err
+		}
+		if retained == nil {
+			return nil
+		}
 		if retained.Manifest.Reason == placeBackupPendingReason {
 			if err := store.promotePlaceSafetyBackup(*retained); err != nil {
 				return fmt.Errorf("promote place safety snapshot: %w", err)
 			}
-		} else if retained.Manifest.Reason != ReasonSync {
-			return fsboundary.ErrGenerationConflict
 		}
 		if err := store.pruneSafetyBackups(store.SafetyBackupDir(backup.Path), backup.Path); err != nil {
 			slog.Warn("could not prune retained safety backups after place publication",
@@ -172,13 +186,23 @@ func (store *Store) publishPlaceSafetyBackup(backup dependencytxn.PlaceSafetyBac
 }
 
 func (s *Store) matchingPlaceSafetyBackupByExpected(backup dependencytxn.PlaceSafetyBackup) (*RetainedBackup, error) {
-	retained, err := s.safetyBackups(backup.Path, true)
+	retained, err := s.safetyBackups(backup.Path, safetyBackupSelection{placeID: backup.ID})
 	if err != nil {
 		return nil, err
 	}
+	return s.matchPlaceSafetyCandidates(backup, retained)
+}
+
+func (s *Store) matchPlaceSafetyCandidates(
+	backup dependencytxn.PlaceSafetyBackup,
+	retained []RetainedBackup,
+) (*RetainedBackup, error) {
 	var match *RetainedBackup
 	for i := range retained {
 		candidate := retained[i]
+		if candidate.Manifest.Version == 0 {
+			continue
+		}
 		id, ok := placeSafetyBackupID(candidate.name)
 		if !ok || id != backup.ID {
 			continue
@@ -207,7 +231,7 @@ func (s *Store) matchingPlaceSafetyBackupByExpected(backup dependencytxn.PlaceSa
 }
 
 func (s *Store) matchingRetainedPlacePreimage(backup dependencytxn.PlaceSafetyBackup) (*RetainedBackup, error) {
-	retained, err := s.safetyBackups(backup.Path, false)
+	retained, err := s.safetyBackups(backup.Path, safetyBackupSelection{historical: true})
 	if err != nil {
 		return nil, err
 	}
@@ -288,18 +312,53 @@ func (store *Store) abandonPlaceSafetyBackup(backup dependencytxn.PlaceSafetyBac
 		if err := store.verifyPlaceSafetyRoot(backup.RootIdentity); err != nil {
 			return err
 		}
-		retained, err := store.matchingPlaceSafetyBackupByExpected(backup)
-		if err != nil || retained == nil || retained.Manifest.Reason != placeBackupPendingReason {
+		retained, err := store.safetyBackups(backup.Path, safetyBackupSelection{
+			placeID: backup.ID, includeUnmanifested: true,
+		})
+		if err != nil {
 			return err
 		}
-		attempt := &safetyAttempt{
-			relative: retained.relative, parent: retained.observed.parent,
-			members: []safetyLeafRemoval{
-				{name: retained.name, identity: retained.observed.file, exists: true},
-				{name: filepath.Base(metaPathFor(retained.Path)), identity: retained.manifestObserved.file, exists: true},
-			},
+		complete, err := store.matchPlaceSafetyCandidates(backup, retained)
+		if err != nil {
+			return err
 		}
-		return store.removeSafetyAttempt(attempt)
+		if complete != nil && complete.Manifest.Reason == placeBackupPendingReason {
+			attempt := &safetyAttempt{
+				relative: complete.relative, parent: complete.observed.parent,
+				members: []safetyLeafRemoval{
+					{name: complete.name, identity: complete.observed.file, exists: true},
+					{name: filepath.Base(metaPathFor(complete.Path)), identity: complete.manifestObserved.file, exists: true},
+				},
+			}
+			if err := store.removeSafetyAttempt(attempt); err != nil {
+				return err
+			}
+		}
+		for _, orphan := range retained {
+			if orphan.Manifest.Version != 0 || orphan.observed.file.Size > dependencytxn.PlaceFileLimit {
+				continue
+			}
+			raw, err := orphan.RawBytes()
+			if err != nil {
+				return err
+			}
+			matches := backup.Expected.Exists && dependencytxn.Digest(raw) == backup.Expected.Digest ||
+				!backup.Expected.Exists && len(raw) == 0
+			if !matches {
+				continue
+			}
+			attempt := &safetyAttempt{
+				relative: orphan.relative, parent: orphan.observed.parent,
+				members: []safetyLeafRemoval{
+					{name: filepath.Base(metaPathFor(orphan.Path)), exists: false},
+					{name: orphan.name, identity: orphan.observed.file, exists: true},
+				},
+			}
+			if err := store.removeSafetyAttempt(attempt); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

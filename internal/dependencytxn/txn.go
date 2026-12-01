@@ -188,6 +188,7 @@ type PlaceSafetyBackups struct {
 	WithRoot  func(context.Context, PlaceSafetyBackup, func(PlaceSafetyBackups) error) error
 	Prepare   func(PlaceSafetyBackup, []byte) error
 	Published func(PlaceSafetyBackup) error
+	Retain    func(PlaceSafetyBackup) error
 	Abandon   func(PlaceSafetyBackup) error
 }
 

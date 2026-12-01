@@ -90,6 +90,11 @@ func parseDeinitScope(s string) (deinitScope, error) {
 }
 
 func runDeinit(ctx context.Context, out io.Writer, scope deinitScope, purgeConfig bool, dryRun bool) error {
+	if purgeConfig || dryRun {
+		if err := prepareDependencyTransactions(ctx, true); err != nil {
+			return err
+		}
+	}
 	repoRoot := config.FindRepoRoot()
 	// deinit is the recovery command users reach for when their config is
 	// broken, so an unreadable or invalid config must not block teardown.
