@@ -3,8 +3,6 @@ package pipeline
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -154,13 +152,10 @@ func syncRegisterUpserts(
 					transition = "verify"
 				}
 			}
-			intent, err := registerIntent(binding, profileBytes,
+			intent := registerIntent(binding, profileBytes,
 				item.resolved.Entry.InstanceID, string(item.resolved.Pin.RegistryID), item.kind, item.name,
 				item.input.Binding, item.registrationID, transition, previousPath, item.generation.Path,
 				previousKey, item.generation.Key, ownershipFile, reads)
-			if err != nil {
-				return err
-			}
 			if err := dependencytxn.CommitRegister(ctx, stateDir, intent); err != nil {
 				return err
 			}
@@ -195,12 +190,9 @@ func syncRegisterUpserts(
 			if err != nil {
 				return err
 			}
-			intent, err := registerIntent(binding, profileBytes, previous.MarketplaceID, previous.RegistryID,
+			intent := registerIntent(binding, profileBytes, previous.MarketplaceID, previous.RegistryID,
 				previous.Kind, previous.Name, previous.Binding, previous.RegistrationID, "unregister",
 				previous.Path, "", previous.GenerationKey, "", ownershipFile, reads)
-			if err != nil {
-				return err
-			}
 			if err := dependencytxn.CommitRegister(ctx, stateDir, intent); err != nil {
 				return err
 			}
@@ -287,29 +279,17 @@ func registerIntent(
 	registrationID, transition, previousPath, desiredPath, previousKey, desiredKey string,
 	ownershipFile dependencytxn.DesiredFile,
 	reads []dependencytxn.ReadAssertion,
-) (dependencytxn.RegisterIntent, error) {
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		return dependencytxn.RegisterIntent{}, err
-	}
-	workingDirectory, err = filepath.EvalSymlinks(workingDirectory)
-	if err != nil {
-		return dependencytxn.RegisterIntent{}, fmt.Errorf("target.register.execution-context-invalid: cannot pin current directory: %w", err)
-	}
-	if !filepath.IsAbs(workingDirectory) || filepath.Clean(workingDirectory) != workingDirectory {
-		return dependencytxn.RegisterIntent{}, fmt.Errorf("target.register.execution-context-invalid: current directory is not canonical")
-	}
-	intent := dependencytxn.RegisterIntent{
+) dependencytxn.RegisterIntent {
+	return dependencytxn.RegisterIntent{
 		TargetRoot: binding.CanonicalRoot, InstallationID: RegisterInstallationID(binding),
 		RegistrationID: registrationID, Transition: transition, Approval: binding,
 		PreviousPath: previousPath, DesiredPath: desiredPath,
 		PreviousGenerationKey: previousKey, DesiredGenerationKey: desiredKey,
 		ProfileBytes: append([]byte(nil), profileBytes...), KindName: strings.TrimPrefix(packageKind, binding.Profile.TargetID+"/"),
-		WorkingDirectory: workingDirectory, PackageMarketplaceID: marketplaceID, PackageRegistryID: registryID,
+		PackageMarketplaceID: marketplaceID, PackageRegistryID: registryID,
 		PackageKind: packageKind, PackageName: packageName, PackageBinding: packageBinding,
 		Ownership: ownershipFile, ReadAssertions: append([]dependencytxn.ReadAssertion(nil), reads...),
 	}
-	return intent, nil
 }
 
 func replaceRegisterInstallation(current []ownership.RegisterInstallation, id string, next ownership.RegisterInstallation) []ownership.RegisterInstallation {

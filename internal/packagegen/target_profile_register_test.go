@@ -197,15 +197,24 @@ kinds:
 	if err := targetprofile.RecordApproval(approval); err != nil {
 		t.Fatal(err)
 	}
+	selectionPath := filepath.Join(base, "selection.yaml")
+	selectionBytes := []byte("selected: true\n")
+	if err := os.WriteFile(selectionPath, selectionBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := dependencytxn.CommitRegister(context.Background(), filepath.Join(stateRoot, "dependencies"),
 		dependencytxn.RegisterIntent{
 			TargetRoot: pendingRoot, InstallationID: targetprofile.InstallationID("register-app", pendingRoot, stateRoot),
 			RegistrationID: "pending", Transition: "install", Approval: approval,
 			DesiredPath: pendingGeneration.Path, DesiredGenerationKey: pendingGeneration.Key,
-			ProfileBytes: pendingProfile, KindName: "extension", WorkingDirectory: base,
+			ProfileBytes: pendingProfile, KindName: "extension",
 			PackageMarketplaceID: "test-marketplace", PackageRegistryID: "test-registry",
 			PackageKind: "register-app/extension", PackageName: "pending", PackageBinding: pendingBinding,
 			Ownership: pendingFile,
+			ReadAssertions: []dependencytxn.ReadAssertion{{
+				Path: selectionPath, RequestedPath: selectionPath,
+				Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(selectionBytes)},
+			}},
 		},
 		dependencytxn.WithFaultHook(func(point dependencytxn.FaultPoint) error {
 			if point.Stage == dependencytxn.FaultRegisterBeforeCommand {

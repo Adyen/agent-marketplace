@@ -181,13 +181,10 @@ func CommitPreparedRegisterRetirement(ctx context.Context, prepared PreparedRegi
 			if err != nil {
 				return err
 			}
-			intent, err := registerIntent(current.binding, current.profileBytes,
+			intent := registerIntent(current.binding, current.profileBytes,
 				item.MarketplaceID, item.RegistryID, item.Kind, item.Name, item.Binding,
 				item.RegistrationID, "retire", item.Path, "", item.GenerationKey, "",
 				ownershipFile, current.reads)
-			if err != nil {
-				return err
-			}
 			if err := dependencytxn.CommitRegister(ctx, current.stateDir, intent); err != nil {
 				return err
 			}
@@ -219,13 +216,10 @@ func preflightMixedRegisterRetirement(ctx context.Context, current PreparedRegis
 		return err
 	}
 	for _, item := range current.installations {
-		intent, err := registerIntent(current.binding, current.profileBytes,
+		intent := registerIntent(current.binding, current.profileBytes,
 			item.MarketplaceID, item.RegistryID, item.Kind, item.Name, item.Binding,
 			item.RegistrationID, "verify", item.Path, item.Path, item.GenerationKey, item.GenerationKey,
 			ownershipFile, current.reads)
-		if err != nil {
-			return err
-		}
 		if err := dependencytxn.CommitRegister(ctx, current.stateDir, intent); err != nil {
 			return err
 		}

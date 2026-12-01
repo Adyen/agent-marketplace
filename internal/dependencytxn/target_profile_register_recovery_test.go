@@ -195,7 +195,7 @@ func newRegisterTxnFixture(t *testing.T, livePath, desiredPath, mode string) reg
 		Approval:     binding,
 		PreviousPath: livePath, DesiredPath: desiredPath,
 		DesiredGenerationKey: strings.Repeat("d", 64),
-		ProfileBytes:         profileBytes, KindName: "plugin", WorkingDirectory: base,
+		ProfileBytes:         profileBytes, KindName: "plugin",
 		PackageMarketplaceID: marketplaceID, PackageRegistryID: registryID,
 		PackageKind: "register-app/plugin", PackageName: "sample", PackageBinding: profileBinding,
 		Ownership: DesiredFile{Path: ownerPath, Expected: expected, ExpectedMode: expectedMode, Bytes: ownershipBytes, Mode: 0o600},
@@ -287,6 +287,80 @@ func TestRegisterNeverAdoptsStorePathAlone(t *testing.T) {
 	}
 }
 
+// spec: backup-recovery/interrupted-register-transition-recovers-without-duplicating-host-commands-or-losing-evidence
+func TestRegisterRefusesWithoutRetryAuthority(t *testing.T) {
+	desired := filepath.Join("packages", strings.Repeat("d", 64))
+	fixture := newRegisterTxnFixture(t, "", desired, "success")
+	fixture.intent.ReadAssertions = nil
+
+	err := CommitRegister(context.Background(), fixture.stateDir, fixture.intent)
+	if err == nil || !strings.Contains(err.Error(), "target.register.retry-authority-unavailable") {
+		t.Fatalf("register without retry authority error = %v", err)
+	}
+	if got := registerHostLog(t, fixture.log); got != "" {
+		t.Fatalf("register without retry authority invoked host commands: %q", got)
+	}
+	if _, err := os.Lstat(fixture.intent.Ownership.Path); !os.IsNotExist(err) {
+		t.Fatalf("register without retry authority wrote ownership: %v", err)
+	}
+	if err := CheckPending(fixture.stateDir); err != nil {
+		t.Fatalf("register without retry authority wrote a journal: %v", err)
+	}
+}
+
+// Register transitions share one live-inventory preflight before mutation.
+// spec: backup-recovery/interrupted-register-transition-recovers-without-duplicating-host-commands-or-losing-evidence
+func TestRegisterRefusesUnavailableInventory(t *testing.T) {
+	previous := filepath.Join("packages", strings.Repeat("c", 64))
+	desired := filepath.Join("packages", strings.Repeat("d", 64))
+	tests := []struct {
+		name        string
+		diagnostic  string
+		unavailable bool
+	}{
+		{
+			name:        "unavailable",
+			diagnostic:  "target.register.inventory-unavailable",
+			unavailable: true,
+		},
+		{
+			name:       "invalid",
+			diagnostic: "target.register.inventory-invalid",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newRegisterTxnFixture(t, previous, desired, "success")
+			ownerBefore, err := os.ReadFile(fixture.intent.Ownership.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.unavailable {
+				if err := os.Rename(fixture.inventory, fixture.inventory+".unavailable"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(fixture.inventory, []byte("{invalid json}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			err = CommitRegister(context.Background(), fixture.stateDir, fixture.intent)
+			if err == nil || !strings.Contains(err.Error(), test.diagnostic) {
+				t.Fatalf("register with %s inventory error = %v", test.name, err)
+			}
+			if got := registerHostLog(t, fixture.log); got != "inventory\n" {
+				t.Fatalf("register with %s inventory host log = %q, want inventory preflight only", test.name, got)
+			}
+			if err := CheckPending(fixture.stateDir); err != nil {
+				t.Fatalf("register with %s inventory wrote a journal: %v", test.name, err)
+			}
+			ownerAfter, err := os.ReadFile(fixture.intent.Ownership.Path)
+			if err != nil || Digest(ownerAfter) != Digest(ownerBefore) {
+				t.Fatalf("register with %s inventory changed ownership: %v", test.name, err)
+			}
+		})
+	}
+}
+
 // spec: target-profile-register/failed-upgrade-leaving-previous-generation-stays-pending-for-recovery
 func TestRegisterPreviousDesiredStateRecovery(t *testing.T) {
 	previous := filepath.Join("packages", strings.Repeat("c", 64))
@@ -297,6 +371,14 @@ func TestRegisterPreviousDesiredStateRecovery(t *testing.T) {
 	}
 	if err := CheckPending(fixture.stateDir); err == nil {
 		t.Fatal("failed host upgrade did not leave a recovery journal")
+	}
+	if owner, err := os.ReadFile(fixture.intent.Ownership.Path); err != nil ||
+		Digest(owner) != fixture.intent.Ownership.Expected.Digest {
+		t.Fatalf("pending upgrade ownership did not retain previous state: %v", err)
+	}
+	if registration, err := os.ReadFile(filepath.Join(fixture.intent.DesiredPath, "registration.json")); err != nil ||
+		!bytes.Equal(registration, []byte(`{"id":"sample"}`)) {
+		t.Fatalf("pending upgrade desired registration = %q, %v", registration, err)
 	}
 	if err := os.WriteFile(fixture.mode, []byte("success"), 0o600); err != nil {
 		t.Fatal(err)

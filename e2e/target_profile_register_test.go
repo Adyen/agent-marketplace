@@ -221,9 +221,18 @@ resources:
 	for key, value := range commandEnv {
 		crashEnv[key] = value
 	}
-	crashed := env.RunAMWithEnv(crashEnv, "sync")
+	sandboxEnv := *env
+	sandboxEnv.workspace = filepath.Join(env.workspace, "register-cwd")
+	if err := os.Mkdir(sandboxEnv.workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	crashed := sandboxEnv.RunAMWithEnv(crashEnv, "sync")
 	if crashed.ExitCode != 137 {
 		t.Fatalf("register crash witness exit = %d, want 137:\n%s", crashed.ExitCode, crashed.Combined)
+	}
+	movedSandbox := filepath.Join(env.workspace, "renamed-register-cwd")
+	if err := os.Rename(sandboxEnv.workspace, movedSandbox); err != nil {
+		t.Fatal(err)
 	}
 	logBeforeReadOnly, err := os.ReadFile(log)
 	if err != nil {

@@ -38,7 +38,6 @@ type RegisterIntent struct {
 	DesiredGenerationKey  string                        `json:"desired_generation_key,omitempty"`
 	ProfileBytes          []byte                        `json:"profile_bytes"`
 	KindName              string                        `json:"kind_name"`
-	WorkingDirectory      string                        `json:"working_directory"`
 	PackageMarketplaceID  string                        `json:"package_marketplace_id"`
 	PackageRegistryID     string                        `json:"package_registry_id"`
 	PackageKind           string                        `json:"package_kind"`
@@ -68,6 +67,9 @@ func CommitRegister(ctx context.Context, stateDir string, intent RegisterIntent,
 	}
 	if err := validateRegisterIntent(&intent, filepath.Dir(prepared)); err != nil {
 		return err
+	}
+	if intent.Transition != "verify" && len(intent.ReadAssertions) == 0 {
+		return fmt.Errorf("target.register.retry-authority-unavailable: no persisted selection authority")
 	}
 	if err := CheckPending(prepared); err != nil {
 		return err
@@ -212,15 +214,9 @@ func validateRegisterIntent(intent *RegisterIntent, stateRoot string) error {
 		return invalid("state root is not canonical")
 	}
 	_ = state.Close()
-	if intent.Approval.Profile.TargetID == "" || len(intent.Approval.CommandRoles) == 0 ||
-		!filepath.IsAbs(intent.WorkingDirectory) || filepath.Clean(intent.WorkingDirectory) != intent.WorkingDirectory {
+	if intent.Approval.Profile.TargetID == "" || len(intent.Approval.CommandRoles) == 0 {
 		return invalid("approval binding")
 	}
-	cwd, err := fsboundary.OpenCanonicalDir(intent.WorkingDirectory)
-	if err != nil {
-		return invalid("execution directory")
-	}
-	_ = cwd.Close()
 	for _, role := range []string{"inventory", "register", "unregister"} {
 		if !slices.Contains(intent.Approval.CommandRoles, role) {
 			return invalid("approval roles")
@@ -698,7 +694,7 @@ func runRegisterHost(ctx context.Context, intent RegisterIntent, role, path stri
 	hostCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(hostCtx, intent.Approval.Executable.CanonicalPath, args...)
-	cmd.Dir = intent.WorkingDirectory
+	cmd.Dir = root
 	cmd.WaitDelay = 2 * time.Second
 	if role != "inventory" {
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
