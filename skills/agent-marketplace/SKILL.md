@@ -42,11 +42,11 @@ agent-marketplace status
 - **No targets (`TARGET HARNESS SET` is `none configured`)**: ask which
   harnesses the user uses (valid IDs: `claude`, `codex`, `cursor`, `devin`,
   `factory`, `gemini`, `opencode`, `windsurf`).
-  - If `~/.agents/config.yaml` does not exist yet, initialize it explicitly
-    (non-interactive shells require `--harnesses`):
+  - If `~/.agents/config.yaml` does not exist yet, initialize it with the
+    user's selected harnesses (non-interactive shells require `--harnesses`):
 
     ```bash
-    agent-marketplace init --harnesses <comma-separated-list>
+    agent-marketplace init --harnesses <selected-harnesses>
     ```
 
   - If `~/.agents/config.yaml` already exists without `harnesses:`, `init`
@@ -174,8 +174,9 @@ resolution or error-severity materialization diagnostics exist; warnings exit `0
   when no endpoint failed (handle `null`/absent fields rather than assuming
   arrays). Partial endpoint failures warn on stderr and exit `0` when at least
   one result is returned; exits non-zero when an explicit `--marketplace` target
-  fails or when any endpoint fails and no results are returned (even if another
-  endpoint succeeded with zero matches).
+  fails (which returns before writing JSON, leaving stdout empty—check the exit
+  code and stderr before parsing stdout) or when any endpoint fails and no
+  results are returned (even if another endpoint succeeded with zero matches).
 - **`sync`**: prints `Installed N  Removed N  Malformed N  Errors N` plus a
   `Hook changes` listing whenever owned hooks change (always surface it to the
   user). `sync --check` is silent on exit `0` when in sync and lists planned
