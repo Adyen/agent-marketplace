@@ -904,6 +904,9 @@ func TestNativeHookMetadataPendingTransactionRecovers(t *testing.T) {
 	assertFileUnchanged(t, path, nativeBefore, nativeMode, nativeMtime)
 	assertFileUnchanged(t, store.StateFile(), stateBefore, stateMode, stateMtime)
 
+	if err := recoverMaterializeDependencyTxn(context.Background()); err != nil {
+		t.Fatalf("recover native dependency transaction before direct reconciliation: %v", err)
+	}
 	runNativeHookMetadataReconcile(t, key, repoRoot, &ownedJSONAggregateWork{}, false)
 	records := nativeHookMetadataProof(t, store, spec.rel).HookSatisfactions()
 	if len(records) != 0 {
@@ -978,6 +981,9 @@ func TestNativeHookMetadataFirstUsePendingJournalRecovers(t *testing.T) {
 		t.Fatalf("read-only reconcile cleared the pending journal: %v", err)
 	}
 
+	if err := recoverMaterializeDependencyTxn(context.Background()); err != nil {
+		t.Fatalf("recover first-use native dependency transaction: %v", err)
+	}
 	report = reconcileNativeHookJSON(context.Background(), nativeHookJSONReport(), key, repoRoot,
 		&ownedJSONAggregateWork{}, nativeHookJSONOptions(), false)
 	if report == nil || diag.HasErrors(report.Diags) {

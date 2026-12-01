@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
@@ -159,12 +160,6 @@ func reconcileOwnedJSONAggregates(ctx context.Context, report *Report, key outpu
 		}
 	}
 	if options.batch != nil {
-		if !dryRun && hasNative {
-			if depErr := recoverNativeDependencyTxn(ctx); depErr != nil {
-				report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", depErr, options.writeCode))
-				return report
-			}
-		}
 		if _, err := options.batch.root(ctx, store, dryRun); err != nil {
 			report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", err, options.writeCode))
 			return report
@@ -242,12 +237,6 @@ func reconcileOwnedJSONAggregates(ctx context.Context, report *Report, key outpu
 		return appendOwnedJSONAggregateReports(ctx, report, store, key, outDir, files, desiredByRel, previewByRel, work, options, true)
 	}
 	if options.storeSessionHeld {
-		if hasNative && options.batch == nil {
-			if depErr := recoverNativeDependencyTxn(ctx); depErr != nil {
-				report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", depErr, options.writeCode))
-				return report
-			}
-		}
 		return appendOwnedJSONAggregateReports(ctx, report, store, key, outDir, files, desiredByRel, previewByRel, work, options, false)
 	}
 
@@ -264,12 +253,6 @@ func reconcileOwnedJSONAggregates(ctx context.Context, report *Report, key outpu
 		if recoverErr != nil {
 			report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", recoverErr, options.writeCode))
 			return nil
-		}
-		if hasNative {
-			if depErr := recoverNativeDependencyTxn(ctx); depErr != nil {
-				report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", depErr, options.writeCode))
-				return nil
-			}
 		}
 		report = appendOwnedJSONAggregateReports(ctx, report, store, key, outDir, files, desiredByRel, previewByRel, work, options, false)
 		return nil
@@ -330,15 +313,29 @@ func nativeHookProofUnavailableDiagnostic(key outputKey, rel string) diag.Diagno
 	}
 }
 
-func recoverNativeDependencyTxn(ctx context.Context) error {
+func recoverMaterializeDependencyTxn(ctx context.Context) error {
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(stateDir); err == nil {
-		return dependencytxn.Recover(ctx, stateDir)
-	} else if !os.IsNotExist(err) {
+	info, err := os.Stat(stateDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	if err := dependencytxn.CheckPending(stateDir); err != nil {
+		if !errors.Is(err, dependencytxn.ErrRecoveryRequired) {
+			return err
+		}
+		return dependencytxn.Recover(ctx, stateDir, ownership.PlaceSafetyBackupOption())
 	}
 	return nil
 }

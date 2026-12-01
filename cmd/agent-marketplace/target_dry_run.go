@@ -22,6 +22,7 @@ type targetDryRunReport struct {
 	Profile          targetDryRunProfile                `json:"profile"`
 	Package          targetDryRunPackage                `json:"package"`
 	Mappings         []targetprofile.ImportMapping      `json:"mappings"`
+	Fragments        []targetprofile.ImportFragment     `json:"fragments,omitempty"`
 	ExcludedFiles    []targetprofile.ImportExcludedFile `json:"excluded_files"`
 	Requirements     []targetDryRunRequirement          `json:"requirements"`
 	ManualSetup      []targetDryRunSetup                `json:"manual_setup"`
@@ -81,6 +82,7 @@ func newTargetDryRunCmd() *cobra.Command {
 			report := targetDryRunReport{
 				SchemaVersion: 1, Status: "refused",
 				Mappings:      []targetprofile.ImportMapping{},
+				Fragments:     []targetprofile.ImportFragment{},
 				ExcludedFiles: []targetprofile.ImportExcludedFile{},
 				Requirements:  []targetDryRunRequirement{},
 				ManualSetup:   []targetDryRunSetup{},
@@ -142,6 +144,12 @@ func newTargetDryRunCmd() *cobra.Command {
 				TargetID: imported.TargetID, Kind: imported.Kind, Name: imported.Name,
 			}
 			for _, file := range imported.Files {
+				if file.Aggregate != "" {
+					report.Fragments = append(report.Fragments, targetprofile.ImportFragment{
+						Aggregate: file.Aggregate, SourcePath: file.SourcePath,
+					})
+					continue
+				}
 				report.Mappings = append(report.Mappings, targetprofile.ImportMapping{
 					SourcePath: file.SourcePath, DestinationPath: file.DestinationPath,
 				})

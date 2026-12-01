@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
@@ -20,6 +21,9 @@ type PlaceInput struct {
 	Binding targetprofile.Binding
 	Files   []targetprofile.PackageFile
 }
+
+// PlaceAggregateSource is the immutable generation source path for aggregate payloads.
+const PlaceAggregateSource = dependencytxn.PlaceAggregateSource
 
 // PlanPlace verifies the binding and derives its immutable generation without writing.
 func PlanPlace(input PlaceInput) (Generation, error) {
@@ -46,6 +50,40 @@ func PlanPlace(input PlaceInput) (Generation, error) {
 		Key:  key,
 		Path: filepath.Join(stateRoot, "packages", key),
 	}, nil
+}
+
+// PlanPlaceAggregate derives an immutable generation for one aggregate payload.
+func PlanPlaceAggregate(data []byte, mode fs.FileMode) (Generation, error) {
+	stateRoot, err := StateRoot()
+	if err != nil {
+		return Generation{}, err
+	}
+	key := dependencytxn.PlaceAggregateGenerationKey(dependencytxn.Digest(data), mode)
+	return Generation{Key: key, Path: filepath.Join(stateRoot, "packages", key)}, nil
+}
+
+// PublishPlaceAggregateUnderPackagesLock publishes an aggregate generation while
+// the caller holds WithPackagesLock.
+func PublishPlaceAggregateUnderPackagesLock(data []byte, mode fs.FileMode) (Generation, error) {
+	data = append([]byte(nil), data...)
+	generation, err := PlanPlaceAggregate(data, mode)
+	if err != nil {
+		return Generation{}, err
+	}
+	packagesDir := filepath.Dir(generation.Path)
+	if err := requireDirectory(packagesDir); err != nil {
+		return Generation{}, err
+	}
+	files := []targetprofile.PackageFile{{SourcePath: PlaceAggregateSource, Mode: mode, Bytes: data}}
+	_, err = publishGeneration(generation, packagesDir, []string{PlaceAggregateSource}, func(stage string, _ int) error {
+		return writeGenerationFile(stage, PlaceAggregateSource, data, mode)
+	}, func(path string) error {
+		return verifyPlaceGeneration(path, files)
+	}, syncDirectory)
+	if err != nil {
+		return Generation{}, err
+	}
+	return generation, nil
 }
 
 // PublishPlaceUnderPackagesLock publishes while the caller holds WithPackagesLock.

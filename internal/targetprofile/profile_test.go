@@ -23,6 +23,16 @@ func profileIdentity(data []byte, targetID string) Identity {
 	return Identity{TargetID: targetID, SourceID: "builtin:agent-marketplace", RevisionDigest: "sha256:" + hex.EncodeToString(digest[:])}
 }
 
+func profileWithAggregateDeclarations() []byte {
+	return []byte(strings.Replace(
+		validProfileYAML,
+		"kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}",
+		"aggregates: {keys: {file: keys.json, format: json, fragment: keys.json, containers: [global, \"mod:*\"], on_edit: cede}}\n"+
+			"kinds: {mod: {deliver: place, into: [mods/], verify: initial-load, aggregates: [keys]}, shortcuts: {deliver: place, aggregates: [keys]}}",
+		1,
+	))
+}
+
 func replaceProfileText(t *testing.T, before, after string) []byte {
 	t.Helper()
 	if strings.Count(validProfileYAML, before) != 1 {
@@ -59,6 +69,45 @@ func TestTargetProfileParse(t *testing.T) {
 	oversized := append([]byte(validProfileYAML), bytes.Repeat([]byte{'#'}, MaxProfileBytes)...)
 	if _, err := Parse(oversized, profileIdentity(oversized, "invented-app")); err == nil {
 		t.Fatal("Parse() accepted input larger than the profile limit")
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestTargetProfileParseAcceptsDeclaredAggregatesAndFragmentOnlyKinds(t *testing.T) {
+	data := profileWithAggregateDeclarations()
+	if _, err := Parse(data, profileIdentity(data, "invented-app")); err != nil {
+		t.Fatalf("Parse() rejected a declared JSON aggregate and fragment-only kind: %v", err)
+	}
+}
+
+func TestTargetProfileParseRefusesInvalidAggregateDeclarations(t *testing.T) {
+	raw := string(profileWithAggregateDeclarations())
+	tests := []struct {
+		name, before, after, diagnostic string
+	}{
+		{"aggregate file traversal", "file: keys.json", "file: ../keys.json", "invalid aggregate declaration"},
+		{"fragment traversal", "fragment: keys.json", "fragment: ../keys.json", "invalid aggregate declaration"},
+		{"unsupported format", "format: json", "format: yaml", "invalid aggregate declaration"},
+		{"invalid edit policy", "on_edit: cede", "on_edit: sometimes", "invalid aggregate declaration"},
+		{"empty containers", `containers: [global, "mod:*"]`, "containers: []", "invalid aggregate declaration"},
+		{"duplicate container", `containers: [global, "mod:*"]`, "containers: [global, global]", "invalid or duplicate aggregate container"},
+		{
+			"overlapping aggregate files", "on_edit: cede}}\n",
+			"on_edit: cede}, other: {file: keys.json, format: json, fragment: other.json, containers: [global], on_edit: cede}}\n",
+			"aggregate files overlap",
+		},
+		{"undefined aggregate binding", "aggregates: [keys]", "aggregates: [other]", "kind references an undefined aggregate"},
+		{"duplicate aggregate binding", "aggregates: [keys]", "aggregates: [keys, keys]", "kind references a duplicate aggregate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := []byte(strings.Replace(raw, tt.before, tt.after, 1))
+			_, err := Parse(data, profileIdentity(data, "invented-app"))
+			if err == nil || !strings.HasPrefix(err.Error(), profileInvalidCode+":") ||
+				!strings.Contains(err.Error(), tt.diagnostic) {
+				t.Fatalf("Parse() error = %v, want %s diagnostic containing %q", err, profileInvalidCode, tt.diagnostic)
+			}
+		})
 	}
 }
 

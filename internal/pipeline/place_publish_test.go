@@ -3,10 +3,12 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +17,9 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
@@ -105,6 +109,1240 @@ func TestCommitPlacePackagesOrdersIndexedPrerequisites(t *testing.T) {
 	projection, err = owner.PlaceFromSnapshot(snapshot)
 	if err != nil || len(projection.Packages) != 0 {
 		t.Fatalf("ownership after dependent prune = %#v, %v; want empty", projection, err)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+// spec: owned-entry-reconciliation/cede-policy-records-a-non-secret-tombstone-without-overwriting-user-edits
+// spec: target-profile-aggregates/re-adding-a-ceded-entry-requires-package-removal-and-reinstall
+// spec: target-profile-aggregates/deselection-prunes-unchanged-owned-entries-and-preserves-edited-and-unowned-values
+func TestCommitPlaceFragmentOnlyAggregateCedesAndRetires(t *testing.T) {
+	profileBytes := placePublishAggregateProfile()
+	fixture := newPlaceAdmissionFixtureWithProfile(t, profileBytes)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	initial := []byte("{\n  \"terminal\": {\"user\": {\"key\": \"alt+u\"}}\n}\n")
+	if err := os.WriteFile(aggregatePath, initial, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys",
+		Mode: 0o644, Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`),
+	}})
+	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil {
+		t.Fatalf("publish fragment-only package: %v", err)
+	}
+	if !slices.Contains(result.Changed, "keys.json") {
+		t.Fatalf("aggregate publication changes = %v", result.Changed)
+	}
+	merged, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(merged, []byte(`"terminal": {"user": {"key": "alt+u"}}`)) ||
+		!bytes.Contains(merged, []byte(`"binding": {"key":"alt+x"}`)) {
+		t.Fatalf("merged aggregate = %s, %v", merged, err)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 1 || len(projection.Packages[0].Files) != 0 ||
+		len(projection.ProfileEntries) != 1 {
+		t.Fatalf("fragment-only ownership = %#v, %v", projection, err)
+	}
+	backups, err := owner.SafetyBackups("keys.json")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("aggregate safety backups = %#v, %v", backups, err)
+	}
+	if err := os.WriteFile(aggregatePath, []byte(`{"terminal":{"user":{"key":"alt+u"}},"global":{"binding":{"key":"user"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	cededResult, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil {
+		t.Fatalf("cede edited aggregate: %v", err)
+	}
+	cededWarning := strings.Join(cededResult.Warnings, "\n")
+	if !strings.Contains(cededWarning, "target.place.ceded: keys.json/global/binding") ||
+		strings.Contains(cededWarning, "user") {
+		t.Fatalf("aggregate cede warning = %q, want entry path without its value", cededWarning)
+	}
+	repeatedCede, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil || strings.Contains(strings.Join(repeatedCede.Warnings, "\n"), "target.place.ceded") {
+		t.Fatalf("repeat cede warning = %v, err=%v; want no transition diagnostic", repeatedCede.Warnings, err)
+	}
+	edited, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(edited, []byte(`"key":"user"`)) {
+		t.Fatalf("edited aggregate was overwritten: %s, %v", edited, err)
+	}
+	owner, snapshot = openPlacePublishOwnership(t, fixture)
+	projection, err = owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.ProfileEntries) != 0 || len(projection.CededProfileEntries) != 1 {
+		t.Fatalf("ceded ownership = %#v, %v", projection, err)
+	}
+	_, _, err = commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
+	if err != nil {
+		t.Fatalf("retire aggregate-only package: %v", err)
+	}
+	owner, snapshot = openPlacePublishOwnership(t, fixture)
+	projection, err = owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 0 || len(projection.CededProfileEntries) != 0 {
+		t.Fatalf("ownership after package removal = %#v, %v", projection, err)
+	}
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("reinstall collision preview: %v", err)
+	}
+	reinstalled, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(reinstalled, []byte(`"key":"user"`)) {
+		t.Fatalf("reinstall overwrote unmanaged value: %s, %v", reinstalled, err)
+	}
+	owner, snapshot = openPlacePublishOwnership(t, fixture)
+	projection, err = owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 0 {
+		t.Fatalf("reinstall collision claimed package: %#v, %v", projection, err)
+	}
+	cleanPackage := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys",
+		Mode: 0o644, Bytes: []byte(`{"global":{"cleanup":{"key":"alt+c"}}}`),
+	}})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{cleanPackage}); err != nil {
+		t.Fatalf("publish clean aggregate entry: %v", err)
+	}
+	retirement, err := PreparePlaceRetirement(context.Background(), PlaceInstallationID(fixture.binding))
+	if err != nil {
+		t.Fatalf("prepare aggregate retirement: %v", err)
+	}
+	preview := retirement.Preview()
+	if !slices.Equal(preview.Remove, []string{}) ||
+		!slices.Equal(preview.RemoveEntries, []string{"keys.json/global/cleanup"}) ||
+		slices.Contains(preview.Ceded, "keys.json") {
+		t.Fatalf("aggregate retirement preview = %#v; want entry-level removal and no file cession", preview)
+	}
+	preview.RemoveEntries[0] = "changed by caller"
+	if got := retirement.Preview().RemoveEntries; !slices.Equal(got, []string{"keys.json/global/cleanup"}) {
+		t.Fatalf("retirement preview exposed internal entry slice: %v", got)
+	}
+	retiredResult, err := CommitPreparedPlaceRetirement(context.Background(), retirement)
+	if err != nil {
+		t.Fatalf("commit aggregate retirement: %v", err)
+	}
+	if !slices.Equal(retiredResult.Removed, []string{}) ||
+		!slices.Equal(retiredResult.RemovedEntries, []string{"keys.json/global/cleanup"}) ||
+		slices.Contains(retiredResult.Ceded, "keys.json") {
+		t.Fatalf("aggregate retirement result = %#v; want entry-level removal and no file cession", retiredResult)
+	}
+	retired, err := os.ReadFile(aggregatePath)
+	if err != nil || bytes.Contains(retired, []byte("cleanup")) || !bytes.Contains(retired, []byte(`"key":"user"`)) {
+		t.Fatalf("selective aggregate retirement = %s, %v", retired, err)
+	}
+	deselected := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "deselected",
+		[]targetprofile.PackageFile{placePublishAggregateFile("keys",
+			[]byte(`{"global":{"edited":{"key":"alt+e"},"sibling":{"key":"alt+s"}}}`))})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{deselected}); err != nil {
+		t.Fatalf("publish aggregate entries for deselection: %v", err)
+	}
+	userValue := []byte(`{ "key" : "user", "metadata" : [ 1, 2 ] }`)
+	terminalUser := []byte(`{ "key" : "alt+u", "metadata" : "terminal" }`)
+	globalBinding := []byte(`{ "key" : "alt+b", "metadata" : "global" }`)
+	diskEdit := append([]byte(`{"terminal":{"user":`), terminalUser...)
+	diskEdit = append(diskEdit, []byte(`},"global":{"binding":`)...)
+	diskEdit = append(diskEdit, globalBinding...)
+	diskEdit = append(diskEdit, []byte(`,"edited":`)...)
+	diskEdit = append(diskEdit, userValue...)
+	diskEdit = append(diskEdit, []byte(`,"sibling":{"key":"alt+s"}}}`)...)
+	if err := os.WriteFile(aggregatePath, diskEdit, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	committed, ceded, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
+	if err != nil || len(ceded) != 0 {
+		t.Fatalf("deselection package cessions=%v, err=%v; aggregate cessions belong in warnings", ceded, err)
+	}
+	deselectedBytes, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(deselectedBytes, terminalUser) || !bytes.Contains(deselectedBytes, globalBinding) ||
+		!bytes.Contains(deselectedBytes, userValue) || bytes.Contains(deselectedBytes, []byte("sibling")) {
+		t.Fatalf("deselected aggregate = %s, %v; want exact edited value without sibling", deselectedBytes, err)
+	}
+	if !slices.Contains(committed.Warnings, "target.place.ceded: keys.json/global/edited") {
+		t.Fatalf("deselection warnings = %v; want the edited aggregate entry reported as ceded", committed.Warnings)
+	}
+	owner, snapshot = openPlacePublishOwnership(t, fixture)
+	projection, err = owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 0 || len(projection.ProfileEntries) != 0 ||
+		len(projection.CededProfileEntries) != 0 {
+		t.Fatalf("ownership after deselection = %#v, %v", projection, err)
+	}
+}
+
+// spec: materialization/colliding-aggregate-fragment-refuses-the-package-as-a-unit-before-file-writes
+func TestCommitPlaceAggregateConflictKeepsInstalledProjectionAndInstallsSibling(t *testing.T) {
+	fixture := newApprovedPlaceAggregateFixture(t)
+	oldPackage := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("installed\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"old":{"key":"alt+o"}}}`)},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{oldPackage}); err != nil {
+		t.Fatalf("install mixed package: %v", err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	userBytes := []byte(`{"global":{"old":{"key":"alt+o"},"new":{"key":"user"}}}`)
+	if err := os.WriteFile(aggregatePath, userBytes, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	updated := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("updated\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"new":{"key":"alt+n"}}}`)},
+	})
+	sibling := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sibling", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+		Bytes: []byte(`{"global":{"independent":{"key":"alt+i"}}}`),
+	}})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{updated, sibling}); err != nil {
+		t.Fatalf("commit sibling after aggregate conflict: %v", err)
+	}
+	assertPlacePublishFile(t, filepath.Join(fixture.root, "mods", "sample", "guide.md"), []byte("installed\n"), 0o644)
+	gotAggregate, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(gotAggregate, []byte(`"old":{"key":"alt+o"}`)) ||
+		!bytes.Contains(gotAggregate, []byte(`"new":{"key":"user"}`)) ||
+		!bytes.Contains(gotAggregate, []byte(`"independent":{"key":"alt+i"}`)) ||
+		bytes.Contains(gotAggregate, []byte(`"new":{"key":"alt+n"}`)) {
+		t.Fatalf("aggregate after refusal and sibling install = %s, %v", gotAggregate, err)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packages := make(map[string]bool)
+	entries := make(map[string]bool)
+	for _, pkg := range projection.Packages {
+		packages[pkg.Name] = true
+	}
+	for _, entry := range projection.ProfileEntries {
+		entries[entry.Entry.Key] = true
+	}
+	if !packages["sample"] || !packages["sibling"] || entries["old"] != true ||
+		entries["independent"] != true || entries["new"] {
+		t.Fatalf("projection after aggregate refusal = %#v", projection)
+	}
+}
+
+// spec: target-profile-place/an-installed-package-keeps-its-projection-on-conflict
+func TestCommitPlaceAggregateRefusalPreservesPriorOwner(t *testing.T) {
+	fixture := newApprovedPlaceAggregateFixture(t)
+	ownerPackage := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/mod", "owner-a", []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/owner-a/guide.md", Mode: 0o644, Bytes: []byte("owner A\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"shared":{"key":"alt+a"}}}`)},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{ownerPackage}); err != nil {
+		t.Fatalf("install prior aggregate owner: %v", err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	beforeBytes, err := os.ReadFile(aggregatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerStore, snapshot := openPlacePublishOwnership(t, fixture)
+	before, err := ownerStore.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	claimant := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/mod", "owner-b", []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/owner-b/guide.md", Mode: 0o644, Bytes: []byte("owner B\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"shared":{"key":"alt+b"}}}`)},
+	})
+	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{claimant})
+	if err != nil {
+		t.Fatalf("commit conflicting aggregate claimant: %v", err)
+	}
+	if !strings.Contains(strings.Join(result.Warnings, "\n"), "target.place.aggregate-conflict") {
+		t.Fatalf("conflicting claimant warnings = %v", result.Warnings)
+	}
+	afterBytes, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Equal(afterBytes, beforeBytes) {
+		t.Fatalf("aggregate bytes changed after refused claimant: %s, %v", afterBytes, err)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.root, "mods", "owner-b", "guide.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused claimant file exists: %v", err)
+	}
+	ownerStore, snapshot = openPlacePublishOwnership(t, fixture)
+	after, err := ownerStore.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Packages) != 1 || after.Packages[0].Name != "owner-a" ||
+		!reflect.DeepEqual(after.ProfileEntries, before.ProfileEntries) {
+		t.Fatalf("ownership after refused claimant = %#v; before = %#v", after, before)
+	}
+}
+
+// spec: target-profile-aggregates/edited-or-deleted-cede-entry-is-preserved-and-not-re-added-on-later-sync
+func TestCommitPlaceAggregateDropLastFragment(t *testing.T) {
+	fixture := newApprovedPlaceAggregateFixture(t)
+	unrelatedPath := filepath.Join(fixture.root, "unrelated.txt")
+	if err := os.WriteFile(unrelatedPath, []byte("keep unrelated bytes\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	initial := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("guide\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"keep":{"key":"alt+k"},"edited":{"key":"alt+e"},"deleted":{"key":"alt+d"}}}`)},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{initial}); err != nil {
+		t.Fatalf("install mixed aggregate package: %v", err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	if err := os.WriteFile(aggregatePath, []byte(`{"global":{"keep":{"key":"alt+k"},"edited":{"key":"user"},"user":{"key":"alt+u"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	withoutFragments := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{{
+		SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("guide updated\n"),
+	}})
+	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{withoutFragments})
+	if err != nil {
+		t.Fatalf("upgrade mixed package without aggregate fragments: %v", err)
+	}
+	if !slices.Contains(result.Changed, "keys.json") {
+		t.Fatalf("dropping last fragment did not reconcile keys.json: %v", result.Changed)
+	}
+	afterDrop, err := os.ReadFile(aggregatePath)
+	if err != nil || bytes.Contains(afterDrop, []byte(`"keep"`)) ||
+		!bytes.Contains(afterDrop, []byte(`"edited":{"key":"user"}`)) ||
+		!bytes.Contains(afterDrop, []byte(`"user":{"key":"alt+u"}`)) {
+		t.Fatalf("aggregate after dropping last fragment = %s, %v", afterDrop, err)
+	}
+	ownerStore, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := ownerStore.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.ProfileEntries) != 0 || len(projection.CededProfileEntries) != 2 {
+		t.Fatalf("ownership after dropping last fragment = %#v, %v", projection, err)
+	}
+	tombstones := make(map[string]bool, len(projection.CededProfileEntries))
+	for _, entry := range projection.CededProfileEntries {
+		tombstones[entry.File+"/"+entry.Container+"/"+entry.Key] = true
+	}
+	if !tombstones["keys.json/global/edited"] || !tombstones["keys.json/global/deleted"] {
+		t.Fatalf("drop-last-fragment tombstones = %#v", projection.CededProfileEntries)
+	}
+	if got, err := os.ReadFile(unrelatedPath); err != nil || string(got) != "keep unrelated bytes\n" {
+		t.Fatalf("unrelated bytes changed after dropping fragments: %q, %v", got, err)
+	}
+
+	reintroduced := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("guide restored\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"keep":{"key":"alt+k"},"edited":{"key":"alt+e"},"deleted":{"key":"alt+d"}}}`)},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{reintroduced}); err != nil {
+		t.Fatalf("reintroduce aggregate fragments: %v", err)
+	}
+	readdedBytes, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Contains(readdedBytes, []byte(`"keep":{"key":"alt+k"}`)) ||
+		!bytes.Contains(readdedBytes, []byte(`"edited":{"key":"user"}`)) ||
+		bytes.Contains(readdedBytes, []byte(`"deleted"`)) ||
+		!bytes.Contains(readdedBytes, []byte(`"user":{"key":"alt+u"}`)) {
+		t.Fatalf("aggregate after reintroducing fragments = %s, %v", readdedBytes, err)
+	}
+	ownerStore, snapshot = openPlacePublishOwnership(t, fixture)
+	projection, err = ownerStore.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.ProfileEntries) != 1 || projection.ProfileEntries[0].Entry.Key != "keep" {
+		t.Fatalf("ownership after reintroducing fragments = %#v, %v", projection, err)
+	}
+	if got, err := os.ReadFile(unrelatedPath); err != nil || string(got) != "keep unrelated bytes\n" {
+		t.Fatalf("unrelated bytes changed after reintroducing fragments: %q, %v", got, err)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestCommitPlaceRetainsFragmentOnlyDependencyEdges(t *testing.T) {
+	profileBytes := placePublishAggregateProfile()
+	profileBytes = []byte(strings.Replace(string(profileBytes),
+		"shortcuts: {deliver: place, aggregates: [keys]}}",
+		"shortcuts: {deliver: place, aggregates: [keys]}, layout: {deliver: place, into: [layouts/]}}",
+		1))
+	fixture := newPlaceAdmissionFixtureWithProfile(t, profileBytes)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	shortcuts := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "shortcut", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+		Bytes: []byte(`{"global":{"binding":{"key":"alt+s"}}}`),
+	}})
+	layout := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/layout", "layout", []targetprofile.PackageFile{{
+		SourcePath: "payload/layout.yaml", DestinationPath: "layouts/layout.yaml", Mode: 0o644,
+		Bytes: []byte("layout\n"),
+	}})
+	layout.Revision.Requires = `[{"kind":"invented-app/shortcuts","name":"shortcut"}]`
+	shortcutsID := placePackageID(shortcuts.Entry.URL, shortcuts.Revision.Coordinate)
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{layout, shortcuts}); err != nil {
+		t.Fatalf("commit layout with fragment-only prerequisite: %v", err)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundLayout, foundShortcut := false, false
+	for _, pkg := range projection.Packages {
+		switch pkg.Name {
+		case "layout":
+			foundLayout = true
+			if len(pkg.Requires) != 1 || pkg.Requires[0] != shortcutsID {
+				t.Fatalf("layout prerequisite edge = %v, want fragment-only package %s", pkg.Requires, shortcutsID)
+			}
+		case "shortcut":
+			foundShortcut = len(pkg.Files) == 0
+		}
+	}
+	if !foundLayout || !foundShortcut {
+		t.Fatalf("fragment-only dependency projection = %#v", projection.Packages)
+	}
+}
+
+// spec: target-profile-aggregates/missing-or-corrupt-ownership-state-fails-closed-for-profile-aggregates
+func TestCommitPlaceRejectsCorruptAggregateOwnershipProof(t *testing.T) {
+	fixture := newApprovedPlaceAggregateFixture(t)
+	pkg := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("installed\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`)},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("seed aggregate ownership: %v", err)
+	}
+	owner, _ := openPlacePublishOwnership(t, fixture)
+	stateBefore, err := os.ReadFile(owner.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	aggregateBefore, err := os.ReadFile(filepath.Join(fixture.root, "keys.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, damage := range []string{"traversal", "duplicate", "active-and-ceded"} {
+		t.Run(damage, func(t *testing.T) {
+			var record ownership.Record
+			if err := json.Unmarshal(stateBefore, &record); err != nil {
+				t.Fatal(err)
+			}
+			switch damage {
+			case "traversal":
+				file := record.Files["keys.json"]
+				delete(record.Files, "keys.json")
+				record.Files["../keys.json"] = file
+			case "duplicate":
+				file := record.Files["keys.json"]
+				file.Entries = append(file.Entries, file.Entries[0])
+				record.Files["keys.json"] = file
+			case "active-and-ceded":
+				entry := record.Files["keys.json"].Entries[0]
+				record.CededProfileEntries = append(record.CededProfileEntries, ownership.CededProfileEntry{
+					PackageID: entry.Resource, File: "keys.json", Container: entry.Container, Key: entry.Key,
+				})
+			}
+			corrupt, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(owner.StateFile(), corrupt, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			independent := resolvedPlacePackageNamedForPublish(t, fixture, "independent", []targetprofile.PackageFile{{
+				SourcePath: "payload/independent.md", DestinationPath: "mods/independent/guide.md",
+				Mode: 0o644, Bytes: []byte("independent package\n"),
+			}})
+			if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+				[]marketplace.ResolvedPlacePackage{pkg, independent}); !errors.Is(err, ownership.ErrStateCorrupt) {
+				t.Fatalf("sync with corrupt aggregate proof = %v, want ownership corruption", err)
+			}
+			aggregateAfter, aggregateErr := os.ReadFile(filepath.Join(fixture.root, "keys.json"))
+			stateAfter, stateErr := os.ReadFile(owner.StateFile())
+			_, independentErr := os.Lstat(filepath.Join(fixture.root, "mods", "independent", "guide.md"))
+			if aggregateErr != nil || stateErr != nil || !bytes.Equal(aggregateAfter, aggregateBefore) ||
+				!bytes.Equal(stateAfter, corrupt) || !errors.Is(independentErr, fs.ErrNotExist) {
+				t.Fatalf("corrupt ownership refusal changed aggregate/state or wrote sibling: aggregate=%v state=%v independent=%v",
+					aggregateErr, stateErr, independentErr)
+			}
+			if err := os.WriteFile(owner.StateFile(), stateBefore, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// spec: target-profile-aggregates/missing-or-corrupt-ownership-state-fails-closed-for-profile-aggregates
+func TestCommitPlaceMissingAggregateHistoryRefusesUnmanagedCollision(t *testing.T) {
+	fixture := newPlaceAdmissionFixtureWithProfile(t, placePublishTwoAggregateProfile())
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	packageWithCollision := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("installed\n")},
+		placePublishAggregateFile("keys", []byte(`{"global":{"binding":{"key":"alt+x"}}}`)),
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{packageWithCollision}); err != nil {
+		t.Fatalf("seed aggregate ownership: %v", err)
+	}
+	owner, _ := openPlacePublishOwnership(t, fixture)
+	guidePath := filepath.Join(fixture.root, "mods", "sample", "guide.md")
+	guideBefore, err := os.ReadFile(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statePath := owner.StateFile()
+	if err := os.Rename(statePath, statePath+".saved"); err != nil {
+		t.Fatalf("move ownership state aside: %v", err)
+	}
+	keysPath := filepath.Join(fixture.root, "keys.json")
+	keysBefore, err := os.ReadFile(keysPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sibling",
+		[]targetprofile.PackageFile{placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`))})
+	if err := os.Mkdir(statePath, 0o700); err != nil {
+		t.Fatalf("create unreadable ownership state leaf: %v", err)
+	}
+	programsPath := filepath.Join(fixture.root, "programs.json")
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{packageWithCollision, sibling}); !errors.Is(err, dependencytxn.ErrUnsafePath) {
+		t.Fatalf("sync with non-regular aggregate history = %v, want unsafe-path refusal", err)
+	}
+	keysAfterUnsafe, keysErr := os.ReadFile(keysPath)
+	guideAfterUnsafe, guideErr := os.ReadFile(guidePath)
+	_, programsErr := os.Lstat(programsPath)
+	stateInfo, stateErr := os.Stat(statePath)
+	if keysErr != nil || !bytes.Equal(keysAfterUnsafe, keysBefore) ||
+		guideErr != nil || !bytes.Equal(guideAfterUnsafe, guideBefore) ||
+		!errors.Is(programsErr, fs.ErrNotExist) || stateErr != nil || !stateInfo.IsDir() {
+		t.Fatalf("non-regular-history refusal changed files or state leaf: keys=%v guide=%v programs=%v state=%v",
+			keysErr, guideErr, programsErr, stateErr)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatalf("remove unreadable ownership state leaf: %v", err)
+	}
+	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{packageWithCollision, sibling})
+	if err != nil {
+		t.Fatalf("sync with missing aggregate history: %v", err)
+	}
+	collisionID := placePackageID(packageWithCollision.Entry.URL, packageWithCollision.Revision.Coordinate)
+	if !slices.ContainsFunc(result.Warnings, func(warning string) bool {
+		return strings.Contains(warning, "target.place.aggregate-conflict") && strings.Contains(warning, collisionID)
+	}) {
+		t.Fatalf("missing-history sync omitted collision diagnostic: %v", result.Warnings)
+	}
+	keysAfter, keysErr := os.ReadFile(keysPath)
+	programsAfter, programsErr := os.ReadFile(filepath.Join(fixture.root, "programs.json"))
+	guideAfter, guideErr := os.ReadFile(guidePath)
+	var programEntries map[string]map[string]map[string]string
+	if programsErr == nil {
+		programsErr = json.Unmarshal(programsAfter, &programEntries)
+	}
+	if keysErr != nil || programsErr != nil || !bytes.Equal(keysAfter, keysBefore) ||
+		guideErr != nil || !bytes.Equal(guideAfter, guideBefore) ||
+		programEntries["programs"]["editor"]["command"] != "ed" {
+		t.Fatalf("missing-history sync changed colliding files or failed sibling publication: keys=%v programs=%v guide=%v",
+			keysErr, programsErr, guideErr)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingID := placePackageID(sibling.Entry.URL, sibling.Revision.Coordinate)
+	if len(projection.Packages) != 1 || projection.Packages[0].ID != siblingID ||
+		len(projection.ProfileEntries) != 1 || projection.ProfileEntries[0].File != "programs.json" ||
+		projection.ProfileEntries[0].Entry.Resource != siblingID || projection.ProfileEntries[0].Entry.Key != "editor" {
+		t.Fatalf("missing-history ownership projection = %#v; want only the independent sibling", projection)
+	}
+}
+
+func TestNormalizePlaceAggregateProjectionSortsEntries(t *testing.T) {
+	projection := ownership.PlaceProjection{ProfileEntries: []ownership.ProfileEntry{
+		{File: "programs.json", Entry: ownership.Entry{Container: "programs", Key: "editor"}},
+		{File: "keys.json", Entry: ownership.Entry{Container: "mod:terminal", Key: "b"}},
+		{File: "keys.json", Entry: ownership.Entry{Container: "global", Key: "z"}},
+		{File: "keys.json", Entry: ownership.Entry{Container: "global", Key: "a"}},
+	}}
+	got := normalizePlaceProjection(projection)
+	var order []string
+	for _, entry := range got.ProfileEntries {
+		order = append(order, entry.File+"/"+entry.Entry.Container+"/"+entry.Entry.Key)
+	}
+	want := []string{
+		"keys.json/global/a",
+		"keys.json/global/z",
+		"keys.json/mod:terminal/b",
+		"programs.json/programs/editor",
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("normalized profile-entry order = %v, want %v", order, want)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestPreparePlaceChangesWithTwoAggregatesIsSteady(t *testing.T) {
+	profileBytes := placePublishTwoAggregateProfile()
+	fixture := newPlaceAdmissionFixtureWithProfile(t, profileBytes)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{
+		placePublishAggregateFile("keys", []byte(`{"global":{"binding":{"key":"alt+x"}}}`)),
+		placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`)),
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("publish two aggregate files: %v", err)
+	}
+	owner, _ := openPlacePublishOwnership(t, fixture)
+	stateBefore, err := os.ReadFile(owner.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := preparePlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}, false, nil)
+	if err != nil || prepared.changed {
+		t.Fatalf("steady aggregate preparation changed=%v, err=%v", prepared.changed, err)
+	}
+	stateAfter, err := os.ReadFile(owner.StateFile())
+	if err != nil || !bytes.Equal(stateAfter, stateBefore) {
+		t.Fatalf("steady preparation changed ownership bytes: read err=%v", err)
+	}
+}
+
+func TestPlanPlaceAggregateRemovalRejectsMalformedRetiringPackage(t *testing.T) {
+	fixture := newPlaceAdmissionFixtureWithProfile(t, placePublishTwoAggregateProfile())
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	keysPath := filepath.Join(fixture.root, "keys.json")
+	programsPath := filepath.Join(fixture.root, "programs.json")
+	if err := os.WriteFile(keysPath, []byte(`{"global":{"unmanaged":{"key":"alt+u"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(programsPath, []byte(`{"programs":{"unmanaged":{"command":"shell"}}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	retiring := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "retiring",
+		[]targetprofile.PackageFile{placePublishAggregateFile("keys", []byte(`{"global":{"binding":{"key":"alt+x"}}}`))})
+	retained := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "retained",
+		[]targetprofile.PackageFile{placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`))})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{retiring, retained}); err != nil {
+		t.Fatalf("publish aggregate packages: %v", err)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	installed, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retainedID := placePackageID(retained.Entry.URL, retained.Revision.Coordinate)
+	selected := map[string]struct{}{retainedID: {}}
+	root, err := fsboundary.OpenDir(fixture.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close target root: %v", err)
+		}
+	}()
+	keysValid, err := os.ReadFile(keysPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	programsValid, err := os.ReadFile(programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateBefore, err := os.ReadFile(owner.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupsBefore, err := owner.SafetyBackups("keys.json")
+	if err != nil || len(backupsBefore) == 0 {
+		t.Fatalf("keys safety backups = %d, err=%v", len(backupsBefore), err)
+	}
+	backupBytesBefore, err := backupsBefore[0].RawBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := func() (placeRetirementPlan, error) {
+		return planPlaceDeselection(context.Background(), root, installed, fixture.identity, selected)
+	}
+
+	t.Run("malformed retiring aggregate refuses without mutation", func(t *testing.T) {
+		defer func() {
+			if err := os.WriteFile(keysPath, keysValid, 0o640); err != nil {
+				t.Errorf("restore valid keys aggregate: %v", err)
+			}
+		}()
+		malformed := []byte(`{"global":`)
+		if err := os.WriteFile(keysPath, malformed, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := plan(); err == nil {
+			t.Fatal("retirement accepted malformed aggregate proof")
+		}
+		keysAfter, keysErr := os.ReadFile(keysPath)
+		programsAfter, programsErr := os.ReadFile(programsPath)
+		stateAfter, stateErr := os.ReadFile(owner.StateFile())
+		backupsAfter, backupErr := owner.SafetyBackups("keys.json")
+		if keysErr != nil || programsErr != nil || stateErr != nil ||
+			!bytes.Equal(keysAfter, malformed) || !bytes.Equal(programsAfter, programsValid) ||
+			!bytes.Equal(stateAfter, stateBefore) || backupErr != nil ||
+			len(backupsAfter) != len(backupsBefore) || len(backupsAfter) == 0 {
+			t.Fatalf("malformed aggregate refusal changed files, state, or backups: keys=%v programs=%v state=%v backups=%v",
+				keysErr, programsErr, stateErr, backupErr)
+		}
+		backupBytesAfter, err := backupsAfter[0].RawBytes()
+		if err != nil || !bytes.Equal(backupBytesAfter, backupBytesBefore) {
+			t.Fatalf("malformed aggregate refusal changed safety backup: %v", err)
+		}
+		if err := os.WriteFile(keysPath, keysValid, 0o640); err != nil {
+			t.Fatalf("restore valid keys aggregate: %v", err)
+		}
+		if _, err := plan(); err != nil {
+			t.Fatalf("retirement after restoring valid aggregate: %v", err)
+		}
+	})
+
+	t.Run("malformed retained aggregate does not block retirement", func(t *testing.T) {
+		if err := os.WriteFile(programsPath, []byte(`{"programs":`), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		planned, err := plan()
+		if err != nil {
+			t.Fatalf("retire sibling with malformed retained aggregate: %v", err)
+		}
+		if len(planned.Projection.Packages) != 1 || planned.Projection.Packages[0].ID != retainedID ||
+			len(planned.Projection.ProfileEntries) != 1 ||
+			planned.Projection.ProfileEntries[0].File != "programs.json" {
+			t.Fatalf("retained package projection after sibling retirement = %#v", planned.Projection)
+		}
+	})
+}
+
+func placePublishAggregateProfile() []byte {
+	return []byte(strings.Replace(
+		placeAdmissionProfileYAML,
+		"kinds: {mod: {deliver: place, into: [mods/]}}",
+		"aggregates: {keys: {file: keys.json, format: json, fragment: payload/keys.json, containers: [global], on_edit: cede}}\n"+
+			"kinds: {mod: {deliver: place, into: [mods/], aggregates: [keys]}, shortcuts: {deliver: place, aggregates: [keys]}}",
+		1,
+	))
+}
+
+func placePublishTwoAggregateProfile() []byte {
+	profile := string(placePublishAggregateProfile())
+	profile = strings.Replace(profile,
+		"containers: [global], on_edit: cede}}\n",
+		"containers: [global], on_edit: cede}, programs: {file: programs.json, format: json, "+
+			"fragment: payload/programs.json, containers: [programs], on_edit: restore}}\n",
+		1,
+	)
+	profile = strings.Replace(profile, "shortcuts: {deliver: place, aggregates: [keys]}",
+		"shortcuts: {deliver: place, aggregates: [keys, programs]}", 1)
+	return []byte(profile)
+}
+
+func placePublishAggregateFile(name string, data []byte) targetprofile.PackageFile {
+	filename := name + ".json"
+	return targetprofile.PackageFile{
+		SourcePath: "payload/" + filename, DestinationPath: filename,
+		Aggregate: name, Mode: 0o644, Bytes: data,
+	}
+}
+
+func newApprovedPlaceAggregateFixture(t *testing.T) placeAdmissionFixture {
+	t.Helper()
+	fixture := newPlaceAdmissionFixtureWithProfile(t, placePublishAggregateProfile())
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestPreviewLocalPlaceImportReportsOnlyNewAggregateClaims(t *testing.T) {
+	profile := placePublishAggregateProfile()
+	fixture := newApprovedPlaceAggregateFixture(t)
+	source := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(source, "payload"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "payload", "keys.json"),
+		[]byte(`{"global":{"binding":{"key":"alt+x"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/shortcuts
+name: sample-shortcuts
+fragments:
+  - aggregate: keys
+    source_path: payload/keys.json
+`)
+	imported, err := targetprofile.ImportLocalPackage(profile, source, manifest,
+		targetprofile.PackageLimits{FileCount: 64, FileBytes: 1 << 20, TotalBytes: 4 << 20})
+	if err != nil {
+		t.Fatalf("import local aggregate package: %v", err)
+	}
+	preview, err := PreviewLocalPlaceImport(fixture.root, imported)
+	if err != nil || len(preview.Conflicts) != 0 || len(preview.OwnershipChanges) != 1 ||
+		preview.OwnershipChanges[0].DestinationPath != "keys.json" ||
+		preview.OwnershipChanges[0].Action != "claim" {
+		t.Fatalf("new aggregate preview = %#v, %v; want one predicted claim", preview, err)
+	}
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, imported.Kind, imported.Name, imported.Files)
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, profile, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("install aggregate package: %v", err)
+	}
+	preview, err = PreviewLocalPlaceImport(fixture.root, imported)
+	if err != nil || len(preview.Conflicts) != 0 || len(preview.OwnershipChanges) != 0 {
+		t.Fatalf("unchanged aggregate preview = %#v, %v; want no new claims", preview, err)
+	}
+}
+
+// spec: backup-recovery/interrupted-aggregate-publication-recovers-cleanly-without-read-only-replay
+func TestPlaceAggregateBackupRetentionFollowsPublication(t *testing.T) {
+	profile := placePublishAggregateProfile()
+	fixture := newApprovedPlaceAggregateFixture(t)
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	preflight := []byte("{\n  \"global\": {\"user\": {\"key\": \"alt+u\"}}\n}\n")
+	owner, beforeSnapshot := openPlacePublishOwnership(t, fixture)
+	for i := 0; i < ownership.SafetyBackupRetention; i++ {
+		raw := []byte{byte('a' + i)}
+		if err := os.WriteFile(aggregatePath, raw, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.BackupOnly("keys.json", aggregatePath, ownership.ReasonSync); err != nil {
+			t.Fatalf("seed safety backup %d: %v", i, err)
+		}
+	}
+	if err := os.WriteFile(aggregatePath, preflight, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	beforeBackups, beforeRaw := retainedPlaceAggregateBackups(t, owner)
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+		Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`),
+	}})
+	prepared, err := preparePlaceUpserts(context.Background(), fixture.binding, profile, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil || prepared.aggregateGenerations["keys.json"] !=
+		(dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(preflight)}) {
+		t.Fatalf("prepared aggregate generation = %#v, err=%v", prepared.aggregateGenerations, err)
+	}
+	if _, err := dependencytxn.CommitPlace(context.Background(), prepared.stateDir, prepared.plan); !errors.Is(err, dependencytxn.ErrUnsafePath) {
+		t.Fatalf("aggregate commit without safety callbacks = %v, want fail-closed refusal", err)
+	}
+	if err := dependencytxn.CheckPending(prepared.stateDir); err != nil {
+		t.Fatalf("callback refusal left a journal: %v", err)
+	}
+	external := []byte(`{"global":{"user":{"key":"changed-after-prepare"}}}`)
+	if err := os.WriteFile(aggregatePath, external, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	err = packagegen.WithPackagesLock(context.Background(), func() error {
+		if err := publishPlaceAggregateGenerationsUnderPackagesLock(prepared.aggregatePlanGenerations); err != nil {
+			return err
+		}
+		_, err := dependencytxn.CommitPlace(context.Background(), prepared.stateDir, prepared.plan, ownership.PlaceSafetyBackupOption())
+		return err
+	})
+	if !errors.Is(err, dependencytxn.ErrGenerationConflict) {
+		t.Fatalf("late aggregate generation refusal = %v, want ErrGenerationConflict", err)
+	}
+	afterBackups, afterRaw := retainedPlaceAggregateBackups(t, owner)
+	if !slices.Equal(afterBackups, beforeBackups) || !reflect.DeepEqual(afterRaw, beforeRaw) {
+		t.Fatalf("refused aggregate write changed retained backups: paths=%v want=%v", afterBackups, beforeBackups)
+	}
+	_, afterSnapshot := openPlacePublishOwnership(t, fixture)
+	if !reflect.DeepEqual(afterSnapshot, beforeSnapshot) {
+		t.Fatalf("refused aggregate write changed ownership snapshot: before=%#v after=%#v", beforeSnapshot, afterSnapshot)
+	}
+
+	if err := os.WriteFile(aggregatePath, preflight, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	err = packagegen.WithPackagesLock(context.Background(), func() error {
+		if err := publishPlaceAggregateGenerationsUnderPackagesLock(prepared.aggregatePlanGenerations); err != nil {
+			return err
+		}
+		_, err := dependencytxn.CommitPlace(context.Background(), prepared.stateDir, prepared.plan, ownership.PlaceSafetyBackupOption())
+		return err
+	})
+	if err != nil {
+		t.Fatalf("publish aggregate after restoring its expected generation: %v", err)
+	}
+	afterPublishPaths, afterPublishRaw := retainedPlaceAggregateBackups(t, owner)
+	if len(afterPublishPaths) != ownership.SafetyBackupRetention ||
+		!slices.Equal(afterPublishPaths[:len(afterPublishPaths)-1], beforeBackups[1:]) ||
+		!bytes.Equal(afterPublishRaw[len(afterPublishRaw)-1], preflight) {
+		t.Fatalf("published aggregate retention paths=%v raw=%q", afterPublishPaths, afterPublishRaw)
+	}
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, profile, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("no-op aggregate retry: %v", err)
+	}
+	afterNoopPaths, afterNoopRaw := retainedPlaceAggregateBackups(t, owner)
+	if !slices.Equal(afterNoopPaths, afterPublishPaths) || !reflect.DeepEqual(afterNoopRaw, afterPublishRaw) {
+		t.Fatalf("no-op aggregate retry changed retained backups: paths=%v", afterNoopPaths)
+	}
+
+	publishedBytes, err := os.ReadFile(aggregatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	futureNow := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	futureOwner, err := ownership.Open(fixture.binding.CanonicalRoot,
+		ownership.WithStateRoot(fixture.binding.CanonicalStateRoot),
+		ownership.WithClock(func() time.Time {
+			now := futureNow
+			futureNow = futureNow.Add(time.Second)
+			return now
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < ownership.SafetyBackupRetention; i++ {
+		if err := os.WriteFile(aggregatePath, []byte{byte('f' + i)}, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := futureOwner.BackupOnly("keys.json", aggregatePath, ownership.ReasonSync); err != nil {
+			t.Fatalf("seed future-dated backup %d: %v", i, err)
+		}
+	}
+	if err := os.WriteFile(aggregatePath, publishedBytes, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	futurePaths, futureRaw := retainedPlaceAggregateBackups(t, futureOwner)
+	if len(futurePaths) != ownership.SafetyBackupRetention {
+		t.Fatalf("future-dated backups = %v, want %d", futurePaths, ownership.SafetyBackupRetention)
+	}
+
+	upgrade := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+		Bytes: []byte(`{"global":{"binding":{"key":"alt+y"}}}`),
+	}})
+	replay, err := preparePlaceUpserts(context.Background(), fixture.binding, profile, fixture.env,
+		[]marketplace.ResolvedPlacePackage{upgrade})
+	if err != nil {
+		t.Fatalf("prepare aggregate recovery: %v", err)
+	}
+	_, beforeReplaySnapshot := openPlacePublishOwnership(t, fixture)
+	crash := errors.New("stop after aggregate publish")
+	err = packagegen.WithPackagesLock(context.Background(), func() error {
+		if err := publishPlaceAggregateGenerationsUnderPackagesLock(replay.aggregatePlanGenerations); err != nil {
+			return err
+		}
+		_, err := dependencytxn.CommitPlace(context.Background(), replay.stateDir, replay.plan,
+			ownership.PlaceSafetyBackupOption(), dependencytxn.WithFaultHook(func(point dependencytxn.FaultPoint) error {
+				if point.Stage == dependencytxn.FaultPlaceAfterPublish && point.Path == "keys.json" {
+					return crash
+				}
+				return nil
+			}))
+		return err
+	})
+	if !errors.Is(err, crash) {
+		t.Fatalf("interrupted aggregate publication = %v, want post-publish fault", err)
+	}
+	_, preRecoverySnapshot := openPlacePublishOwnership(t, fixture)
+	beforeBlockedRecovery, err := os.ReadFile(aggregatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dependencytxn.Digest(beforeBlockedRecovery) != replay.plan.Writes[0].Digest ||
+		!reflect.DeepEqual(preRecoverySnapshot, beforeReplaySnapshot) {
+		t.Fatal("post-publish crash did not preserve the new aggregate and old ownership record")
+	}
+	pendingBackups, pendingRaw := retainedPlaceAggregateBackups(t, futureOwner)
+	if !slices.Equal(pendingBackups, futurePaths) || !reflect.DeepEqual(pendingRaw, futureRaw) {
+		t.Fatalf("unacknowledged publication rotated retained backups: paths=%v want=%v", pendingBackups, futurePaths)
+	}
+	if err := dependencytxn.CheckPending(replay.stateDir); !errors.Is(err, dependencytxn.ErrRecoveryRequired) {
+		t.Fatalf("post-publish journal check = %v, want recovery-required", err)
+	}
+	if err := dependencytxn.Recover(context.Background(), replay.stateDir); !errors.Is(err, dependencytxn.ErrRecoveryBlocked) {
+		t.Fatalf("aggregate recovery without safety callbacks = %v, want fail-closed refusal", err)
+	}
+	if afterBlockedRecovery, readErr := os.ReadFile(aggregatePath); readErr != nil || !bytes.Equal(afterBlockedRecovery, beforeBlockedRecovery) {
+		t.Fatalf("callback refusal changed aggregate: %s, %v", afterBlockedRecovery, readErr)
+	}
+	t.Setenv("HOME", fixture.env.Home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fixture.env.Home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Dir(fixture.binding.CanonicalStateRoot))
+	if stateDir, err := dependencytxn.StateDir(); err != nil || stateDir != replay.stateDir {
+		t.Fatalf("materialize StateDir = %q, %v; want %q", stateDir, err, replay.stateDir)
+	}
+	if _, err := materialize.Run(context.Background(), fixture.env.Home, nil); err != nil {
+		t.Fatalf("materialize recovery of aggregate publication: %v", err)
+	}
+	if err := dependencytxn.CheckPending(replay.stateDir); err != nil {
+		t.Fatalf("materialize recovery left journal: %v", err)
+	}
+	recoveredBytes, err := os.ReadFile(aggregatePath)
+	if err != nil || dependencytxn.Digest(recoveredBytes) != replay.plan.Writes[0].Digest {
+		t.Fatalf("materialized aggregate = %q, %v", recoveredBytes, err)
+	}
+	recoveredOwner, recoveredSnapshot := openPlacePublishOwnership(t, fixture)
+	recoveredProjection, err := recoveredOwner.PlaceFromSnapshot(recoveredSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digestRecorded := false
+	for _, entry := range recoveredProjection.ProfileEntries {
+		digestRecorded = digestRecorded || entry.File == "keys.json" && entry.ContentDigest == ownership.Digest(recoveredBytes)
+	}
+	if !digestRecorded {
+		t.Fatalf("materialize recovery did not advance keys.json ownership digest: %#v", recoveredProjection.ProfileEntries)
+	}
+	recoveredPaths, recoveredRaw := retainedPlaceAggregateBackups(t, futureOwner)
+	if len(recoveredPaths) != ownership.SafetyBackupRetention ||
+		!slices.Equal(recoveredPaths, futurePaths) || !reflect.DeepEqual(recoveredRaw, futureRaw) {
+		t.Fatalf("recovered aggregate retention paths=%v raw=%q", recoveredPaths, recoveredRaw)
+	}
+	if _, err := materialize.Run(context.Background(), fixture.env.Home, nil); err != nil {
+		t.Fatalf("repeat materialize recovery: %v", err)
+	}
+	retriedPaths, retriedRaw := retainedPlaceAggregateBackups(t, futureOwner)
+	if !slices.Equal(retriedPaths, recoveredPaths) || !reflect.DeepEqual(retriedRaw, recoveredRaw) {
+		t.Fatalf("no-op recovery duplicated aggregate backup: paths=%v", retriedPaths)
+	}
+}
+
+func retainedPlaceAggregateBackups(t *testing.T, owner *ownership.Store) ([]string, [][]byte) {
+	t.Helper()
+	backups, err := owner.SafetyBackups("keys.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, len(backups))
+	raw := make([][]byte, 0, len(backups))
+	for _, backup := range backups {
+		content, err := backup.RawBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, backup.Path)
+		raw = append(raw, content)
+	}
+	return paths, raw
+}
+
+// spec: target-profile-import/refused-whole-package-preview-has-no-ownership-changes
+// spec: target-profile-import/new-destination-paths-report-predicted-claims
+func TestPreviewLocalPlaceImportScopesMalformedAggregateRefusal(t *testing.T) {
+	profileBytes := placePublishAggregateProfile()
+	fixture := newApprovedPlaceAggregateFixture(t)
+	installed := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/mod", "sample", []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("installed\n")},
+		{SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+			Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`)},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, profileBytes, fixture.env,
+		[]marketplace.ResolvedPlacePackage{installed}); err != nil {
+		t.Fatalf("install mixed mod package: %v", err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	if err := os.WriteFile(aggregatePath, []byte("{malformed"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	stateStore, _ := openPlacePublishOwnership(t, fixture)
+	stateBefore, err := os.ReadFile(stateStore.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	aggregateBefore, err := os.ReadFile(aggregatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinaryBefore, err := os.ReadFile(filepath.Join(fixture.root, "mods", "sample", "guide.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	importPackage := func(name, destination string) targetprofile.ImportedPackage {
+		t.Helper()
+		source := t.TempDir()
+		if err := os.WriteFile(filepath.Join(source, "guide.md"), []byte("replacement\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/mod
+name: ` + name + `
+mappings:
+  - source_path: guide.md
+    destination_path: ` + destination + `
+`)
+		imported, err := targetprofile.ImportLocalPackage(profileBytes, source, manifest,
+			targetprofile.PackageLimits{FileCount: 64, FileBytes: 1 << 20, TotalBytes: 4 << 20})
+		if err != nil {
+			t.Fatalf("import %s: %v", name, err)
+		}
+		return imported
+	}
+
+	replacement := importPackage("sample", "mods/sample/guide.md")
+	preview, err := PreviewLocalPlaceImport(fixture.root, replacement)
+	if err != nil || len(preview.Conflicts) != 1 || preview.Conflicts[0].Path != "keys.json" ||
+		len(preview.OwnershipChanges) != 0 {
+		t.Fatalf("malformed aggregate replacement preview = %#v, %v; want keys.json conflict and no transitions", preview, err)
+	}
+	unrelated := importPackage("other", "mods/other/guide.md")
+	preview, err = PreviewLocalPlaceImport(fixture.root, unrelated)
+	if err != nil || len(preview.Conflicts) != 0 || len(preview.OwnershipChanges) != 1 ||
+		preview.OwnershipChanges[0].DestinationPath != "mods/other/guide.md" ||
+		preview.OwnershipChanges[0].Action != "claim" {
+		t.Fatalf("unrelated ordinary import preview = %#v, %v; want an independent claim", preview, err)
+	}
+	stateAfter, stateErr := os.ReadFile(stateStore.StateFile())
+	aggregateAfter, aggregateErr := os.ReadFile(aggregatePath)
+	ordinaryAfter, ordinaryErr := os.ReadFile(filepath.Join(fixture.root, "mods", "sample", "guide.md"))
+	if stateErr != nil || aggregateErr != nil || ordinaryErr != nil ||
+		!bytes.Equal(stateAfter, stateBefore) || !bytes.Equal(aggregateAfter, aggregateBefore) ||
+		!bytes.Equal(ordinaryAfter, ordinaryBefore) {
+		t.Fatalf("preview changed installed state: state=%v aggregate=%v ordinary=%v",
+			stateErr, aggregateErr, ordinaryErr)
+	}
+}
+
+// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+func TestCommitPlaceNestedAggregateCreatesParent(t *testing.T) {
+	profileBytes := []byte(strings.Replace(string(placePublishAggregateProfile()),
+		"file: keys.json", "file: config/shared/keys.json", 1))
+	fixture := newPlaceAdmissionFixtureWithProfile(t, profileBytes)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(fixture.root, "unrelated.txt")
+	if err := os.WriteFile(unrelated, []byte("keep\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "nested", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "config/shared/keys.json", Aggregate: "keys",
+		Mode: 0o644, Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`),
+	}})
+	prepared, err := preparePlaceUpserts(context.Background(), fixture.binding, profileBytes, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil {
+		t.Fatalf("prepare nested aggregate: %v", err)
+	}
+	if _, exists := prepared.aggregateParents["config/shared/keys.json"]; exists {
+		t.Fatal("prepare recorded a parent identity for a missing aggregate directory")
+	}
+	if _, err := os.Stat(filepath.Join(fixture.root, "config")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("prepare created aggregate parent directories: %v", err)
+	}
+	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, profileBytes, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil {
+		t.Fatalf("commit nested aggregate: %v", err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "config", "shared", "keys.json")
+	aggregateBytes, err := os.ReadFile(aggregatePath)
+	var aggregate map[string]map[string]map[string]string
+	if err == nil {
+		err = json.Unmarshal(aggregateBytes, &aggregate)
+	}
+	if err != nil || aggregate["global"]["binding"]["key"] != "alt+x" {
+		t.Fatalf("nested aggregate = %s, %v", aggregateBytes, err)
+	}
+	ownerStore, snapshot := openPlacePublishOwnership(t, fixture)
+	backups, err := ownerStore.SafetyBackups("config/shared/keys.json")
+	if err != nil || len(backups) != 1 || !backups[0].Manifest.PriorAbsent {
+		t.Fatalf("nested aggregate absence backup = %#v, %v", backups, err)
+	}
+	projection, err := ownerStore.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.ProfileEntries) != 1 ||
+		projection.ProfileEntries[0].File != "config/shared/keys.json" ||
+		projection.ProfileEntries[0].Entry.Key != "binding" {
+		t.Fatalf("nested aggregate ownership = %#v, %v", projection, err)
+	}
+	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep\n" {
+		t.Fatalf("unrelated file changed: %q, %v", got, err)
+	}
+	repeated, err := CommitPlaceUpserts(context.Background(), fixture.binding, profileBytes, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg})
+	if err != nil || len(repeated.Changed) != 0 || len(result.Changed) == 0 {
+		t.Fatalf("repeat nested aggregate commit = %#v, %v; want a no-op after publication", repeated, err)
+	}
+}
+
+func TestPlaceDeselectionDoesNotRetireAnotherProfileRevision(t *testing.T) {
+	profileBytes := placePublishAggregateProfile()
+	fixture := newApprovedPlaceAggregateFixture(t)
+	pkg := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sample", []targetprofile.PackageFile{{
+		SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys", Mode: 0o644,
+		Bytes: []byte(`{"global":{"binding":{"key":"alt+x"}}}`),
+	}})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, profileBytes, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg}); err != nil {
+		t.Fatalf("install aggregate package: %v", err)
+	}
+	aggregatePath := filepath.Join(fixture.root, "keys.json")
+	before, err := os.ReadFile(aggregatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newProfileBytes := bytes.Replace(profileBytes, []byte("label: Invented App"), []byte("label: Updated App"), 1)
+	newIdentity := fixture.identity
+	newIdentity.RevisionDigest = profileTestDigest(newProfileBytes)
+	newProfile, err := targetprofile.Parse(newProfileBytes, newIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newBinding, err := targetprofile.ResolveApprovalBinding(newProfile, newIdentity, fixture.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targetprofile.RecordApproval(newBinding); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := commitPlaceChanges(context.Background(), newBinding, newProfileBytes, fixture.env, nil, true); err != nil {
+		t.Fatalf("deselect exact new profile revision: %v", err)
+	}
+	after, err := os.ReadFile(aggregatePath)
+	if err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("aggregate from another profile revision changed: %s, %v", after, err)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.Packages) != 1 || projection.Packages[0].Binding.ProfileIdentity != fixture.identity ||
+		len(projection.ProfileEntries) != 1 {
+		t.Fatalf("other profile projection after deselection = %#v", projection)
 	}
 }
 

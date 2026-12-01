@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type PluginGenerationRef struct {
@@ -116,8 +117,8 @@ func validatePluginState(state *PluginState) error {
 	if state.Version != 1 ||
 		!pluginDigestToken.MatchString(instance.InstanceKey) ||
 		!pluginDigestToken.MatchString(instance.GenerationKey) ||
-		!safeToken.MatchString(instance.Name) ||
-		!safeToken.MatchString(instance.Target) ||
+		!nameutil.IsOwnershipToken(instance.Name) ||
+		!nameutil.IsOwnershipToken(instance.Target) ||
 		instance.Delivery != "" && instance.Delivery != "native" && instance.Delivery != "decompose" ||
 		instance.Refresh != "" && instance.Refresh != "restart-required" ||
 		instance.ReloadRequired && instance.Delivery != "native" ||
@@ -147,7 +148,7 @@ func validatePluginState(state *PluginState) error {
 			seenContainers := make(map[string]bool, len(output.Containers))
 			for i, container := range output.Containers {
 				shape := output.MarkerShapes[i]
-				if !safeToken.MatchString(container) || seenContainers[container] ||
+				if !nameutil.IsOwnershipToken(container) || seenContainers[container] ||
 					shape != "object" && shape != "array" && shape != "map-arrays" {
 					return fmt.Errorf("ownership: invalid plugin aggregate container")
 				}
@@ -162,7 +163,7 @@ func validatePluginState(state *PluginState) error {
 	seenMembers := make(map[string]bool, len(state.Members))
 	for _, member := range state.Members {
 		key := member.Kind + "\x00" + member.Name
-		if !safeToken.MatchString(member.Kind) || !safeToken.MatchString(member.Name) || seenMembers[key] {
+		if !nameutil.IsOwnershipToken(member.Kind) || !nameutil.IsOwnershipToken(member.Name) || seenMembers[key] {
 			return fmt.Errorf("ownership: invalid plugin member reference")
 		}
 		seenMembers[key] = true

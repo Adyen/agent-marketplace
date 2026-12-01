@@ -414,7 +414,7 @@ func (s *Store) applyLocked(m Mutation) (result Result, err error) {
 
 	// Prune retained backups now that publication succeeded. Retention is not
 	// part of the atomicity contract, so a failure here is best-effort.
-	if err := s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel)); err != nil {
+	if err := s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel), m.Rel); err != nil {
 		slog.Warn("could not prune retained safety backups after publication",
 			"root_key", s.rootKey, "file", m.Rel, "err", err)
 	}

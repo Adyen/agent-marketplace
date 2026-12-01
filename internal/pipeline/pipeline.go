@@ -1198,6 +1198,7 @@ func Sync(ctx context.Context, opts ResolveOptions) SyncResult {
 		placeResult, err := syncDeployedPlace(ctx, resolved, opts.Offline, opts.Workspace.RepoRoot())
 		result.PlaceSync = placeResult
 		result.Warnings = append(result.Warnings, placeResult.Skipped...)
+		result.Warnings = append(result.Warnings, placeResult.AggregateWarnings...)
 		result.Warnings = append(result.Warnings, placeResult.RequirementWarnings...)
 		result.Warnings = append(result.Warnings, placeResult.VerificationWarnings...)
 		cededTargets := make([]string, 0, len(placeResult.Ceded))

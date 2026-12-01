@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
@@ -21,20 +23,24 @@ type PlaceRetirementPreview struct {
 	StateRoot      string   `json:"state_root"`
 	Remove         []string `json:"remove"`
 	Ceded          []string `json:"ceded"`
+	RemoveEntries  []string `json:"-"`
 }
 
 // PlaceRetirementResult reports files actually removed and ceded by retirement.
 type PlaceRetirementResult struct {
-	Removed []string
-	Ceded   []string
+	Removed        []string
+	RemovedEntries []string
+	Ceded          []string
 }
 
 // PreparedPlaceRetirement pins the retirement context until confirmation.
 type PreparedPlaceRetirement struct {
-	preview       PlaceRetirementPreview
-	stateDir      string
-	stateIdentity fsboundary.Identity
-	plan          dependencytxn.PlacePlan
+	preview          PlaceRetirementPreview
+	stateDir         string
+	stateIdentity    fsboundary.Identity
+	plan             dependencytxn.PlacePlan
+	generations      []placeAggregateGeneration
+	aggregateRemoved map[string][]string
 }
 
 // Preview returns a copy of the retirement summary.
@@ -42,6 +48,7 @@ func (prepared PreparedPlaceRetirement) Preview() PlaceRetirementPreview {
 	preview := prepared.preview
 	preview.Remove = append([]string(nil), preview.Remove...)
 	preview.Ceded = append([]string(nil), preview.Ceded...)
+	preview.RemoveEntries = append([]string(nil), preview.RemoveEntries...)
 	return preview
 }
 
@@ -110,14 +117,22 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 		remove = append(remove, prune.Path)
 	}
 	sort.Strings(remove)
+	removeEntries := make([]string, 0)
+	for _, entries := range planned.AggregateRemoved {
+		removeEntries = append(removeEntries, entries...)
+	}
+	sort.Strings(removeEntries)
+	ceded := append(append([]string(nil), planned.Ceded...), planned.AggregateCeded...)
+	sort.Strings(ceded)
 	preview := PlaceRetirementPreview{
 		InstallationID: installationID, TargetID: targetID,
 		CanonicalRoot: root.Path(), StateRoot: stateRoot,
-		Remove: remove, Ceded: append([]string(nil), planned.Ceded...),
+		Remove: remove, Ceded: ceded, RemoveEntries: removeEntries,
 	}
 	plan := dependencytxn.PlacePlan{
 		Root: root.Path(), RootIdentity: root.Identity(),
-		Ownership: desired, Prunes: append([]dependencytxn.PlacePrune(nil), planned.Prunes...),
+		Ownership: desired, Writes: append([]dependencytxn.PlaceWrite(nil), planned.Writes...),
+		Prunes: append([]dependencytxn.PlacePrune(nil), planned.Prunes...),
 	}
 	stateRootNow, err := openCanonicalPlaceSyncRoot(stateRoot)
 	if err != nil {
@@ -133,6 +148,8 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 	}
 	return PreparedPlaceRetirement{
 		preview: preview, stateDir: stateDir, stateIdentity: stateIdentity, plan: plan,
+		generations:      append([]placeAggregateGeneration(nil), planned.Generations...),
+		aggregateRemoved: planned.AggregateRemoved,
 	}, nil
 }
 
@@ -151,13 +168,34 @@ func CommitPreparedPlaceRetirement(ctx context.Context, prepared PreparedPlaceRe
 		current.plan.Ownership.Expected != prepared.plan.Ownership.Expected ||
 		current.plan.Ownership.ExpectedMode != prepared.plan.Ownership.ExpectedMode ||
 		current.plan.Ownership.Mode != prepared.plan.Ownership.Mode ||
-		!reflect.DeepEqual(current.plan.Prunes, prepared.plan.Prunes) {
+		!reflect.DeepEqual(current.plan.Prunes, prepared.plan.Prunes) ||
+		!reflect.DeepEqual(current.plan.Writes, prepared.plan.Writes) ||
+		!reflect.DeepEqual(current.generations, prepared.generations) ||
+		!reflect.DeepEqual(current.aggregateRemoved, prepared.aggregateRemoved) {
 		return PlaceRetirementResult{}, fmt.Errorf("target.place.retirement-context-changed: recorded installation changed during confirmation")
 	}
 	if err := ctx.Err(); err != nil {
 		return PlaceRetirementResult{}, err
 	}
-	committed, err := dependencytxn.CommitPlace(ctx, current.stateDir, current.plan)
+	var committed dependencytxn.PlaceResult
+	commit := func() error {
+		if len(current.generations) > 0 {
+			if err := dependencytxn.CheckPending(current.stateDir); err != nil {
+				return err
+			}
+			if err := publishPlaceAggregateGenerationsUnderPackagesLock(current.generations); err != nil {
+				return err
+			}
+		}
+		var err error
+		committed, err = dependencytxn.CommitPlace(ctx, current.stateDir, current.plan, ownership.PlaceSafetyBackupOption())
+		return err
+	}
+	if len(current.generations) > 0 {
+		err = packagegen.WithPackagesLock(ctx, commit)
+	} else {
+		err = commit()
+	}
 	if err != nil {
 		return PlaceRetirementResult{}, err
 	}
@@ -174,6 +212,17 @@ func CommitPreparedPlaceRetirement(ctx context.Context, prepared PreparedPlaceRe
 	result := PlaceRetirementResult{
 		Ceded: placeCededPaths(current.preview.Ceded, current.plan.Prunes, committed.Retained),
 	}
+	changed := make(map[string]struct{}, len(committed.Changed))
+	for _, path := range committed.Changed {
+		changed[path] = struct{}{}
+	}
+	for file, entries := range current.aggregateRemoved {
+		if _, exists := changed[file]; exists {
+			result.RemovedEntries = append(result.RemovedEntries, entries...)
+		}
+	}
+	sort.Strings(result.RemovedEntries)
+	result.RemovedEntries = slices.Compact(result.RemovedEntries)
 	for path := range removedSet {
 		result.Removed = append(result.Removed, path)
 	}

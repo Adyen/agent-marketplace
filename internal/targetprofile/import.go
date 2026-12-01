@@ -56,18 +56,24 @@ type ImportExcludedFile struct {
 }
 
 type importManifest struct {
-	APIVersion   string          `yaml:"apiVersion"`
-	TargetID     string          `yaml:"target_id"`
-	Kind         string          `yaml:"kind"`
-	Name         string          `yaml:"name"`
-	Mappings     []ImportMapping `yaml:"mappings"`
-	DisplayFiles []string        `yaml:"display_files"`
-	Metadata     PackageMetadata `yaml:"metadata"`
+	APIVersion   string           `yaml:"apiVersion"`
+	TargetID     string           `yaml:"target_id"`
+	Kind         string           `yaml:"kind"`
+	Name         string           `yaml:"name"`
+	Mappings     []ImportMapping  `yaml:"mappings"`
+	Fragments    []ImportFragment `yaml:"fragments"`
+	DisplayFiles []string         `yaml:"display_files"`
+	Metadata     PackageMetadata  `yaml:"metadata"`
 }
 
 type ImportMapping struct {
 	SourcePath      string `yaml:"source_path" json:"source_path"`
 	DestinationPath string `yaml:"destination_path" json:"destination_path"`
+}
+
+type ImportFragment struct {
+	Aggregate  string `yaml:"aggregate" json:"aggregate"`
+	SourcePath string `yaml:"source_path" json:"source_path"`
 }
 
 func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []byte, limits PackageLimits) (ImportedPackage, error) {
@@ -113,14 +119,21 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 	if slices.Contains(profile.Host.Shipped[localKind], manifest.Name) {
 		return ImportedPackage{}, importFailure("target.import.shipped-name", "manifest.name", fmt.Errorf("package %q is shipped by the target", manifest.Name))
 	}
-	if len(manifest.Mappings) == 0 || len(manifest.Mappings)+len(manifest.DisplayFiles) > limits.FileCount {
-		return ImportedPackage{}, importFailure("target.import.manifest-invalid", "manifest.mappings", errors.New("mappings must be non-empty and within the package file limit"))
-	}
 	if err := validateImportMetadata(manifest.Metadata); err != nil {
 		return ImportedPackage{}, err
 	}
 
-	files := make([]PackageFile, 0, len(manifest.Mappings))
+	if err := ValidatePackageDestinations(profile, manifest.Kind, nil); err != nil {
+		return ImportedPackage{}, importFailure("target.import.destination-invalid", "manifest.kind", err)
+	}
+	kindProfile := profile.Kinds[localKind]
+	if len(manifest.Mappings)+len(manifest.Fragments) == 0 ||
+		len(manifest.Mappings)+len(manifest.Fragments)+len(manifest.DisplayFiles) > limits.FileCount ||
+		len(manifest.Mappings) == 0 &&
+			(len(kindProfile.Aggregates) == 0 || len(kindProfile.Into) != 0 || len(manifest.Fragments) == 0) {
+		return ImportedPackage{}, importFailure("target.import.manifest-invalid", "manifest.mappings", errors.New("mappings must be non-empty unless this kind supplies only aggregate fragments"))
+	}
+	files := make([]PackageFile, 0, len(manifest.Mappings)+len(manifest.Fragments))
 	sources, destinations := make(map[string]struct{}, len(manifest.Mappings)), make(map[string]struct{}, len(manifest.Mappings))
 	for _, mapping := range manifest.Mappings {
 		if !validImportPath(mapping.SourcePath) {
@@ -141,6 +154,32 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 			SourcePath: mapping.SourcePath, DestinationPath: mapping.DestinationPath,
 		})
 	}
+	fragmentAggregates := make(map[string]struct{}, len(manifest.Fragments))
+	for _, fragment := range manifest.Fragments {
+		if !validImportPath(fragment.SourcePath) {
+			return ImportedPackage{}, importPathFailure("target.import.path-invalid", fragment.SourcePath, nil)
+		}
+		if _, duplicate := sources[fragment.SourcePath]; duplicate {
+			return ImportedPackage{}, importPathFailure("target.import.duplicate-mapping", fragment.SourcePath, nil)
+		}
+		if _, duplicate := fragmentAggregates[fragment.Aggregate]; duplicate {
+			return ImportedPackage{}, importPathFailure("target.import.duplicate-mapping", fragment.Aggregate, nil)
+		}
+		declaration, exists := profile.Aggregates[fragment.Aggregate]
+		if !exists || !slices.Contains(kindProfile.Aggregates, fragment.Aggregate) ||
+			declaration.Fragment != fragment.SourcePath {
+			return ImportedPackage{}, importPathFailure("target.import.fragment-invalid", fragment.SourcePath, nil)
+		}
+		sources[fragment.SourcePath] = struct{}{}
+		fragmentAggregates[fragment.Aggregate] = struct{}{}
+		if _, duplicate := destinations[declaration.File]; duplicate {
+			return ImportedPackage{}, importPathFailure("target.import.duplicate-mapping", declaration.File, nil)
+		}
+		destinations[declaration.File] = struct{}{}
+		files = append(files, PackageFile{
+			SourcePath: fragment.SourcePath, DestinationPath: declaration.File, Aggregate: fragment.Aggregate,
+		})
+	}
 	displaySet := make(map[string]struct{}, len(manifest.DisplayFiles))
 	for _, display := range manifest.DisplayFiles {
 		_, duplicate := displaySet[display]
@@ -154,9 +193,6 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		if _, selected := sources[display]; selected {
 			return ImportedPackage{}, importPathFailure("target.import.path-invalid", display, errors.New("a source path cannot be both payload and display"))
 		}
-	}
-	if err := ValidatePackageDestinations(profile, manifest.Kind, nil); err != nil {
-		return ImportedPackage{}, importFailure("target.import.destination-invalid", "manifest.kind", err)
 	}
 	for _, file := range files {
 		if err := ValidatePackageDestinations(profile, manifest.Kind, []PackageFile{file}); err != nil {
@@ -195,6 +231,15 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		if err != nil {
 			return ImportedPackage{}, importPathFailure("target.import.display-file-invalid", display, err)
 		}
+	}
+	if err := ValidatePackageDestinations(profile, manifest.Kind, files); err != nil {
+		var fragmentErr *fragmentPayloadError
+		if errors.As(err, &fragmentErr) {
+			return ImportedPackage{}, importPathFailure(
+				"target.import.destination-invalid", fragmentErr.source, err,
+			)
+		}
+		return ImportedPackage{}, importFailure("target.import.destination-invalid", "manifest.kind", err)
 	}
 	if err := validateCuratedPayload(manifest.Kind, manifest.Name, files); err != nil {
 		code := "target.import.layout-incomplete"
@@ -265,14 +310,28 @@ func decodeImportManifest(data []byte) (importManifest, error) {
 		}
 	}
 	mappings := mappingValue(root, "mappings")
-	if mappings == nil || mappings.Kind != yaml.SequenceNode || len(mappings.Content) == 0 {
-		return importManifest{}, importFailure("target.import.manifest-invalid", "manifest.mappings", errors.New("mappings must be a non-empty sequence"))
+	if mappings != nil && mappings.Kind != yaml.SequenceNode {
+		return importManifest{}, importFailure("target.import.manifest-invalid", "manifest.mappings", errors.New("mappings must be a sequence"))
 	}
-	for _, mapping := range mappings.Content {
-		if mapping.Kind != yaml.MappingNode ||
-			!isYAMLStringScalar(mappingValue(mapping, "source_path")) ||
-			!isYAMLStringScalar(mappingValue(mapping, "destination_path")) {
-			return importManifest{}, importFailure("target.import.manifest-invalid", "manifest.mappings", errors.New("each mapping requires string source_path and destination_path"))
+	if mappings != nil {
+		for _, mapping := range mappings.Content {
+			if mapping.Kind != yaml.MappingNode ||
+				!isYAMLStringScalar(mappingValue(mapping, "source_path")) ||
+				!isYAMLStringScalar(mappingValue(mapping, "destination_path")) {
+				return importManifest{}, importFailure("target.import.manifest-invalid", "manifest.mappings", errors.New("each mapping requires string source_path and destination_path"))
+			}
+		}
+	}
+	if fragments := mappingValue(root, "fragments"); fragments != nil {
+		if fragments.Kind != yaml.SequenceNode {
+			return importManifest{}, importFailure("target.import.manifest-invalid", "manifest.fragments", errors.New("fragments must be a sequence"))
+		}
+		for _, fragment := range fragments.Content {
+			if fragment.Kind != yaml.MappingNode ||
+				!isYAMLStringScalar(mappingValue(fragment, "aggregate")) ||
+				!isYAMLStringScalar(mappingValue(fragment, "source_path")) {
+				return importManifest{}, importFailure("target.import.manifest-invalid", "manifest.fragments", errors.New("each fragment requires string aggregate and source_path"))
+			}
 		}
 	}
 	for _, field := range []string{"display_files"} {

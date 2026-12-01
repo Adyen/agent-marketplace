@@ -22,6 +22,7 @@ type placePayload struct {
 type placePayloadFile struct {
 	SourcePath      string      `json:"source_path"`
 	DestinationPath string      `json:"destination_path"`
+	Aggregate       string      `json:"aggregate,omitempty"`
 	Mode            fs.FileMode `json:"mode"`
 	Bytes           []byte      `json:"bytes"`
 }
@@ -107,6 +108,7 @@ func (a CanonicalArtifact) PlaceFiles() ([]targetprofile.PackageFile, error) {
 		files[i] = targetprofile.PackageFile{
 			SourcePath:      file.SourcePath,
 			DestinationPath: file.DestinationPath,
+			Aggregate:       file.Aggregate,
 			Mode:            file.Mode,
 			Bytes:           file.Bytes,
 		}
@@ -153,6 +155,7 @@ func marshalPlacePayload(name string, files []targetprofile.PackageFile, manualS
 		payload.Files[i] = placePayloadFile{
 			SourcePath:      file.SourcePath,
 			DestinationPath: file.DestinationPath,
+			Aggregate:       file.Aggregate,
 			Mode:            file.Mode,
 			Bytes:           data,
 		}

@@ -3,9 +3,13 @@ package pipeline
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/place"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -89,8 +93,69 @@ func PreviewLocalPlaceImport(destination string, imported targetprofile.Imported
 			OwnershipChanges: []PlaceImportOwnershipChange{},
 		}, nil
 	}
+	aggregatePaths := make(map[string]struct{})
+	for _, file := range imported.Files {
+		if file.Aggregate != "" {
+			aggregatePaths[file.DestinationPath] = struct{}{}
+		}
+	}
+	for _, entry := range projection.ProfileEntries {
+		aggregatePaths[entry.File] = struct{}{}
+	}
+	documents := make(map[string]materialize.ProfileAggregateDocument, len(aggregatePaths))
+	for rel := range aggregatePaths {
+		raw, _, readErr := root.ReadFile(filepath.FromSlash(rel), dependencytxn.PlaceFileLimit)
+		if errors.Is(readErr, fs.ErrNotExist) {
+			documents[rel] = materialize.ProfileAggregateDocument{}
+		} else if readErr != nil {
+			return preview, fmt.Errorf("read target-profile aggregate %s: %w", rel, readErr)
+		} else {
+			documents[rel] = materialize.ProfileAggregateDocument{Bytes: raw, Exists: true}
+		}
+	}
+	aggregatePlan, err := materialize.PlanProfileAggregates(imported.Profile,
+		[]materialize.ProfileAggregatePackage{{
+			ID: packageID, Kind: imported.Kind, ProfileDigest: imported.Binding.ProfileDigest, Files: imported.Files,
+		}},
+		projection.ProfileEntries, projection.CededProfileEntries, documents, nil, projection.HerdrKeysWarning)
+	if err != nil {
+		return preview, err
+	}
+	if reasons := aggregatePlan.Refused[packageID]; len(reasons) != 0 {
+		conflicts := make([]place.Refusal, 0, len(aggregatePlan.RefusedPaths[packageID]))
+		for _, file := range aggregatePlan.RefusedPaths[packageID] {
+			conflicts = append(conflicts, place.Refusal{
+				PackageID: packageID, Path: file,
+				Reason: strings.Join(reasons, "; "),
+			})
+		}
+		return PlaceImportPreview{Conflicts: conflicts, OwnershipChanges: []PlaceImportOwnershipChange{}}, nil
+	}
+	priorClaims := make(map[string]struct{}, len(projection.ProfileEntries))
+	for _, entry := range projection.ProfileEntries {
+		key := entry.File + "\x00" + entry.Entry.Container + "\x00" + entry.Entry.Key + "\x00" + entry.Entry.Resource
+		priorClaims[key] = struct{}{}
+	}
+	newAggregateFiles := make(map[string]struct{})
+	for _, entry := range aggregatePlan.Entries {
+		if entry.Entry.Resource != packageID {
+			continue
+		}
+		key := entry.File + "\x00" + entry.Entry.Container + "\x00" + entry.Entry.Key + "\x00" + entry.Entry.Resource
+		if _, alreadyOwned := priorClaims[key]; !alreadyOwned {
+			newAggregateFiles[entry.File] = struct{}{}
+		}
+	}
+	newAggregatePaths := make([]string, 0, len(newAggregateFiles))
+	for file := range newAggregateFiles {
+		newAggregatePaths = append(newAggregatePaths, file)
+	}
+	sort.Strings(newAggregatePaths)
 	files := make([]place.File, 0, len(imported.Files))
 	for _, file := range imported.Files {
+		if file.Aggregate != "" {
+			continue
+		}
 		files = append(files, place.File{
 			Path: file.DestinationPath, Digest: ownership.Digest(file.Bytes), Mode: file.Mode,
 		})
@@ -125,7 +190,12 @@ func PreviewLocalPlaceImport(destination string, imported targetprofile.Imported
 			OwnershipChanges: []PlaceImportOwnershipChange{},
 		}, nil
 	}
-	preview.OwnershipChanges = make([]PlaceImportOwnershipChange, 0, len(plan.Writes))
+	preview.OwnershipChanges = make([]PlaceImportOwnershipChange, 0, len(plan.Writes)+len(newAggregatePaths))
+	for _, path := range newAggregatePaths {
+		preview.OwnershipChanges = append(preview.OwnershipChanges, PlaceImportOwnershipChange{
+			DestinationPath: path, Action: "claim",
+		})
+	}
 	for _, write := range plan.Writes {
 		if write.Prior == nil {
 			preview.OwnershipChanges = append(preview.OwnershipChanges, PlaceImportOwnershipChange{

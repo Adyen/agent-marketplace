@@ -9,14 +9,17 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // stateVersion is the on-disk schema version. A record with an unknown version
@@ -37,6 +40,7 @@ const (
 	// different identity, so only the DIGEST ever reaches state.
 	KindHook               EntryKind = "hook"
 	KindPluginRegistration EntryKind = "plugin-registration"
+	KindProfileEntry       EntryKind = "profile-entry"
 )
 
 // Entry is the non-secret record of one owned aggregate entry.
@@ -70,7 +74,8 @@ type Entry struct {
 	// hook a different client version selected. Only hook entries may carry
 	// it, and only as a sha256 digest, so no hook payload can ride along in
 	// this field. Absent means "no source proof", never a guess.
-	SourceDigest string `json:"source_digest,omitempty"`
+	SourceDigest  string `json:"source_digest,omitempty"`
+	ProfileDigest string `json:"profile_digest,omitempty"`
 	// SourceEvidence records every additional (resource, source fingerprint)
 	// pair a multi-source native writer proved for this entry, under the
 	// same non-secret validation rules as the scalar evidence. Readers must
@@ -129,22 +134,30 @@ type FileState struct {
 
 // Record is the durable ownership record for one canonical target root.
 type Record struct {
-	Version          int                            `json:"version"`
-	CanonicalRoot    string                         `json:"canonical_root"`
-	RootKey          string                         `json:"root_key"`
-	Generation       uint64                         `json:"generation"`
-	UpdatedAt        string                         `json:"updated_at"`
-	Files            map[string]FileState           `json:"files"`
-	PlacePackages    []PlacePackage                 `json:"place_packages,omitempty"`
-	PlaceDirectories []dependencytxn.PlaceDirectory `json:"place_directories,omitempty"`
+	Version             int                            `json:"version"`
+	CanonicalRoot       string                         `json:"canonical_root"`
+	RootKey             string                         `json:"root_key"`
+	Generation          uint64                         `json:"generation"`
+	UpdatedAt           string                         `json:"updated_at"`
+	Files               map[string]FileState           `json:"files"`
+	PlacePackages       []PlacePackage                 `json:"place_packages,omitempty"`
+	PlaceDirectories    []dependencytxn.PlaceDirectory `json:"place_directories,omitempty"`
+	CededProfileEntries []CededProfileEntry            `json:"ceded_profile_entries,omitempty"`
+	HerdrKeysWarning    bool                           `json:"herdr_keys_warning,omitempty"`
 }
 
-// safeToken matches the only shapes allowed in a state or metadata string
-// field. A command string, prompt body, matcher, URL, header value, or secret
-// blob effectively always contains a space, quote, slash, brace, or equals
-// sign, so this rejects them; the identities the plan permits (an MCP server
-// object key, a hook event name, a resource name) all pass.
-var safeToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+type CededProfileEntry struct {
+	PackageID string `json:"package_id"`
+	File      string `json:"file"`
+	Container string `json:"container"`
+	Key       string `json:"key"`
+}
+
+type ProfileEntry struct {
+	File          string
+	ContentDigest string
+	Entry         Entry
+}
 
 // digestPattern matches the exact digest shape produced by Digest.
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -223,7 +236,7 @@ func coded(code, file string, err error) *diag.CodedError {
 func validateEntry(e Entry) error {
 	switch e.Kind {
 	case KindMcpServer:
-		if !safeToken.MatchString(e.Key) {
+		if !nameutil.IsOwnershipToken(e.Key) {
 			return fmt.Errorf("%w: mcp-server entry key", ErrUnsafeStateValue)
 		}
 	case KindHook:
@@ -238,14 +251,24 @@ func validateEntry(e Entry) error {
 			e.IdentityDigest != PluginRegistrationIdentityDigest(e.Container, e.Key) {
 			return fmt.Errorf("%w: plugin registration identity", ErrUnsafeStateValue)
 		}
+	case KindProfileEntry:
+		if !targetprofile.ValidProfileEntryKey(e.Key) || !digestPattern.MatchString(e.ProfileDigest) ||
+			e.IdentityDigest != ProfileEntryIdentityDigest(e.Container, e.Key) ||
+			e.PluginInstance != "" || e.SourceDigest != "" || len(e.SourceEvidence) != 0 ||
+			len(e.PluginGenerations) != 0 {
+			return fmt.Errorf("%w: profile entry identity", ErrUnsafeStateValue)
+		}
 	default:
 		return fmt.Errorf("%w: unknown entry kind", ErrUnsafeStateValue)
 	}
-	if !safeToken.MatchString(e.Container) {
+	if !nameutil.IsOwnershipToken(e.Container) {
 		return fmt.Errorf("%w: entry container", ErrUnsafeStateValue)
 	}
-	if !safeToken.MatchString(e.Resource) {
+	if !nameutil.IsOwnershipToken(e.Resource) {
 		return fmt.Errorf("%w: entry resource name", ErrUnsafeStateValue)
+	}
+	if e.Kind != KindProfileEntry && e.ProfileDigest != "" {
+		return fmt.Errorf("%w: unexpected profile entry binding", ErrUnsafeStateValue)
 	}
 	if e.PluginInstance != "" && !pluginDigestToken.MatchString(e.PluginInstance) {
 		return fmt.Errorf("%w: plugin instance owner", ErrUnsafeStateValue)
@@ -254,9 +277,9 @@ func validateEntry(e Entry) error {
 	for _, ref := range e.PluginGenerations {
 		if !pluginDigestToken.MatchString(ref.InstanceKey) ||
 			!pluginDigestToken.MatchString(ref.GenerationKey) ||
-			!safeToken.MatchString(ref.Name) ||
-			!safeToken.MatchString(ref.Target) ||
-			!safeToken.MatchString(ref.Scope) {
+			!nameutil.IsOwnershipToken(ref.Name) ||
+			!nameutil.IsOwnershipToken(ref.Target) ||
+			!nameutil.IsOwnershipToken(ref.Scope) {
 			return fmt.Errorf("%w: plugin generation reference", ErrUnsafeStateValue)
 		}
 		if generation, exists := seenPluginGenerations[ref.InstanceKey]; exists {
@@ -280,7 +303,7 @@ func validateEntry(e Entry) error {
 		return fmt.Errorf("%w: source evidence is valid only on hook entries", ErrUnsafeStateValue)
 	}
 	for _, ev := range e.SourceEvidence {
-		if !safeToken.MatchString(ev.Resource) {
+		if !nameutil.IsOwnershipToken(ev.Resource) {
 			return fmt.Errorf("%w: source evidence resource name", ErrUnsafeStateValue)
 		}
 		if !digestPattern.MatchString(ev.SourceDigest) {
@@ -293,10 +316,10 @@ func validateEntry(e Entry) error {
 func validPluginRegistrationKey(container, key string) bool {
 	switch container {
 	case "extraKnownMarketplaces", "marketplaces":
-		return safeToken.MatchString(key)
+		return nameutil.IsOwnershipToken(key)
 	case "enabledPlugins", "plugins":
 		plugin, catalog, ok := strings.Cut(key, "@")
-		return ok && safeToken.MatchString(plugin) && safeToken.MatchString(catalog) && !strings.Contains(catalog, "@")
+		return ok && nameutil.IsOwnershipToken(plugin) && nameutil.IsOwnershipToken(catalog) && !strings.Contains(catalog, "@")
 	default:
 		return false
 	}
@@ -306,8 +329,12 @@ func PluginRegistrationIdentityDigest(container, key string) string {
 	return Digest([]byte(container + "\x00" + key))
 }
 
+func ProfileEntryIdentityDigest(container, key string) string {
+	return Digest([]byte("profile-entry/v1\x00" + container + "\x00" + key))
+}
+
 func validateHookSatisfaction(s HookSatisfaction) error {
-	if !safeToken.MatchString(s.Container) {
+	if !nameutil.IsOwnershipToken(s.Container) {
 		return fmt.Errorf("%w: hook satisfaction container", ErrUnsafeStateValue)
 	}
 	if !digestPattern.MatchString(s.IdentityDigest) {
@@ -327,7 +354,7 @@ func validateHookSatisfaction(s HookSatisfaction) error {
 	}
 	seenSources := make(map[string]struct{}, len(s.Sources))
 	for _, source := range s.Sources {
-		if !safeToken.MatchString(source.Resource) {
+		if !nameutil.IsOwnershipToken(source.Resource) {
 			return fmt.Errorf("%w: hook satisfaction source resource name", ErrUnsafeStateValue)
 		}
 		if !digestPattern.MatchString(source.SourceDigest) {
@@ -352,6 +379,12 @@ func validateRecord(r *Record, canonicalRoot, rootKey string) error {
 	if r.CanonicalRoot != canonicalRoot {
 		return ErrStateRootMismatch
 	}
+	placePackages := make(map[string]PlacePackage, len(r.PlacePackages))
+	for _, pkg := range r.PlacePackages {
+		placePackages[pkg.ID] = pkg
+	}
+	activeProfileEntries := make(map[string]struct{})
+	seenProfileEntries := make(map[string]struct{})
 	for rel, fs := range r.Files {
 		if rel == "" || filepath.IsAbs(rel) {
 			return fmt.Errorf("%w: file key is not an output-relative path", ErrStateCorrupt)
@@ -362,6 +395,21 @@ func validateRecord(r *Record, canonicalRoot, rootKey string) error {
 		for _, e := range fs.Entries {
 			if err := validateEntry(e); err != nil {
 				return errors.Join(ErrStateCorrupt, err)
+			}
+			if e.Kind == KindProfileEntry {
+				if !validPlaceStatePath(rel) {
+					return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: profile entry path", ErrUnsafeStateValue))
+				}
+				identity := rel + "\x00" + e.Container + "\x00" + e.Key
+				if _, duplicate := seenProfileEntries[identity]; duplicate {
+					return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: duplicate profile entry identity", ErrUnsafeStateValue))
+				}
+				seenProfileEntries[identity] = struct{}{}
+				activeProfileEntries[e.Resource+"\x00"+identity] = struct{}{}
+				pkg, ok := placePackages[e.Resource]
+				if !ok || pkg.Binding.ProfileDigest != e.ProfileDigest {
+					return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: profile entry package binding", ErrUnsafeStateValue))
+				}
 			}
 		}
 		seenSatisfactions := make(map[string]struct{}, len(fs.HookSatisfactions))
@@ -380,6 +428,49 @@ func validateRecord(r *Record, canonicalRoot, rootKey string) error {
 		Packages: r.PlacePackages, Directories: r.PlaceDirectories,
 	}); err != nil {
 		return errors.Join(ErrStateCorrupt, err)
+	}
+	ceded := make(map[string]struct{}, len(r.CededProfileEntries))
+	for _, entry := range r.CededProfileEntries {
+		if !canonicalPlaceHash(entry.PackageID) || !validPlaceStatePath(entry.File) ||
+			!nameutil.IsOwnershipToken(entry.Container) || !targetprofile.ValidProfileEntryKey(entry.Key) {
+			return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: invalid ceded profile entry", ErrUnsafeStateValue))
+		}
+		if _, ok := placePackages[entry.PackageID]; !ok {
+			return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: ceded profile entry package binding", ErrUnsafeStateValue))
+		}
+		key := entry.PackageID + "\x00" + entry.File + "\x00" + entry.Container + "\x00" + entry.Key
+		if _, duplicate := ceded[key]; duplicate {
+			return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: duplicate ceded profile entry", ErrUnsafeStateValue))
+		}
+		if _, active := activeProfileEntries[key]; active {
+			return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: active and ceded profile entry", ErrUnsafeStateValue))
+		}
+		ceded[key] = struct{}{}
+	}
+	for _, pkg := range r.PlacePackages {
+		if len(pkg.Files) != 0 {
+			continue
+		}
+		if slices.ContainsFunc(r.CededProfileEntries, func(entry CededProfileEntry) bool {
+			return entry.PackageID == pkg.ID
+		}) {
+			continue
+		}
+		hasEntry := false
+		for _, file := range r.Files {
+			for _, entry := range file.Entries {
+				if entry.Kind == KindProfileEntry && entry.Resource == pkg.ID {
+					hasEntry = true
+					break
+				}
+			}
+			if hasEntry {
+				break
+			}
+		}
+		if !hasEntry {
+			return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: fragment-only package has no owned entries", ErrUnsafeStateValue))
+		}
 	}
 	return nil
 }
@@ -561,6 +652,8 @@ func (s *Store) nextRecordMeta(current *Record, rel string, contentDigest string
 		next.Generation = current.Generation + 1
 		next.PlacePackages = clonePlacePackages(current.PlacePackages)
 		next.PlaceDirectories = append([]dependencytxn.PlaceDirectory(nil), current.PlaceDirectories...)
+		next.CededProfileEntries = append([]CededProfileEntry(nil), current.CededProfileEntries...)
+		next.HerdrKeysWarning = current.HerdrKeysWarning
 		for k, v := range current.Files {
 			next.Files[k] = v
 		}

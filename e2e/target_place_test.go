@@ -263,6 +263,16 @@ func assertTargetPlaceInvocationCoverage(t *testing.T) {
 }
 
 func runTargetPlaceConfirmation(t *testing.T, env *Env, extra map[string]string, args ...string) []byte {
+	stdout, _ := runTargetPlaceConfirmationWithOutput(t, env, extra, args...)
+	return stdout
+}
+
+func runTargetPlaceConfirmationWithOutput(
+	t *testing.T,
+	env *Env,
+	extra map[string]string,
+	args ...string,
+) ([]byte, []byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -316,5 +326,5 @@ func runTargetPlaceConfirmation(t *testing.T, env *Env, extra map[string]string,
 	case <-ctx.Done():
 		t.Fatalf("interactive %s exited before PTY output drained:\n%s", strings.Join(args, " "), output.String())
 	}
-	return stdout.Bytes()
+	return stdout.Bytes(), []byte(output.String())
 }

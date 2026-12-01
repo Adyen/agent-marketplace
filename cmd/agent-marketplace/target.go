@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -169,10 +170,14 @@ func newTargetRetireCmd() *cobra.Command {
 				return err
 			}
 			preview := prepared.Preview()
+			entryPreview := ""
+			if len(preview.RemoveEntries) != 0 {
+				entryPreview = "Remove aggregate entries:\n" + formatRetirementEntries(preview.RemoveEntries) + "\n"
+			}
 			if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
-				"Retire installation %s for target %s at %q (state %q)?\nRemove:\n%s\nCede:\n%s\nType yes to retire: ",
+				"Retire installation %s for target %s at %q (state %q)?\nRemove:\n%s\nCede:\n%s\n%sType yes to retire: ",
 				preview.InstallationID, preview.TargetID, preview.CanonicalRoot, preview.StateRoot,
-				formatRetirementPaths(preview.Remove), formatRetirementPaths(preview.Ceded)); err != nil {
+				formatRetirementPaths(preview.Remove), formatRetirementPaths(preview.Ceded), entryPreview); err != nil {
 				return err
 			}
 			if err := confirmTargetLine(in, "retirement"); err != nil {
@@ -182,8 +187,14 @@ func newTargetRetireCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Retired %s. Removed: %s. Ceded: %s.\n",
-				preview.InstallationID, formatRetirementPaths(result.Removed), formatRetirementPaths(result.Ceded))
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Retired %s. Removed: %s. Ceded: %s.\n",
+				preview.InstallationID, formatRetirementPaths(result.Removed), formatRetirementPaths(result.Ceded)); err != nil {
+				return err
+			}
+			if len(result.RemovedEntries) != 0 {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed aggregate entries: %s\n",
+					formatRetirementEntries(result.RemovedEntries))
+			}
 			return err
 		},
 	}
@@ -197,6 +208,17 @@ func formatRetirementPaths(paths []string) string {
 		return "(none)"
 	}
 	return strings.Join(paths, ", ")
+}
+
+func formatRetirementEntries(entries []string) string {
+	if len(entries) == 0 {
+		return "(none)"
+	}
+	quoted := make([]string, len(entries))
+	for i, entry := range entries {
+		quoted[i] = strconv.Quote(entry)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 func newTargetVerifyCmd() *cobra.Command {

@@ -12,15 +12,21 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/internal/place"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
 type placeRetirementPlan struct {
-	Projection ownership.PlaceProjection
-	Prunes     []dependencytxn.PlacePrune
-	Ceded      []string
+	Projection       ownership.PlaceProjection
+	Prunes           []dependencytxn.PlacePrune
+	Writes           []dependencytxn.PlaceWrite
+	Generations      []placeAggregateGeneration
+	Ceded            []string
+	AggregateCeded   []string
+	AggregateRemoved map[string][]string
 	// Unproven paths must block committing Projection and preserve their files.
 	Unproven []string
 }
@@ -174,8 +180,11 @@ func planPlacePackageRemoval(
 	}
 	retiring := make([]ownership.PlacePackage, 0)
 	next := ownership.PlaceProjection{
-		Packages:    make([]ownership.PlacePackage, 0, len(installed.Packages)),
-		Directories: append([]dependencytxn.PlaceDirectory(nil), installed.Directories...),
+		Packages:            make([]ownership.PlacePackage, 0, len(installed.Packages)),
+		Directories:         append([]dependencytxn.PlaceDirectory(nil), installed.Directories...),
+		ProfileEntries:      append([]ownership.ProfileEntry(nil), installed.ProfileEntries...),
+		CededProfileEntries: append([]ownership.CededProfileEntry(nil), installed.CededProfileEntries...),
+		HerdrKeysWarning:    installed.HerdrKeysWarning,
 	}
 	retiredIDs := make(map[string]struct{})
 	for _, pkg := range installed.Packages {
@@ -194,6 +203,89 @@ func planPlacePackageRemoval(
 		return result, nil
 	}
 	sort.Slice(retiring, func(i, j int) bool { return retiring[i].ID < retiring[j].ID })
+	removed := make(map[string]struct{}, len(retiredIDs))
+	for id := range retiredIDs {
+		removed[id] = struct{}{}
+	}
+	documents := make(map[string]materialize.ProfileAggregateDocument)
+	aggregateState := make(map[string]dependencytxn.PlaceWrite)
+	for _, entry := range installed.ProfileEntries {
+		raw, identity, readErr := root.ReadFile(filepath.FromSlash(entry.File), dependencytxn.PlaceFileLimit)
+		if errors.Is(readErr, fs.ErrNotExist) {
+			documents[entry.File] = materialize.ProfileAggregateDocument{}
+			continue
+		}
+		if readErr != nil {
+			return placeRetirementPlan{}, fmt.Errorf("read profile aggregate %s for retirement: %w", entry.File, readErr)
+		}
+		documents[entry.File] = materialize.ProfileAggregateDocument{Bytes: raw, Exists: true}
+		parent := root.Identity()
+		parentPath := filepath.Dir(filepath.FromSlash(entry.File))
+		if parentPath != "." {
+			parentDir, err := root.OpenPath(parentPath)
+			if err != nil {
+				return placeRetirementPlan{}, err
+			}
+			parent = parentDir.Identity()
+			if err := parentDir.Close(); err != nil {
+				return placeRetirementPlan{}, err
+			}
+		}
+		aggregateState[entry.File] = dependencytxn.PlaceWrite{
+			Path: entry.File, Expected: dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+			ExpectedMode: identity.Mode.Perm(), Mode: identity.Mode.Perm(), Parent: &parent,
+		}
+	}
+	aggregatePlan, err := materialize.PlanProfileAggregates(
+		targetprofile.Profile{}, nil, installed.ProfileEntries, installed.CededProfileEntries, documents,
+		removed, installed.HerdrKeysWarning,
+	)
+	if err != nil {
+		return placeRetirementPlan{}, err
+	}
+	for _, pkg := range retiring {
+		if reasons := aggregatePlan.Refused[pkg.ID]; len(reasons) != 0 {
+			return placeRetirementPlan{}, fmt.Errorf(
+				"target.place.aggregate-retirement-refused: package %s: %s",
+				pkg.ID, strings.Join(reasons, "; "),
+			)
+		}
+	}
+	next.ProfileEntries = aggregatePlan.Entries
+	next.CededProfileEntries = aggregatePlan.Tombstones
+	if len(next.ProfileEntries) == 0 {
+		next.ProfileEntries = nil
+		if len(installed.ProfileEntries) > 0 {
+			next.ProfileEntries = []ownership.ProfileEntry{}
+		}
+	}
+	if len(next.CededProfileEntries) == 0 {
+		next.CededProfileEntries = nil
+		if len(installed.CededProfileEntries) > 0 {
+			next.CededProfileEntries = []ownership.CededProfileEntry{}
+		}
+	}
+	if len(aggregatePlan.Writes) > 0 {
+		next.AggregateDigests = make(map[string]string, len(aggregatePlan.Writes))
+	}
+	preparedAggregates := make(map[string]placeAggregateGeneration, len(aggregatePlan.Writes))
+	for rel, raw := range aggregatePlan.Writes {
+		write := aggregateState[rel]
+		generation, err := packagegen.PlanPlaceAggregate(raw, write.Mode)
+		if err != nil {
+			return placeRetirementPlan{}, fmt.Errorf("plan place aggregate generation %s: %w", rel, err)
+		}
+		write.Digest = dependencytxn.Digest(raw)
+		write.Size = int64(len(raw))
+		write.GenerationKey = generation.Key
+		write.SourcePath = packagegen.PlaceAggregateSource
+		aggregateState[rel] = write
+		preparedAggregates[rel] = placeAggregateGeneration{
+			Path:    rel,
+			Desired: append([]byte(nil), raw...), Mode: write.Mode, Generation: generation,
+		}
+		next.AggregateDigests[rel] = ownership.Digest(raw)
+	}
 	for _, pkg := range next.Packages {
 		for _, dependencyID := range pkg.Requires {
 			if _, retiresDependency := retiredIDs[dependencyID]; retiresDependency {
@@ -266,7 +358,17 @@ func planPlacePackageRemoval(
 	if len(planned.Refused) > 0 {
 		return placeRetirementPlan{}, fmt.Errorf("plan installed place retirement: package paths have conflicting ownership")
 	}
-	result := placeRetirementPlan{Projection: next, Unproven: unproven}
+	result := placeRetirementPlan{
+		Projection: next, Unproven: unproven,
+		AggregateCeded:   append([]string(nil), aggregatePlan.CededEntries...),
+		AggregateRemoved: aggregatePlan.RemovedEntries,
+	}
+	for rel := range aggregatePlan.Writes {
+		result.Writes = append(result.Writes, aggregateState[rel])
+		result.Generations = append(result.Generations, preparedAggregates[rel])
+	}
+	sort.Slice(result.Writes, func(i, j int) bool { return result.Writes[i].Path < result.Writes[j].Path })
+	sort.Slice(result.Generations, func(i, j int) bool { return result.Generations[i].Path < result.Generations[j].Path })
 	for _, ceded := range planned.Ceded {
 		if _, proven := provenParents[ceded.File.Path]; proven {
 			result.Ceded = append(result.Ceded, ceded.File.Path)

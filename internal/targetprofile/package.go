@@ -61,6 +61,7 @@ type packageSidecar struct {
 	Kind          string               `yaml:"kind"`
 	Name          string               `yaml:"name"`
 	Files         []packageFileMapping `yaml:"files"`
+	Fragments     []ImportFragment     `yaml:"fragments"`
 	DisplayFiles  []string             `yaml:"display_files"`
 	ContentDigest *string              `yaml:"content_digest"`
 	MappingDigest *string              `yaml:"mapping_digest"`
@@ -72,6 +73,15 @@ type packageFileMapping struct {
 	SourcePath      string `yaml:"source_path"`
 	DestinationPath string `yaml:"destination_path"`
 }
+
+type fragmentPayloadError struct {
+	source string
+	err    error
+}
+
+func (e *fragmentPayloadError) Error() string { return e.err.Error() }
+
+func (e *fragmentPayloadError) Unwrap() error { return e.err }
 
 // LoadPackage reads one exact-profile scoped package without writing or executing it.
 func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byte, profileIdentity Identity, limits PackageLimits) (LoadedPackage, error) {
@@ -114,20 +124,43 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	if sidecar.TargetID != targetID || sidecar.Kind != kind || sidecar.Name != name {
 		return LoadedPackage{}, fmt.Errorf("%s: sidecar identity does not match request", packageSidecarInvalidCode)
 	}
-	if len(sidecar.Files) == 0 || len(sidecar.Files) > limits.FileCount {
+	kindProfile := profile.Kinds[localKind]
+	if len(sidecar.Files)+len(sidecar.Fragments) == 0 ||
+		len(sidecar.Files)+len(sidecar.Fragments)+len(sidecar.DisplayFiles) > limits.FileCount ||
+		len(sidecar.Files) == 0 && (len(sidecar.Fragments) == 0 || len(kindProfile.Into) != 0) {
 		return LoadedPackage{}, fmt.Errorf("%s: package file count is empty or exceeds limit", packageLimitsExceededCode)
 	}
-	mapped := make(map[string]string, len(sidecar.Files))
-	files := make([]PackageFile, 0, len(sidecar.Files))
+	mapped := make(map[string]PackageFile, len(sidecar.Files)+len(sidecar.Fragments))
 	for _, file := range sidecar.Files {
 		if !validProfileRelativePath(file.SourcePath) {
 			return LoadedPackage{}, fmt.Errorf("%s: invalid mapped path", packageSidecarInvalidCode)
 		}
-		if _, ok := mapped[file.SourcePath]; ok {
+		if _, exists := mapped[file.SourcePath]; exists {
 			return LoadedPackage{}, fmt.Errorf("%s: duplicate source mapping", packageSidecarInvalidCode)
 		}
-		mapped[file.SourcePath] = file.DestinationPath
-		files = append(files, PackageFile{SourcePath: file.SourcePath, DestinationPath: file.DestinationPath})
+		mapped[file.SourcePath] = PackageFile{
+			SourcePath: file.SourcePath, DestinationPath: file.DestinationPath,
+		}
+	}
+	for _, fragment := range sidecar.Fragments {
+		if !validProfileRelativePath(fragment.SourcePath) {
+			return LoadedPackage{}, fmt.Errorf("%s: invalid fragment path", packageSidecarInvalidCode)
+		}
+		if _, exists := mapped[fragment.SourcePath]; exists {
+			return LoadedPackage{}, fmt.Errorf("%s: duplicate package source path", packageSidecarInvalidCode)
+		}
+		aggregate, exists := profile.Aggregates[fragment.Aggregate]
+		if !exists || !slices.Contains(kindProfile.Aggregates, fragment.Aggregate) ||
+			fragment.SourcePath != aggregate.Fragment {
+			return LoadedPackage{}, fmt.Errorf("%s: invalid aggregate fragment declaration", packageSidecarInvalidCode)
+		}
+		mapped[fragment.SourcePath] = PackageFile{
+			SourcePath: fragment.SourcePath, DestinationPath: aggregate.File, Aggregate: fragment.Aggregate,
+		}
+	}
+	files := make([]PackageFile, 0, len(mapped))
+	for _, file := range mapped {
+		files = append(files, file)
 	}
 	if err := ValidatePackageDestinations(profile, kind, files); err != nil {
 		return LoadedPackage{}, err
@@ -153,6 +186,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	if err != nil {
 		return LoadedPackage{}, err
 	}
+	if err := ValidatePackageDestinations(profile, kind, files); err != nil {
+		return LoadedPackage{}, err
+	}
 	if len(mapped) != 0 {
 		return LoadedPackage{}, fmt.Errorf("%s: mapped payload file is missing", packagePayloadInvalidCode)
 	}
@@ -167,6 +203,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 		sidecar.MappingDigest != nil && *sidecar.MappingDigest != binding.DeliveryMappingDigest {
 		return LoadedPackage{}, fmt.Errorf("%s: claimed digest does not match package", packageClaimMismatchCode)
 	}
+	slices.SortFunc(files, func(a, b PackageFile) int {
+		return strings.Compare(a.SourcePath, b.SourcePath)
+	})
 	return LoadedPackage{Binding: binding, Files: files, Metadata: sidecar.Metadata}, nil
 }
 
@@ -191,6 +230,9 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 	}
 	packageRoot := "mods/" + name
 	for _, file := range files {
+		if file.Aggregate != "" {
+			continue
+		}
 		if kind == "herdr-app/layout" && herdrPlaceholderPattern.Match(file.Bytes) {
 			return fmt.Errorf("marketplace.package.layout-incomplete: unresolved layout placeholder")
 		}
@@ -247,6 +289,27 @@ func ValidatePackageDestinations(profile Profile, scopedKind string, files []Pac
 			return fmt.Errorf("%s: duplicate destination path", packageDestinationInvalidCode)
 		}
 		seen[dst] = struct{}{}
+		if file.Aggregate != "" {
+			declaration, exists := profile.Aggregates[file.Aggregate]
+			if !exists || !slices.Contains(kind.Aggregates, file.Aggregate) ||
+				dst != declaration.File || file.SourcePath != declaration.Fragment {
+				return fmt.Errorf("%s: aggregate fragment is not declared for this kind", packageDestinationInvalidCode)
+			}
+			if file.Bytes != nil {
+				if _, err := DecodeAggregateFragment(profile, scopedKind, file.Aggregate, file.Bytes); err != nil {
+					return &fragmentPayloadError{
+						source: file.SourcePath,
+						err:    fmt.Errorf("%s: %w", packagePayloadInvalidCode, err),
+					}
+				}
+			}
+			continue
+		}
+		for _, declaration := range profile.Aggregates {
+			if aggregatePathsConflict(dst, declaration.File) {
+				return fmt.Errorf("%s: destination overlaps a declared aggregate file", packageDestinationInvalidCode)
+			}
+		}
 		if !slices.Contains(kind.SupportFiles, dst) && !slices.ContainsFunc(kind.Into, func(prefix string) bool {
 			return strings.HasPrefix(dst, prefix)
 		}) {
@@ -295,13 +358,32 @@ func validatePackageSidecarScalars(root *yaml.Node) error {
 		}
 	}
 	files := mappingValue(root, "files")
-	if files == nil || files.Kind != yaml.SequenceNode || len(files.Content) == 0 {
-		return fmt.Errorf("%s: files must be a non-empty sequence", packageSidecarInvalidCode)
+	fragments := mappingValue(root, "fragments")
+	if files != nil && files.Kind != yaml.SequenceNode {
+		return fmt.Errorf("%s: files must be a sequence", packageSidecarInvalidCode)
 	}
-	for _, file := range files.Content {
-		if file.Kind != yaml.MappingNode || !isYAMLStringScalar(mappingValue(file, "source_path")) ||
-			!isYAMLStringScalar(mappingValue(file, "destination_path")) {
-			return fmt.Errorf("%s: file paths must be string scalars", packageSidecarInvalidCode)
+	if fragments != nil && fragments.Kind != yaml.SequenceNode {
+		return fmt.Errorf("%s: fragments must be a sequence", packageSidecarInvalidCode)
+	}
+	if (files == nil || len(files.Content) == 0) &&
+		(fragments == nil || len(fragments.Content) == 0) {
+		return fmt.Errorf("%s: files or fragments must be non-empty", packageSidecarInvalidCode)
+	}
+	if files != nil {
+		for _, file := range files.Content {
+			if file.Kind != yaml.MappingNode || !isYAMLStringScalar(mappingValue(file, "source_path")) ||
+				!isYAMLStringScalar(mappingValue(file, "destination_path")) {
+				return fmt.Errorf("%s: file paths must be string scalars", packageSidecarInvalidCode)
+			}
+		}
+	}
+	if fragments != nil {
+		for _, fragment := range fragments.Content {
+			if fragment.Kind != yaml.MappingNode ||
+				!isYAMLStringScalar(mappingValue(fragment, "aggregate")) ||
+				!isYAMLStringScalar(mappingValue(fragment, "source_path")) {
+				return fmt.Errorf("%s: fragment fields must be strings", packageSidecarInvalidCode)
+			}
 		}
 	}
 	for _, field := range []string{"content_digest", "mapping_digest"} {
@@ -370,7 +452,7 @@ func validatePackageDisplayFiles(files []string) error {
 	return nil
 }
 
-func readPackagePayload(payload *fsboundary.Dir, mapped map[string]string, limits PackageLimits, remaining *int64) ([]PackageFile, error) {
+func readPackagePayload(payload *fsboundary.Dir, mapped map[string]PackageFile, limits PackageLimits, remaining *int64) ([]PackageFile, error) {
 	native, err := payload.NativeRoot()
 	if err != nil {
 		return nil, fmt.Errorf("%s: capture payload tree: %w", packagePayloadInvalidCode, err)
@@ -393,7 +475,7 @@ func readPackagePayload(payload *fsboundary.Dir, mapped map[string]string, limit
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("%s: non-regular payload leaf", packagePayloadInvalidCode)
 		}
-		destination, ok := mapped[name]
+		file, ok := mapped[name]
 		if !ok {
 			return fmt.Errorf("%s: unmapped payload file %q", packagePayloadInvalidCode, name)
 		}
@@ -405,7 +487,9 @@ func readPackagePayload(payload *fsboundary.Dir, mapped map[string]string, limit
 		if mode != 0o644 && mode != 0o755 {
 			return fmt.Errorf("%s: unsupported payload file mode", packageModeInvalidCode)
 		}
-		files = append(files, PackageFile{SourcePath: name, DestinationPath: destination, Mode: mode, Bytes: data})
+		file.Mode = mode
+		file.Bytes = data
+		files = append(files, file)
 		delete(mapped, name)
 		return nil
 	})

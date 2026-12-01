@@ -15,6 +15,7 @@ import (
 type PackageFile struct {
 	SourcePath      string
 	DestinationPath string
+	Aggregate       string
 	Mode            fs.FileMode
 	Bytes           []byte
 }
@@ -60,7 +61,14 @@ func BuildBinding(profile Identity, files []PackageFile) (Binding, error) {
 	content := sha256.New()
 	writeBindingDomain(content, "agent-marketplace/host-package-content/v1")
 	mapping := sha256.New()
-	writeBindingDomain(mapping, "agent-marketplace/host-package-mapping/v1")
+	mappingDomain := "agent-marketplace/host-package-mapping/v1"
+	for _, file := range ordered {
+		if file.Aggregate != "" {
+			mappingDomain = "agent-marketplace/host-package-mapping/aggregate-v1"
+			break
+		}
+	}
+	writeBindingDomain(mapping, mappingDomain)
 	for _, file := range ordered {
 		source := []byte(file.SourcePath)
 		writeBindingField(content, source)
@@ -73,6 +81,9 @@ func BuildBinding(profile Identity, files []PackageFile) (Binding, error) {
 
 		writeBindingField(mapping, source)
 		writeBindingField(mapping, []byte(file.DestinationPath))
+		if mappingDomain != "agent-marketplace/host-package-mapping/v1" {
+			writeBindingField(mapping, []byte(file.Aggregate))
+		}
 	}
 
 	return Binding{

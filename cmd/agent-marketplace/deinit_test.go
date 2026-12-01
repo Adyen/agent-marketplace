@@ -171,8 +171,11 @@ func TestDeinitPurgePreservesPendingPublication(t *testing.T) {
 	if err := dependencytxn.CheckPending(stateDir); !errors.Is(err, dependencytxn.ErrRecoveryRequired) {
 		t.Fatalf("lost pending journal: %v", err)
 	}
-	if err := dependencytxn.Recover(context.Background(), stateDir); err != nil {
-		t.Fatal(err)
+	if out, err := executeCommand("deinit", "--scope", "repo"); err != nil {
+		t.Fatalf("deinit without purge did not recover the pending publication: %v\n%s", err, out)
+	}
+	if got, err := os.ReadFile(lockPath); err != nil || string(got) != "new-lock" {
+		t.Fatalf("lock after deinit recovery: %q, %v", got, err)
 	}
 	if out, err := executeCommand("deinit", "--scope", "repo", "--purge-config"); err != nil {
 		t.Fatalf("purge after recovery: %v\n%s", err, out)

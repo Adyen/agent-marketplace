@@ -117,6 +117,7 @@ type PlaceSyncResult struct {
 	Skipped              []error
 	Committed            map[string]dependencytxn.PlaceResult
 	Ceded                map[string][]string
+	AggregateWarnings    []error
 	RequirementWarnings  []error
 	VerificationWarnings []error
 }
@@ -206,7 +207,8 @@ func syncPlaceUpserts(
 	if err != nil {
 		return result, err
 	}
-	for _, group := range groups {
+	filteredGroups := make([]*placeSyncGroup, len(groups))
+	for i, group := range groups {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -216,14 +218,25 @@ func syncPlaceUpserts(
 		if err != nil {
 			return result, fmt.Errorf("commit place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		result.Committed[group.identity.TargetID] = committed
+		result.Committed[group.identity.TargetID] = committed.PlaceResult
+		for _, warning := range committed.Warnings {
+			result.AggregateWarnings = append(result.AggregateWarnings, errors.New(warning))
+		}
 		if len(ceded) > 0 {
 			if result.Ceded == nil {
 				result.Ceded = make(map[string][]string)
 			}
 			result.Ceded[group.identity.TargetID] = append([]string(nil), ceded...)
 		}
-		requirementWarnings, err := placeRequirementWarnings(group)
+		filtered := *group
+		filtered.packages = make([]marketplace.ResolvedPlacePackage, 0, len(group.packages))
+		for _, pkg := range group.packages {
+			if _, refused := committed.refused[placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)]; !refused {
+				filtered.packages = append(filtered.packages, pkg)
+			}
+		}
+		filteredGroups[i] = &filtered
+		requirementWarnings, err := placeRequirementWarnings(&filtered)
 		if err != nil {
 			if ctx.Err() != nil {
 				return result, ctx.Err()
@@ -235,7 +248,7 @@ func syncPlaceUpserts(
 		}
 	}
 	if repoRoot != "" {
-		result.VerificationWarnings, err = runPlaceInitialLoadChecks(ctx, groups, environment, repoRoot)
+		result.VerificationWarnings, err = runPlaceInitialLoadChecks(ctx, filteredGroups, environment, repoRoot)
 		if err != nil {
 			return result, err
 		}
@@ -520,7 +533,7 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		if err != nil {
 			return result, fmt.Errorf("check place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		if prepared.changed {
+		if prepared.changed || len(prepared.profileAggregates.Refused) != 0 {
 			result.Drift = append(result.Drift, group.identity.TargetID)
 		}
 	}
