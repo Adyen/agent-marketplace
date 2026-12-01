@@ -222,7 +222,6 @@ mapping_digest: "` + imported.Binding.DeliveryMappingDigest + `"
 	}
 }
 
-// spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
 func TestImportLocalPackageRejectsWholeFileMappingToUnboundAggregate(t *testing.T) {
 	profileBytes := []byte(strings.Replace(string(profileWithAggregateDeclarations()),
 		"verify: initial-load, aggregates: [keys]}", "verify: initial-load, support_files: [keys.json]}", 1))
@@ -245,10 +244,6 @@ func TestImportLocalPackageRejectsWholeFileMappingToUnboundAggregate(t *testing.
 // spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
 func TestImportLocalPackageRejectsUndeclaredAggregateContainer(t *testing.T) {
 	profileBytes := profileWithAggregateDeclarations()
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "keys.json"), []byte(`{"shells":{"user":{"key":"alt+x"}}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
 target_id: invented-app
 kind: invented-app/shortcuts
@@ -257,10 +252,95 @@ fragments:
   - aggregate: keys
     source_path: keys.json
 `)
-	_, err := ImportLocalPackage(profileBytes, source, manifest, importTestLimits())
-	var importErr *ImportError
-	if !errors.As(err, &importErr) || importErr.Code != "target.import.destination-invalid" {
-		t.Fatalf("ImportLocalPackage() error = %v, want target.import.destination-invalid", err)
+	tests := []struct {
+		name      string
+		container string
+		accept    bool
+	}{
+		{"unkeyed list", "shells", false},
+		{"container with spaces", "mod:my layout", false},
+		{"container exceeds ownership token limit", "mod:" + strings.Repeat("a", 125), false},
+		{"valid scoped container", "mod:My_Layout-2.0", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := t.TempDir()
+			fragment := []byte(fmt.Sprintf("{%q:{\"user\":{\"key\":\"alt+x\"}}}", tt.container))
+			if err := os.WriteFile(filepath.Join(source, "keys.json"), fragment, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := ImportLocalPackage(profileBytes, source, manifest, importTestLimits())
+			if tt.accept {
+				if err != nil {
+					t.Fatalf("ImportLocalPackage() rejected valid container %q: %v", tt.container, err)
+				}
+				return
+			}
+			var importErr *ImportError
+			if !errors.As(err, &importErr) || importErr.Code != "target.import.destination-invalid" {
+				t.Fatalf("ImportLocalPackage() error = %v, want target.import.destination-invalid", err)
+			}
+		})
+	}
+}
+
+// spec: target-profile-import/malformed-import-manifests-refuse-before-accepting-a-package
+func TestImportLocalPackageRejectsInvalidFragmentManifest(t *testing.T) {
+	profileBytes := profileWithAggregateDeclarations()
+	source := newImportTestSource(t)
+	if err := os.WriteFile(filepath.Join(source, "keys.json"), []byte(`{"global":{"escape":{"key":"alt+x"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	validFragment := `fragments:
+  - aggregate: keys
+    source_path: keys.json
+`
+	unboundProfile := strings.Replace(string(profileBytes), ", aggregates: [keys]", "", 1)
+	fragmentOnlyMod := `apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/mod
+name: sample-links
+fragments:
+  - aggregate: keys
+    source_path: keys.json
+`
+	tests := []struct {
+		name, profile, manifest, code, path, detail string
+	}{
+		{
+			"unknown fragment field", string(profileBytes),
+			validTargetImportYAML + `fragments:
+  - aggregate: keys
+    source_path: keys.json
+    unexpected: true
+`,
+			"target.import.manifest-invalid", "manifest", "unexpected",
+		},
+		{
+			"aggregate not bound to kind", unboundProfile, validTargetImportYAML + validFragment,
+			"target.import.fragment-invalid", "keys.json", "",
+		},
+		{
+			"aggregate is undefined", string(profileBytes),
+			validTargetImportYAML + strings.Replace(validFragment, "aggregate: keys", "aggregate: nonexistent", 1),
+			"target.import.fragment-invalid", "keys.json", "",
+		},
+		{
+			"fragment-only kind still requires mappings", string(profileBytes), fragmentOnlyMod,
+			"target.import.manifest-invalid", "manifest.mappings", "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ImportLocalPackage([]byte(tt.profile), source, []byte(tt.manifest), importTestLimits())
+			var importErr *ImportError
+			if !errors.As(err, &importErr) || importErr.Code != tt.code || importErr.Path != tt.path {
+				t.Fatalf("ImportLocalPackage() error = %v, want %s at %s", err, tt.code, tt.path)
+			}
+			if tt.detail != "" && !strings.Contains(err.Error(), tt.detail) {
+				t.Fatalf("ImportLocalPackage() error = %v, want detail containing %q", err, tt.detail)
+			}
+		})
 	}
 }
 

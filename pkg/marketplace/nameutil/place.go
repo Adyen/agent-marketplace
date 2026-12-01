@@ -16,6 +16,7 @@ const PlacePackageInspectionPath = "PLACE-PACKAGE.json"
 const TargetProfileInspectionPath = "TARGET-PROFILE.yaml"
 
 var encodedPathSeparator = regexp.MustCompile("(?i)%(25)*(2f|5c)")
+var ownershipToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // IsTargetIdentifier reports whether value follows the place target identifier grammar.
 func IsTargetIdentifier(value string) bool {
@@ -30,6 +31,9 @@ func IsTargetIdentifier(value string) bool {
 	}
 	return true
 }
+
+// IsOwnershipToken reports whether value fits durable ownership metadata.
+func IsOwnershipToken(value string) bool { return ownershipToken.MatchString(value) }
 
 // SplitPlaceKind separates a structured scoped kind into its target and local kind.
 func SplitPlaceKind(kind string) (targetID, localKind string, ok bool) {

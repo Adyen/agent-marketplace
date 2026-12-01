@@ -80,6 +80,37 @@ func TestTargetProfileParseAcceptsDeclaredAggregatesAndFragmentOnlyKinds(t *test
 	}
 }
 
+func TestTargetProfileParseRefusesInvalidAggregateDeclarations(t *testing.T) {
+	raw := string(profileWithAggregateDeclarations())
+	tests := []struct {
+		name, before, after, diagnostic string
+	}{
+		{"aggregate file traversal", "file: keys.json", "file: ../keys.json", "invalid aggregate declaration"},
+		{"fragment traversal", "fragment: keys.json", "fragment: ../keys.json", "invalid aggregate declaration"},
+		{"unsupported format", "format: json", "format: yaml", "invalid aggregate declaration"},
+		{"invalid edit policy", "on_edit: cede", "on_edit: sometimes", "invalid aggregate declaration"},
+		{"empty containers", `containers: [global, "mod:*"]`, "containers: []", "invalid aggregate declaration"},
+		{"duplicate container", `containers: [global, "mod:*"]`, "containers: [global, global]", "invalid or duplicate aggregate container"},
+		{
+			"overlapping aggregate files", "on_edit: cede}}\n",
+			"on_edit: cede}, other: {file: keys.json, format: json, fragment: other.json, containers: [global], on_edit: cede}}\n",
+			"aggregate files overlap",
+		},
+		{"undefined aggregate binding", "aggregates: [keys]", "aggregates: [other]", "kind references an undefined aggregate"},
+		{"duplicate aggregate binding", "aggregates: [keys]", "aggregates: [keys, keys]", "kind references a duplicate aggregate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := []byte(strings.Replace(raw, tt.before, tt.after, 1))
+			_, err := Parse(data, profileIdentity(data, "invented-app"))
+			if err == nil || !strings.HasPrefix(err.Error(), profileInvalidCode+":") ||
+				!strings.Contains(err.Error(), tt.diagnostic) {
+				t.Fatalf("Parse() error = %v, want %s diagnostic containing %q", err, profileInvalidCode, tt.diagnostic)
+			}
+		})
+	}
+}
+
 func TestTargetProfileParseAllowsProfilesWithoutCommands(t *testing.T) {
 	data := profileWithoutCommandRoles()
 	profile, err := Parse(data, profileIdentity(data, "invented-app"))

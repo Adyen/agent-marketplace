@@ -19,6 +19,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // stateVersion is the on-disk schema version. A record with an unknown version
@@ -158,13 +159,6 @@ type ProfileEntry struct {
 	Entry         Entry
 }
 
-// safeToken matches the only shapes allowed in a state or metadata string
-// field. A command string, prompt body, matcher, URL, header value, or secret
-// blob effectively always contains a space, quote, slash, brace, or equals
-// sign, so this rejects them; the identities the plan permits (an MCP server
-// object key, a hook event name, a resource name) all pass.
-var safeToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-
 // digestPattern matches the exact digest shape produced by Digest.
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -242,7 +236,7 @@ func coded(code, file string, err error) *diag.CodedError {
 func validateEntry(e Entry) error {
 	switch e.Kind {
 	case KindMcpServer:
-		if !safeToken.MatchString(e.Key) {
+		if !nameutil.IsOwnershipToken(e.Key) {
 			return fmt.Errorf("%w: mcp-server entry key", ErrUnsafeStateValue)
 		}
 	case KindHook:
@@ -267,10 +261,10 @@ func validateEntry(e Entry) error {
 	default:
 		return fmt.Errorf("%w: unknown entry kind", ErrUnsafeStateValue)
 	}
-	if !safeToken.MatchString(e.Container) {
+	if !nameutil.IsOwnershipToken(e.Container) {
 		return fmt.Errorf("%w: entry container", ErrUnsafeStateValue)
 	}
-	if !safeToken.MatchString(e.Resource) {
+	if !nameutil.IsOwnershipToken(e.Resource) {
 		return fmt.Errorf("%w: entry resource name", ErrUnsafeStateValue)
 	}
 	if e.Kind != KindProfileEntry && e.ProfileDigest != "" {
@@ -283,9 +277,9 @@ func validateEntry(e Entry) error {
 	for _, ref := range e.PluginGenerations {
 		if !pluginDigestToken.MatchString(ref.InstanceKey) ||
 			!pluginDigestToken.MatchString(ref.GenerationKey) ||
-			!safeToken.MatchString(ref.Name) ||
-			!safeToken.MatchString(ref.Target) ||
-			!safeToken.MatchString(ref.Scope) {
+			!nameutil.IsOwnershipToken(ref.Name) ||
+			!nameutil.IsOwnershipToken(ref.Target) ||
+			!nameutil.IsOwnershipToken(ref.Scope) {
 			return fmt.Errorf("%w: plugin generation reference", ErrUnsafeStateValue)
 		}
 		if generation, exists := seenPluginGenerations[ref.InstanceKey]; exists {
@@ -309,7 +303,7 @@ func validateEntry(e Entry) error {
 		return fmt.Errorf("%w: source evidence is valid only on hook entries", ErrUnsafeStateValue)
 	}
 	for _, ev := range e.SourceEvidence {
-		if !safeToken.MatchString(ev.Resource) {
+		if !nameutil.IsOwnershipToken(ev.Resource) {
 			return fmt.Errorf("%w: source evidence resource name", ErrUnsafeStateValue)
 		}
 		if !digestPattern.MatchString(ev.SourceDigest) {
@@ -322,10 +316,10 @@ func validateEntry(e Entry) error {
 func validPluginRegistrationKey(container, key string) bool {
 	switch container {
 	case "extraKnownMarketplaces", "marketplaces":
-		return safeToken.MatchString(key)
+		return nameutil.IsOwnershipToken(key)
 	case "enabledPlugins", "plugins":
 		plugin, catalog, ok := strings.Cut(key, "@")
-		return ok && safeToken.MatchString(plugin) && safeToken.MatchString(catalog) && !strings.Contains(catalog, "@")
+		return ok && nameutil.IsOwnershipToken(plugin) && nameutil.IsOwnershipToken(catalog) && !strings.Contains(catalog, "@")
 	default:
 		return false
 	}
@@ -340,7 +334,7 @@ func ProfileEntryIdentityDigest(container, key string) string {
 }
 
 func validateHookSatisfaction(s HookSatisfaction) error {
-	if !safeToken.MatchString(s.Container) {
+	if !nameutil.IsOwnershipToken(s.Container) {
 		return fmt.Errorf("%w: hook satisfaction container", ErrUnsafeStateValue)
 	}
 	if !digestPattern.MatchString(s.IdentityDigest) {
@@ -360,7 +354,7 @@ func validateHookSatisfaction(s HookSatisfaction) error {
 	}
 	seenSources := make(map[string]struct{}, len(s.Sources))
 	for _, source := range s.Sources {
-		if !safeToken.MatchString(source.Resource) {
+		if !nameutil.IsOwnershipToken(source.Resource) {
 			return fmt.Errorf("%w: hook satisfaction source resource name", ErrUnsafeStateValue)
 		}
 		if !digestPattern.MatchString(source.SourceDigest) {
@@ -438,7 +432,7 @@ func validateRecord(r *Record, canonicalRoot, rootKey string) error {
 	ceded := make(map[string]struct{}, len(r.CededProfileEntries))
 	for _, entry := range r.CededProfileEntries {
 		if !canonicalPlaceHash(entry.PackageID) || !validPlaceStatePath(entry.File) ||
-			!safeToken.MatchString(entry.Container) || !targetprofile.ValidProfileEntryKey(entry.Key) {
+			!nameutil.IsOwnershipToken(entry.Container) || !targetprofile.ValidProfileEntryKey(entry.Key) {
 			return errors.Join(ErrStateCorrupt, fmt.Errorf("%w: invalid ceded profile entry", ErrUnsafeStateValue))
 		}
 		if _, ok := placePackages[entry.PackageID]; !ok {

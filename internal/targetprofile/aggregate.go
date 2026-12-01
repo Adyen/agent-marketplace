@@ -36,7 +36,7 @@ func DecodeAggregateFragment(profile Profile, kind, aggregate string, raw []byte
 	}
 	entries := make([]AggregateEntry, 0)
 	for container, values := range root.Members() {
-		if !aggregateContainerAllowed(allowed, container) || values.Kind() != jsonc.KindObject {
+		if !nameutil.IsOwnershipToken(container) || !aggregateContainerAllowed(allowed, container) || values.Kind() != jsonc.KindObject {
 			return nil, fmt.Errorf("marketplace.package.fragment-invalid: fragment contains a disallowed or non-object container")
 		}
 		for key, value := range values.Members() {

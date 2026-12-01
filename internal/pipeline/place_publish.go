@@ -519,19 +519,12 @@ func preparePlaceChanges(
 		return prepared, err
 	}
 	for rel, next := range aggregatePlan.Writes {
-		mode := aggregateModes[rel]
-		if mode == 0 {
-			mode = 0o600
-		}
 		parent := aggregateParents[rel]
-		aggregate, ok := aggregateSources[rel]
-		if !ok {
-			return prepared, fmt.Errorf("prepared aggregate generation is missing for %s", rel)
-		}
+		aggregate := aggregateSources[rel]
 		writes = append(writes, dependencytxn.PlaceWrite{
 			Path: rel, GenerationKey: aggregate.Generation.Key, SourcePath: packagegen.PlaceAggregateSource,
 			Expected: aggregateGenerations[rel], ExpectedMode: aggregateModes[rel],
-			Digest: dependencytxn.Digest(next), Size: int64(len(next)), Mode: mode,
+			Digest: dependencytxn.Digest(next), Size: int64(len(next)), Mode: aggregate.Mode,
 			Parent: &parent,
 		})
 	}
