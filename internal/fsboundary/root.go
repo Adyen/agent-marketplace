@@ -9,26 +9,36 @@ import (
 )
 
 func (d *Dir) OpenRoot(rel string) (*Dir, error) {
-	return d.openPath(rel, false, true, false, 0)
+	return d.openPath(rel, false, true, false, 0, nil)
 }
 
 func (d *Dir) OpenContainedRoot(rel string) (*Dir, error) {
-	return d.openPath(rel, false, true, true, 0)
+	return d.openPath(rel, false, true, true, 0, nil)
 }
 
 func (d *Dir) OpenPath(rel string) (*Dir, error) {
-	return d.openPath(rel, false, false, false, 0)
+	return d.openPath(rel, false, false, false, 0, nil)
 }
 
 func (d *Dir) EnsureRoot(rel string) (*Dir, error) {
-	return d.openPath(rel, true, true, false, 0)
+	return d.EnsureRootTracking(rel, nil)
 }
 
 func (d *Dir) EnsurePath(rel string) (*Dir, error) {
-	return d.openPath(rel, true, false, false, 0)
+	return d.EnsurePathTracking(rel, nil)
 }
 
-func (d *Dir) openPath(rel string, create, rootLink, strictScope bool, hops int) (*Dir, error) {
+// EnsureRootTracking is EnsureRoot with optional attempt-local cleanup records.
+func (d *Dir) EnsureRootTracking(rel string, created *DirectoryCreations) (*Dir, error) {
+	return d.openPath(rel, true, true, false, 0, created)
+}
+
+// EnsurePathTracking is EnsurePath with optional attempt-local cleanup records.
+func (d *Dir) EnsurePathTracking(rel string, created *DirectoryCreations) (*Dir, error) {
+	return d.openPath(rel, true, false, false, 0, created)
+}
+
+func (d *Dir) openPath(rel string, create, rootLink, strictScope bool, hops int, created *DirectoryCreations) (*Dir, error) {
 	if hops > maxLinkHops {
 		return nil, fmt.Errorf("%w: directory link chain exceeds %d hops from %s", ErrUnsafePath, maxLinkHops, d.path)
 	}
@@ -53,10 +63,21 @@ func (d *Dir) openPath(rel string, create, rootLink, strictScope bool, hops int)
 	for i, name := range parts {
 		next, err := openComponent(current, name)
 		if errors.Is(err, fs.ErrNotExist) && create {
-			if mkdirErr := mkdirAt(current, name, 0o755); mkdirErr != nil && !errors.Is(mkdirErr, fs.ErrExist) {
-				return nil, fmt.Errorf("create output directory %s: %w", filepath.Join(path, name), mkdirErr)
+			if created != nil {
+				next, err = created.create(current, name, openComponent)
+				switch {
+				case err == nil:
+				case errors.Is(err, fs.ErrExist):
+					next, err = openComponent(current, name)
+				default:
+					return nil, fmt.Errorf("create output directory %s: %w", filepath.Join(path, name), err)
+				}
+			} else {
+				if mkdirErr := mkdirAt(current, name, 0o755); mkdirErr != nil && !errors.Is(mkdirErr, fs.ErrExist) {
+					return nil, fmt.Errorf("create output directory %s: %w", filepath.Join(path, name), mkdirErr)
+				}
+				next, err = openComponent(current, name)
 			}
-			next, err = openComponent(current, name)
 		}
 		if err != nil && rootLink && (strictScope || i == len(parts)-1) && errors.Is(err, ErrUnsafePath) {
 			linkPath := filepath.Join(path, name)
@@ -93,7 +114,7 @@ func (d *Dir) openPath(rel string, create, rootLink, strictScope bool, hops int)
 					return nil, fmt.Errorf("%w: directory link %s escapes its captured scope", ErrUnsafePath, linkPath)
 				}
 			}
-			target, err := d.openPath(targetRel, false, true, strictScope, hops+1)
+			target, err := d.openPath(targetRel, false, true, strictScope, hops+1, nil)
 			if err != nil {
 				return nil, fmt.Errorf("%w: directory link target %s: %w", ErrUnsafePath, linkPath, err)
 			}
@@ -103,7 +124,7 @@ func (d *Dir) openPath(rel string, create, rootLink, strictScope bool, hops int)
 					return nil, errors.Join(err, target.Close())
 				}
 				remaining := filepath.Join(append([]string{resolvedRel}, parts[i+1:]...)...)
-				directory, err := d.openPath(remaining, false, true, strictScope, hops+1)
+				directory, err := d.openPath(remaining, false, true, strictScope, hops+1, nil)
 				if closeErr := target.Close(); closeErr != nil {
 					if directory != nil {
 						_ = directory.Close()

@@ -450,6 +450,19 @@ func TestV4AliasUsesSafeFilenameRulesAndCollectionsRejectExplicitAs(t *testing.T
 	}
 }
 
+func TestV4RetainsExistingInstalledNameWithSuperscript(t *testing.T) {
+	cfg, err := ParseV4([]byte(`apiVersion: agent-marketplace/v4
+sources: {s: {git: https://example.test/registry.git, ref: main}}
+resources: {s: {include: [{skill/review: {as: COM¹}}]}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Requests) != 1 || cfg.Requests[0].Options.As != "COM¹" {
+		t.Fatalf("expected the authored installed name to survive parsing: %#v", cfg.Requests)
+	}
+}
+
 // spec: config-layering/v4-root-rejects-unsafe-marketplace-source-urls
 func TestV4MarketplaceURLUsesCanonicalEndpointSafety(t *testing.T) {
 	for _, value := range []string{

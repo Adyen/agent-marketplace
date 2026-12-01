@@ -13,9 +13,6 @@ import (
 // longer than this is reported as a loop.
 const maxLinkHops = 32
 
-// maxLinkText bounds the raw text of a symlink accepted during capture.
-const maxLinkText = 1 << 20
-
 // CapturedLink records a logical destination leaf that was a symlink at
 // capture time and satisfied the destination's link policy.
 type CapturedLink struct {
@@ -413,10 +410,14 @@ func (d *Destination) Verify() (err error) {
 // the caller put it. Staging is caller-owned; this primitive only ever
 // removes the staged name as part of a successful rename.
 func (d *Destination) Publish(stagedParent *Dir, stagedName string) error {
+	return d.publish(stagedParent, stagedName, nil)
+}
+
+func (d *Destination) publish(stagedParent *Dir, stagedName string, beforeRename func()) error {
 	if err := validLeafName(stagedName); err != nil {
 		return err
 	}
-	staged, _, err := openLeaf(stagedParent.file, stagedName)
+	staged, stagedID, err := openLeaf(stagedParent.file, stagedName)
 	if err != nil {
 		return fmt.Errorf("staged file: %w", err)
 	}
@@ -434,7 +435,13 @@ func (d *Destination) Publish(stagedParent *Dir, stagedName string) error {
 		return err
 	}
 
-	if err := renameAt(stagedParent.file, stagedName, targetParent, d.effectiveName()); err != nil {
+	if beforeRename != nil {
+		beforeRename()
+	}
+	if err := publishStagedAt(stagedParent.file, stagedName, targetParent, d.effectiveName(), d.exists, stagedID); err != nil {
+		if !d.exists && errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("publish %s: %w: %w", d.Path(), ErrGenerationConflict, err)
+		}
 		return fmt.Errorf("publish %s: %w", d.Path(), err)
 	}
 	if err := fsyncMutation(targetParent); err != nil {

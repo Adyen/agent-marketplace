@@ -42,6 +42,12 @@ func (d *Dir) CreateTemp(pattern string) (*os.File, string, error) {
 			return nil, "", fmt.Errorf("generate staged name: %w", err)
 		}
 		name := prefix + hex.EncodeToString(token[:]) + suffix
+		// A pattern can smuggle platform syntax into the name (on Windows,
+		// "file:stream" would create a stream on an existing file), so the
+		// generated name gets the same check as every other leaf.
+		if err := validLeafName(name); err != nil {
+			return nil, "", err
+		}
 		file, err := createExclusiveAt(d.file, name)
 		if errors.Is(err, fs.ErrExist) {
 			continue
@@ -83,7 +89,8 @@ func (d *Dir) Rmdir(name string) error {
 
 // Unlink removes the leaf name below the captured directory without
 // following it. Removal is descriptor-relative, so it can never delete a
-// leaf inside a replacement tree. A missing name reports fs.ErrNotExist.
+// leaf inside a replacement tree. Windows refuses reparse points instead of
+// removing them. A missing name reports fs.ErrNotExist.
 func (d *Dir) Unlink(name string) error {
 	if err := validLeafName(name); err != nil {
 		return err
@@ -93,6 +100,39 @@ func (d *Dir) Unlink(name string) error {
 			return fmt.Errorf("remove %s below %s: %w", name, d.path, fs.ErrNotExist)
 		}
 		return fmt.Errorf("remove %s below %s: %w", name, d.path, err)
+	}
+	return nil
+}
+
+// Rename renames the leaf oldName to newName within the captured directory,
+// replacing an existing newName. Both names are single components, and the
+// rename is descriptor-relative, so a replaced path cannot redirect it. A missing
+// oldName reports fs.ErrNotExist.
+func (d *Dir) Rename(oldName, newName string) error {
+	return d.rename(oldName, newName, true)
+}
+
+// RenameNoReplace is Rename that fails with fs.ErrExist, leaving both names
+// untouched, when newName already exists.
+func (d *Dir) RenameNoReplace(oldName, newName string) error {
+	return d.rename(oldName, newName, false)
+}
+
+func (d *Dir) rename(oldName, newName string, replace bool) error {
+	if err := validLeafName(oldName); err != nil {
+		return err
+	}
+	if err := validLeafName(newName); err != nil {
+		return err
+	}
+	if err := renameWithin(d.file, oldName, newName, replace); err != nil {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("rename %s below %s: %w", oldName, d.path, fs.ErrNotExist)
+		case errors.Is(err, fs.ErrExist):
+			return fmt.Errorf("rename %s to %s below %s: %w", oldName, newName, d.path, fs.ErrExist)
+		}
+		return fmt.Errorf("rename %s to %s below %s: %w", oldName, newName, d.path, err)
 	}
 	return nil
 }

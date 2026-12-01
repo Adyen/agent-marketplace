@@ -55,6 +55,9 @@ func (d *Dir) Path() string { return d.path }
 // Identity returns the directory identity captured at open time.
 func (d *Dir) Identity() Identity { return d.id }
 
+// CurrentIdentity inspects the captured directory handle after a mutation.
+func (d *Dir) CurrentIdentity() (Identity, error) { return identityOf(d.file) }
+
 // Close releases the captured descriptor.
 func (d *Dir) Close() error { return d.file.Close() }
 

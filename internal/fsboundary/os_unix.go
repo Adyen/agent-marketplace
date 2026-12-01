@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -158,8 +159,190 @@ func FileInfoIdentity(info os.FileInfo) (Identity, error) {
 // effective user.
 func ownedByCurrentUser(id Identity) bool { return id.UID == uint32(os.Geteuid()) }
 
+// openNonblocking opens path read-only so a FIFO cannot block the open.
+func openNonblocking(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+}
+
+// openNoFollow opens path with O_NOFOLLOW; a final symlink is ErrLink.
+func openNoFollow(path string, flag int, perm os.FileMode, nonblock bool) (*os.File, error) {
+	flags := flag | unix.O_CLOEXEC | unix.O_NOFOLLOW
+	if nonblock {
+		flags |= unix.O_NONBLOCK
+	}
+	leafPath := strings.TrimRight(path, "/")
+	directoryOnly := leafPath != "" && leafPath != path
+	if directoryOnly {
+		// A trailing slash makes the kernel traverse the last named
+		// component before O_NOFOLLOW applies. Preserve the directory
+		// requirement with a flag instead, leaving slash-only roots alone.
+		flags |= unix.O_DIRECTORY
+	} else {
+		leafPath = path
+	}
+	var fd int
+	var err error
+	if directoryOnly && flag&os.O_CREATE != 0 {
+		// File creation cannot satisfy a directory-only request. Do not
+		// pass O_CREAT|O_DIRECTORY: older Linux kernels could leave a file.
+		err = unix.EISDIR
+	} else {
+		fd, err = unix.Open(leafPath, flags, uint32(perm.Perm()))
+	}
+	if err != nil {
+		isLink := errors.Is(err, unix.ELOOP)
+		if directoryOnly && (errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EISDIR)) {
+			// A refused directory-only open can mask a final symlink.
+			// Refine the diagnostic only; never retry the open.
+			info, statErr := os.Lstat(leafPath)
+			isLink = statErr == nil && info.Mode()&os.ModeSymlink != 0
+		}
+		if isLink {
+			return nil, fmt.Errorf("%w: %s: %w", ErrLink, path, err)
+		}
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+// leafIdentity is Lstat of name below the captured directory, by descriptor.
+func (d *Dir) leafIdentity(name string) (Identity, error) {
+	var st unix.Stat_t
+	if err := unix.Fstatat(int(d.file.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return Identity{}, &fs.PathError{Op: "lstat", Path: filepath.Join(d.path, name), Err: err}
+	}
+	return identityFromStat(&st), nil
+}
+
+// identityFromStat builds an Identity from a Unix stat result, matching
+// FileInfoIdentity field for field.
+func identityFromStat(st *unix.Stat_t) Identity {
+	mode := fs.FileMode(st.Mode & 0o777)
+	// os.FileInfo.Mode keeps the special bits; so must this identity, or a
+	// handle identity would never compare equal to a FileInfo identity.
+	if st.Mode&unix.S_ISUID != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if st.Mode&unix.S_ISGID != 0 {
+		mode |= fs.ModeSetgid
+	}
+	if st.Mode&unix.S_ISVTX != 0 {
+		mode |= fs.ModeSticky
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFDIR:
+		mode |= fs.ModeDir
+	case unix.S_IFLNK:
+		mode |= fs.ModeSymlink
+	case unix.S_IFIFO:
+		mode |= fs.ModeNamedPipe
+	case unix.S_IFSOCK:
+		mode |= fs.ModeSocket
+	case unix.S_IFCHR:
+		mode |= fs.ModeDevice | fs.ModeCharDevice
+	case unix.S_IFBLK:
+		mode |= fs.ModeDevice
+	}
+	return Identity{
+		Device:       uint64(st.Dev),
+		Inode:        st.Ino,
+		Size:         st.Size,
+		ModTimeNS:    st.Mtim.Nano(),
+		ChangeTimeNS: unixChangeTimeNS(st),
+		Links:        uint64(st.Nlink),
+		Mode:         mode,
+		UID:          st.Uid,
+	}
+}
+
+func pathIdentity(path string, follow bool) (Identity, error) {
+	stat := os.Lstat
+	if follow {
+		stat = os.Stat
+	}
+	info, err := stat(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	return FileInfoIdentity(info)
+}
+
+func pathOwnedByCurrentUser(path string) (bool, error) {
+	id, err := pathIdentity(path, false)
+	if err != nil {
+		return false, err
+	}
+	return ownedByCurrentUser(id), nil
+}
+
+// tryLock takes a non-blocking flock. SyscallConn is used instead of Fd(), which
+// would put the file into blocking mode and detach it from the runtime poller.
+func tryLock(file *os.File, exclusive bool) error {
+	how := unix.LOCK_SH
+	if exclusive {
+		how = unix.LOCK_EX
+	}
+	return flockFile(file, how|unix.LOCK_NB)
+}
+
+func unlock(file *os.File) error { return flockFile(file, unix.LOCK_UN) }
+
+func flockFile(file *os.File, how int) error {
+	raw, err := file.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("lock %s: %w", file.Name(), err)
+	}
+	var opErr error
+	if ctlErr := raw.Control(func(fd uintptr) {
+		for {
+			opErr = unix.Flock(int(fd), how)
+			// A Go program takes signals constantly, so EINTR is routine.
+			if !errors.Is(opErr, unix.EINTR) {
+				return
+			}
+		}
+	}); ctlErr != nil {
+		return fmt.Errorf("lock %s: %w", file.Name(), ctlErr)
+	}
+	if errors.Is(opErr, unix.EWOULDBLOCK) || errors.Is(opErr, unix.EAGAIN) {
+		return errors.Join(ErrLockBusy, opErr)
+	}
+	return opErr
+}
+
+func pathOwnedByTrustedPrincipal(path string) (bool, error) {
+	id, err := pathIdentity(path, false)
+	if err != nil {
+		return false, err
+	}
+	return id.UID == 0 || ownedByCurrentUser(id), nil
+}
+
+func volumeRoot(string) string { return "/" }
+
+func pathComponents(absolute string) []string {
+	trimmed := strings.TrimPrefix(filepath.Clean(absolute), "/")
+	if trimmed == "" || trimmed == "." {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
 // restoreBlocking returns a descriptor opened nonblocking to blocking mode.
 func restoreBlocking(file *os.File) error { return unix.SetNonblock(int(file.Fd()), false) }
+
+// syncDirectoryPath flushes the directory at path.
+func syncDirectoryPath(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return err
+	}
+	return dir.Close()
+}
 
 // syncDir flushes a captured directory's metadata to stable storage.
 func syncDir(file *os.File) error { return file.Sync() }
@@ -184,10 +367,28 @@ func unlinkAt(parent *os.File, name string) error {
 	return unix.Unlinkat(int(parent.Fd()), name, 0)
 }
 
+// publishStagedAt retains the existing Unix publication behavior.
+func publishStagedAt(srcParent *os.File, src string, dstParent *os.File, dst string, _ bool, _ Identity) error {
+	return renameAt(srcParent, src, dstParent, dst)
+}
+
 // renameAt renames src below srcParent to dst below dstParent, replacing an
 // existing destination.
 func renameAt(srcParent *os.File, src string, dstParent *os.File, dst string) error {
 	return unix.Renameat(int(srcParent.Fd()), src, int(dstParent.Fd()), dst)
+}
+
+// renameWithin renames src to dst within parent. Without replace it links the new
+// name first, which fails if it exists, and then removes the old one; the pair is
+// not atomic, as renameat has no portable no-replace form across Unix systems.
+func renameWithin(parent *os.File, src, dst string, replace bool) error {
+	if replace {
+		return renameAt(parent, src, parent, dst)
+	}
+	if err := unix.Linkat(int(parent.Fd()), src, int(parent.Fd()), dst, 0); err != nil {
+		return err
+	}
+	return unlinkAt(parent, src)
 }
 
 // createExclusiveAt creates a brand-new private regular file name below
@@ -243,6 +444,9 @@ func isSymlinkAt(parent *os.File, name string) bool {
 	return err == nil && stat.Mode&unix.S_IFMT == unix.S_IFLNK
 }
 
+// maxLinkText bounds the raw text of a symlink accepted during capture.
+const maxLinkText = 1 << 20
+
 // readLink reads the raw text of the symlink name below parent. A leaf that
 // stopped being a symlink since the no-follow open is a generation conflict.
 func readLink(parent *os.File, name string) (string, error) {
@@ -277,4 +481,9 @@ func openFilesystemRoot() (*os.File, error) {
 		return nil, fmt.Errorf("open filesystem root: %w", err)
 	}
 	return os.NewFile(uintptr(fd), "/"), nil
+}
+
+func (d *Dir) ownedPrivately() (bool, error) {
+	id, err := d.CurrentIdentity()
+	return err == nil && ownedByCurrentUser(id) && id.Mode.Perm()&0o077 == 0, err
 }
