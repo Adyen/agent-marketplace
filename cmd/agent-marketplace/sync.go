@@ -18,12 +18,14 @@ import (
 	pkgcatalog "github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/hookreview"
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/skill"
-	"github.com/Adyen/agent-marketplace/internal/tui"
+	"github.com/Adyen/agent-marketplace/internal/sourcerevision"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
@@ -101,7 +103,13 @@ var ensureGlobalConfigForSync = config.EnsureGlobalConfig
 
 var runSyncCheckMaterialize = materialize.Run
 
-func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict bool, pruneStale bool, verbose bool, offline bool, lockOpts ...lockRunOptions) error {
+func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict bool, pruneStale bool, verbose bool, offline bool, lockOpts ...lockRunOptions) (retErr error) {
+	ctx, closeRevisionSession := sourcerevision.WithSession(ctx)
+	defer func() {
+		if closeErr := closeRevisionSession(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	locked := len(lockOpts) > 0 && lockOpts[0].locked
 	var noConfigBackup bool
 	var marketplacePolicy resolver.MarketplaceRevocationPolicy
@@ -120,7 +128,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	if userConfig == nil && !noConfigBackup && !noBackup {
 		userConfig = pipeline.CaptureUserConfig()
 	}
-	if err := prepareDependencyTransactions(ctx, (lockMode{locked: locked, offline: offline}).readOnlyDependencies()); err != nil {
+	if err := lifecycle.PrepareDependencyTransactions(ctx, (lifecycle.LockMode{Locked: locked, Offline: offline}).ReadOnlyDependencies()); err != nil {
 		return err
 	}
 	if err := pipeline.ValidateConsumerIntent(ctx, ws.RepoRoot(), ws.LocalConfigDir()); err != nil {
@@ -136,7 +144,12 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	localDir := ws.LocalConfigDir()
 	var lockWarnings []error
 	var lockMetadata []pipeline.LockMetadata
-	exactOption, _, exactLease, err := prepareRuntimeLocks(ctx, repoRoot, localDir, lockMode{locked: locked || offline, offline: offline, warningSink: &lockWarnings, marketplacePolicy: marketplacePolicy, lockMetadataSink: &lockMetadata})
+	var skippedMarketplaceSelections []config.MarketplaceSelectionToSkip
+	exactOption, _, exactLease, err := lifecycle.PrepareRuntimeLocks(ctx, repoRoot, localDir, lifecycle.LockMode{
+		Locked: locked || offline, Offline: offline, WarningSink: &lockWarnings, MarketplacePolicy: marketplacePolicy, LockMetadataSink: &lockMetadata,
+		AllowOptionalRemovedMarketplaceSelections: !locked && !offline,
+		SkippedMarketplaceSelections:              &skippedMarketplaceSelections,
+	})
 	if err != nil {
 		style := newSyncOutputStyle(out)
 		if summaryErr := writeSyncSummary(out, style, 0, 0, 0, 1); summaryErr != nil {
@@ -163,6 +176,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 		CatalogOption:                         []pkgcatalog.LoadOption{exactOption},
 		ExactLockLease:                        exactLease,
 		LockMetadata:                          lockMetadata,
+		EffectiveOpts:                         config.LoadEffectiveOptions{SkipMarketplaceSelections: skippedMarketplaceSelections},
 		SkipInventory:                         pruneStale,
 		MarketplaceRevocationPolicy:           marketplacePolicy,
 		MarketplaceLockEvidenceStrict:         locked,
@@ -176,15 +190,15 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	resolvedCount := len(syncResult.Resolved)
 	report := syncResult.Report
 
-	var persistedRefreshes map[archiveRefreshKey]bool
+	var persistedRefreshes map[lifecycle.ArchiveRefreshKey]bool
 	if !locked && !offline && len(errs) == 0 {
 		var refreshErr error
-		persistedRefreshes, refreshErr = refreshDriftedMarketplaceLocks(ctx, repoRoot, localDir, mergedCfg, syncResult.Warnings)
+		persistedRefreshes, refreshErr = lifecycle.RefreshDriftedMarketplaceLocks(ctx, repoRoot, localDir, mergedCfg, syncResult.Warnings)
 		if refreshErr != nil {
 			errs = append(errs, fmt.Errorf("refresh Marketplace lock evidence: %w", refreshErr))
 		}
 	}
-	syncResult.Warnings = stripUnpersistedRefreshWarnings(syncResult.Warnings, persistedRefreshes)
+	syncResult.Warnings = lifecycle.StripUnpersistedRefreshWarnings(syncResult.Warnings, persistedRefreshes)
 
 	// Collect stale selections before strict mode reclassifies them.
 	// Only collect direct selections (not collection-sourced) for pruning.
@@ -217,7 +231,8 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 			if resolver.IsUnmetRequirement(w) {
 				unmetRequirements = true
 			}
-			if resolver.IsSoftSelectedNotFound(w) || resolver.IsSoftSelectedMalformed(w) {
+			_, removedMarketplaceSelection := errors.AsType[lifecycle.RemovedMarketplaceSelectionWarning](w)
+			if resolver.IsSoftSelectedNotFound(w) || resolver.IsSoftSelectedMalformed(w) || removedMarketplaceSelection {
 				strictErrors = append(strictErrors, w)
 			} else {
 				strictWarnings = append(strictWarnings, w)
@@ -495,10 +510,10 @@ func runSyncCheck(ctx context.Context, out io.Writer, strict bool, offline ...bo
 	if !isOffline {
 		configLoadMode = pipeline.ConfigLoadCached
 	}
-	exactOption, _, exactLease, err := prepareRuntimeLocks(ctx, repoRoot, localDir, lockMode{
-		locked: true, offline: isOffline, check: true,
-		allowTransientOrganization: !isOffline,
-		warningSink:                &lockWarnings,
+	exactOption, _, exactLease, err := lifecycle.PrepareRuntimeLocks(ctx, repoRoot, localDir, lifecycle.LockMode{
+		Locked: true, Offline: isOffline, Check: true,
+		AllowTransientOrganization: !isOffline,
+		WarningSink:                &lockWarnings,
 	})
 	if err != nil {
 		return err
@@ -788,7 +803,7 @@ func printMalformedDetail(out io.Writer, malformed []skill.MalformedSkill) error
 		return err
 	}
 	for _, m := range malformed {
-		if _, err := fmt.Fprintf(out, "  - %s (%s): %s\n", tui.TerminalSafeLine(m.DirName), tui.TerminalSafeLine(m.Path), tui.TerminalSafeLine(fmt.Sprint(m.Error))); err != nil {
+		if _, err := fmt.Fprintf(out, "  - %s (%s): %s\n", session.TerminalSafeLine(m.DirName), session.TerminalSafeLine(m.Path), session.TerminalSafeLine(fmt.Sprint(m.Error))); err != nil {
 			return err
 		}
 	}
@@ -972,7 +987,7 @@ func pruneStaleSelections(ctx context.Context, repoRoot string, stale []*resolve
 		LocalConfigDir: config.FindLocalConfigDir(),
 		ConfigPath:     configPath,
 		Source:         config.RepoCommitted,
-		Reconcile:      reconcileCommandDependencies,
+		Reconcile:      lifecycle.ReconcileCommandDependencies,
 	}, func(m *pipeline.LayerMutation) error {
 		for _, snf := range dedupStaleSelections(stale) {
 			label := skill.KindLabel(snf.Kind)

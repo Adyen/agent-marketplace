@@ -5,31 +5,6 @@ Defines truthful operation feedback and available actions without allowing progr
 
 ## Requirements
 
-### Requirement: Observed progress and status
-The TUI SHALL show drift, Marketplace health, active operation, and error and warning counts while presenting only pipeline phases actually entered. Direct and injected lifecycle operations SHALL deliver phase observations before completion, including preparation and consent when applicable, materialization, and authoritative reload. An operation without observations SHALL show a generic running state. Accepted progress SHALL NOT finish an operation, clear diagnostics or announce success; authoritative completion and reload remain decisive.
-
-#### Scenario: Phase observed before completion
-- **WHEN** an update or install is blocked after entering a real pipeline phase
-- **THEN** the active phase is visible while the operation remains busy, including through injected lifecycle adapters
-
-#### Scenario: No observer
-- **WHEN** a lifecycle path emits no phase observations
-- **THEN** the status bar displays generic running instead of invented phases
-
-### Requirement: Stale progress isolation
-Progress observations SHALL carry operation identity, a monotonic within-operation sequence, and relevant request generation; duplicate, out-of-order, finished and superseded events SHALL be ignored.
-
-#### Scenario: Late progress
-- **WHEN** a phase event arrives for a completed or superseded operation, or with a sequence no newer than the last accepted event
-- **THEN** phase display, active operation, diagnostics and success state remain unchanged
-
-### Requirement: Bounded notifications
-The TUI SHALL display at most three notifications and remove them after their timer expires without obstructing required controls.
-
-#### Scenario: Notification overflow
-- **WHEN** four notifications arrive before expiration
-- **THEN** no more than three are visible and expired notifications disappear
-
 ### Requirement: Context-aware command palette
 The palette SHALL open only from an eligible resource list with supported size and no active search input, modal, overlay or fold prefix. It SHALL filter explicit action labels fuzzily with deterministic identity tie breaks, show each action's shortcut separately from its label, expose only list-context actions, and re-evaluate action eligibility when submitted. It SHALL use the keyboard path's guarded dispatcher for search, clear search while a filter is applied, details, toggle, reload, sync, update, harness and config editing, help, diagnostics and fold actions, and interactive quit. It SHALL NOT expose tab-switch actions. q SHALL be query text while open, Ctrl+C SHALL remain hard exit, and Esc SHALL close the palette.
 
@@ -132,3 +107,51 @@ The detail pane's `space = toggle` hint and the list footer's `space toggle` hin
 - **WHEN** the selected resource row is required, collection-only, pending verification or an uninstallable Marketplace discovery row
 - **THEN** the detail pane MUST NOT offer `space = toggle` and MUST still offer `enter = full view`, and the footer MUST NOT offer `space toggle`
 - **AND** an eligible enabled row, an available row, an installable Marketplace discovery row and a selected section header MUST keep the toggle hints
+
+### Requirement: Uniform footer shortcut key emphasis
+
+Every active keyboard shortcut hint rendered in the resource list footer SHALL style its key token with the same emphasized key role and its description with the muted description role, rather than highlighting only floor hints (`:`, `?`, `q`) while dimming primary action hints (`/`, `space`, `s`, `H`, `E`, `v`, `i`, `r`, `e`). Priority admission order, narrow-width floor retention, search-input hints, and colorless readability SHALL remain unchanged.
+
+#### Scenario: Primary and floor footer hints share key emphasis
+
+- **WHEN** the resource list footer renders on a color-capable terminal with both primary action hints and floor hints (`:`, `?`, `q`) visible
+- **THEN** primary action keys such as `/` and `space` MUST use the same emphasized key styling as `:`, `?`, and `q`
+- **AND** hint descriptions MUST remain in the muted style while colorless terminals keep readable plain labels
+
+#### Scenario: Narrow widths retain floor priority order
+
+- **WHEN** the terminal narrows to 50×12 with status segments and active hints
+- **THEN** the footer MUST continue to drop lower-priority hints whole while keeping `:`, `?`, and `q` visible within physical bounds
+
+### Requirement: Quit-sync confirmation lists syncable changes
+
+When the user presses `q` with syncable drift (`Missing` or `Orphaned`), the confirmation modal SHALL list affected resources with `+` (install/update) and `-` (remove) indicators bounded to terminal height with `+ <n> more` overflow. Unfixable `Broken` diagnostics alone SHALL NOT trigger `Sync+quit?`.
+
+#### Scenario: Quit confirmation lists pending installs and removals
+
+- **WHEN** a workspace has missing and orphaned resources and the user presses `q`
+- **THEN** the confirmation modal MUST list those resource names with install/remove indicators within bounded terminal dimensions (50×12, 80×24, 120×34)
+
+#### Scenario: Broken-only drift does not loop on quit
+
+- **WHEN** a workspace has only `Broken` diagnostics and zero `Missing` or `Orphaned` items and the user presses `q`
+- **THEN** the TUI MUST NOT prompt `Sync+quit?`
+
+### Requirement: Post-sync check prevents silent quit on unresolved drift
+
+After `sync+quit` completes without a hard synchronization error, the TUI SHALL verify the authoritative post-sync snapshot before exiting and SHALL remain open with diagnostics if syncable drift still remains. Hard synchronization errors SHALL continue propagating with their original error identity after terminal restoration.
+
+#### Scenario: Remaining drift after sync keeps TUI open with diagnostics
+
+- **WHEN** the user confirms `sync+quit`, synchronization completes without a hard error, and the authoritative post-sync check still reports unresolved syncable drift
+- **THEN** the TUI MUST stay open and surface the unresolved state rather than exiting silently
+
+### Requirement: Concrete sync summary and inspectable activity log modal
+
+After synchronization completes authoritatively, the TUI SHALL report concrete installed/updated, removed, and warning counts from the materialization report and append the sanitized sync summary and recent notifications to a bounded in-session log. Pressing `N` or selecting the activity-log action in the `:` palette SHALL open a scrollable framed modal showing that log, closable with `esc` or `N`.
+
+#### Scenario: Sync reports change counts and records them in the activity log modal
+
+- **WHEN** synchronization installs and removes resources and settles cleanly
+- **THEN** the completion notification MUST report the concrete installed and removed counts
+- **AND** opening the Activity / Sync Log modal via `N` or the command palette MUST display those recorded resource changes and close cleanly on `esc`

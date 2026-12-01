@@ -67,6 +67,7 @@ func TestMarketplaceDiscoveryDetailShowsOperatorExposedRejection(t *testing.T) {
 	}
 }
 
+// spec: tui-navigation/discovery-only-marketplace-collection-inspection-stays-read-only-and-fails-closed
 func TestMarketplaceDiscoveryDetailShowsMetadataWithoutSourcePathError(t *testing.T) {
 	for _, kind := range []string{"collection", "command"} {
 		t.Run(kind, func(t *testing.T) {
@@ -77,8 +78,11 @@ func TestMarketplaceDiscoveryDetailShowsMetadataWithoutSourcePathError(t *testin
 			if m.pane != paneDetail {
 				t.Fatalf("enter did not open the detail pane: %v", m.pane)
 			}
-			if cmd != nil {
-				t.Fatal("discovery-only detail must not schedule content loading")
+			if kind == "collection" && cmd == nil {
+				t.Fatal("eligible discovery collection did not schedule manifest inspection")
+			}
+			if kind == "command" && cmd != nil {
+				t.Fatal("discovery-only command detail must not schedule content loading")
 			}
 			if m.bundle != nil || m.detailSelectedPath != "" {
 				t.Fatalf("discovery-only detail must not open a filesystem bundle: %+v", m.bundle)
@@ -93,6 +97,28 @@ func TestMarketplaceDiscoveryDetailShowsMetadataWithoutSourcePathError(t *testin
 				}
 			}
 		})
+	}
+}
+
+// spec: tui-rendering/summary-pane-abbreviates-sha-256-digests-and-deduplicates-identical-revision
+func TestMarketplaceDiscoveryFullDetailKeepsFullDigest(t *testing.T) {
+	r := marketplaceDiscoveryRow("collection", "review", mpapi.AvailabilityAvailable)
+	digest := r.MarketplaceDiscovery.Item.ContentDigest
+	r.MarketplaceDiscovery.Item.Revision = digest
+	m := modelWithSelectedRow(t, r)
+	m.width = 120
+	m.height = 34
+
+	m, cmd := enterDetail(t, m)
+	if m.pane != paneDetail {
+		t.Fatalf("enter did not open full detail: %v", m.pane)
+	}
+	if cmd == nil {
+		t.Fatal("eligible discovery collection did not schedule manifest inspection")
+	}
+	out := ansi.Strip(m.detailViewport.View())
+	if got := strings.Count(out, digest); got != 2 {
+		t.Fatalf("full detail digest count = %d, want the complete revision and digest:\n%s", got, out)
 	}
 }
 
@@ -283,7 +309,7 @@ func TestMarketplaceArchiveDetailFailsClosed(t *testing.T) {
 	}
 }
 
-// spec: tui-navigation/installed-skill-definition-and-supporting-files-remain-browsable
+// spec: session-navigation/installed-skill-definition-and-supporting-files-remain-browsable
 func TestInstalledMarketplaceStagedSkillShowsVirtualPrimary(t *testing.T) {
 	staged := filepath.Join(t.TempDir(), "sha256_"+strings.Repeat("a", 64))
 	if err := os.MkdirAll(staged, 0o755); err != nil {
@@ -356,7 +382,7 @@ func TestInstalledMarketplaceStagedSkillShowsVirtualPrimary(t *testing.T) {
 	}
 }
 
-// spec: tui-navigation/installed-skill-definition-and-supporting-files-remain-browsable
+// spec: session-navigation/installed-skill-definition-and-supporting-files-remain-browsable
 func TestInstalledMarketplaceStagedSkillFailsVisibly(t *testing.T) {
 	for _, tc := range []struct {
 		name string

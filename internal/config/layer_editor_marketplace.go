@@ -267,18 +267,6 @@ func (e *LayerEditor) v4MarketplaceResourceGroup(name string) (*yaml.Node, *yaml
 }
 
 func (e *LayerEditor) RemoveMarketplacePins(binding SourceBinding, pins []MarketplaceResourcePin) error {
-	if err := e.checkBinding(binding); err != nil {
-		return err
-	}
-	name := binding.Name
-	source, known := e.loaded.Sources[name]
-	if added, addedSource := e.addedV4[name]; addedSource {
-		if added.kind != V4SourceMarketplace {
-			return v4err("v4.source-kind", "sources."+name, 0, "Marketplace request requires a Marketplace source")
-		}
-	} else if !known || source.Kind != V4SourceMarketplace {
-		return v4err("v4.source-kind", "sources."+name, 0, "Marketplace request requires a Marketplace source")
-	}
 	var requests []v4MarketplaceRequest
 	seen := make(map[string]bool)
 	for _, pin := range pins {
@@ -291,6 +279,36 @@ func (e *LayerEditor) RemoveMarketplacePins(binding SourceBinding, pins []Market
 		}
 		seen[request.locator] = true
 		requests = append(requests, request)
+	}
+	return e.removeMarketplaceRequests(binding, requests)
+}
+
+func (e *LayerEditor) RemoveMarketplaceRequest(binding SourceBinding, request V4ResourceRequest) error {
+	if request.SourceName != binding.Name {
+		return v4err("v4.source-kind", "resources."+binding.Name, 0, "Marketplace request belongs to source %q", request.SourceName)
+	}
+	if _, _, _, err := parseV4Locator(request.Locator, binding.Name); err != nil {
+		return v4err("v4.locator", request.Locator, 0, "%v", err)
+	}
+	item := v4MarketplaceRequest{locator: request.Locator, revision: request.Options.Revision}
+	if request.Options.HasAs {
+		item.as = request.Options.As
+	}
+	return e.removeMarketplaceRequests(binding, []v4MarketplaceRequest{item})
+}
+
+func (e *LayerEditor) removeMarketplaceRequests(binding SourceBinding, requests []v4MarketplaceRequest) error {
+	if err := e.checkBinding(binding); err != nil {
+		return err
+	}
+	name := binding.Name
+	source, known := e.loaded.Sources[name]
+	if added, addedSource := e.addedV4[name]; addedSource {
+		if added.kind != V4SourceMarketplace {
+			return v4err("v4.source-kind", "sources."+name, 0, "Marketplace request requires a Marketplace source")
+		}
+	} else if !known || source.Kind != V4SourceMarketplace {
+		return v4err("v4.source-kind", "sources."+name, 0, "Marketplace request requires a Marketplace source")
 	}
 	group, includes, err := e.v4MarketplaceResourceGroup(name)
 	if err != nil {
@@ -341,6 +359,25 @@ func (e *LayerEditor) RemoveMarketplacePins(binding SourceBinding, pins []Market
 	}
 	e.changed = true
 	return nil
+}
+
+const marketplaceSourceInUseCode = "config.edit.source-in-use"
+
+func (e *LayerEditor) RemoveMarketplaceRegistration(entry MarketplaceEntry) error {
+	binding, found, err := e.LookupMarketplaceSource(entry.URL)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return v4err("config.edit.invalid-binding", e.target.DeclaringPath, 0, "Marketplace registration is no longer present")
+	}
+	if !binding.root {
+		return v4err("config.edit.include-owned", e.target.DeclaringPath, 0, "Marketplace source %q is declared in an included fragment", binding.Name)
+	}
+	if _, hasGroup := e.loaded.Groups[binding.Name]; hasGroup {
+		return v4err(marketplaceSourceInUseCode, "resources."+binding.Name, 0, "Marketplace source %q has a resource group", binding.Name)
+	}
+	return e.RemoveSource(binding)
 }
 
 // ExcludeMarketplacePin records a per-resource override without changing the

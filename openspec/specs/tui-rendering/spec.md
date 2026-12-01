@@ -6,13 +6,16 @@ Defines accessible terminal rendering and lifecycle guarantees for the keyboard 
 ## Requirements
 
 ### Requirement: Bounded and safe rendering
-The TUI SHALL fit its active view and modal within 50 columns by 12 rows and sanitize remote text, paths, diagnostics, errors, configuration values and Markdown-derived text before terminal output. Printable Unicode SHALL remain readable. Below the minimum size the TUI SHALL show only a resize-required view, suspend normal input, and allow q and Ctrl+C.
+
+The TUI SHALL fit its active view and modal within 50 columns by 12 rows. Sanitization of remote text, paths, diagnostics, errors, configuration values, and Markdown-derived text SHALL follow `session-rendering-safety`. Below the minimum size the TUI SHALL show only a resize-required view, suspend normal input, and allow q and Ctrl+C.
 
 #### Scenario: Hostile input at minimum size
+
 - **WHEN** an untrusted row name or diagnostic contains terminal control bytes and the terminal is 50×12
 - **THEN** the control bytes render as visible escapes without changing terminal state or hiding required actions
 
 #### Scenario: Undersized terminal
+
 - **WHEN** the terminal shrinks below 50×12 during a modal
 - **THEN** the resize-required view replaces the modal without accepting workflow input, and resizing back restores the prior workflow
 
@@ -58,12 +61,12 @@ While an external config editor runs, the TUI SHALL show a screen on the alterna
 
 ### Requirement: Scope-prefixed registry-qualified resource labels
 
-Resource list rows SHALL display the existing status glyph, a three-cell letter scope column, the resource kind, and `registry/name`, in that order. The scope column SHALL retain `G`, `P`, `L`, their combinations, `P-`, and `R`, with a blank column for available or malformed rows. It SHALL NOT use word-based scope chips or omit scope information to fit a row. The registry prefix SHALL use the recorded display name, otherwise the registry URL's last segment without its `.git` suffix, otherwise `(local)`, and SHALL NOT append registry subpaths. The detail pane SHALL retain complete registry URL and path information. Selected and unselected rows SHALL use the same label content, keep long names readable at supported dimensions, preserve Unicode, escape hostile terminal data, and highlight name matches at the correct positions after the prefix.
+Resource list rows SHALL display the existing status glyph, a three-cell letter scope column, the resource kind, and `registry/name`, in that order. The scope column SHALL retain `O` for optional organization defaults, `G`, `P`, `L`, their combinations, `P-`, and `R`, with a blank column for available or malformed rows. It SHALL NOT use word-based scope chips or omit scope information to fit a row. The registry prefix SHALL use the recorded display name, otherwise the registry URL's last segment without its `.git` suffix, otherwise `(local)`, and SHALL NOT append registry subpaths. The detail pane SHALL retain complete registry URL and path information. Selected and unselected rows SHALL use the same label content, keep long names readable at supported dimensions, preserve Unicode, escape hostile terminal data, and highlight name matches at the correct positions after the prefix.
 
 #### Scenario: Aligned safe labels at normal and narrow sizes
 
-- **WHEN** configured, multi-scope, locally excluded, required, available, and malformed rows render selected and unselected at normal and minimum supported sizes, including missing registry metadata, registry subpaths, long Unicode names, search matches, and hostile registry text
-- **THEN** rows show the aligned letter scope before kind and registry-qualified name, blank scopes remain aligned, subpaths are omitted, hostile text appears as visible escapes, complete names remain readable, and highlights apply to matching name characters rather than the prefix
+- **WHEN** configured, optional-organization, multi-scope, locally excluded, required, available, and malformed rows render selected and unselected at normal and minimum supported sizes, including missing registry metadata, registry subpaths, long Unicode names, search matches, and hostile registry text
+- **THEN** rows show the aligned letter scope (`O` for optional organization defaults, `G`/`P`/`L`/combinations, `P-`, `R`) before kind and registry-qualified name, blank scopes remain aligned, subpaths are omitted, hostile text appears as visible escapes, complete names remain readable, and highlights apply to matching name characters rather than the prefix
 
 ### Requirement: Frame-paced list integration preserves TUI lifecycle outcomes
 
@@ -112,3 +115,48 @@ A malformed TUI row SHALL show the kind its failed load was for in its label and
 - **WHEN** a registry reports a malformed command and an unclassified malformed entry
 - **THEN** the command's row MUST be labelled `command <registry>/<name>`, and its detail MUST show `Kind: command`
 - **AND** the unclassified entry MUST be labelled with kind `unknown`
+
+### Requirement: Abbreviated digests in the TUI detail summary pane
+
+The TUI right-hand detail summary pane SHALL abbreviate 64-hex SHA-256 digests (`sha256:<64 hex>`) to `sha256:<first 12 hex>…` while keeping short non-digest revisions and non-SHA-256 or malformed values intact. When a Marketplace row's `Revision` equals its `Digest`, the summary pane SHALL omit the duplicate `Revision:` line. The full detail view (`enter`) SHALL retain the complete digest, and verification SHALL remain exact.
+
+#### Scenario: Summary pane abbreviates SHA-256 digests and deduplicates identical revision
+
+- **WHEN** the user selects a Marketplace discovery row whose `Revision` and `ContentDigest` are the same 64-hex `sha256:` digest
+- **THEN** the right-hand summary pane MUST show a single abbreviated `Digest:` line with the algorithm and first 12 hex characters followed by `…` and MUST NOT repeat an identical `Revision:` line
+- **AND** pressing `enter` to open full detail MUST still display the complete unabbreviated digest
+
+#### Scenario: Distinct non-digest revision stays visible
+
+- **WHEN** a Marketplace row has a human-readable revision such as `v1.2.0` distinct from its `sha256:` content digest
+- **THEN** the right-hand summary pane MUST display `Revision: v1.2.0` alongside the abbreviated `Digest:` line
+
+### Requirement: Selection layer and collection provenance in the detail pane
+
+The TUI right-hand detail pane SHALL display a `Source layer:` field describing which configuration layer(s) selected the resource (`organization default (optional)`, `organization (required)`, `user`, `project`, or `local`), and SHALL display an `Included via:` field listing the collection name(s) whenever the resource was pulled in through a collection revision or Git collection.
+
+#### Scenario: Optional organization default and collection-selected resource show provenance
+
+- **WHEN** the user selects an optional organization default resource and then a resource pulled in by a collection
+- **THEN** the optional organization resource MUST show badge `O` in the list and `Source layer: organization default (optional)` in the detail pane
+- **AND** the collection-selected resource MUST show `Included via:` naming its parent collection in the detail pane
+
+### Requirement: Framed Marketplace risk-consent dialog with explicit finding summary
+
+When a prepared Marketplace installation requires risk acceptance for security findings, the TUI SHALL render a bounded modal frame stating the finding count and reason, a scrollable sanitized findings preview, and explicit `[Y] Install` and `[N] Cancel` controls inside the frame across 50×12, 80×24, and 120×34. Pressing `y` SHALL commit the prepared plan; `n` or `esc` SHALL cancel with no writes.
+
+#### Scenario: Consent modal leads with finding summary and in-modal controls
+
+- **WHEN** a user installs a Marketplace resource whose verified plan has security findings at 50×12, 80×24, or 120×34
+- **THEN** the TUI MUST render a framed modal stating the finding count and confirmation reason, a scrollable findings preview, and explicit `y` Install / `n` Cancel controls inside the modal frame
+- **AND** pressing `n` or `esc` MUST cancel with no writes while pressing `y` MUST commit that exact prepared plan
+
+### Requirement: Notifications never obscure detail-pane text or modals
+
+Live TUI notifications SHALL render inside a dedicated non-overlapping notification strip rather than being stamped over the top-right cells of the detail pane or over open modals. The strip SHALL remain bounded to at most three live notifications, expire entries independently, sanitize terminal control bytes, and preserve required list, detail, modal, and footer controls at 50×12, 80×24, and 120×34.
+
+#### Scenario: Live notifications do not cover detail-pane content
+
+- **WHEN** one to three notifications are active while viewing the list and right-hand detail pane at 80×24 or 120×34
+- **THEN** every line of the right-hand detail pane and footer MUST remain unobscured by notification text
+- **AND** notifications MUST remain bounded to three entries and disappear when their timers expire

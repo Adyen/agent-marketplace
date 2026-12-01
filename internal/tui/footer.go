@@ -43,7 +43,6 @@ const (
 	rankCritical = iota // startup progress, error count
 	rankQuit
 	rankRecovery // error diagnostics and reload
-	rankToast
 	rankPalette
 	rankHelp
 	rankStatus // status segments, offset by their order
@@ -54,15 +53,15 @@ const (
 // the footer re-renders the same hints on every frame.
 var renderedHints sync.Map
 
-func hintItem(key, desc string, rank int, floor bool) footerItem {
+func hintItem(key, desc string, rank int, emphasized bool) footerItem {
 	cacheKey := key + "\x00" + desc
-	if floor {
-		cacheKey += "\x00floor"
+	if emphasized {
+		cacheKey += "\x00emphasized"
 	}
 	text, ok := renderedHints.Load(cacheKey)
 	if !ok {
 		keyStyle := shortcutKeyStyle
-		if floor {
+		if emphasized {
 			keyStyle = styleSearchPrompt
 		}
 		text, _ = renderedHints.LoadOrStore(cacheKey, keyStyle.Render(key)+" "+shortcutDescStyle.Render(desc))
@@ -89,7 +88,7 @@ func (m Model) footerFloor() []footerItem {
 // footerActionHints lists the optional list-pane hints in priority order;
 // they drop individually from the end when the footer runs out of room.
 func (m Model) footerActionHints() []footerItem {
-	actions := [][2]string{{"/", "search"}, {"space", "toggle"}, {"s", "sync"}, {"H", "harnesses"}, {"E", "config"}, {"v", "view"}, {"i", "install from source"}}
+	actions := [][2]string{{"/", "search"}, {"space", "toggle"}, {"s", "sync"}, {"H", "harnesses"}, {"E", "config"}, {"v", "view"}, {"N", "activity log"}, {"i", "install from source"}}
 	if r, ok := m.selectedRow(); ok && rowToggleDenial(r) != toggleEligible {
 		actions = slices.DeleteFunc(actions, func(a [2]string) bool { return a[0] == "space" })
 	}
@@ -101,7 +100,7 @@ func (m Model) footerActionHints() []footerItem {
 	}
 	hints := make([]footerItem, len(actions))
 	for i, a := range actions {
-		hints[i] = hintItem(a[0], a[1], rankAction+i, false)
+		hints[i] = hintItem(a[0], a[1], rankAction+i, true)
 		if a[0] == "s" {
 			for _, warning := range m.warnings {
 				if errors.Is(warning, cache.ErrExactGitSnapshotUnavailable) {
@@ -130,9 +129,6 @@ func renderFooter(m Model) string {
 		items = append(items, m.footerActionHints()...)
 	}
 	items = append(items, m.footerFloor()...)
-	if m.toast != "" && !m.toastExp.IsZero() {
-		items = append(items, footerItem{text: styleToast.Render(sanitizeTerminalData(m.toast, terminalSingleLine)), rank: rankToast, clip: true})
-	}
 	return layoutFooter(m.width, items)
 }
 
@@ -159,7 +155,7 @@ func (m Model) footerStatus() (string, []string) {
 			status = " " + m.progressLabel + ": " + phase + "..."
 		}
 		leftParts = append(leftParts, m.spinner.View()+styleFooterPending.Render(status))
-	} else if m.progress != nil && m.operations.active != nil {
+	} else if m.progress != nil && m.operations.Active != nil {
 		phase := m.operationPhase
 		if phase == "" {
 			phase = "running"
@@ -175,7 +171,7 @@ func (m Model) footerStatus() (string, []string) {
 	// An active operation replaces the leading status but drift remains a
 	// separate segment, so the status bar still shows drift, Marketplace
 	// health, the operation, and diagnostic counts at once.
-	if m.syncing || (m.progress != nil && m.operations.active != nil) {
+	if m.syncing || (m.progress != nil && m.operations.Active != nil) {
 		leftParts = append(leftParts, m.driftStatusSegment())
 	}
 
@@ -259,7 +255,7 @@ func renderErrorFooter(m Model) string {
 	}
 	items := []footerItem{{text: status, rank: rankCritical}}
 	if !m.filterActive {
-		items = append(items, hintItem("e", "errors", rankRecovery, false), hintItem("r", "reload", rankRecovery, false))
+		items = append(items, hintItem("e", "errors", rankRecovery, true), hintItem("r", "reload", rankRecovery, true))
 	}
 	items = append(items, m.footerFloor()...)
 	footer := layoutFooter(m.width, items)
@@ -359,15 +355,6 @@ func joinFooter(items []footerItem, chosen []string) string {
 		prev = i
 	}
 	return b.String()
-}
-
-func rowsHaveUnavailable(rows []row) bool {
-	for _, r := range rows {
-		if r.UnavailableReason != "" && !r.UnavailableSoft {
-			return true
-		}
-	}
-	return false
 }
 
 func (m Model) hasUnavailableRows() bool {

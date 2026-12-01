@@ -116,7 +116,8 @@ func TestHelpAndErrorsScrollAtSupportedMinimum(t *testing.T) {
 
 // spec: tui-rendering/colorless-and-narrow-rendering
 func TestCoreViewsFitSupportedMinimumWithRecoveryActions(t *testing.T) {
-	base := modelWithSelectedRow(t, mkRow("resource", withProject))
+	resource := mkRow("resource", withProject, withRegistry("https://example.invalid/registry.git", "registry"))
+	base := modelWithSelectedRow(t, resource)
 	base.width = 50
 	base.height = 12
 	base.driftAssessment = driftReady
@@ -136,7 +137,7 @@ func TestCoreViewsFitSupportedMinimumWithRecoveryActions(t *testing.T) {
 		{name: "errors", prepare: func(m Model) Model { m.pane = paneErrors; return m }, required: []string{"esc/e close", "Ctrl+C quit"}},
 		{name: "confirm", prepare: func(m Model) Model { m.pane = paneConfirm; m.confirmMsg = "Sync before quitting?"; return m }, required: []string{"y sync+quit", "n quit", "esc cancel"}},
 		{name: "detail", prepare: func(m Model) Model { m.pane = paneDetail; return m }, required: []string{"esc/q back", "Ctrl+C quit"}},
-		{name: "toggle", prepare: func(m Model) Model { m.pane = paneToggleModal; m.modalSkill = mkRow("resource", withProject); return m }, required: []string{"[g]", "[p]", "[l]", "[e]", "esc cancel"}},
+		{name: "toggle", prepare: func(m Model) Model { m.pane = paneToggleModal; m.modalSkill = resource; return m }, required: []string{"[g]", "[p]", "[l]", "esc cancel"}},
 		{name: "harness", prepare: func(m Model) Model { m.pane = paneHarnessModal; m.openHarnessModal(); return m }, required: []string{"space toggle", "enter save", "esc cancel"}},
 		{name: "first run", prepare: func(m Model) Model {
 			m.pane = paneInitModal
@@ -154,5 +155,29 @@ func TestCoreViewsFitSupportedMinimumWithRecoveryActions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
+func TestMarketplaceConsentComposedViewFitsCommonSizes(t *testing.T) {
+	m := NewModel(t.TempDir(), t.TempDir())
+	m.pane = paneMarketplaceConsent
+	for _, size := range [][2]int{{50, 12}, {80, 24}, {120, 34}} {
+		m.width, m.height = size[0], size[1]
+		m.setMarketplaceConsentPreview("synthetic preview evidence")
+		output := ansi.Strip(m.View().Content)
+		assertTerminalBounds(t, output, size[0], size[1])
+		for _, required := range []string{
+			"Review before installing this revision.",
+			"[Y] Install",
+		} {
+			if !strings.Contains(output, required) {
+				t.Fatalf("consent view at %dx%d omitted %q:\n%s", size[0], size[1], required, output)
+			}
+		}
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if !cmdProducesQuitMsg(cmd) {
+		t.Fatal("Ctrl+C did not quit from Marketplace consent")
 	}
 }

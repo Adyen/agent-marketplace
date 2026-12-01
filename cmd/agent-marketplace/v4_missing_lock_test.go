@@ -17,8 +17,10 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
@@ -163,13 +165,36 @@ func TestSyncRecordsMissingResourceAfterUnrecordedResourceFreeMarketplace(t *tes
 	if isolateCommandTest(t) {
 		return
 	}
+	document, _, selectedURL := syncRecordsMissingResourceAfterResourceFreeMarketplace(t)
+	marketplaceLockResourceByURL(t, document, selectedURL, "second")
+}
+
+func TestSyncRecordsResourceFreeMarketplaceIdentityAlongsideMissingResource(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	document, resourceFreeURL, selectedURL := syncRecordsMissingResourceAfterResourceFreeMarketplace(t)
+	marketplaceLockResourceByURL(t, document, selectedURL, "second")
+	for _, endpoint := range document.Marketplaces {
+		if endpoint.URL == resourceFreeURL {
+			if endpoint.InstanceID != "resource-free" || len(endpoint.Resources) != 0 {
+				t.Fatalf("resource-free endpoint identity = %#v", endpoint)
+			}
+			return
+		}
+	}
+	t.Fatalf("lock omitted resource-free endpoint identity for %s: %#v", resourceFreeURL, document.Marketplaces)
+}
+
+func syncRecordsMissingResourceAfterResourceFreeMarketplace(t *testing.T) (lockfile.Document, string, string) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 
-	resourceFree := newV4MarketplaceLockServer(t)
+	resourceFree := newV4MarketplaceLockServerWithIdentity(t, "resource-free", "unused")
 	defer resourceFree.Close()
+
 	selected := newV4MarketplaceServerWithResources(t, "selected", []string{"review", "second"}, false, nil, nil)
 	defer selected.Close()
 
@@ -186,8 +211,7 @@ func TestSyncRecordsMissingResourceAfterUnrecordedResourceFreeMarketplace(t *tes
 	if output, err := executeCommand("sync"); err != nil {
 		t.Fatalf("sync after adding an unrecorded registration: %v\n%s", err, output)
 	}
-	document := readLockDocument(t, lockPath)
-	marketplaceLockResourceByURL(t, document, selected.URL, "second")
+	return readLockDocument(t, lockPath), resourceFree.URL, selected.URL
 }
 
 // spec: deployed-acquisition-locks/writing-sync-adds-a-missing-selected-resource-and-keeps-existing-pins
@@ -337,7 +361,7 @@ func TestBootstrapAddsMissingSelectedMarketplaceResourceAndPreservesExistingPins
 	fixture := newMissingMarketplaceResourceFixture(t)
 	before := readLockDocument(t, fixture.lockPath)
 	oldPin := marketplaceLockResourceByName(t, before, "review")
-	changed, err := bootstrapMissingMarketplaceLocks(
+	changed, err := lifecycle.BootstrapMissingMarketplaceLocks(
 		context.Background(),
 		fixture.repoRoot,
 		fixture.repoRoot,
@@ -414,7 +438,7 @@ func TestMarketplaceLockBootstrapKeepsOtherRecordsExact(t *testing.T) {
 	}
 	current = normalizedCurrent
 
-	merged, err := mergeMissingMarketplaceRecords(config.LayerIntent{}, current, resolved)
+	merged, err := lifecycle.MergeMissingMarketplaceRecords(config.LayerIntent{}, current, resolved)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +480,7 @@ resources:
 			Resources:        []lockfile.MarketplaceResourceLock{explicitPin},
 		}},
 	}
-	explicitMerged, err := mergeMissingMarketplaceRecords(intent.Layers[config.RepoCommitted], current, resolvedExplicit)
+	explicitMerged, err := lifecycle.MergeMissingMarketplaceRecords(intent.Layers[config.RepoCommitted], current, resolvedExplicit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +543,7 @@ resources:
 		if err != nil {
 			t.Fatal(err)
 		}
-		merged, err := mergeMissingMarketplaceRecords(intent.Layers[config.RepoCommitted], currentCollection, resolvedCollectionDoc)
+		merged, err := lifecycle.MergeMissingMarketplaceRecords(intent.Layers[config.RepoCommitted], currentCollection, resolvedCollectionDoc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -904,12 +928,12 @@ resources:
 	config.SetTestOrganizationConfigPath(t, orgPath)
 	writeConfig(t, filepath.Join(home, ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
 
-	reuse := &preparedInstallLocks{
-		documents: make(map[string]lockfile.Document),
-		lockPaths: make(map[config.Source]string),
-		bindings:  make(map[string][]lockfile.GitRegistry),
+	reuse := &lifecycle.PreparedInstallLocks{
+		Documents: make(map[string]lockfile.Document),
+		LockPaths: make(map[config.Source]string),
+		Bindings:  make(map[string][]lockfile.GitRegistry),
 	}
-	_, _, _, err := prepareRuntimeLocks(context.Background(), t.TempDir(), "", lockMode{reuseInstall: reuse})
+	_, _, _, err := lifecycle.PrepareRuntimeLocks(context.Background(), t.TempDir(), "", lifecycle.LockMode{ReuseInstall: reuse})
 	if err == nil || !pipeline.NeedsLockBootstrap([]error{err}) {
 		t.Fatalf("install commit without prepared transient state error = %v, want v4 Marketplace lock requirement", err)
 	}
@@ -928,12 +952,12 @@ func TestInstallCommitReuseKeepsUnrelatedMissingLockError(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 
 	writeConfig(t, filepath.Join(home, ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\nsources:\n  tools:\n    git: https://example.test/a.git\n    ref: main\n")
-	reuse := &preparedInstallLocks{
-		documents: make(map[string]lockfile.Document),
-		lockPaths: map[config.Source]string{config.RepoCommitted: filepath.Join(t.TempDir(), "lock.yaml")},
-		bindings:  make(map[string][]lockfile.GitRegistry),
+	reuse := &lifecycle.PreparedInstallLocks{
+		Documents: make(map[string]lockfile.Document),
+		LockPaths: map[config.Source]string{config.RepoCommitted: filepath.Join(t.TempDir(), "lock.yaml")},
+		Bindings:  make(map[string][]lockfile.GitRegistry),
 	}
-	_, _, _, err := prepareRuntimeLocks(context.Background(), t.TempDir(), "", lockMode{reuseInstall: reuse})
+	_, _, _, err := lifecycle.PrepareRuntimeLocks(context.Background(), t.TempDir(), "", lifecycle.LockMode{ReuseInstall: reuse})
 	var lockErr *pipeline.LockViewError
 	if !errors.As(err, &lockErr) || lockErr.Code != "lock.missing" {
 		t.Fatalf("install commit with an unrelated missing lock error = %v, want lock.missing", err)
@@ -1262,7 +1286,7 @@ resources:
 	repo := t.TempDir()
 	withWorkingDir(t, repo)
 
-	if _, err := runTUIDependencyLifecycle(context.Background(), mustWorkspace(t, repo), false); err != nil {
+	if _, err := session.RuntimeDependencyLifecycle(context.Background(), mustWorkspace(t, repo), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".factory", "skills", "review", "SKILL.md")); err != nil {

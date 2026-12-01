@@ -192,10 +192,6 @@ var (
 	styleWarningMsg = lipgloss.NewStyle().
 			Foreground(paletteMuted)
 
-	styleConfirmTitle = lipgloss.NewStyle().
-				Bold(true).
-				Foreground(paletteWarn)
-
 	styleFooterPending    = lipgloss.NewStyle().Foreground(paletteWarn)
 	styleFooterRefreshing = lipgloss.NewStyle().Foreground(paletteAccent)
 	styleFooterError      = lipgloss.NewStyle().Foreground(paletteErr)
@@ -251,9 +247,9 @@ func glyphStyle(glyph string) lipgloss.Style {
 // statusSymbol renders the row's authoritative status as a styled symbol on
 // color-capable profiles and its ASCII glyph on monochrome terminals.
 func statusSymbol(r row) string {
-	st := r.status()
+	st := r.Status()
 	if !colorCapable() {
-		return st.glyph
+		return st.Glyph
 	}
-	return st.symbol
+	return st.Symbol
 }

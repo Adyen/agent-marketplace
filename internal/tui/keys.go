@@ -34,6 +34,7 @@ type keyMap struct {
 	Palette       key.Binding
 	View          key.Binding
 	InstallSource key.Binding
+	ActivityLog   key.Binding
 
 	// Fold (vim-style z-prefix)
 	FoldPrefix key.Binding
@@ -52,7 +53,6 @@ type keyMap struct {
 	ToggleGlobal  key.Binding
 	ToggleProject key.Binding
 	ToggleLocal   key.Binding
-	ToggleExclude key.Binding
 	ToggleCancel  key.Binding
 
 	HarnessGlobal  key.Binding
@@ -106,6 +106,7 @@ var defaultKeyMap = keyMap{
 	Palette:       key.NewBinding(key.WithKeys("ctrl+k", ":"), key.WithHelp("ctrl+k/:", "command palette")),
 	View:          key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view settings")),
 	InstallSource: key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "install from source")),
+	ActivityLog:   key.NewBinding(key.WithKeys("N"), key.WithHelp("N", "activity / sync log")),
 
 	// Fold (vim-style z-prefix)
 	FoldPrefix: key.NewBinding(key.WithKeys("z"), key.WithHelp("z", "fold prefix")),
@@ -124,7 +125,6 @@ var defaultKeyMap = keyMap{
 	ToggleGlobal:  key.NewBinding(key.WithKeys("g"), key.WithHelp("g", "toggle global")),
 	ToggleProject: key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "toggle project")),
 	ToggleLocal:   key.NewBinding(key.WithKeys("l"), key.WithHelp("l", "toggle local")),
-	ToggleExclude: key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "toggle local exclude")),
 	ToggleCancel:  key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 
 	HarnessGlobal:  key.NewBinding(key.WithKeys("g"), key.WithHelp("g", "edit global")),
@@ -178,12 +178,12 @@ func (k keyMap) navigationBindings() []key.Binding {
 
 // actionBindings returns the action-related key bindings.
 func (k keyMap) actionBindings() []key.Binding {
-	return []key.Binding{k.Search, k.Clear, k.Enter, k.Space, k.Collapse, k.Expand, k.FoldToggle, k.FoldAll, k.ExpandAll, k.View, k.InstallSource, k.Harness, k.EditConfig, k.Sync, k.Update, k.Palette}
+	return []key.Binding{k.Search, k.Clear, k.Enter, k.Space, k.Collapse, k.Expand, k.FoldToggle, k.FoldAll, k.ExpandAll, k.View, k.InstallSource, k.Harness, k.EditConfig, k.Sync, k.Update, k.ActivityLog, k.Palette}
 }
 
 // toggleModalBindings returns the toggle-modal key bindings.
 func (k keyMap) toggleModalBindings() []key.Binding {
-	return []key.Binding{k.ToggleGlobal, k.ToggleProject, k.ToggleLocal, k.ToggleExclude, k.ToggleCancel}
+	return []key.Binding{k.ToggleGlobal, k.ToggleProject, k.ToggleLocal, k.ToggleCancel}
 }
 
 func (k keyMap) harnessModalBindings() []key.Binding {

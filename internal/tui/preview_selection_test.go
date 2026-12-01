@@ -152,6 +152,55 @@ func TestPreviewSelectionCopiesOverviewDetail(t *testing.T) {
 	}
 }
 
+func TestPreviewSelectionKeepsNotificationStripOutsideDetailCells(t *testing.T) {
+	for _, size := range [][2]int{{50, 12}, {80, 24}, {120, 34}} {
+		r := mkRow("strip-selection", withGlobal)
+		r.Artifact.Description = "DETAIL-STRIP-SELECTABLE"
+		m := selectionListModel(t, r)
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		m = next.(Model)
+		next, _ = m.Update(toastMsg{text: "strip-notice", duration: time.Minute})
+		m = next.(Model)
+
+		view := ansi.Strip(m.View().Content)
+		noticeX, noticeY := cellOf(t, view, "strip-notice")
+		snap := selSnap(m)
+		got, cmd := selDrag(t, m, snap, noticeX, noticeY, noticeX+3, noticeY)
+		if cmd != nil || got.previewSel.active {
+			t.Fatalf("%dx%d notification strip accepted a detail selection", size[0], size[1])
+		}
+
+		detailX, detailY := cellOf(t, view, "DETAIL-STRIP-SELECTABLE")
+		got, cmd = selDrag(t, got, snap, detailX, detailY, detailX+5, detailY)
+		if text := clipboardText(t, cmd); text != "DETAIL" {
+			t.Fatalf("%dx%d selected detail text = %q, want %q", size[0], size[1], text, "DETAIL")
+		}
+		if !got.previewSel.copied {
+			t.Fatalf("%dx%d detail selection did not complete", size[0], size[1])
+		}
+	}
+}
+
+func TestNotificationArrivalInvalidatesPreviewSelectionGeometry(t *testing.T) {
+	r := mkRow("moving-strip", withGlobal)
+	r.Artifact.Description = "DETAIL-MUST-NOT-MOVE-SELECTION"
+	m := selectionListModel(t, r)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	view := ansi.Strip(m.View().Content)
+	x, y := cellOf(t, view, "DETAIL-MUST-NOT-MOVE-SELECTION")
+	m, cmd := selDrag(t, m, selSnap(m), x, y, x+5, y)
+	if clipboardText(t, cmd) == "" || !m.previewSel.copied {
+		t.Fatal("detail selection did not complete before notification placement changed")
+	}
+
+	next, _ = m.Update(toastMsg{text: "new-strip-row", duration: time.Minute})
+	m = next.(Model)
+	if strings.Contains(m.View().Content, "\x1b[7m") {
+		t.Fatalf("notification placement reused a stale detail-selection mask:\n%s", m.View().Content)
+	}
+}
+
 // spec: tui-mouse-navigation/gestures-outside-selectable-text-do-not-copy
 func TestPreviewSelectionIgnoresOutsideGestures(t *testing.T) {
 	line := "preview payload line"
