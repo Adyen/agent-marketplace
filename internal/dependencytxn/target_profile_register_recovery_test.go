@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/rootkey"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
@@ -121,9 +122,25 @@ func newRegisterTxnFixture(t *testing.T, livePath, desiredPath, mode string) reg
 		TargetID: "register-app", SourceID: "builtin:agent-marketplace",
 		RevisionDigest: "sha256:" + hex.EncodeToString(profileSum[:]),
 	}
+	t.Setenv("HOME", base)
+	t.Setenv("REGISTER_APP_HOME", root)
+	profile, err := targetprofile.Parse(profileBytes, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment, err := targetprofile.CurrentApprovalEnvironment(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment = environment.ForProfile(profile)
+	canonicalRoot, usedOverride, err := targetprofile.ResolvePlaceRoot(profile, identity, environment)
+	if err != nil || canonicalRoot != root || !usedOverride {
+		t.Fatalf("resolve fixture approval root = %q, override %t, %v", canonicalRoot, usedOverride, err)
+	}
 	binding := targetprofile.ApprovalBinding{
-		OS: "linux", CanonicalRoot: root, CanonicalStateRoot: stateRoot,
+		OS: environment.Platform, CanonicalRoot: canonicalRoot, CanonicalStateRoot: stateRoot,
 		StateRootKey: rootkey.ForCanonicalRoot(stateRoot), Profile: identity,
+		UsedOverride: usedOverride,
 		CommandRoles: []string{"inventory", "register", "unregister"},
 		Executable: targetprofile.ExecutableBinding{
 			CanonicalPath: executable, SHA256: "sha256:" + hex.EncodeToString(sum[:]),
@@ -437,6 +454,20 @@ func TestRegisterOwnershipPublicationRecoversFromOneJournal(t *testing.T) {
 	before := registerHostLog(t, fixture.log)
 	if strings.Count(before, "register ") != 1 {
 		t.Fatalf("host register calls before recovery = %q", before)
+	}
+	syncFailure := errors.New("sync ownership parent")
+	err = Recover(context.Background(), fixture.stateDir, func(o *options) {
+		o.syncPruneParent = func(*fsboundary.Dir) error { return syncFailure }
+	})
+	if !errors.Is(err, syncFailure) {
+		t.Fatalf("recover published ownership after parent sync failure = %v", err)
+	}
+	journals, err = os.ReadDir(fixture.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(journals) != 1 || !isJournalEntry(journals[0]) {
+		t.Fatalf("pending register journal after parent sync failure = %#v", journals)
 	}
 	if err := Recover(context.Background(), fixture.stateDir); err != nil {
 		t.Fatalf("recover published ownership: %v", err)

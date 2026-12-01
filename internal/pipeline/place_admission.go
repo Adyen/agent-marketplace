@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
@@ -221,18 +220,7 @@ func placeCollectionSkipWarnings(cfg *config.Config, enabled []string, reasons m
 }
 
 func resolvePlaceApprovalBinding(profile targetprofile.Profile, identity targetprofile.Identity, environment targetprofile.ApprovalEnvironment) (targetprofile.ApprovalBinding, error) {
-	return targetprofile.ResolveApprovalBinding(profile, identity, placeProfileEnvironment(profile, environment))
-}
-
-func placeProfileEnvironment(profile targetprofile.Profile, environment targetprofile.ApprovalEnvironment) targetprofile.ApprovalEnvironment {
-	profileEnvironment := environment
-	profileEnvironment.Override = nil
-	if key := profile.Roots.User.Override; key != "" {
-		if value, exists := os.LookupEnv(key); exists {
-			profileEnvironment.Override = &value
-		}
-	}
-	return profileEnvironment
+	return targetprofile.ResolveApprovalBinding(profile, identity, environment.ForProfile(profile))
 }
 
 func selectedPlaceTargetIDs(cfg *config.Config) map[string]struct{} {

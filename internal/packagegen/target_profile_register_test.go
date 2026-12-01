@@ -22,6 +22,7 @@ func TestRegisterGenerationRetainedByInventoryReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", base)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(base, "xdg-state"))
 	stateRoot, err := StateRoot()
 	if err != nil {
@@ -144,6 +145,7 @@ kinds:
 	if err := os.Mkdir(pendingRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("REGISTER_APP_HOME", pendingRoot)
 	pendingOwner, err := ownership.Open(pendingRoot, ownership.WithStateRoot(stateRoot))
 	if err != nil {
 		t.Fatal(err)
@@ -169,9 +171,23 @@ kinds:
 		t.Fatal(err)
 	}
 	hostDigest := sha256.Sum256(hostBytes)
+	parsedProfile, err := targetprofile.Parse(pendingProfile, pendingIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment, err := targetprofile.CurrentApprovalEnvironment(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment = environment.ForProfile(parsedProfile)
+	canonicalRoot, usedOverride, err := targetprofile.ResolvePlaceRoot(parsedProfile, pendingIdentity, environment)
+	if err != nil || canonicalRoot != pendingRoot || !usedOverride {
+		t.Fatalf("resolve pending approval root = %q, override %t, %v", canonicalRoot, usedOverride, err)
+	}
 	approval := targetprofile.ApprovalBinding{
-		OS: "linux", CanonicalRoot: pendingRoot, CanonicalStateRoot: stateRoot,
+		OS: environment.Platform, CanonicalRoot: canonicalRoot, CanonicalStateRoot: stateRoot,
 		StateRootKey: rootkey.ForCanonicalRoot(stateRoot), Profile: pendingIdentity,
+		UsedOverride: usedOverride,
 		CommandRoles: []string{"inventory", "register", "unregister"},
 		Executable: targetprofile.ExecutableBinding{
 			CanonicalPath: hostPath, SHA256: "sha256:" + hex.EncodeToString(hostDigest[:]),

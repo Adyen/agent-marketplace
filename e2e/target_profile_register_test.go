@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,10 +24,12 @@ import (
 
 // spec: target-profile-register/register-commands-refuse-when-executable-digest-changes
 // spec: target-profile-register/unowned-same-id-registration-pointing-under-the-package-store-is-not-adopted
+// spec: target-profile-register/retirement-requires-a-recorded-installation-and-interactive-confirmation
 // spec: target-profile-register/target-disable-preserves-existing-host-registrations
 // spec: target-profile-register/read-only-commands-refuse-a-pending-register-journal-without-replay
 // spec: target-profile-register/recovery-completes-committed-ownership-when-desired-path-is-already-live
 // spec: target-profile-register/deselection-unregisters-only-confirmed-owned-registrations
+// spec: target-profile-place/a-changed-root-needs-new-approval-and-never-relocates
 // spec: resource-installation/register-mode-install-and-upgrade-confirm-exact-generation-path-in-live-inventory
 // spec: resource-removal/register-mode-deselection-refuses-when-live-inventory-path-no-longer-matches-owned-generation
 // spec: backup-recovery/interrupted-register-transition-recovers-without-duplicating-host-commands-or-losing-evidence
@@ -175,6 +178,12 @@ resources:
 	if err := os.MkdirAll(commandEnv["EXAMPLE_APP_HOME"], 0o700); err != nil {
 		t.Fatal(err)
 	}
+	canonicalTargetRoot, err := filepath.EvalSymlinks(commandEnv["EXAMPLE_APP_HOME"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownershipPath := filepath.Join(env.home, ".local", "state", "agent-marketplace", "ownership",
+		rootkey.ForCanonicalRoot(canonicalTargetRoot), "state.json")
 	locked := env.RunAMWithEnv(commandEnv, "lock", "--scope", "user")
 	if locked.ExitCode != 0 {
 		t.Fatalf("create target profile lock (exit %d):\n%s", locked.ExitCode, locked.Combined)
@@ -286,10 +295,7 @@ resources:
 	inventoryAfterUpgrade := readRegisterInventory(t, inventory)
 	if len(inventoryAfterUpgrade.Items) != 1 || inventoryAfterUpgrade.Items[0].ID != "sample" ||
 		inventoryAfterUpgrade.Items[0].Path == originalPath {
-		targetRoot, _ := filepath.EvalSymlinks(commandEnv["EXAMPLE_APP_HOME"])
-		ownerPath := filepath.Join(env.home, ".local", "state", "agent-marketplace", "ownership",
-			rootkey.ForCanonicalRoot(targetRoot), "state.json")
-		ownerBytes, _ := os.ReadFile(ownerPath)
+		ownerBytes, _ := os.ReadFile(ownershipPath)
 		t.Fatalf("upgrade inventory = %#v, prior path %q, updated digest %q, owner %s, lock %s",
 			inventoryAfterUpgrade, originalPath, updatedDigest, ownerBytes, refreshedLockBytes)
 	}
@@ -339,12 +345,84 @@ resources:
 	if err := os.WriteFile(inventory, ownedInventory, 0o600); err != nil {
 		t.Fatal(err)
 	}
+
+	beforeUnregister := maps.Clone(commandEnv)
+	beforeUnregister["AGENT_MARKETPLACE_E2E_CRASH_AT"] = "register-before-command:0"
+	inventoryBeforeUnregister, err := os.ReadFile(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashedBeforeUnregister := env.RunAMWithEnv(beforeUnregister, "sync")
+	if crashedBeforeUnregister.ExitCode != 137 {
+		t.Fatalf("register crash before unregister exit = %d, want 137:\n%s",
+			crashedBeforeUnregister.ExitCode, crashedBeforeUnregister.Combined)
+	}
+	if got, err := os.ReadFile(inventory); err != nil || !bytes.Equal(got, inventoryBeforeUnregister) {
+		t.Fatalf("before-command crash changed inventory: %s, %v", got, err)
+	}
+	logAfterBeforeUnregister, err := os.ReadFile(log)
+	if err != nil || bytes.Contains(logAfterBeforeUnregister, []byte("unregister ")) {
+		t.Fatalf("before-command crash invoked unregister: %s, %v", logAfterBeforeUnregister, err)
+	}
+
+	changedRoot := maps.Clone(commandEnv)
+	changedRoot["EXAMPLE_APP_HOME"] = filepath.Join(canonicalHome, ".config", "different-example-app")
+	if err := os.MkdirAll(changedRoot["EXAMPLE_APP_HOME"], 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logBeforeChangedRoot, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedChangedRoot := env.RunAMWithEnv(changedRoot, "sync")
+	if got, err := os.ReadFile(log); err != nil || !bytes.Equal(got, logBeforeChangedRoot) {
+		t.Fatalf("changed-root attempt invoked a host command: %s, %v", got, err)
+	}
+	if refusedChangedRoot.ExitCode == 0 ||
+		!strings.Contains(refusedChangedRoot.Combined, "target.approval.root-mismatch") {
+		t.Fatalf("register recovery under changed target root = %+v", refusedChangedRoot)
+	}
+
+	afterUnregister := maps.Clone(commandEnv)
+	afterUnregister["AGENT_MARKETPLACE_E2E_CRASH_AT"] = "register-after-command:0"
+	crashedAfterUnregister := env.RunAMWithEnv(afterUnregister, "sync")
+	if crashedAfterUnregister.ExitCode != 137 {
+		t.Fatalf("register crash after unregister exit = %d, want 137:\n%s",
+			crashedAfterUnregister.ExitCode, crashedAfterUnregister.Combined)
+	}
+	if after := readRegisterInventory(t, inventory); len(after.Items) != 0 {
+		t.Fatalf("after-command crash inventory = %#v, want absent registration", after)
+	}
+	if owned := readRegisterOwnership(t, ownershipPath); len(owned) != 1 ||
+		owned[0].RegistrationID != "sample" {
+		t.Fatalf("ownership after unregister crash = %#v, want pending owned registration", owned)
+	}
+	logBeforePendingStatus, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingStatus := env.RunAMWithEnv(commandEnv, "status")
+	if pendingStatus.ExitCode == 0 ||
+		!strings.Contains(pendingStatus.Combined, "dependency.recovery-required") {
+		t.Fatalf("status after unregister crash = %+v, want dependency.recovery-required", pendingStatus)
+	}
+	if got, err := os.ReadFile(log); err != nil || !bytes.Equal(got, logBeforePendingStatus) {
+		t.Fatalf("read-only status replayed host operations: %s, %v", got, err)
+	}
+
 	deselected := env.RunAMWithEnv(commandEnv, "sync")
 	if deselected.ExitCode != 0 {
 		t.Fatalf("confirmed package deselection failed (exit %d):\n%s", deselected.ExitCode, deselected.Combined)
 	}
 	if after := readRegisterInventory(t, inventory); len(after.Items) != 0 {
 		t.Fatalf("deselection inventory = %#v, want empty", after)
+	}
+	if owned := readRegisterOwnership(t, ownershipPath); len(owned) != 0 {
+		t.Fatalf("ownership after confirmed deselection = %#v, want no register records", owned)
+	}
+	logAfterDeselection, err := os.ReadFile(log)
+	if err != nil || bytes.Count(logAfterDeselection, []byte("unregister ")) != 1 {
+		t.Fatalf("deselection host unregister count = %s, %v", logAfterDeselection, err)
 	}
 
 	packagesDir := filepath.Join(env.home, ".local", "state", "agent-marketplace", "packages")
@@ -422,16 +500,29 @@ resources:
 	env.WriteFile("/root/.agents/config.yaml", updatedConfig)
 	disableAgain := env.RunAMWithEnv(commandEnv, "target", "disable", "example-app")
 	env.AssertExitCode(disableAgain, 0)
-	canonicalTargetRoot, err := filepath.EvalSymlinks(commandEnv["EXAMPLE_APP_HOME"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	ownershipPath := filepath.Join(env.home, ".local", "state", "agent-marketplace", "ownership",
-		rootkey.ForCanonicalRoot(canonicalTargetRoot), "state.json")
 	owned := readRegisterOwnership(t, ownershipPath)
 	if len(owned) != 1 || owned[0].RegistrationID != "sample" ||
 		owned[0].Path != readRegisterInventory(t, inventory).Items[0].Path {
 		t.Fatalf("ownership after disable and profile removal = %#v", owned)
+	}
+	logBeforeNoninteractiveRetirement, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"target", "retire", approval.Binding.InstallationID},
+		{"target", "retire", approval.Binding.InstallationID, "--yes"},
+	} {
+		refused := env.RunAMWithEnv(commandEnv, args...)
+		if refused.ExitCode == 0 || !strings.Contains(refused.Combined, "target.confirmation-required") {
+			t.Fatalf("non-interactive retirement %v = %+v, want target.confirmation-required", args, refused)
+		}
+	}
+	if got, err := os.ReadFile(log); err != nil || !bytes.Equal(got, logBeforeNoninteractiveRetirement) {
+		t.Fatalf("non-interactive retirement invoked host command: %s, %v", got, err)
+	}
+	if owned := readRegisterOwnership(t, ownershipPath); len(owned) != 1 {
+		t.Fatalf("non-interactive retirement changed ownership: %#v", owned)
 	}
 	retired := runTargetPlaceConfirmation(t, env, commandEnv, "target", "retire", approval.Binding.InstallationID)
 	if !bytes.Contains(retired, []byte("Retired "+approval.Binding.InstallationID)) {

@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -87,29 +85,11 @@ func deployedPlacePruneReads(resolved ResolveResult, cfg *config.Config) []depen
 }
 
 func currentPlaceApprovalEnvironment() (targetprofile.ApprovalEnvironment, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return targetprofile.ApprovalEnvironment{}, fmt.Errorf("resolve home for place approval: %w", err)
-	}
-	platform := runtime.GOOS
-	if platform == "darwin" {
-		platform = "macos"
-	}
-	if platform != "macos" && platform != "linux" {
-		return targetprofile.ApprovalEnvironment{}, fmt.Errorf("target.approval.unsupported-platform: %q", platform)
-	}
-	xdgConfig := os.Getenv("XDG_CONFIG_HOME")
-	if !filepath.IsAbs(xdgConfig) {
-		xdgConfig = filepath.Join(home, ".config")
-	}
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return targetprofile.ApprovalEnvironment{}, fmt.Errorf("resolve state for place approval: %w", err)
 	}
-	return targetprofile.ApprovalEnvironment{
-		Platform: platform, Home: home, XDGConfig: xdgConfig,
-		CanonicalStateRoot: filepath.Dir(stateDir),
-	}, nil
+	return targetprofile.CurrentApprovalEnvironment(filepath.Dir(stateDir))
 }
 
 // PlaceSyncResult contains pending profiles, independently committed roots,

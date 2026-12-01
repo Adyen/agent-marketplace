@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -37,6 +39,38 @@ type ApprovalBinding struct {
 	UsedOverride                                        bool
 	CommandRoles                                        []string
 	Executable                                          ExecutableBinding
+}
+
+func CurrentApprovalEnvironment(stateRoot string) (ApprovalEnvironment, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ApprovalEnvironment{}, fmt.Errorf("resolve home for place approval: %w", err)
+	}
+	platform := runtime.GOOS
+	if platform == "darwin" {
+		platform = "macos"
+	}
+	if platform != "macos" && platform != "linux" {
+		return ApprovalEnvironment{}, fmt.Errorf("target.approval.unsupported-platform: %q", platform)
+	}
+	xdgConfig := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(xdgConfig) {
+		xdgConfig = filepath.Join(home, ".config")
+	}
+	return ApprovalEnvironment{
+		Platform: platform, Home: home, XDGConfig: xdgConfig, CanonicalStateRoot: stateRoot,
+	}, nil
+}
+
+func (environment ApprovalEnvironment) ForProfile(profile Profile) ApprovalEnvironment {
+	profileEnvironment := environment
+	profileEnvironment.Override = nil
+	if key := profile.Roots.User.Override; key != "" {
+		if value, exists := os.LookupEnv(key); exists {
+			profileEnvironment.Override = &value
+		}
+	}
+	return profileEnvironment
 }
 
 func ResolveApprovalBinding(profile Profile, identity Identity, env ApprovalEnvironment) (ApprovalBinding, error) {

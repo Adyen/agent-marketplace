@@ -538,7 +538,7 @@ func registerInventoryPath(ctx context.Context, intent RegisterIntent) (string, 
 	if err != nil {
 		return "", fmt.Errorf("target.register.inventory-unavailable: %w", err)
 	}
-	kind, err := registerProfileKind(intent)
+	_, kind, err := registerProfileKind(intent)
 	if err != nil {
 		return "", err
 	}
@@ -568,20 +568,20 @@ func runRegisterTransition(ctx context.Context, intent RegisterIntent) error {
 	return nil
 }
 
-func registerProfileKind(intent RegisterIntent) (targetprofile.Kind, error) {
+func registerProfileKind(intent RegisterIntent) (targetprofile.Profile, targetprofile.Kind, error) {
 	profile, err := targetprofile.Parse(intent.ProfileBytes, intent.Approval.Profile)
 	if err != nil {
-		return targetprofile.Kind{}, err
+		return targetprofile.Profile{}, targetprofile.Kind{}, err
 	}
 	kind, ok := profile.Kinds[intent.KindName]
 	if !ok || kind.Deliver != "register" {
-		return targetprofile.Kind{}, fmt.Errorf("%w: register profile kind is unavailable", ErrRecoveryBlocked)
+		return targetprofile.Profile{}, targetprofile.Kind{}, fmt.Errorf("%w: register profile kind is unavailable", ErrRecoveryBlocked)
 	}
-	return kind, nil
+	return profile, kind, nil
 }
 
 func runRegisterHost(ctx context.Context, intent RegisterIntent, role, path string) ([]byte, error) {
-	kind, err := registerProfileKind(intent)
+	profile, kind, err := registerProfileKind(intent)
 	if err != nil {
 		return nil, err
 	}
@@ -595,6 +595,19 @@ func runRegisterHost(ctx context.Context, intent RegisterIntent, role, path stri
 		argv = kind.Unregister
 	default:
 		return nil, fmt.Errorf("%w: invalid register command role", ErrRecoveryBlocked)
+	}
+	env, err := targetprofile.CurrentApprovalEnvironment(intent.Approval.CanonicalStateRoot)
+	if err != nil {
+		return nil, err
+	}
+	env = env.ForProfile(profile)
+	root, override, err := targetprofile.ResolvePlaceRoot(profile, intent.Approval.Profile, env)
+	if err != nil {
+		return nil, err
+	}
+	if root != intent.Approval.CanonicalRoot || override != intent.Approval.UsedOverride ||
+		env.Platform != intent.Approval.OS {
+		return nil, fmt.Errorf("target.approval.root-mismatch: current host root does not match register approval")
 	}
 	if err := targetprofile.RequireApproval(intent.Approval); err != nil {
 		return nil, err
@@ -614,6 +627,7 @@ func runRegisterHost(ctx context.Context, intent RegisterIntent, role, path stri
 	defer cancel()
 	cmd := exec.CommandContext(hostCtx, intent.Approval.Executable.CanonicalPath, args...)
 	cmd.Dir = intent.WorkingDirectory
+	cmd.WaitDelay = 2 * time.Second
 	if role != "inventory" {
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 		if err := cmd.Run(); err != nil {
@@ -714,20 +728,6 @@ func recoverRegisterJournal(ctx context.Context, journalPath, stateDir string, j
 }
 
 func commitRegisterOwnership(ctx context.Context, intent RegisterIntent, cfg options) error {
-	state, err := inspectRegisterOwnership(intent)
-	if err != nil {
-		return err
-	}
-	ownershipState, err := classifyRegisterOwnership(intent, state)
-	if err != nil {
-		return err
-	}
-	if ownershipState == "desired" {
-		return nil
-	}
-	if ownershipState != "previous" {
-		return ErrGenerationConflict
-	}
 	if err := ValidateReadAssertions(intent.ReadAssertions); err != nil {
 		return err
 	}
@@ -768,12 +768,15 @@ func commitRegisterOwnership(ctx context.Context, intent RegisterIntent, cfg opt
 	if err != nil {
 		return err
 	}
-	if actual.generation != intent.Ownership.Expected ||
-		intent.Ownership.Expected.Exists && actual.mode != intent.Ownership.ExpectedMode {
-		return ErrGenerationConflict
-	}
-	if err := validateRegisterOwnershipChange(intent, actual.bytes); err != nil {
+	ownershipState, err := classifyRegisterOwnership(intent, actual)
+	if err != nil {
 		return err
+	}
+	if ownershipState == "desired" {
+		return syncPlaceDestinationParent(destination, cfg.syncPruneParent)
+	}
+	if ownershipState != "previous" {
+		return ErrGenerationConflict
 	}
 	staging, err := destination.StagingDir()
 	if err != nil {
