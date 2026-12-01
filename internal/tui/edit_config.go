@@ -83,7 +83,7 @@ func (m Model) editConfigScope(letter string) (tea.Model, tea.Cmd) {
 			slog.Warn("config editor path resolution failed", "scope", "global", "err", err)
 			m.pane = paneList
 			return m, func() tea.Msg {
-				return toastMsg{text: fmt.Sprintf("error: %v", err), duration: 3 * time.Second}
+				return toastMsg{text: fmt.Sprintf("error: %v", err), historyText: "Config editor path unavailable", duration: 3 * time.Second}
 			}
 		}
 		return m.openConfigEditor("global", path)

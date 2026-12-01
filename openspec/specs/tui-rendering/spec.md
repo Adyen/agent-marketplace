@@ -140,3 +140,23 @@ The TUI right-hand detail pane SHALL display a `Source layer:` field describing 
 - **WHEN** the user selects an optional organization default resource and then a resource pulled in by a collection
 - **THEN** the optional organization resource MUST show badge `O` in the list and `Source layer: organization default (optional)` in the detail pane
 - **AND** the collection-selected resource MUST show `Included via:` naming its parent collection in the detail pane
+
+### Requirement: Framed Marketplace risk-consent dialog with explicit finding summary
+
+When a prepared Marketplace installation requires risk acceptance for security findings, the TUI SHALL render a bounded modal frame stating the finding count and reason, a scrollable sanitized findings preview, and explicit `[Y] Install` and `[N] Cancel` controls inside the frame across 50×12, 80×24, and 120×34. Pressing `y` SHALL commit the prepared plan; `n` or `esc` SHALL cancel with no writes.
+
+#### Scenario: Consent modal leads with finding summary and in-modal controls
+
+- **WHEN** a user installs a Marketplace resource whose verified plan has security findings at 50×12, 80×24, or 120×34
+- **THEN** the TUI MUST render a framed modal stating the finding count and confirmation reason, a scrollable findings preview, and explicit `y` Install / `n` Cancel controls inside the modal frame
+- **AND** pressing `n` or `esc` MUST cancel with no writes while pressing `y` MUST commit that exact prepared plan
+
+### Requirement: Notifications never obscure detail-pane text or modals
+
+Live TUI notifications SHALL render inside a dedicated non-overlapping notification strip rather than being stamped over the top-right cells of the detail pane or over open modals. The strip SHALL remain bounded to at most three live notifications, expire entries independently, sanitize terminal control bytes, and preserve required list, detail, modal, and footer controls at 50×12, 80×24, and 120×34.
+
+#### Scenario: Live notifications do not cover detail-pane content
+
+- **WHEN** one to three notifications are active while viewing the list and right-hand detail pane at 80×24 or 120×34
+- **THEN** every line of the right-hand detail pane and footer MUST remain unobscured by notification text
+- **AND** notifications MUST remain bounded to three entries and disappear when their timers expire

@@ -20,8 +20,9 @@ type refreshLoadedMsg struct {
 }
 
 type toastMsg struct {
-	text     string
-	duration time.Duration
+	text        string
+	historyText string
+	duration    time.Duration
 }
 
 // toastExpiredMsg is sent by a timer to clear an expired toast.
@@ -43,60 +44,48 @@ type queuedToast struct {
 	exp  time.Time
 }
 
-// pushToast adds a toast to the visible stack, keeping the newest
-// toastStackMax entries, and mirrors the newest one for the footer segment.
+// pushToast adds a toast to the visible stack and mirrors the newest one.
 func (m *Model) pushToast(text string, duration time.Duration) {
+	m.pushToastWithHistory(text, text, duration)
+}
+
+func (m *Model) pushToastWithHistory(text, historyText string, duration time.Duration) {
+	notificationRows := m.screenLayout().notificationRows
 	exp := time.Now().Add(duration)
 	m.toast = text
 	m.toastExp = exp
 	m.toastQueue = append(m.toastQueue, queuedToast{text: text, exp: exp})
+	if historyText != "" {
+		m.recordActivity(historyText)
+	}
 	if len(m.toastQueue) > toastStackMax {
 		m.toastQueue = append([]queuedToast(nil), m.toastQueue[len(m.toastQueue)-toastStackMax:]...)
 	}
+	m.updateNotificationGeometry(notificationRows)
 }
 
-// enqueueToast pushes text onto the visible toast stack and schedules its
-// expiry tick.
-func (m *Model) enqueueToast(text string, duration time.Duration) tea.Cmd {
-	m.pushToast(text, duration)
+// enqueueToast pushes a notice and schedules its expiry tick.
+func (m *Model) enqueueToast(text, historyText string, duration time.Duration) tea.Cmd {
+	m.pushToastWithHistory(text, historyText, duration)
 	return toastExpiryCmd(duration)
 }
 
-// visibleToasts returns the live toast stack, oldest first. A footer toast
-// set outside pushToast (legacy direct write) still renders as a
-// single-entry stack.
+// visibleToasts returns the live notification stack, oldest first. A toast
+// set outside pushToast (legacy direct write) still renders as a single entry.
 func (m Model) visibleToasts() []queuedToast {
-	now := time.Now()
-	var out []queuedToast
-	for _, t := range m.toastQueue {
-		if now.Before(t.exp) {
-			out = append(out, t)
-		}
+	if len(m.toastQueue) > 0 {
+		return m.toastQueue
 	}
-	if len(out) == 0 && m.toast != "" && now.Before(m.toastExp) {
-		out = append(out, queuedToast{text: m.toast, exp: m.toastExp})
+	if m.toast != "" && !m.toastExp.IsZero() {
+		return []queuedToast{{text: m.toast, exp: m.toastExp}}
 	}
-	return out
+	return nil
 }
 
-// layeredToasts returns the toasts rendered in the top-right layer. The
-// footer already mirrors the newest toast, so the layer carries only the
-// remaining stack and each notification appears exactly once. The error
-// footer renders no toast, so there the whole stack goes to the layer.
-func (m Model) layeredToasts() []queuedToast {
-	toasts := m.visibleToasts()
-	if len(m.errs) > 0 {
-		return toasts
-	}
-	if len(toasts) <= 1 {
-		return nil
-	}
-	return toasts[:len(toasts)-1]
-}
-
-// expireToast drops every toast whose timer elapsed, mirrors the newest
-// survivor for the footer, and re-arms a tick for the next expiry.
+// expireToast drops expired entries, mirrors the newest survivor, and re-arms
+// a tick for the next expiry.
 func (m *Model) expireToast() tea.Cmd {
+	notificationRows := m.screenLayout().notificationRows
 	now := time.Now()
 	kept := m.toastQueue[:0]
 	for _, t := range m.toastQueue {
@@ -110,12 +99,21 @@ func (m *Model) expireToast() tea.Cmd {
 		m.toastExp = time.Time{}
 	}
 	if len(m.toastQueue) == 0 {
+		m.updateNotificationGeometry(notificationRows)
 		return nil
 	}
 	newest := m.toastQueue[len(m.toastQueue)-1]
 	m.toast = newest.text
 	m.toastExp = newest.exp
+	m.updateNotificationGeometry(notificationRows)
 	return toastExpiryCmd(time.Until(m.toastQueue[0].exp))
+}
+
+func (m *Model) updateNotificationGeometry(previousRows int) {
+	if m.screenLayout().notificationRows != previousRows {
+		m.pendingClick = pendingClick{}
+		m.clampListOffset()
+	}
 }
 
 func invalidConfigToastCmd() tea.Cmd {

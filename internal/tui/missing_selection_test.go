@@ -152,7 +152,7 @@ func TestOptionalMissingSelectionKeepsAssessment(t *testing.T) {
 	if m.syncing || m.progress != nil {
 		t.Fatalf("sync reload did not finish: syncing %t progress %v", m.syncing, m.progress)
 	}
-	if !strings.Contains(m.toast, "Sync complete with 1 warning(s)") {
+	if m.toast != "Sync complete: 0 installed, 0 removed, 1 warnings" {
 		t.Fatalf("sync reload toast = %q, want success with one warning", m.toast)
 	}
 	for _, d := range m.diagnostics.Operations {

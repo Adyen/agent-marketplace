@@ -92,15 +92,6 @@ func TestMarketplaceTUIDiscoversAndInstallsExactPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForMarketplaceTUI(t, &output, func(value string) bool {
-		return (consumer.CheckFileContains("/workspace/.agents/config.yaml", "behavior-source/skill/skill-one") &&
-			consumer.CheckFileContains("/workspace/.agents/lock.yaml", digest)) || strings.Contains(value, "Install this exact verified revision?")
-	})
-	if strings.Contains(output.String(), "Install this exact verified revision?") {
-		if _, err := terminal.Write([]byte("y")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waitForMarketplaceTUI(t, &output, func(value string) bool {
 		return consumer.CheckFileContains("/workspace/.agents/config.yaml", "behavior-source/skill/skill-one") &&
 			consumer.CheckFileContains("/workspace/.agents/lock.yaml", digest) && strings.Contains(value, "enabled")
 	})

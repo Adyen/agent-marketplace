@@ -405,7 +405,7 @@ func (m Model) startBulkOperation() (tea.Model, tea.Cmd) {
 	acts, targeted, skipped, err := m.bulkActions(bm)
 	if err != nil {
 		return m, func() tea.Msg {
-			return toastMsg{text: err.Error(), duration: 5e9}
+			return toastMsg{text: err.Error(), historyText: "Bulk operation could not start", duration: 5e9}
 		}
 	}
 	operation, ok := m.beginOperation(operationMutation)

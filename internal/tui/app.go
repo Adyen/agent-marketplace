@@ -91,6 +91,7 @@ func NewModel(repoRoot, homeDir string, options ...Option) Model {
 		helpViewport:               newTUIViewport(80, 23),
 		errorsViewport:             newTUIViewport(80, 23),
 		marketplaceConsentViewport: newTUIViewport(80, 22),
+		activityViewport:           newTUIViewport(72, 8),
 		keys:                       defaultKeyMap,
 		help:                       newHelpModel(theme),
 		isDark:                     isDark,
@@ -135,19 +136,19 @@ func (m Model) Init() tea.Cmd {
 	if m.viewPrefsWarning != "" {
 		text := m.viewPrefsWarning
 		warningCmd = func() tea.Msg {
-			return toastMsg{text: text, duration: 5 * time.Second}
+			return toastMsg{text: text, historyText: "View preferences warning", duration: 5 * time.Second}
 		}
 	}
 	return tea.Batch(loadSnapshotProgressive(ctxOrBackground(m.ctx), m.workspace, m.homeDir, m.requests.Active(requestSnapshot)), m.spinner.Tick, warningCmd, m.upgradeNotice)
 }
 
-func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) {
+func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) tea.Cmd {
 	assessment := msg.driftAssessment
 	if msg.stage != snapshotStageFinal {
 		m.driftAssessment = assessment
 		m.replaceSnapshotDiagnostics(msg.diagnostics, msg.errs, msg.warnings)
 		m.rowsStale = len(diagnosticValues(m.diagnostics.Snapshot, diagnosticError)) > 0
-		return
+		return nil
 	}
 	if assessment == driftUnknown {
 		if len(msg.errs) > 0 || len(diagnosticErrors(msg.diagnostics)) > 0 {
@@ -168,7 +169,7 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) {
 	}
 	m.dismissInvalidConfigMutationPane()
 	if m.pendingToggleReload == 0 || msg.generation < m.pendingToggleReload {
-		return
+		return nil
 	}
 	m.finishOperation(m.pendingToggleOperation)
 	m.pendingToggleOperation = 0
@@ -177,13 +178,13 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) {
 	if !m.rowsStale {
 		m.recordOperationSuccess(operationMutation)
 		m.finishMutationReview()
-		return
+		return nil
 	}
 	msg.driftAssessment = m.driftAssessment
 	failure := snapshotAcceptanceError(msg)
 	m.recordOperationFailure(operationMutation, diagnosticMutation, failure)
 	m.finishMutationReview()
-	m.pushToast(fmt.Sprintf("error: %v", failure), 5*time.Second)
+	return m.enqueueToast(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
 }
 
 func (m *Model) dismissInvalidConfigMutationPane() bool {
@@ -246,11 +247,11 @@ func (m *Model) finishUpdateReload(generation requestGeneration, reloadErr error
 	switch {
 	case pendingErr != nil:
 		m.recordOperationFailure(operationUpdate, diagnosticUpdate, pendingErr)
-		m.pushToast(fmt.Sprintf("update error: %v", pendingErr), 5*time.Second)
+		m.pushToastWithHistory(fmt.Sprintf("update error: %v", pendingErr), "Update failed", 5*time.Second)
 		return toastExpiryCmd(5 * time.Second)
 	case reloadErr != nil:
 		m.recordOperationFailure(operationUpdate, diagnosticUpdate, reloadErr)
-		m.pushToast(fmt.Sprintf("update reload failed: %v", reloadErr), 5*time.Second)
+		m.pushToastWithHistory(fmt.Sprintf("update reload failed: %v", reloadErr), "Update reload failed", 5*time.Second)
 		return toastExpiryCmd(5 * time.Second)
 	default:
 		m.recordOperationSuccess(operationUpdate)
@@ -276,6 +277,16 @@ func (m *Model) finishSyncReload(generation requestGeneration, reloadErr error, 
 	pendingWarnings := m.syncPendingWarnings
 	report := m.syncPendingReport
 	m.syncPendingReport = nil
+	errorCount := activityErrorCount(pendingErr) + activityErrorCount(reloadErr)
+	outcome := "Sync complete"
+	if pendingErr != nil {
+		outcome = "Sync failed"
+	}
+	if reloadErr != nil {
+		if pendingErr == nil {
+			outcome = "Sync reload failed"
+		}
+	}
 	m.setHookReview(report)
 	reviewBeforeQuit := m.quitAfterSync && ((report != nil && len(report.HookChanges) > 0) || slices.ContainsFunc(pendingWarnings, pipeline.IsPromotedDiagnostic))
 	defer func() {
@@ -298,6 +309,7 @@ func (m *Model) finishSyncReload(generation requestGeneration, reloadErr error, 
 			m.quitAfterSync = false
 			m.syncQuitErr = nil
 			warning := fmt.Errorf("sync complete with %d changes still pending", snapshotDrift.SyncableCount())
+			m.recordSyncHistory(report, len(pendingWarnings)+1, 0, "Sync incomplete")
 			m.recordOperationWarnings(operationSync, diagnosticSync, warning)
 			m.pushToast(warning.Error(), 5*time.Second)
 			return toastExpiryCmd(5 * time.Second), false
@@ -315,25 +327,22 @@ func (m *Model) finishSyncReload(generation requestGeneration, reloadErr error, 
 		m.syncQuitErr = errors.Join(pendingErr, reloadErr)
 	}
 	m.quitAfterSync = false
+	summary := m.recordSyncHistory(report, len(pendingWarnings), errorCount, outcome)
 	switch {
 	case pendingErr != nil:
 		m.recordOperationFailure(operationSync, diagnosticSync, pendingErr)
-		m.pushToast(fmt.Sprintf("sync error: %v", pendingErr), 5*time.Second)
+		m.pushToastWithHistory(fmt.Sprintf("sync error: %v", pendingErr), "", 5*time.Second)
 		slog.Error("sync failed", "err", pendingErr)
 		recordControlledErrorSpan(m.ctx, "sync", pendingErr)
 		return toastExpiryCmd(5 * time.Second), false
 	case reloadErr != nil:
 		m.recordOperationFailure(operationSync, diagnosticSync, reloadErr)
-		m.pushToast(fmt.Sprintf("sync reload failed: %v", reloadErr), 5*time.Second)
+		m.pushToastWithHistory(fmt.Sprintf("sync reload failed: %v", reloadErr), "", 5*time.Second)
 		return toastExpiryCmd(5 * time.Second), false
 	default:
 		m.syncQuitErr = nil
 		m.recordOperationSuccess(operationSync)
-		if len(pendingWarnings) > 0 {
-			m.pushToast(fmt.Sprintf("Sync complete with %d warning(s)", len(pendingWarnings)), 2*time.Second)
-		} else {
-			m.pushToast("Sync complete", 2*time.Second)
-		}
+		m.pushToastWithHistory(summary, "", 2*time.Second)
 		return toastExpiryCmd(2 * time.Second), false
 	}
 }
@@ -405,16 +414,16 @@ func (m Model) handleSnapshotLoaded(msg snapshotLoadedMsg) (tea.Model, tea.Cmd) 
 		}
 		m.loading = false
 		m.assessmentPending = true
-		m.applySnapshotStatus(msg)
+		statusCmd := m.applySnapshotStatus(msg)
 		m.applySnapshotData(msg)
-		return m, waitSnapshotStages(msg.stages)
+		return m, tea.Batch(waitSnapshotStages(msg.stages), statusCmd)
 	}
 	if !m.acceptsRequest(requestSnapshot, msg.generation) {
 		return m, nil
 	}
 	m.loading = false
 	m.assessmentPending = false
-	m.applySnapshotStatus(msg)
+	statusCmd := m.applySnapshotStatus(msg)
 	updateCmd := m.finishUpdateReload(msg.generation, snapshotAcceptanceError(msg))
 	syncCmd, syncQuitting := m.finishSyncReload(msg.generation, snapshotAcceptanceError(msg), msg.driftReport)
 	if msg.mergedCfg == nil && len(m.errs) > 0 {
@@ -422,7 +431,7 @@ func (m Model) handleSnapshotLoaded(msg snapshotLoadedMsg) (tea.Model, tea.Cmd) 
 		m.provisionalRows = nil
 		m.refreshing = false
 		m.clearMarketplaceDiscovery(true)
-		return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd)
+		return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd, statusCmd)
 	}
 	m.applySnapshotData(msg)
 	var discoveryCmd tea.Cmd
@@ -436,13 +445,13 @@ func (m Model) handleSnapshotLoaded(msg snapshotLoadedMsg) (tea.Model, tea.Cmd) 
 	if msg.refreshAfterLoad && !syncQuitting {
 		m.refreshing = true
 		generation := m.beginRequest(requestSnapshot)
-		return m, tea.Batch(refreshSnapshot(ctxOrBackground(m.ctx), m.workspace, m.homeDir, generation), discoveryCmd, installCmd, updateCmd, syncCmd, m.spinner.Tick, toastExpiryCmd(2*time.Second))
+		return m, tea.Batch(refreshSnapshot(ctxOrBackground(m.ctx), m.workspace, m.homeDir, generation), discoveryCmd, installCmd, updateCmd, syncCmd, statusCmd, m.spinner.Tick, toastExpiryCmd(2*time.Second))
 	}
 	m.refreshing = false
 	if msg.forceMarketplaceBrowse {
-		return m, tea.Batch(toastExpiryCmd(2*time.Second), discoveryCmd, installCmd, updateCmd, syncCmd)
+		return m, tea.Batch(toastExpiryCmd(2*time.Second), discoveryCmd, installCmd, updateCmd, syncCmd, statusCmd)
 	}
-	return m, tea.Batch(discoveryCmd, installCmd, updateCmd, syncCmd)
+	return m, tea.Batch(discoveryCmd, installCmd, updateCmd, syncCmd, statusCmd)
 }
 
 // Update delegates to update and closes the palette whenever the pane
@@ -471,11 +480,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.helpViewport.SetHeight(max(1, msg.Height-1))
 		m.errorsViewport.SetWidth(msg.Width)
 		m.errorsViewport.SetHeight(max(1, msg.Height-1))
+		m.resizeActivityLogViewport()
 		m.resizeMarketplaceConsentViewport(false)
 		m.resizeInstallSourceForm()
 		m.clampListOffset()
 		m.refreshHarnessFormsForSize()
-		layout := screenLayoutFor(m.height, m.searchRowVisible())
+		layout := m.screenLayout()
 		listWidth, detailWidth := paneWidths(m.width)
 		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height, "list_width", listWidth, "detail_width", detailWidth, "visible_height", layout.mainHeight)
 		m.previewSel = previewSelection{}
@@ -568,6 +578,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errorsViewport, cmd = m.errorsViewport.Update(msg)
 		case paneMarketplaceConsent:
 			m.marketplaceConsentViewport, cmd = m.marketplaceConsentViewport.Update(msg)
+		case paneActivityLog:
+			m.activityViewport, cmd = m.activityViewport.Update(msg)
 		}
 		return m, cmd
 
@@ -580,21 +592,21 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.refreshing = false
 		m.assessmentPending = false
-		m.applySnapshotStatus(msg.snapshotLoadedMsg)
+		statusCmd := m.applySnapshotStatus(msg.snapshotLoadedMsg)
 		updateCmd := m.finishUpdateReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg))
 		syncCmd, syncQuitting := m.finishSyncReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg), msg.driftReport)
 		if msg.mergedCfg == nil && len(m.errs) > 0 {
 			m.pendingInventory.set(nil)
 			m.provisionalRows = nil
 			m.clearMarketplaceDiscovery(true)
-			return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd)
+			return m, tea.Batch(m.finishMarketplaceInstallReload(msg.generation, errors.Join(m.errs...)), updateCmd, syncCmd, statusCmd)
 		}
 		m.applySnapshotData(msg.snapshotLoadedMsg)
 		var marketplaceCmd tea.Cmd
 		if !syncQuitting {
 			marketplaceCmd = m.beginMarketplaceRefresh(false)
 		}
-		return m, tea.Batch(marketplaceCmd, m.finishMarketplaceInstallReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg)), updateCmd, syncCmd)
+		return m, tea.Batch(marketplaceCmd, m.finishMarketplaceInstallReload(msg.generation, snapshotAcceptanceError(msg.snapshotLoadedMsg)), updateCmd, syncCmd, statusCmd)
 
 	case reloadMsg:
 		snapshot := snapshotLoadedMsg(msg)
@@ -704,7 +716,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.marketplaceInstallOperation = 0
 			m.recordOperationFailure(operationMutation, diagnosticMutation, msg.err)
 			m.finishMutationReview()
-			m.pushToast("Marketplace install failed: "+msg.err.Error(), 5*time.Second)
+			m.pushToastWithHistory("Marketplace install failed: "+msg.err.Error(), "Marketplace install failed", 5*time.Second)
 			return m, toastExpiryCmd(5 * time.Second)
 		}
 		generation := m.beginRequest(requestSnapshot)
@@ -738,7 +750,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.operationProgressCmd()
 
 	case toastMsg:
-		return m, m.enqueueToast(msg.text, msg.duration)
+		historyText := msg.historyText
+		if historyText == "" {
+			historyText = msg.text
+		}
+		return m, m.enqueueToast(msg.text, historyText, msg.duration)
 
 	case toastExpiredMsg:
 		// Clear the toast if it has expired. Check the expiry time to
@@ -758,7 +774,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recordOperationFailure(operationMutation, diagnosticMutation, msg.err)
 			m.finishMutationReview()
 			m.pendingExcludeAction = nil
-			m.pushToast(fmt.Sprintf("error: %v", msg.err), 5*time.Second)
+			m.pushToastWithHistory(fmt.Sprintf("error: %v", msg.err), "Configuration change failed", 5*time.Second)
 			slog.Error("config write failed", "resource", msg.skillName, "enabled", msg.enabled, "err", msg.err)
 			action := "remove"
 			if msg.enabled {
@@ -801,7 +817,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation(msg.operation)
 		if msg.err != nil {
 			m.recordOperationFailure(operationTargets, diagnosticMutation, msg.err)
-			m.pushToast(fmt.Sprintf("error: %v", msg.err), 5*time.Second)
+			m.pushToastWithHistory(fmt.Sprintf("error: %v", msg.err), "Harness settings could not be saved", 5*time.Second)
 			slog.Error("harness configuration write failed", "scope", msg.scopeLabel, "err", msg.err)
 			recordControlledErrorSpan(m.ctx, "harness", msg.err)
 			return m, toastExpiryCmd(5 * time.Second)
@@ -861,9 +877,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncing = false
 		m.clearOperationProgress()
 		m.finishDependencyOperation()
-		var installCmd tea.Cmd
+		var installCmd, statusCmd tea.Cmd
 		if msg.snapshot.generation != 0 {
-			m.applySnapshotStatus(msg.snapshot)
+			statusCmd = m.applySnapshotStatus(msg.snapshot)
 			m.applySnapshotData(msg.snapshot)
 			if msg.snapshot.mergedCfg == nil && len(m.errs) > 0 {
 				m.clearMarketplaceDiscovery(true)
@@ -877,7 +893,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(msg.warnings) > 0 {
 				m.recordOperationWarnings(operationUpdate, diagnosticUpdate, msg.warnings...)
 			}
-			m.pushToast(fmt.Sprintf("update error: %v", msg.err), 5*time.Second)
+			m.pushToastWithHistory(fmt.Sprintf("update error: %v", msg.err), "Update failed", 5*time.Second)
 			slog.Error("update failed", "err", msg.err)
 			recordControlledErrorSpan(m.ctx, "update", msg.err)
 			if msg.snapshot.generation != 0 {
@@ -886,7 +902,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.report != nil {
 				m.presentHookReview()
 			}
-			return m, tea.Batch(toastExpiryCmd(5*time.Second), installCmd)
+			return m, tea.Batch(toastExpiryCmd(5*time.Second), installCmd, statusCmd)
 		} else {
 			m.recordOperationSuccess(operationUpdate)
 			if len(msg.warnings) > 0 {
@@ -905,7 +921,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.report != nil {
 			m.presentHookReview()
 		}
-		return m, tea.Batch(toastExpiryCmd(2*time.Second), installCmd)
+		return m, tea.Batch(toastExpiryCmd(2*time.Second), installCmd, statusCmd)
 
 	case editConfigPathMsg:
 		if !m.acceptsOperation(msg.operation) {
@@ -914,7 +930,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation(msg.operation)
 		if msg.err != nil {
 			m.recordOperationFailure(operationEditor, diagnosticEditor, msg.err)
-			m.pushToast(fmt.Sprintf("editor error: %v", msg.err), 5*time.Second)
+			m.pushToastWithHistory(fmt.Sprintf("editor error: %v", msg.err), "Config editor failed", 5*time.Second)
 			slog.Error("config editor result handled", "path", msg.path, "reload", false, "err", msg.err)
 			recordControlledErrorSpan(m.ctx, "edit_config", msg.err)
 			return m, toastExpiryCmd(5 * time.Second)
@@ -1096,11 +1112,6 @@ func (m Model) handleViewportPageKey(msg tea.KeyPressMsg, viewport *viewport.Mod
 }
 
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	// Toast auto-expire check
-	if !m.toastExp.IsZero() && time.Now().After(m.toastExp) {
-		m.expireToast()
-	}
-
 	// Ctrl+C always quits immediately regardless of the active pane.
 	// This ensures the user can escape the TUI even from overlays or
 	// modals. Unlike the 'q' key, Ctrl+C does not prompt for unsaved
@@ -1180,6 +1191,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case paneMarketplaceConsent:
 		return m.handleMarketplaceConsentKey(msg)
+
+	case paneActivityLog:
+		return m.handleActivityLogKey(msg)
 
 	case paneToggleModal:
 		return m.handleToggleModalKey(msg)
@@ -1331,6 +1345,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Update):
 		return m.dispatchAction(actionUpdate)
+
+	case key.Matches(msg, m.keys.ActivityLog):
+		return m.dispatchAction(actionActivityLog)
 	}
 
 	return m, nil
@@ -1370,6 +1387,10 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 		if m.hasDiagnostics() {
 			m.pane = paneErrors
 		}
+		return m, nil
+
+	case actionActivityLog:
+		m.openActivityLog()
 		return m, nil
 
 	case actionHarness:
@@ -2007,8 +2028,6 @@ func (m Model) viewContent() string {
 		return m.applyPreviewSelection(fitTerminalWithFooter(m.errorsViewport.View(), "↑/↓ or ctrl-d/u scroll · esc/e close · Ctrl+C quit", m.width, m.height))
 	case paneConfirm:
 		return fitTerminal(renderConfirm(m), m.width, m.height)
-	case paneMarketplaceConsent:
-		return fitTerminalWithFooter(renderMarketplaceConsent(m), "↑/↓/page · y install · n/esc cancel · ^C quit", m.width, m.height)
 	case paneDetail:
 		listWidth, previewWidth := paneWidths(m.width)
 		bodyHeight := max(1, m.height-1)
@@ -2025,6 +2044,10 @@ func (m Model) viewContent() string {
 	}
 
 	base := m.renderBaseScreen()
+
+	if m.pane == paneMarketplaceConsent {
+		return fitTerminal(compositeModal(base, renderMarketplaceConsent(m), m.width, m.height), m.width, m.height)
+	}
 
 	// The command palette renders as a Lip Gloss layer over the list
 	// without hiding the underlying controls.
@@ -2052,17 +2075,20 @@ func (m Model) viewContent() string {
 		modal = renderBulkToggleModal(m)
 	case paneInstallSource:
 		modal = renderInstallSourceModal(m)
+	case paneActivityLog:
+		modal = m.renderActivityLogModal()
 	}
 	if modal == "" {
-		return m.applyPreviewSelection(compositeToasts(base, m.layeredToasts(), m.width, m.height))
+		return m.applyPreviewSelection(base)
 	}
-	return m.applyPreviewSelection(fitTerminal(compositeToasts(compositeModal(base, modal, m.width, m.height), m.layeredToasts(), m.width, m.height), m.width, m.height))
+	return m.applyPreviewSelection(fitTerminal(compositeModal(base, modal, m.width, m.height), m.width, m.height))
 }
 
 // renderBaseScreen renders the standard header + two-pane layout + footer
 // without any overlay. Extracted so overlays can composite on top.
 func (m Model) renderBaseScreen() string {
-	layout := screenLayoutFor(m.height, m.searchRowVisible())
+	toasts := m.visibleToasts()
+	layout := screenLayoutFor(m.height, m.searchRowVisible(), len(toasts))
 	if !layout.header {
 		return ""
 	}
@@ -2070,6 +2096,9 @@ func (m Model) renderBaseScreen() string {
 	parts := []string{renderHeader(m)}
 	if layout.search {
 		parts = append(parts, renderSearchRow(m))
+	}
+	if layout.notificationRows > 0 {
+		parts = append(parts, renderNotificationStrip(m, toasts))
 	}
 	if layout.mainHeight > 0 {
 		listWidth, detailWidth := paneWidths(m.width)
@@ -2123,13 +2152,14 @@ func renderSearchRow(m Model) string {
 }
 
 type screenLayout struct {
-	header     bool
-	search     bool
-	footer     bool
-	mainHeight int
+	header           bool
+	search           bool
+	notificationRows int
+	footer           bool
+	mainHeight       int
 }
 
-func screenLayoutFor(height int, searchRow bool) screenLayout {
+func screenLayoutFor(height int, searchRow bool, notificationRows int) screenLayout {
 	if height < 1 {
 		return screenLayout{}
 	}
@@ -2143,8 +2173,22 @@ func screenLayoutFor(height int, searchRow bool) screenLayout {
 		layout.search = true
 		remaining--
 	}
+	layout.notificationRows = min(max(0, notificationRows), remaining)
+	remaining -= layout.notificationRows
 	layout.mainHeight = remaining
 	return layout
+}
+
+func (m Model) screenLayout() screenLayout {
+	return screenLayoutFor(m.height, m.searchRowVisible(), len(m.visibleToasts()))
+}
+
+func (layout screenLayout) listTop() int {
+	top := 1
+	if layout.search {
+		top++
+	}
+	return top + layout.notificationRows
 }
 
 func fitTerminal(content string, width, height int) string {
@@ -2338,7 +2382,7 @@ func (m *Model) listHeightOffsets(width int) []int {
 // listVisibleHeight computes how many rows fit in the left pane,
 // mirroring the same calculation used in View().
 func (m Model) listVisibleHeight() int {
-	return max(1, screenLayoutFor(m.height, m.searchRowVisible()).mainHeight)
+	return max(1, m.screenLayout().mainHeight)
 }
 
 func Run(ctx context.Context, repoRoot, homeDir string, options ...Option) error {
