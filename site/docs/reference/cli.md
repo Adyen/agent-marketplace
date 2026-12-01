@@ -348,7 +348,9 @@ Mutating `sync` runs each declared initial-load check after all approved place p
 
 For an enabled, locally approved Git-backed target, `sync` also deselects installed packages omitted from the complete deployed pin set when the deployed config and lock reads can be fenced and no Marketplace exclusions are active. It prunes only unchanged files with proven ownership and parent identity, and only unchanged proven-owned entries in profile-declared aggregate files; edited or unmanaged aggregate entries and unkeyed lists stay byte-for-byte. Edited files under a proven parent are preserved and ceded from ownership; missing files under a proven parent are ceded. If parent identity cannot be proven, sync refuses the deselection without changing ownership or files. Ceded paths are reported with `target.place.ceded`. If the target is disabled or unapproved, or the selected view is filtered, overlaid, transient, excluded, or otherwise unavailable, sync remains upsert-only. `sync --check` reports the pending deselection as drift without changing files or ownership. Place deselection never edits config or lock pins.
 
-If an earlier write was interrupted and left a dependency transaction pending, `sync --locked`, `sync --offline`, `sync --check`, `lock --check`, `list`, and `status` fail with `dependency.recovery-required` before reading configuration or registries. They leave config, locks, recovery records, and permissions unchanged. A plain `sync` or `lock` (without those flags) attempts recovery before continuing. The failed command can be retried after recovery succeeds; blocked recovery leaves it incomplete. A missing transaction-state directory needs no recovery, and these commands do not create it.
+For an enabled, locally approved target whose profile declares `deliver: register` kinds, mutating `sync` delivers those packages through the profile's declared host commands instead of writing files. Before each `inventory`, `register`, or `unregister` call, sync re-verifies the approved host executable's canonical path and SHA-256 digest and passes literal argv elements with no shell. Each transition journals the exact previous and desired generation paths before invoking the host command and commits durable ownership only after live inventory reports the exact desired `(id, path)` pair; a path under the package-generation store never proves ownership by itself, and an unowned same-ID registration is preserved untouched. An unexpected live path stops the transition and keeps the journal pending as `target.register.unexpected-inventory-path` — it is not retried or rolled back. Deselecting a register package unregisters only when the target stays enabled and approved and live inventory exactly matches the recorded owned path; disabling the target, removing the profile, or losing approval never unregisters. `sync --check` reports register drift from recorded ownership and planned selections without running host commands.
+
+If an earlier write or register transition was interrupted and left a dependency transaction pending, `sync --locked`, `sync --offline`, `sync --check`, `lock --check`, `list`, and `status` fail with `dependency.recovery-required` before reading configuration or registries. They leave config, locks, recovery records, and permissions unchanged. A plain `sync` or `lock` (without those flags) attempts recovery before continuing. The failed command can be retried after recovery succeeds; blocked recovery leaves it incomplete. A missing transaction-state directory needs no recovery, and these commands do not create it.
 
 ## `update`
 
@@ -649,7 +651,7 @@ agent-marketplace target approve <target-id> [--json]
 
 Reads the selected profile from the local cache using its already-deployed acquisition lock, displays the full approval binding, and requires typing `yes` in a terminal. It writes one owner-private local receipt. Approval does not enable the target, install packages, execute host commands, or fetch profile data. `--yes` is rejected; `--json` writes the result to standard output and keeps the confirmation prompt on standard error.
 
-The approval binding includes the future installation ID for that approved target root. It identifies the root and state location, not an installed package.
+The approval binding includes the future installation ID for that approved target root. It identifies the root and state location, not an installed package. For a `deliver: register` profile, the binding also binds the declared `inventory`, `register`, and `unregister` command argv to the approved canonical executable path and SHA-256 digest.
 
 ### `target enable`
 
@@ -665,7 +667,7 @@ Adds a selected, admitted target profile to the existing v4 user config. This is
 agent-marketplace target disable <target-id>
 ```
 
-Removes a place target from the user target list without changing its Marketplace selection, approval receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove packages.
+Removes a place target from the user target list without changing its Marketplace selection, approval receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove packages. Disabling never invokes a register profile's `unregister` command or drops durable register ownership records.
 
 ### `target verify`
 
@@ -681,7 +683,11 @@ Runs only the named approved check for an already-installed package. It records 
 agent-marketplace target retire <installation-id>
 ```
 
-Retires the installation recorded in the current XDG state root, even if its target profile is no longer selected or its root override has changed. The command shows the recorded root, removable files, and ceded files on standard error and requires typing `yes` in a terminal; `--yes` is rejected. It removes only unchanged files whose recorded parent identity is still proven; edited files are preserved, and retirement refuses if a recorded parent directory cannot be proven. Entries the installation owns in profile-declared aggregate files (such as `keys.json`) are pruned only when unchanged and proven owned; edited and unmanaged entries stay byte-for-byte, and the installation's ceded tombstones are cleared. Files, aggregate entries, and ownership are updated transactionally. Target selection, approval receipts, deployed locks, caches, and directories are left intact. A still-enabled target can be installed again by a later sync.
+Retires an installation recorded in the current XDG state root. The command shows what it will remove on standard error and requires typing `yes` in a terminal; `--yes` is rejected. Target selection, approval receipts, and deployed locks are left intact. A still-enabled target can be installed again by a later sync.
+
+For a place-only installation, the profile need not still be selected and the root override may have changed. The preview lists the recorded root, removable files, and ceded files. Retirement removes only unchanged files whose recorded parent identity is still proven and refuses if a recorded parent cannot be proven. It prunes unchanged, proven-owned aggregate entries, clears ceded tombstones, and preserves edited and unmanaged files and entries. Files, aggregate entries, and ownership are updated transactionally. Caches and directories are left intact.
+
+For a register-mode installation, the recorded profile must still be selected and approved for the recorded root and state store. The preview lists each registration ID and its recorded path. After confirmation, the command re-verifies the executable digest and requires live inventory to match the recorded path before running `unregister`. It commits removal only after inventory confirms the ID is absent.
 
 ## `telemetry`
 

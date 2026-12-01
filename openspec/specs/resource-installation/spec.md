@@ -253,6 +253,7 @@ Without `--scope`, the install command SHALL write resource selections to the us
 
 - **WHEN** `--from` names a Git URL, a URL ending in `.git`, or a directory
 - **THEN** the command MUST use it unchanged without a reachability probe
+
 ### Requirement: Install reports associated implied prerequisites
 
 After its existing summary, install SHALL report transitive implied resources reachable from the requested kind and name identities or expanded collection members as `also selected` with their kind, name and `required by <kind> "<name>"` provenance. When expansion is disabled, it SHALL instead report eligible transitive preview resources as `would also select` without selecting or writing those resources. Repeated implied identities SHALL be reported once. Unrelated selections and previews SHALL NOT appear in this summary. A direct selection with requirement provenance SHALL NOT be reported as implied. A prerequisite without an eligible candidate SHALL retain existing unmet warnings and SHALL NOT receive a selection summary. Existing install summaries, collection handling and unmet-warning filtering SHALL remain intact.
@@ -280,3 +281,11 @@ After its existing summary, install SHALL report transitive implied resources re
 - **WHEN** a requested resource declares an excluded, missing or unconfigured-source prerequisite
 - **THEN** install MUST retain the existing remediable unmet warning and successful ordinary exit status
 - **AND** it MUST NOT claim that unavailable prerequisite was selected or previewed
+
+### Requirement: Register-mode target packages install and upgrade through live-inventory-verified transitions
+
+Installing or upgrading a `deliver: register` target-profile package SHALL stage an immutable package generation, verify the approved host executable digest, verify live host inventory matches the expected prior state (absent for install, exact recorded owned path for upgrade), journal the transition, invoke the declared `register` argv, and commit durable ownership only after live inventory confirms the exact desired generation path.
+
+#### Scenario: Register-mode install and upgrade confirm exact generation path in live inventory
+- **WHEN** a user installs and later upgrades a `deliver: register` package on an approved, enabled target
+- **THEN** each transition MUST stage an immutable generation, verify live inventory before and after calling `register`, and commit durable ownership only when live inventory reports the exact desired canonical generation path

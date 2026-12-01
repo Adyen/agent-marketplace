@@ -23,5 +23,5 @@
 
 - [x] 5.1 Add unit and crash-recovery tests with `// spec:` annotations covering all new and modified scenarios, including `TestRegisterGenerationRetainedByInventoryReferences`, `TestRegisterNeverAdoptsStorePathAlone`, `TestRegisterPreviousDesiredStateRecovery`, `TestReadOnlyRegisterRecoveryDoesNotReplay`, `TestUnexpectedInventoryPathStaysPending`, `TestRegisterRejectsOptionLikeIdentity`, and `TestRetireRequiresRecordedInstallation`.
 - [x] 5.2 Add end-to-end public gate witness `TestTargetProfileRegisterPublicGate` in `e2e/target_profile_register_test.go` covering install, upgrade, unowned collision, crash recovery, deselection, and interactive retirement against a stub host CLI.
-- [ ] 5.3 Run `make spec-check`, `make validate`, and the applicable E2E gate and verify all required witnesses execute and pass.
-- [ ] 5.4 Run `openspec archive target-profile-register --yes` as the final commit of the implementation pull request.
+- [x] 5.3 Run `make spec-check`, `make validate`, and the applicable E2E gate and verify all required witnesses execute and pass.
+- [x] 5.4 Run `openspec archive target-profile-register --yes` as the final commit of the implementation pull request.
