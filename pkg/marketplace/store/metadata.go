@@ -111,10 +111,6 @@ type ResourceModerationStore interface {
 	ApplyResourceModeration(ctx context.Context, coordinate ResourceCoordinate, action ResourceModerationAction, reviewToken string) (ResourceModerationReview, error)
 }
 
-type ResourceModerationAvailabilityStore interface {
-	ListResourceModeration(ctx context.Context, marketplace MarketplaceID) (map[ResourceCoordinate]ResourceModeration, error)
-}
-
 // MaxRegistryHistoryEntries is the maximum number of registry occurrences returned
 // by history queries. API handlers apply the same bound before serialization.
 const MaxRegistryHistoryEntries = 1000

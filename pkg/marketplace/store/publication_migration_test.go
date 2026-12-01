@@ -74,16 +74,30 @@ func TestPublicationMigrationPreservesLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, err := meta.GetResourceRevision(ctx, legacy.Resources[0].Coordinate, legacy.Resources[0].ContentDigest)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatalf("migration rewrote exact legacy revision: %+v %v", after, err)
+	if err != nil {
+		t.Fatalf("read exact legacy revision after migration: %v", err)
+	}
+	if after.CatalogVersion == 0 {
+		t.Fatal("exact legacy revision has no catalog version")
+	}
+	after.CatalogVersion = before.CatalogVersion
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("migration rewrote exact legacy revision: %+v", after)
 	}
 	next := publicationRequest(t, "new-roots", "new")
 	if err := meta.PublishRegistryPublication(ctx, next); err != nil {
 		t.Fatal(err)
 	}
 	after, err = meta.GetResourceRevision(ctx, legacy.Resources[0].Coordinate, legacy.Resources[0].ContentDigest)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatalf("publication rewrote legacy revision: %+v %v", after, err)
+	if err != nil {
+		t.Fatalf("read exact legacy revision after publication: %v", err)
+	}
+	if after.CatalogVersion == 0 {
+		t.Fatal("exact legacy revision has no catalog version")
+	}
+	after.CatalogVersion = before.CatalogVersion
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("publication rewrote legacy revision: %+v", after)
 	}
 	got, err := meta.GetRegistryOccurrence(ctx, "registry", legacy.Occurrence.Commit)
 	if err != nil || !reflect.DeepEqual(occurrence, got) {

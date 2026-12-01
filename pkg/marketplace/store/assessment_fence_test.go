@@ -116,8 +116,12 @@ func TestStaleSameCommitPublicationDoesNotReplaceCurrentAssessment(t *testing.T)
 			t.Fatalf("already-current retry with expected head %q failed: %v", expected, err)
 		}
 		after, err := meta.GetResourceRevision(ctx, coordinate, revision)
-		if err != nil || !reflect.DeepEqual(after, current) {
-			t.Fatalf("verified retry changed the assessment: %+v %v", after, err)
+		if err != nil {
+			t.Fatalf("read verified retry revision: %v", err)
+		}
+		after.CatalogVersion = current.CatalogVersion
+		if !reflect.DeepEqual(after, current) {
+			t.Fatalf("verified retry changed the assessment: %+v", after)
 		}
 	}
 }

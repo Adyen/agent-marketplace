@@ -1201,6 +1201,8 @@ export interface components {
             current_availability?: {
                 /** @enum {string} */
                 availability: "available" | "blocked" | "policy-blocked" | "operator-exposed" | "no-artifact" | "revoked";
+                /** @description Opaque authority generation for comparing live install checks; omitted by servers that do not support it. */
+                generation?: string;
                 risk_accepted?: boolean;
             } & {
                 [key: string]: unknown;

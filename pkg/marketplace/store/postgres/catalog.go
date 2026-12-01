@@ -72,7 +72,7 @@ SELECT p.marketplace_id, p.registry_id, p.kind, p.name, p.content_digest, rr.arc
        rv.kind, rv.target_id, rv.reason, rv.applied_at,
        rc.kind, rc.target_id, rc.reason, rc.applied_at,
        rg.kind, rg.target_id, rg.reason, rg.applied_at,
-       p.source_origin
+       p.source_origin, ` + store.CatalogModerationRejection + `
 FROM page_keys p
 JOIN resource_revisions rr
   ON rr.marketplace_id=p.marketplace_id AND rr.registry_id=p.registry_id
@@ -211,7 +211,7 @@ func scanCatalogResource(sc sourceScanner) (store.CatalogProjectionResource, err
 		&out.Coordinate.Marketplace, &out.Coordinate.Registry, &out.Coordinate.Kind, &out.Coordinate.Name, &out.ContentDigest, &archive, &license, &out.Description,
 		&out.Assessment.AssessmentDigest, &out.Assessment.AnalyzerVersion, &out.Assessment.PolicyDigest, &out.Assessment.Decision, &findings, &advisoryReports, &out.Assessment.InspectionManifestDigest, &assessedAt,
 		&out.Occurrence.Commit, &out.Occurrence.ManifestDigest, &sourcePath, &out.RegistrySlug,
-		&revKind, &revTarget, &revReason, &revAt, &coordKind, &coordTarget, &coordReason, &coordAt, &registryKind, &registryTarget, &registryReason, &registryAt, &sourceOrigin,
+		&revKind, &revTarget, &revReason, &revAt, &coordKind, &coordTarget, &coordReason, &coordAt, &registryKind, &registryTarget, &registryReason, &registryAt, &sourceOrigin, &out.Moderation.Rejected,
 	)
 	if err != nil {
 		return store.CatalogProjectionResource{}, err

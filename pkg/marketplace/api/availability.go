@@ -26,7 +26,6 @@ type availabilityView struct {
 	policy         admin.LicensePolicy
 	distribution   admin.DistributionPolicy
 	registries     map[store.RegistryID]admin.Registry
-	moderation     map[store.ResourceCoordinate]store.ResourceModeration
 }
 
 type availabilityDecision struct {
@@ -40,6 +39,7 @@ type availabilityDecision struct {
 	AdminWithdrawal      bool                     `json:"admin_withdrawal"`
 	DeploymentRevocation bool                     `json:"deployment_revocation"`
 	RiskAccepted         bool                     `json:"risk_accepted,omitempty"`
+	Generation           string                   `json:"generation,omitempty"`
 }
 
 var (
@@ -93,17 +93,6 @@ func (s *Server) loadAvailability(ctx context.Context) (*availabilityView, error
 			return nil, store.ErrManagedStateCorrupt
 		}
 		view.registries[registry.ID] = registry
-	}
-	if s.cfg.Management.Mode == "database" {
-		moderationStore, ok := s.meta.(store.ResourceModerationAvailabilityStore)
-		if !ok {
-			return nil, store.ErrTopology
-		}
-		moderation, err := moderationStore.ListResourceModeration(ctx, s.mpID)
-		if err != nil {
-			return nil, err
-		}
-		view.moderation = moderation
 	}
 	return view, nil
 }
@@ -167,7 +156,7 @@ func (s *Server) evaluateAvailability(view *availabilityView, rev store.Assessed
 	switch {
 	case result.AdminWithdrawal || result.DeploymentRevocation:
 		result.Availability = AvailabilityRevoked
-	case view.moderation[rev.Coordinate].Rejected:
+	case rev.Moderation.Rejected:
 		result.Availability = AvailabilityBlocked
 	case registry.Acquisition == store.AcquisitionMirror && rev.Coordinate.Kind != KindCollection && rev.ArchiveDigest == "":
 		result.Availability = AvailabilityNoArtifact
@@ -181,8 +170,9 @@ func (s *Server) evaluateAvailability(view *availabilityView, rev store.Assessed
 		result.Availability = AvailabilityBlocked
 	}
 	if result.Availability == AvailabilityAvailable || result.Availability == AvailabilityOperatorExposed {
-		moderation := view.moderation[rev.Coordinate]
+		moderation := rev.Moderation
 		result.RiskAccepted = moderation.AcceptedContentDigest == rev.ContentDigest &&
+			moderation.AcceptedEvidenceDigest != "" &&
 			moderation.AcceptedEvidenceDigest == store.ResourceEvidenceDigest(rev.Assessment)
 	}
 	return result
@@ -229,11 +219,16 @@ func (s *Server) availabilityResourceDTO(ctx context.Context, rev store.Assessed
 			Source              *CatalogSource       `json:"source,omitempty"`
 		}{effective, availabilityDecision{Availability: s.fileResourceAvailability(rev), AssessmentDecision: rev.Assessment.Decision}, source}
 	}
+	view := availabilityFromContext(ctx)
+	decision := s.evaluateAvailability(view, rev)
+	if view != nil && rev.CatalogVersion != 0 {
+		decision.Generation = fmt.Sprintf("%d:%s", view.revision, rev.CatalogVersion)
+	}
 	return struct {
 		store.AssessedResourceRevision
 		CurrentAvailability availabilityDecision `json:"current_availability"`
 		Source              *CatalogSource       `json:"source,omitempty"`
-	}{effective, s.evaluateAvailability(availabilityFromContext(ctx), rev), source}
+	}{effective, decision, source}
 }
 
 func (s *Server) fileResourceAvailability(rev store.AssessedResourceRevision) Availability {

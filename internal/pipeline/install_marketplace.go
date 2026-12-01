@@ -402,17 +402,18 @@ func CommitPreparedMarketplaceInstall(ctx context.Context, prepared *PreparedMar
 	if prepared.resolver == nil {
 		return nil, errors.New("marketplace install resolver is unavailable; preview again")
 	}
-	if err := prepared.resolver.RevalidatePreparedInstall(ctx, prepared.plan); err != nil {
+	beforePublish, err := prepared.resolver.RevalidatePreparedInstall(ctx, prepared.plan)
+	if err != nil {
 		return nil, err
 	}
-	_, err = MutateMarketplaceLayer(ctx, prepared.options.RepoRoot, prepared.options.LocalConfigDir, prepared.configPath, installScopeSource(prepared.options.Scope), func(m *MarketplaceLayerMutation) error {
+	_, err = mutateMarketplaceLayer(ctx, prepared.options.RepoRoot, prepared.options.LocalConfigDir, prepared.configPath, installScopeSource(prepared.options.Scope), func(m *MarketplaceLayerMutation) error {
 		return m.IncludePins(commitEntry, pins)
 	}, func() ([]error, error) {
 		syncOpts := append(silentSyncOptsForInstall(prepared.options), withMarketplaceInstall(prepared.plan, installScopeSource(prepared.options.Scope)), withMarketplaceMode(marketplaceInstallResolveMode(prepared.plan, ec.Merged)))
 		var syncErr error
 		synced, syncErr = syncAfterInstall(ctx, prepared.options, identities, syncOpts...)
 		return synced.Warnings, syncErr
-	})
+	}, beforePublish)
 	if err != nil && synced.Report == nil {
 		return nil, err
 	}

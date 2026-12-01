@@ -1,45 +1,20 @@
 package store
 
-import (
-	"context"
-	"database/sql"
-	"fmt"
-)
+const AssessedModerationColumns = `,
+ COALESCE(rm.rejected, FALSE),
+ CASE WHEN rm.accepted_content_digest=rr.content_digest AND EXISTS (
+   SELECT 1 FROM current_resource_occurrences current_occurrence
+   WHERE current_occurrence.marketplace_id=rr.marketplace_id AND current_occurrence.registry_id=rr.registry_id
+     AND current_occurrence.kind=rr.kind AND current_occurrence.name=rr.name
+     AND current_occurrence.content_digest=rr.content_digest
+ ) THEN rm.accepted_evidence_digest END`
 
-func ReadResourceModeration(ctx context.Context, q ManagedSQLQueries, marketplace MarketplaceID) (map[ResourceCoordinate]ResourceModeration, error) {
-	rows, err := q.QueryContext(ctx, `SELECT m.registry_id, m.kind, m.name,
-		CASE WHEN ro.content_digest IS NULL THEN NULL ELSE m.accepted_content_digest END,
-		CASE WHEN ro.content_digest IS NULL THEN NULL ELSE m.accepted_evidence_digest END,
-		m.rejected
-		FROM resource_moderation m
-		LEFT JOIN current_resource_occurrences ro
-		  ON ro.marketplace_id=m.marketplace_id AND ro.registry_id=m.registry_id
-		 AND ro.kind=m.kind AND ro.name=m.name
-		 AND ro.content_digest=m.accepted_content_digest
-		WHERE m.marketplace_id=$1`, marketplace)
-	if err != nil {
-		return nil, fmt.Errorf("read resource moderation: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
+const AssessedCatalogVersionColumn = `, (SELECT version FROM catalog_versions WHERE singleton=1)`
 
-	moderation := make(map[ResourceCoordinate]ResourceModeration)
-	for rows.Next() {
-		var coordinate ResourceCoordinate
-		var acceptedContent, acceptedEvidence sql.NullString
-		var decision ResourceModeration
-		if err := rows.Scan(&coordinate.Registry, &coordinate.Kind, &coordinate.Name,
-			&acceptedContent, &acceptedEvidence, &decision.Rejected); err != nil {
-			return nil, fmt.Errorf("scan resource moderation: %w", err)
-		}
-		coordinate.Marketplace = marketplace
-		if acceptedContent.Valid {
-			decision.AcceptedContentDigest = RevisionDigest(acceptedContent.String)
-			decision.AcceptedEvidenceDigest = acceptedEvidence.String
-		}
-		moderation[coordinate] = decision
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read resource moderation rows: %w", err)
-	}
-	return moderation, nil
-}
+const AssessedModerationJoin = `
+ LEFT JOIN resource_moderation rm ON rm.marketplace_id=rr.marketplace_id AND rm.registry_id=rr.registry_id
+   AND rm.kind=rr.kind AND rm.name=rr.name`
+
+const CatalogModerationRejection = `EXISTS (SELECT 1 FROM resource_moderation rm
+ WHERE rm.marketplace_id=p.marketplace_id AND rm.registry_id=p.registry_id
+   AND rm.kind=p.kind AND rm.name=p.name AND rm.rejected)`

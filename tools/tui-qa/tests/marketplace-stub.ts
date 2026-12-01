@@ -458,7 +458,7 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
         ...revision,
         assessment,
         archive_digest: servedArchiveDigest,
-        current_availability: options.riskAccepted ? { availability: "available", risk_accepted: true } : undefined
+        current_availability: { availability: "available", ...(options.riskAccepted ? { risk_accepted: true } : {}) }
       }));
       return;
     }

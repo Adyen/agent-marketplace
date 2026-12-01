@@ -279,6 +279,7 @@ func (c *Client) GetResourceRevisionForRegistry(ctx context.Context, routeRegist
 type currentAvailabilityResponse struct {
 	Availability mpapi.Availability `json:"availability"`
 	RiskAccepted bool               `json:"risk_accepted,omitempty"`
+	Generation   string             `json:"generation,omitempty"`
 }
 
 type resourceRevisionResponse struct {
@@ -292,6 +293,7 @@ func applyCurrentAvailability(revision *store.AssessedResourceRevision, current 
 	}
 	revision.EffectiveAvailability = string(current.Availability)
 	revision.RiskAccepted = current.RiskAccepted
+	revision.AvailabilityGeneration = current.Generation
 }
 
 func (c *Client) getResourceRevision(ctx context.Context, routeRegistry, expectedRegistry, kind, name, revision string) (store.AssessedResourceRevision, error) {

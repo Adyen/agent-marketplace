@@ -320,17 +320,19 @@ func (r *Resolver) PrepareLocator(ctx context.Context, entry config.MarketplaceE
 	return r.prepareLocator(ctx, entry, locator, targets, NewPreparationBudget(lockfile.MaxMarketplaceLockResources), nil)
 }
 
-func (r *Resolver) RevalidatePreparedInstall(ctx context.Context, plan *PreparedInstall) error {
+var errInstallAuthorityChanged = errors.New("marketplace availability changed during install validation; preview again")
+
+func (r *Resolver) RevalidatePreparedInstall(ctx context.Context, plan *PreparedInstall) (func(context.Context) error, error) {
 	if plan == nil {
-		return fmt.Errorf("marketplace install was not prepared")
+		return nil, fmt.Errorf("marketplace install was not prepared")
 	}
 	entry, err := canonicalMarketplaceEntry(plan.Entry)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	client, err := r.clientForEntry(entry)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	type selectedRevision struct {
@@ -351,7 +353,7 @@ func (r *Resolver) RevalidatePreparedInstall(ctx context.Context, plan *Prepared
 		return nil
 	}
 	if err := add(plan.Pin, plan.Revision); err != nil {
-		return err
+		return nil, err
 	}
 	for _, nested := range plan.NestedCollectionRevisions {
 		pin := config.MarketplaceResourcePin{
@@ -360,7 +362,7 @@ func (r *Resolver) RevalidatePreparedInstall(ctx context.Context, plan *Prepared
 			Acquisition: config.MarketplaceAcquisitionMirror,
 		}
 		if err := add(pin, nested); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var addMembers func(*PreparedInstall) error
@@ -376,40 +378,67 @@ func (r *Resolver) RevalidatePreparedInstall(ctx context.Context, plan *Prepared
 		return nil
 	}
 	if err := addMembers(plan); err != nil {
-		return err
+		return nil, err
 	}
 
-	for _, item := range selected {
+	check := func(ctx context.Context, item selectedRevision) (string, error) {
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
 		pin := item.pin
 		digest := string(item.revision.ContentDigest)
 		live, err := client.GetResourceRevisionForRegistry(ctx, pin.RegistryID, pin.RegistryID, pin.Kind, pin.Name, digest)
 		if err != nil {
-			return fmt.Errorf("revalidate Marketplace resource %s: %w", item.revision.Coordinate, err)
+			return "", fmt.Errorf("revalidate Marketplace resource %s: %w", item.revision.Coordinate, err)
 		}
 		if err := validateResourceRevision(entry, pin, live); err != nil {
-			return fmt.Errorf("invalid live Marketplace resource %s: %w", item.revision.Coordinate, err)
+			return "", fmt.Errorf("invalid live Marketplace resource %s: %w", item.revision.Coordinate, err)
 		}
 		if err := enforceMarketplaceUse(live, nil); err != nil {
-			return fmt.Errorf("marketplace resource %s: %w", item.revision.Coordinate, err)
+			return "", fmt.Errorf("marketplace resource %s: %w", item.revision.Coordinate, err)
 		}
 		if store.ResourceEvidenceDigest(live.Assessment) != store.ResourceEvidenceDigest(item.revision.Assessment) {
-			return fmt.Errorf("marketplace evidence changed for %s; preview again", item.revision.Coordinate)
+			return "", fmt.Errorf("marketplace evidence changed for %s; preview again", item.revision.Coordinate)
 		}
 		switch live.EffectiveAvailability {
 		case string(mpapi.AvailabilityAvailable), string(mpapi.AvailabilityOperatorExposed):
 		case string(mpapi.AvailabilityBlocked), string(mpapi.AvailabilityPolicyBlocked), string(mpapi.AvailabilityNoArtifact), string(mpapi.AvailabilityRevoked):
-			return fmt.Errorf("current Marketplace availability blocks %s: %s", item.revision.Coordinate, live.EffectiveAvailability)
+			return "", fmt.Errorf("current Marketplace availability blocks %s: %s", item.revision.Coordinate, live.EffectiveAvailability)
 		default:
-			return fmt.Errorf("current Marketplace availability is missing or invalid for %s", item.revision.Coordinate)
+			return "", fmt.Errorf("current Marketplace availability is missing or invalid for %s", item.revision.Coordinate)
 		}
 		if item.revision.RiskAccepted && !live.RiskAccepted && hasMarketplaceRiskWarning(live) {
-			return fmt.Errorf("marketplace risk acceptance changed for %s; preview again", item.revision.Coordinate)
+			return "", fmt.Errorf("marketplace risk acceptance changed for %s; preview again", item.revision.Coordinate)
+		}
+		return live.AvailabilityGeneration, nil
+	}
+
+	var generation string
+	for i, item := range selected {
+		current, err := check(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			generation = current
+		} else if current != generation {
+			return nil, errInstallAuthorityChanged
 		}
 	}
-	return nil
+	if generation == "" {
+		return nil, nil
+	}
+	// Recheck inside local commit locks without implying a distributed atomic commit.
+	return func(ctx context.Context) error {
+		current, err := check(ctx, selected[0])
+		if err != nil {
+			return err
+		}
+		if current != generation {
+			return errInstallAuthorityChanged
+		}
+		return nil
+	}, nil
 }
 
 func hasMarketplaceRiskWarning(revision store.AssessedResourceRevision) bool {

@@ -105,6 +105,10 @@ func (m *MarketplaceLayerMutation) removeMarketplacePin(entry config.Marketplace
 }
 
 func MutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) ([]error, error) {
+	return mutateMarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, mutate, sync, nil)
+}
+
+func mutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error), beforePublish func(context.Context) error) ([]error, error) {
 	if mutate == nil {
 		return nil, errors.New("marketplace layer mutation callback is required")
 	}
@@ -117,10 +121,10 @@ func MutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, confi
 	if _, err := config.LoadV4ConfigIfPresent(configPath, source); err != nil {
 		return nil, err
 	}
-	return mutateV4MarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, mutate, sync)
+	return mutateV4MarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, mutate, sync, beforePublish)
 }
 
-func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) (warnings []error, retErr error) {
+func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error), beforePublish func(context.Context) error) (warnings []error, retErr error) {
 	// Rollback validation must reuse this invocation's organization evidence,
 	// never start fresh acquisition after the install has already failed.
 	ctx = WithTransientOrganizationMarketplaceLockCache(ctx)
@@ -240,14 +244,18 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 		{Path: configEdit.Path, Expected: configEdit.Expected, ExpectedMode: configExpectedMode, Bytes: configEdit.Bytes, Mode: configEdit.Mode},
 		{Path: lockPath, Expected: lockGeneration, ExpectedMode: lockMode, Bytes: lockData, Mode: lockFileMode},
 	}
-	if _, err := dependencytxn.Commit(ctx, stateDir, desired, dependencytxn.WithReadAssertions(reads)); err != nil {
-		return nil, fmt.Errorf("commit Marketplace config and lock: %w", err)
-	}
-	if sync == nil {
-		return nil, nil
+	published := false
+	commitOptions := []dependencytxn.Option{dependencytxn.WithReadAssertions(reads)}
+	if beforePublish != nil {
+		commitOptions = append(commitOptions, dependencytxn.WithCommitScope(func(ctx context.Context, publish func() (dependencytxn.Result, error)) (dependencytxn.Result, error) {
+			if err := beforePublish(ctx); err != nil {
+				return dependencytxn.Result{}, err
+			}
+			return publish()
+		}))
 	}
 	defer func() {
-		if retErr == nil {
+		if !published || retErr == nil {
 			return
 		}
 		// A cancelled install still needs cleanup, but a competing writer must
@@ -258,6 +266,15 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 			retErr = errors.Join(retErr, fmt.Errorf("rollback Marketplace config and lock: %w", rollbackErr))
 		}
 	}()
+	if _, err := dependencytxn.Commit(ctx, stateDir, desired, commitOptions...); err != nil {
+		var committed *dependencytxn.CommittedScopeError
+		published = errors.As(err, &committed)
+		return nil, fmt.Errorf("commit Marketplace config and lock: %w", err)
+	}
+	published = true
+	if sync == nil {
+		return nil, nil
+	}
 	warnings, err = sync()
 	if err != nil {
 		return nil, err

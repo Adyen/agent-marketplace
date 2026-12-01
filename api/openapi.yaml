@@ -1793,6 +1793,9 @@ components:
           properties:
             availability: { type: string, enum: [available, blocked, policy-blocked, operator-exposed, no-artifact, revoked] }
             risk_accepted: { type: boolean }
+            generation:
+              type: string
+              description: Opaque authority generation for comparing live install checks; omitted by servers that do not support it.
 
     ResourceAssessment:
       type: object

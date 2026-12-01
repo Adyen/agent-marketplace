@@ -23,7 +23,7 @@ const assessedResourceColumns = `
 	ro.revision_commit, ro.manifest_digest, ro.source_path,
 	rv.kind, rv.target_id, rv.reason, rv.applied_at,
 	rc.kind, rc.target_id, rc.reason, rc.applied_at,
-	rg.kind, rg.target_id, rg.reason, rg.applied_at`
+	rg.kind, rg.target_id, rg.reason, rg.applied_at` + store.AssessedModerationColumns
 
 const assessmentJoins = `
 	JOIN current_resource_assessments ca
@@ -32,7 +32,7 @@ const assessmentJoins = `
 	JOIN resource_assessments ra
 	  ON ra.marketplace_id=ca.marketplace_id AND ra.registry_id=ca.registry_id
 	 AND ra.kind=ca.kind AND ra.name=ca.name AND ra.content_digest=ca.content_digest
-	 AND ra.assessment_digest=ca.assessment_digest`
+	 AND ra.assessment_digest=ca.assessment_digest` + store.AssessedModerationJoin
 
 const revocationJoins = `
 	LEFT JOIN revocations rv
@@ -68,13 +68,20 @@ const headOccurrenceJoins = `
 `
 
 func (s *Store) GetResourceRevision(ctx context.Context, coord store.ResourceCoordinate, digest store.RevisionDigest) (store.AssessedResourceRevision, error) {
-	query := `SELECT ` + assessedResourceColumns + ` FROM resource_revisions rr ` + assessmentJoins + latestOccurrenceJoins + revocationJoins + `
+	query := `SELECT ` + assessedResourceColumns + store.AssessedCatalogVersionColumn + ` FROM resource_revisions rr ` + assessmentJoins + latestOccurrenceJoins + revocationJoins + `
 		WHERE rr.marketplace_id=? AND rr.registry_id=? AND rr.kind=? AND rr.name=? AND rr.content_digest=?`
-	return s.scanAssessedResource(s.q.QueryRowContext(ctx, query,
+	return s.scanVersionedAssessedResource(s.q.QueryRowContext(ctx, query,
 		coord.Marketplace, coord.Registry, coord.Kind, coord.Name, digest))
 }
 
-func (s *Store) scanAssessedResource(sc rowScanner) (store.AssessedResourceRevision, error) {
+func (s *Store) scanVersionedAssessedResource(sc rowScanner) (store.AssessedResourceRevision, error) {
+	var version store.CatalogVersion
+	revision, err := s.scanAssessedResource(sc, &version)
+	revision.CatalogVersion = version
+	return revision, err
+}
+
+func (s *Store) scanAssessedResource(sc rowScanner, extraDestinations ...any) (store.AssessedResourceRevision, error) {
 	var out store.AssessedResourceRevision
 	var archive, license, sourcePath sql.NullString
 	var findings, advisoryReports string
@@ -85,8 +92,9 @@ func (s *Store) scanAssessedResource(sc rowScanner) (store.AssessedResourceRevis
 	var coordAt sql.NullInt64
 	var registryKind, registryTarget, registryReason sql.NullString
 	var registryAt sql.NullInt64
+	var acceptedEvidence sql.NullString
 
-	err := sc.Scan(
+	destinations := []any{
 		&out.Coordinate.Marketplace, &out.Coordinate.Registry, &out.Coordinate.Kind, &out.Coordinate.Name,
 		&out.ContentDigest, &archive, &license, &out.Description,
 		&out.Assessment.AssessmentDigest, &out.Assessment.AnalyzerVersion, &out.Assessment.PolicyDigest,
@@ -95,12 +103,18 @@ func (s *Store) scanAssessedResource(sc rowScanner) (store.AssessedResourceRevis
 		&revKind, &revTarget, &revReason, &revAt,
 		&coordKind, &coordTarget, &coordReason, &coordAt,
 		&registryKind, &registryTarget, &registryReason, &registryAt,
-	)
+		&out.Moderation.Rejected, &acceptedEvidence,
+	}
+	err := sc.Scan(append(destinations, extraDestinations...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.AssessedResourceRevision{}, store.ErrNotFound
 	}
 	if err != nil {
 		return store.AssessedResourceRevision{}, err
+	}
+	if acceptedEvidence.Valid {
+		out.Moderation.AcceptedContentDigest = out.ContentDigest
+		out.Moderation.AcceptedEvidenceDigest = acceptedEvidence.String
 	}
 	out.ArchiveDigest = store.ArchiveDigest(archive.String)
 	out.License = license.String
@@ -464,10 +478,10 @@ func (s *Store) ListResourceRevisionsByContentDigest(ctx context.Context, market
 }
 
 func (s *Store) GetLatestResourceRevision(ctx context.Context, coord store.ResourceCoordinate) (store.AssessedResourceRevision, error) {
-	query := `SELECT ` + assessedResourceColumns + ` FROM resource_revisions rr ` + assessmentJoins + headOccurrenceJoins + revocationJoins + `
+	query := `SELECT ` + assessedResourceColumns + store.AssessedCatalogVersionColumn + ` FROM resource_revisions rr ` + assessmentJoins + headOccurrenceJoins + revocationJoins + `
 		WHERE rr.marketplace_id=? AND rr.registry_id=? AND rr.kind=? AND rr.name=?
 		ORDER BY rr.content_digest DESC LIMIT 1`
-	return s.scanAssessedResource(s.q.QueryRowContext(ctx, query, coord.Marketplace, coord.Registry, coord.Kind, coord.Name))
+	return s.scanVersionedAssessedResource(s.q.QueryRowContext(ctx, query, coord.Marketplace, coord.Registry, coord.Kind, coord.Name))
 }
 
 func (s *Store) SearchResourceRevisions(ctx context.Context, filter store.ResourceSearchFilter) ([]store.AssessedResourceRevision, error) {
