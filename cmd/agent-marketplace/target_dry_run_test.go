@@ -529,6 +529,7 @@ mappings:
 }
 
 // spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+// spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
 func TestTargetDryRunReportsFragmentOnlyAggregateImport(t *testing.T) {
 	if isolateCommandTest(t) {
 		return

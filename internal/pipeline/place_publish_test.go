@@ -228,18 +228,28 @@ func TestCommitPlaceFragmentOnlyAggregateCedesAndRetires(t *testing.T) {
 		t.Fatalf("publish aggregate entries for deselection: %v", err)
 	}
 	userValue := []byte(`{ "key" : "user", "metadata" : [ 1, 2 ] }`)
-	diskEdit := append([]byte(`{"terminal":{"user":{"key":"alt+u"}},"global":{"binding":{"key":"user"},"edited":`), userValue...)
+	terminalUser := []byte(`{ "key" : "alt+u", "metadata" : "terminal" }`)
+	globalBinding := []byte(`{ "key" : "alt+b", "metadata" : "global" }`)
+	diskEdit := append([]byte(`{"terminal":{"user":`), terminalUser...)
+	diskEdit = append(diskEdit, []byte(`},"global":{"binding":`)...)
+	diskEdit = append(diskEdit, globalBinding...)
+	diskEdit = append(diskEdit, []byte(`,"edited":`)...)
+	diskEdit = append(diskEdit, userValue...)
 	diskEdit = append(diskEdit, []byte(`,"sibling":{"key":"alt+s"}}}`)...)
 	if err := os.WriteFile(aggregatePath, diskEdit, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	_, ceded, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
+	result, ceded, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
 	if err != nil || !slices.Equal(ceded, []string{"keys.json"}) {
 		t.Fatalf("deselection ceded=%v, err=%v; want keys.json", ceded, err)
 	}
 	deselectedBytes, err := os.ReadFile(aggregatePath)
-	if err != nil || !bytes.Contains(deselectedBytes, userValue) || bytes.Contains(deselectedBytes, []byte("sibling")) {
+	if err != nil || !bytes.Contains(deselectedBytes, terminalUser) || !bytes.Contains(deselectedBytes, globalBinding) ||
+		!bytes.Contains(deselectedBytes, userValue) || bytes.Contains(deselectedBytes, []byte("sibling")) {
 		t.Fatalf("deselected aggregate = %s, %v; want exact edited value without sibling", deselectedBytes, err)
+	}
+	if !slices.Contains(result.Warnings, "target.place.ceded: keys.json/global/edited") {
+		t.Fatalf("deselection warnings = %v; want the edited aggregate entry reported as ceded", result.Warnings)
 	}
 	owner, snapshot = openPlacePublishOwnership(t, fixture)
 	projection, err = owner.PlaceFromSnapshot(snapshot)
@@ -447,8 +457,9 @@ func TestCommitPlaceMissingAggregateHistoryRefusesUnmanagedCollision(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(owner.StateFile()); err != nil {
-		t.Fatal(err)
+	statePath := owner.StateFile()
+	if err := os.Rename(statePath, statePath+".saved"); err != nil {
+		t.Fatalf("move ownership state aside: %v", err)
 	}
 	keysPath := filepath.Join(fixture.root, "keys.json")
 	keysBefore, err := os.ReadFile(keysPath)
@@ -457,6 +468,27 @@ func TestCommitPlaceMissingAggregateHistoryRefusesUnmanagedCollision(t *testing.
 	}
 	sibling := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sibling",
 		[]targetprofile.PackageFile{placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`))})
+	if err := os.Mkdir(statePath, 0o700); err != nil {
+		t.Fatalf("create unreadable ownership state leaf: %v", err)
+	}
+	programsPath := filepath.Join(fixture.root, "programs.json")
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{packageWithCollision, sibling}); !errors.Is(err, dependencytxn.ErrUnsafePath) {
+		t.Fatalf("sync with non-regular aggregate history = %v, want unsafe-path refusal", err)
+	}
+	keysAfterUnsafe, keysErr := os.ReadFile(keysPath)
+	guideAfterUnsafe, guideErr := os.ReadFile(guidePath)
+	_, programsErr := os.Lstat(programsPath)
+	stateInfo, stateErr := os.Stat(statePath)
+	if keysErr != nil || !bytes.Equal(keysAfterUnsafe, keysBefore) ||
+		guideErr != nil || !bytes.Equal(guideAfterUnsafe, guideBefore) ||
+		!errors.Is(programsErr, fs.ErrNotExist) || stateErr != nil || !stateInfo.IsDir() {
+		t.Fatalf("non-regular-history refusal changed files or state leaf: keys=%v guide=%v programs=%v state=%v",
+			keysErr, guideErr, programsErr, stateErr)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatalf("remove unreadable ownership state leaf: %v", err)
+	}
 	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
 		[]marketplace.ResolvedPlacePackage{packageWithCollision, sibling})
 	if err != nil {

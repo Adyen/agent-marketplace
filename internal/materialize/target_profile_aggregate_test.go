@@ -2,6 +2,7 @@ package materialize
 
 import (
 	"bytes"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -169,16 +170,29 @@ func TestAggregateEditCedeAndReadd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(retired.Tombstones) != 0 || len(retired.Writes) != 0 || len(retired.Ceded) != 1 {
+	if len(retired.Entries) != 0 || len(retired.Tombstones) != 0 || len(retired.Writes) != 0 || len(retired.Ceded) != 1 {
 		t.Fatalf("retirement plan = %#v", retired)
 	}
-	reinstalled, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, nil, retired.Tombstones,
+	reinstalled, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, retired.Entries, retired.Tombstones,
 		map[string]ProfileAggregateDocument{"keys.json": {Bytes: edited, Exists: true}}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(reinstalled.Refused[pkg.ID]) == 0 || len(reinstalled.Writes) != 0 {
 		t.Fatalf("reinstall collision plan = %#v", reinstalled)
+	}
+	absentReinstall, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, retired.Entries, retired.Tombstones,
+		map[string]ProfileAggregateDocument{"keys.json": {Bytes: []byte(`{"global":{}}`), Exists: true}}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written map[string]map[string]map[string]string
+	if err := json.Unmarshal(absentReinstall.Writes["keys.json"], &written); err != nil {
+		t.Fatalf("decode absent-key reinstall = %s, %v", absentReinstall.Writes["keys.json"], err)
+	}
+	if len(absentReinstall.Entries) != 1 || len(absentReinstall.Refused[pkg.ID]) != 0 ||
+		written["global"]["binding"]["key"] != "alt+x" {
+		t.Fatalf("absent-key reinstall plan = %#v, written=%#v", absentReinstall, written)
 	}
 }
 

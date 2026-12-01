@@ -300,6 +300,8 @@ func PlanProfileAggregates(
 					}
 				} else if exists {
 					plan.Ceded = append(plan.Ceded, file)
+					plan.CededEntries = append(plan.CededEntries,
+						profileEntryPath(file, priorEntry.Entry.Container, priorEntry.Entry.Key))
 				}
 				continue
 			}
