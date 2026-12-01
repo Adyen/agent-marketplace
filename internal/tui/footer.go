@@ -45,6 +45,7 @@ const (
 	rankRecovery // error diagnostics and reload
 	rankPalette
 	rankHelp
+	rankMarketplaceSearch
 	rankStatus // status segments, offset by their order
 	rankAction = rankStatus + 20
 )
@@ -125,6 +126,13 @@ func renderFooter(m Model) string {
 	for i, s := range status {
 		items = append(items, footerItem{text: s, rank: rankStatus + i})
 	}
+	if count, shown, total := m.marketplaceSearchTruncationCounts(); count > 0 {
+		items = append(items, footerItem{
+			text:  styleFooterPending.Render(fmt.Sprintf("Marketplace search: showing %d of %d matches — refine search", shown, total)),
+			short: styleFooterPending.Render(fmt.Sprintf("%d/%d refine", shown, total)),
+			rank:  rankMarketplaceSearch,
+		})
+	}
 	if !m.filterActive {
 		items = append(items, m.footerActionHints()...)
 	}
@@ -180,7 +188,7 @@ func (m Model) footerStatus() (string, []string) {
 		instanceID string
 	}
 	staleSeen := make(map[endpointKey]struct{})
-	var staleEndpoints, truncatedEndpoints int
+	var staleEndpoints int
 	countStale := func(outcome marketplace.DiscoveryOutcome) {
 		if outcome.CacheState != marketplace.DiscoveryCacheStale {
 			return
@@ -194,9 +202,6 @@ func (m Model) footerStatus() (string, []string) {
 	}
 	for _, outcome := range m.discoveryOutcomes {
 		countStale(outcome)
-		if outcome.Truncated {
-			truncatedEndpoints++
-		}
 	}
 	for _, outcome := range m.browseOutcomes {
 		countStale(outcome)
@@ -225,9 +230,6 @@ func (m Model) footerStatus() (string, []string) {
 	}
 	if loadingEndpoints > 0 {
 		leftParts = append(leftParts, styleFooterPending.Render(fmt.Sprintf("Marketplace: %d loading", loadingEndpoints)))
-	}
-	if truncatedEndpoints > 0 {
-		leftParts = append(leftParts, styleFooterPending.Render(fmt.Sprintf("Marketplace: %d limited", truncatedEndpoints)))
 	}
 	if failures := m.marketplaceDiscoveryFailureCount(); failures > 0 {
 		leftParts = append(leftParts, styleFooterWarning.Render(fmt.Sprintf("Marketplace: %d failed", failures)))
@@ -366,7 +368,9 @@ func (m Model) hasDiagnostics() bool {
 	if len(m.hookChanges) > 0 {
 		return true
 	}
-	return len(m.errs) > 0 || len(m.warnings) > 0 || len(m.marketplaceDiscoveryErrors()) > 0
+	truncatedSearches, _, _ := m.marketplaceSearchTruncationCounts()
+	return len(m.errs) > 0 || len(m.warnings) > 0 || len(m.marketplaceDiscoveryErrors()) > 0 ||
+		truncatedSearches > 0
 }
 
 func (m Model) failuresOrDrift() bool {
