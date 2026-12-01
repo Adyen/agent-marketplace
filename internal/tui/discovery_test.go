@@ -77,7 +77,7 @@ func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
 // spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
 func TestTruncatedMarketplaceSearchDiagnostics(t *testing.T) {
 	m := newTestModel()
-	m.width, m.height = 80, 24
+	m.width, m.height = 120, 24
 	m.loading = false
 	m.driftAssessment = driftReady
 	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{
@@ -106,6 +106,7 @@ func TestTruncatedMarketplaceSearchDiagnostics(t *testing.T) {
 		Truncated: true,
 	}}
 	m.rebuildDiscoveryErrors()
+	assertFooterFits(t, renderFooter(m), m.width, "e errors")
 
 	if !m.actionEligible(actionDiagnostics) {
 		t.Fatal("the palette hid diagnostics for truncated Marketplace search")
