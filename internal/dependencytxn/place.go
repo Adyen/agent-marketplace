@@ -33,15 +33,14 @@ type PlacePlan struct {
 }
 
 type PlaceWrite struct {
-	Path           string
-	GenerationKey  string
-	SourcePath     string
-	GeneratedBytes []byte
-	Expected       Generation
-	ExpectedMode   fs.FileMode
-	Digest         string
-	Mode           fs.FileMode
-	Size           int64
+	Path          string
+	GenerationKey string
+	SourcePath    string
+	Expected      Generation
+	ExpectedMode  fs.FileMode
+	Digest        string
+	Mode          fs.FileMode
+	Size          int64
 	// Parent pins an already-existing destination parent.
 	Parent *fsboundary.Identity
 	// ParentCreated requires the transaction to create the immediate parent.
@@ -106,7 +105,6 @@ type placeWriteIntent struct {
 	ParentCreated bool                     `json:"parent_created,omitempty"`
 	Link          *fsboundary.CapturedLink `json:"link,omitempty"`
 	StageName     string                   `json:"stage_name"`
-	Generated     bool                     `json:"generated,omitempty"`
 }
 
 type placeDirectoryIntent struct {
@@ -224,15 +222,8 @@ func CommitPlace(ctx context.Context, stateDir string, plan PlacePlan, opts ...O
 		return PlaceResult{}, err
 	}
 	for _, write := range plan.Writes {
-		if write.GenerationKey != "" {
-			if _, err := readPlaceGeneration(stateRoot, write); err != nil {
-				return PlaceResult{}, err
-			}
-		}
-		if write.GenerationKey == "" {
-			if len(write.GeneratedBytes) != int(write.Size) || Digest(write.GeneratedBytes) != write.Digest {
-				return PlaceResult{}, fmt.Errorf("%w: generated place bytes do not match %s", ErrGenerationConflict, write.Path)
-			}
+		if _, err := readPlaceGeneration(stateRoot, write); err != nil {
+			return PlaceResult{}, err
 		}
 	}
 	directories, err := missingPlaceDirectories(root, plan)
@@ -286,16 +277,11 @@ func CommitPlace(ctx context.Context, stateDir string, plan PlacePlan, opts ...O
 			_ = stageParent.Close()
 			return PlaceResult{}, err
 		}
-		var source []byte
-		if write.Generated {
-			source = plan.Writes[i].GeneratedBytes
-		} else {
-			source, err = readPlaceGeneration(stateRoot, plan.Writes[i])
-			if err != nil {
-				_ = stage.Close()
-				_ = stageParent.Close()
-				return PlaceResult{}, placeStop(ErrRecoveryBlocked, journalPath, write.Path, err)
-			}
+		source, err := readPlaceGeneration(stateRoot, plan.Writes[i])
+		if err != nil {
+			_ = stage.Close()
+			_ = stageParent.Close()
+			return PlaceResult{}, placeStop(ErrRecoveryBlocked, journalPath, write.Path, err)
 		}
 		if err := writePlaceStageFile(stage, write.StageName, source, write.Mode); err != nil {
 			_ = stage.Close()
@@ -428,10 +414,7 @@ func validatePlacePlan(plan PlacePlan, stateRoot string) error {
 			return fmt.Errorf("%w: duplicate place path %s", ErrUnsafePath, write.Path)
 		}
 		seen[write.Path] = struct{}{}
-		generated := write.GenerationKey == ""
-		if (!generated && (!validPlaceKey(write.GenerationKey) || validatePlaceRelative(write.SourcePath) != nil)) ||
-			(generated && (write.SourcePath != "" || int64(len(write.GeneratedBytes)) != write.Size || Digest(write.GeneratedBytes) != write.Digest)) ||
-			!validPlaceKey(write.Digest) || write.Size < 0 || write.Size > maxDependencyFileSize ||
+		if !validPlaceKey(write.GenerationKey) || !validPlaceKey(write.Digest) || write.Size < 0 || write.Size > maxDependencyFileSize ||
 			write.Mode != write.Mode.Perm() || write.Mode == 0 || write.ExpectedMode != write.ExpectedMode.Perm() {
 			return fmt.Errorf("%w: invalid place write for %s", ErrUnsafePath, write.Path)
 		}
@@ -446,6 +429,9 @@ func validatePlacePlan(plan PlacePlan, stateRoot string) error {
 		if err := validateGeneration(write.Expected); err != nil ||
 			(!write.Expected.Exists && write.ExpectedMode != 0) {
 			return fmt.Errorf("%w: invalid expected generation for %s", ErrUnsafePath, write.Path)
+		}
+		if err := validatePlaceRelative(write.SourcePath); err != nil {
+			return err
 		}
 		if write.Link != nil && (write.Link.ParentPath == "" || write.Link.Name == "" || write.Link.TargetText == "" || write.Link.Target == "") {
 			return fmt.Errorf("%w: invalid captured link for %s", ErrUnsafePath, write.Path)
@@ -962,7 +948,7 @@ func newPlaceIntent(id, stateRoot string, plan PlacePlan, directories []placeDir
 			Path: write.Path, GenerationKey: write.GenerationKey, SourcePath: write.SourcePath,
 			Expected: write.Expected, ExpectedMode: write.ExpectedMode, Digest: write.Digest,
 			Mode: write.Mode, Size: write.Size, Parent: clonePlaceIdentity(write.Parent),
-			ParentCreated: write.ParentCreated, Link: write.Link, Generated: write.GenerationKey == "",
+			ParentCreated: write.ParentCreated, Link: write.Link,
 			StageName: fmt.Sprintf("write-%06d", i),
 		})
 	}
@@ -1175,9 +1161,8 @@ func validatePlaceJournal(j *journal, stateRoot string) error {
 		previousKey = key
 	}
 	for i, write := range intent.Writes {
-		generatedValid := write.Generated && write.GenerationKey == "" && write.SourcePath == "" ||
-			!write.Generated && validPlaceKey(write.GenerationKey) && validatePlaceRelative(write.SourcePath) == nil
-		if validatePlaceRelative(write.Path) != nil || !generatedValid || validateGeneration(write.Expected) != nil ||
+		if validatePlaceRelative(write.Path) != nil || !validPlaceKey(write.GenerationKey) ||
+			validatePlaceRelative(write.SourcePath) != nil || validateGeneration(write.Expected) != nil ||
 			(!write.Expected.Exists && write.ExpectedMode != 0) ||
 			write.ExpectedMode != write.ExpectedMode.Perm() || !validPlaceKey(write.Digest) ||
 			write.Size < 0 || write.Size > maxDependencyFileSize ||
@@ -2258,9 +2243,6 @@ func ensurePlaceStageWrite(stage *fsboundary.Dir, stateRoot string, write placeW
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
-	}
-	if write.Generated {
-		return errors.New("generated stage file is missing")
 	}
 	source, err := readPlaceGeneration(stateRoot, PlaceWrite{
 		GenerationKey: write.GenerationKey, SourcePath: write.SourcePath, Digest: write.Digest,

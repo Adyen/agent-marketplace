@@ -14,6 +14,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/internal/place"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
@@ -266,12 +267,23 @@ func planPlacePackageRemoval(
 	if len(aggregatePlan.Writes) > 0 {
 		next.AggregateDigests = make(map[string]string, len(aggregatePlan.Writes))
 	}
+	preparedAggregates := make(map[string]placeAggregateBackup, len(aggregatePlan.Writes))
 	for rel, raw := range aggregatePlan.Writes {
 		write := aggregateState[rel]
+		generation, err := packagegen.PlanPlaceAggregate(raw, write.Mode)
+		if err != nil {
+			return placeRetirementPlan{}, fmt.Errorf("plan place aggregate generation %s: %w", rel, err)
+		}
 		write.Digest = dependencytxn.Digest(raw)
 		write.Size = int64(len(raw))
-		write.GeneratedBytes = raw
+		write.GenerationKey = generation.Key
+		write.SourcePath = packagegen.PlaceAggregateSource
 		aggregateState[rel] = write
+		document := documents[rel]
+		preparedAggregates[rel] = placeAggregateBackup{
+			Path: rel, Expected: write.Expected, Raw: append([]byte(nil), document.Bytes...),
+			Desired: append([]byte(nil), raw...), Mode: write.Mode, Generation: generation,
+		}
 		next.AggregateDigests[rel] = ownership.Digest(raw)
 	}
 	for _, pkg := range next.Packages {
@@ -352,10 +364,7 @@ func planPlacePackageRemoval(
 	}
 	for rel := range aggregatePlan.Writes {
 		result.Writes = append(result.Writes, aggregateState[rel])
-		document := documents[rel]
-		result.Backups = append(result.Backups, placeAggregateBackup{
-			Path: rel, Expected: aggregateState[rel].Expected, Raw: append([]byte(nil), document.Bytes...),
-		})
+		result.Backups = append(result.Backups, preparedAggregates[rel])
 	}
 	sort.Slice(result.Writes, func(i, j int) bool { return result.Writes[i].Path < result.Writes[j].Path })
 	sort.Slice(result.Backups, func(i, j int) bool { return result.Backups[i].Path < result.Backups[j].Path })

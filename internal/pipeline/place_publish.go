@@ -50,9 +50,12 @@ type preparedPlaceUpserts struct {
 }
 
 type placeAggregateBackup struct {
-	Path     string
-	Expected dependencytxn.Generation
-	Raw      []byte
+	Path       string
+	Expected   dependencytxn.Generation
+	Raw        []byte
+	Desired    []byte
+	Mode       fs.FileMode
+	Generation packagegen.Generation
 }
 
 func backupPlaceAggregateSnapshots(store *ownership.Store, root string, backups []placeAggregateBackup) error {
@@ -62,6 +65,22 @@ func backupPlaceAggregateSnapshots(store *ownership.Store, root string, backups 
 			backup.Path, filepath.Join(root, filepath.FromSlash(backup.Path)), backup.Expected, backup.Raw,
 		); err != nil {
 			return fmt.Errorf("safety backup for aggregate %s: %w", backup.Path, err)
+		}
+	}
+	return nil
+}
+
+func publishPlaceAggregatesUnderPackagesLock(store *ownership.Store, root string, aggregates []placeAggregateBackup) error {
+	if err := backupPlaceAggregateSnapshots(store, root, aggregates); err != nil {
+		return err
+	}
+	for _, aggregate := range aggregates {
+		generation, err := packagegen.PublishPlaceAggregateUnderPackagesLock(aggregate.Desired, aggregate.Mode)
+		if err != nil {
+			return fmt.Errorf("publish place aggregate generation %s: %w", aggregate.Path, err)
+		}
+		if generation != aggregate.Generation {
+			return fmt.Errorf("place aggregate generation changed during publication for %s", aggregate.Path)
 		}
 	}
 	return nil
@@ -126,7 +145,7 @@ func commitPlaceChanges(
 			if err != nil {
 				return err
 			}
-			if err := backupPlaceAggregateSnapshots(store, binding.CanonicalRoot, prepared.aggregateBackups); err != nil {
+			if err := publishPlaceAggregatesUnderPackagesLock(store, binding.CanonicalRoot, prepared.aggregateBackups); err != nil {
 				return err
 			}
 		}
@@ -415,11 +434,24 @@ func preparePlaceChanges(
 	prepared.aggregateGenerations = aggregateGenerations
 	prepared.aggregateModes = aggregateModes
 	prepared.aggregateParents = aggregateParents
+	aggregateSources := make(map[string]placeAggregateBackup, len(aggregatePlan.Writes))
 	for rel := range aggregatePlan.Writes {
 		document := documents[rel]
-		prepared.aggregateBackups = append(prepared.aggregateBackups, placeAggregateBackup{
+		mode := aggregateModes[rel]
+		if mode == 0 {
+			mode = 0o600
+		}
+		next := aggregatePlan.Writes[rel]
+		generation, err := packagegen.PlanPlaceAggregate(next, mode)
+		if err != nil {
+			return prepared, fmt.Errorf("plan place aggregate generation %s: %w", rel, err)
+		}
+		aggregate := placeAggregateBackup{
 			Path: rel, Expected: aggregateGenerations[rel], Raw: append([]byte(nil), document.Bytes...),
-		})
+			Desired: append([]byte(nil), next...), Mode: mode, Generation: generation,
+		}
+		prepared.aggregateBackups = append(prepared.aggregateBackups, aggregate)
+		aggregateSources[rel] = aggregate
 	}
 	desiredPackages := make([]place.Package, 0, len(placeByID))
 	for _, pkg := range placeByID {
@@ -492,10 +524,15 @@ func preparePlaceChanges(
 			mode = 0o600
 		}
 		parent := aggregateParents[rel]
+		aggregate, ok := aggregateSources[rel]
+		if !ok {
+			return prepared, fmt.Errorf("prepared aggregate generation is missing for %s", rel)
+		}
 		writes = append(writes, dependencytxn.PlaceWrite{
-			Path: rel, Expected: aggregateGenerations[rel], ExpectedMode: aggregateModes[rel],
+			Path: rel, GenerationKey: aggregate.Generation.Key, SourcePath: packagegen.PlaceAggregateSource,
+			Expected: aggregateGenerations[rel], ExpectedMode: aggregateModes[rel],
 			Digest: dependencytxn.Digest(next), Size: int64(len(next)), Mode: mode,
-			Parent: &parent, GeneratedBytes: next,
+			Parent: &parent,
 		})
 	}
 	for id, upsert := range upserts {

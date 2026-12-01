@@ -1,7 +1,10 @@
 package e2e_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/gitidentity"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -278,6 +282,14 @@ resources:
 		t.Fatal(err)
 	}
 	beforeRestore := aggregateProjection(t, targetRoot, stateRoot)
+	beforeRestoreProgramBytes, err := os.ReadFile(programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRestoreStateBytes, err := os.ReadFile(stateStore.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
 	previousProgramDigest := ""
 	previousProgramFileDigest := ""
 	for _, entry := range beforeRestore.ProfileEntries {
@@ -285,6 +297,86 @@ resources:
 			previousProgramDigest = entry.Entry.ValueDigest
 			previousProgramFileDigest = entry.ContentDigest
 		}
+	}
+	stageCrashEnv := map[string]string{"AGENT_MARKETPLACE_E2E_CRASH_AT": "place-after-stage:0"}
+	for key, value := range commandEnv {
+		stageCrashEnv[key] = value
+	}
+	stageCrash := env.RunAMWithEnv(stageCrashEnv, "sync")
+	if stageCrash.ExitCode == 0 {
+		t.Fatalf("aggregate staging did not crash at the requested journal boundary:\n%s", stageCrash.Combined)
+	}
+	transactionDir := filepath.Join(stateRoot, "dependencies")
+	journals, err := filepath.Glob(filepath.Join(transactionDir, ".dependencytxn-*.json"))
+	if err != nil || len(journals) != 1 {
+		t.Fatalf("place journals after staging crash = %v, %v; want exactly one", journals, err)
+	}
+	journalBytes, err := os.ReadFile(journals[0])
+	if err != nil || len(journalBytes) == 0 {
+		t.Fatalf("read nonempty place journal %s: %v", journals[0], err)
+	}
+	var journal struct {
+		Place struct {
+			Stage  string `json:"stage"`
+			Writes []struct {
+				StageName     string `json:"stage_name"`
+				GenerationKey string `json:"generation_key"`
+				SourcePath    string `json:"source_path"`
+				Size          int64  `json:"size"`
+			} `json:"writes"`
+		} `json:"place"`
+	}
+	if err := json.Unmarshal(journalBytes, &journal); err != nil ||
+		len(journal.Place.Writes) != 1 || journal.Place.Writes[0].StageName != "write-000000" ||
+		len(journal.Place.Writes[0].GenerationKey) != 64 || journal.Place.Writes[0].SourcePath != "aggregate" {
+		t.Fatalf("staging place journal = %+v, %v; want one immutable aggregate write-000000", journal, err)
+	}
+	stageDirectory := filepath.Join(stateRoot, filepath.FromSlash(journal.Place.Stage))
+	stageDirectories, err := os.ReadDir(filepath.Dir(stageDirectory))
+	if err != nil || len(stageDirectories) != 1 || stageDirectories[0].Name() != filepath.Base(stageDirectory) {
+		t.Fatalf("place stage directories = %v, %v; want exactly %s", stageDirectories, err, filepath.Base(stageDirectory))
+	}
+	stageEntries, err := os.ReadDir(stageDirectory)
+	if err != nil || len(stageEntries) != 1 || stageEntries[0].Name() != "write-000000" {
+		t.Fatalf("place stage entries = %v, %v; want only write-000000", stageEntries, err)
+	}
+	stagePath := filepath.Join(stageDirectory, "write-000000")
+	stagedBytes, err := os.ReadFile(stagePath)
+	if err != nil || int64(len(stagedBytes)) != journal.Place.Writes[0].Size || len(stagedBytes) < 2 {
+		t.Fatalf("staged aggregate has %d bytes, expected %d: %v",
+			len(stagedBytes), journal.Place.Writes[0].Size, err)
+	}
+	prefix := stagedBytes[:len(stagedBytes)/2]
+	if err := os.WriteFile(stagePath, prefix, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readOnlyAfterStage := env.RunAMWithEnv(commandEnv, "sync", "--check")
+	if readOnlyAfterStage.ExitCode == 0 || !strings.Contains(readOnlyAfterStage.Combined, "dependency.recovery-required") {
+		t.Fatalf("read-only sync --check after torn staging = %+v, want recovery-required", readOnlyAfterStage)
+	}
+	pendingStageBytes, stageErr := os.ReadFile(stagePath)
+	afterStageTargetBytes, targetErr := os.ReadFile(programsPath)
+	afterStageStateBytes, stateErr := os.ReadFile(stateStore.StateFile())
+	if stageErr != nil || targetErr != nil || stateErr != nil ||
+		!bytes.Equal(pendingStageBytes, prefix) ||
+		!bytes.Equal(afterStageTargetBytes, beforeRestoreProgramBytes) ||
+		!bytes.Equal(afterStageStateBytes, beforeRestoreStateBytes) {
+		t.Fatalf("read-only check changed pending stage, target, or ownership: stage=%v target=%v state=%v",
+			stageErr, targetErr, stateErr)
+	}
+	if err := dependencytxn.Recover(context.Background(), transactionDir); err != nil {
+		t.Fatalf("recover torn aggregate stage before fresh sync: %v", err)
+	}
+	recoveredStageTargetBytes, targetErr := os.ReadFile(programsPath)
+	recoveredStageStateBytes, stateErr := os.ReadFile(stateStore.StateFile())
+	remainingJournals, journalErr := filepath.Glob(filepath.Join(transactionDir, ".dependencytxn-*.json"))
+	stageChildren, stageReadErr := os.ReadDir(filepath.Dir(stageDirectory))
+	if targetErr != nil || stateErr != nil || journalErr != nil || stageReadErr != nil ||
+		!bytes.Equal(recoveredStageTargetBytes, beforeRestoreProgramBytes) ||
+		!bytes.Equal(recoveredStageStateBytes, beforeRestoreStateBytes) ||
+		len(remainingJournals) != 0 || len(stageChildren) != 0 {
+		t.Fatalf("recovery of torn staging changed target/state or left transaction residue: target=%v state=%v journals=%v stages=%v errors=%v/%v",
+			targetErr, stateErr, remainingJournals, stageChildren, journalErr, stageReadErr)
 	}
 	crashEnv := map[string]string{"AGENT_MARKETPLACE_E2E_CRASH_AT": "place-after-publish:0"}
 	for key, value := range commandEnv {
@@ -298,9 +390,25 @@ resources:
 	if err != nil || nestedString(programs, "programs", "sample-icon", "icon") != "icons/sample.svg" {
 		t.Fatalf("interrupted restore publication = %#v, %v", programs, err)
 	}
+	afterPublishTargetBytes, err := os.ReadFile(programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterPublishStateBytes, err := os.ReadFile(stateStore.StateFile())
+	if err != nil {
+		t.Fatal(err)
+	}
 	result := env.RunAMWithEnv(commandEnv, "sync", "--check")
 	if result.ExitCode == 0 || !strings.Contains(result.Combined, "dependency.recovery-required") {
 		t.Fatalf("read-only sync --check = %+v, want recovery-required", result)
+	}
+	readOnlyTargetBytes, targetErr := os.ReadFile(programsPath)
+	readOnlyStateBytes, stateErr := os.ReadFile(stateStore.StateFile())
+	if targetErr != nil || stateErr != nil ||
+		!bytes.Equal(readOnlyTargetBytes, afterPublishTargetBytes) ||
+		!bytes.Equal(readOnlyStateBytes, afterPublishStateBytes) {
+		t.Fatalf("post-publication read-only check changed aggregate or state: target=%v state=%v",
+			targetErr, stateErr)
 	}
 	afterReadOnly := aggregateProjection(t, targetRoot, stateRoot)
 	currentProgramDigest := ""
@@ -315,18 +423,40 @@ resources:
 		t.Fatalf("read-only sync replayed ownership state: value %s -> %s, file %s -> %s",
 			previousProgramDigest, currentProgramDigest, previousProgramFileDigest, currentProgramFileDigest)
 	}
-	journals, err := filepath.Glob(filepath.Join(stateRoot, ".dependencytxn-*.json"))
+	journals, err = filepath.Glob(filepath.Join(transactionDir, ".dependencytxn-*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, journal := range journals {
-		if bytes, readErr := os.ReadFile(journal); readErr != nil || strings.Contains(string(bytes), "sample.svg") {
-			t.Fatalf("journal %s contains raw aggregate value: %v", journal, readErr)
-		}
+	if len(journals) != 1 {
+		t.Fatalf("place journals after publication crash = %v; want a nonempty journal slice", journals)
+	}
+	postPublishJournal, readErr := os.ReadFile(journals[0])
+	rawProgramBase64 := base64.StdEncoding.EncodeToString(afterPublishTargetBytes)
+	if readErr != nil || len(postPublishJournal) == 0 ||
+		bytes.Contains(postPublishJournal, afterPublishTargetBytes) ||
+		bytes.Contains(postPublishJournal, []byte(rawProgramBase64)) ||
+		bytes.Contains(postPublishJournal, []byte("icons/sample.svg")) ||
+		bytes.Contains(postPublishJournal, []byte("user-shell")) {
+		t.Fatalf("place journal %s contains raw aggregate payload or is empty: %v", journals[0], readErr)
 	}
 	recovered := env.RunAMWithEnv(commandEnv, "sync")
 	if recovered.ExitCode != 0 {
 		t.Fatalf("aggregate journal recovery failed:\n%s", recovered.Combined)
+	}
+	programs, err = aggregateJSONObject(t, programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nestedString(programs, "shells", "0", "name") != "user-shell" ||
+		nestedString(programs, "interpreters", "0", "name") != "user-interpreter" ||
+		nestedString(programs, "programs", "user-icon", "icon") != "user.svg" {
+		t.Fatalf("recovery changed unmanaged programs.json values: %#v", programs)
+	}
+	remainingJournals, err = filepath.Glob(filepath.Join(transactionDir, ".dependencytxn-*.json"))
+	stageChildren, stageReadErr = os.ReadDir(filepath.Join(stateRoot, "place-stage"))
+	if err != nil || stageReadErr != nil || len(remainingJournals) != 0 || len(stageChildren) != 0 {
+		t.Fatalf("recovery left journal or stage children: journals=%v stages=%v errors=%v/%v",
+			remainingJournals, stageChildren, err, stageReadErr)
 	}
 	recoveredProjection := aggregateProjection(t, targetRoot, stateRoot)
 	recoveredProgramFileDigest := ""

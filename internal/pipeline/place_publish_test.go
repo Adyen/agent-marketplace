@@ -403,15 +403,21 @@ func TestCommitPlaceRejectsCorruptAggregateOwnershipProof(t *testing.T) {
 			if err := os.WriteFile(owner.StateFile(), corrupt, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			independent := resolvedPlacePackageNamedForPublish(t, fixture, "independent", []targetprofile.PackageFile{{
+				SourcePath: "payload/independent.md", DestinationPath: "mods/independent/guide.md",
+				Mode: 0o644, Bytes: []byte("independent package\n"),
+			}})
 			if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
-				[]marketplace.ResolvedPlacePackage{pkg}); !errors.Is(err, ownership.ErrStateCorrupt) {
+				[]marketplace.ResolvedPlacePackage{pkg, independent}); !errors.Is(err, ownership.ErrStateCorrupt) {
 				t.Fatalf("sync with corrupt aggregate proof = %v, want ownership corruption", err)
 			}
 			aggregateAfter, aggregateErr := os.ReadFile(filepath.Join(fixture.root, "keys.json"))
 			stateAfter, stateErr := os.ReadFile(owner.StateFile())
+			_, independentErr := os.Lstat(filepath.Join(fixture.root, "mods", "independent", "guide.md"))
 			if aggregateErr != nil || stateErr != nil || !bytes.Equal(aggregateAfter, aggregateBefore) ||
-				!bytes.Equal(stateAfter, corrupt) {
-				t.Fatalf("corrupt ownership refusal changed aggregate/state: aggregate=%v state=%v", aggregateErr, stateErr)
+				!bytes.Equal(stateAfter, corrupt) || !errors.Is(independentErr, fs.ErrNotExist) {
+				t.Fatalf("corrupt ownership refusal changed aggregate/state or wrote sibling: aggregate=%v state=%v independent=%v",
+					aggregateErr, stateErr, independentErr)
 			}
 			if err := os.WriteFile(owner.StateFile(), stateBefore, 0o600); err != nil {
 				t.Fatal(err)
@@ -420,7 +426,74 @@ func TestCommitPlaceRejectsCorruptAggregateOwnershipProof(t *testing.T) {
 	}
 }
 
-// spec: target-profile-aggregates/fragment-only-package-imports-and-materializes-without-placed-files
+// spec: target-profile-aggregates/missing-or-corrupt-ownership-state-fails-closed-for-profile-aggregates
+func TestCommitPlaceMissingAggregateHistoryRefusesUnmanagedCollision(t *testing.T) {
+	fixture := newPlaceAdmissionFixtureWithProfile(t, placePublishTwoAggregateProfile())
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	packageWithCollision := resolvedPlacePackageForPublishWithFiles(t, fixture, []targetprofile.PackageFile{
+		{SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md", Mode: 0o644, Bytes: []byte("installed\n")},
+		placePublishAggregateFile("keys", []byte(`{"global":{"binding":{"key":"alt+x"}}}`)),
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{packageWithCollision}); err != nil {
+		t.Fatalf("seed aggregate ownership: %v", err)
+	}
+	owner, _ := openPlacePublishOwnership(t, fixture)
+	guidePath := filepath.Join(fixture.root, "mods", "sample", "guide.md")
+	guideBefore, err := os.ReadFile(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(owner.StateFile()); err != nil {
+		t.Fatal(err)
+	}
+	keysPath := filepath.Join(fixture.root, "keys.json")
+	keysBefore, err := os.ReadFile(keysPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling := resolvedPlacePackageKindForPublish(t, fixture, "invented-app/shortcuts", "sibling",
+		[]targetprofile.PackageFile{placePublishAggregateFile("programs", []byte(`{"programs":{"editor":{"command":"ed"}}}`))})
+	result, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{packageWithCollision, sibling})
+	if err != nil {
+		t.Fatalf("sync with missing aggregate history: %v", err)
+	}
+	collisionID := placePackageID(packageWithCollision.Entry.URL, packageWithCollision.Revision.Coordinate)
+	if !slices.ContainsFunc(result.Warnings, func(warning string) bool {
+		return strings.Contains(warning, "target.place.aggregate-conflict") && strings.Contains(warning, collisionID)
+	}) {
+		t.Fatalf("missing-history sync omitted collision diagnostic: %v", result.Warnings)
+	}
+	keysAfter, keysErr := os.ReadFile(keysPath)
+	programsAfter, programsErr := os.ReadFile(filepath.Join(fixture.root, "programs.json"))
+	guideAfter, guideErr := os.ReadFile(guidePath)
+	var programEntries map[string]map[string]map[string]string
+	if programsErr == nil {
+		programsErr = json.Unmarshal(programsAfter, &programEntries)
+	}
+	if keysErr != nil || programsErr != nil || !bytes.Equal(keysAfter, keysBefore) ||
+		guideErr != nil || !bytes.Equal(guideAfter, guideBefore) ||
+		programEntries["programs"]["editor"]["command"] != "ed" {
+		t.Fatalf("missing-history sync changed colliding files or failed sibling publication: keys=%v programs=%v guide=%v",
+			keysErr, programsErr, guideErr)
+	}
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingID := placePackageID(sibling.Entry.URL, sibling.Revision.Coordinate)
+	if len(projection.Packages) != 1 || projection.Packages[0].ID != siblingID ||
+		len(projection.ProfileEntries) != 1 || projection.ProfileEntries[0].File != "programs.json" ||
+		projection.ProfileEntries[0].Entry.Resource != siblingID || projection.ProfileEntries[0].Entry.Key != "editor" {
+		t.Fatalf("missing-history ownership projection = %#v; want only the independent sibling", projection)
+	}
+}
+
 func TestNormalizePlaceAggregateProjectionSortsEntries(t *testing.T) {
 	projection := ownership.PlaceProjection{ProfileEntries: []ownership.ProfileEntry{
 		{File: "programs.json", Entry: ownership.Entry{Container: "programs", Key: "editor"}},
@@ -476,7 +549,6 @@ func TestPreparePlaceChangesWithTwoAggregatesIsSteady(t *testing.T) {
 	}
 }
 
-// spec: target-profile-aggregates/deselection-prunes-unchanged-owned-entries-and-preserves-edited-and-unowned-values
 func TestPlanPlaceAggregateRemovalRejectsMalformedRetiringPackage(t *testing.T) {
 	fixture := newPlaceAdmissionFixtureWithProfile(t, placePublishTwoAggregateProfile())
 	setPlacePublishEnvironment(t, fixture)
@@ -674,7 +746,6 @@ fragments:
 	}
 }
 
-// spec: backup-recovery/interrupted-aggregate-publication-recovers-cleanly-without-read-only-replay
 func TestPlaceAggregateBackupUsesPreparedGeneration(t *testing.T) {
 	profile := placePublishAggregateProfile()
 	fixture := newApprovedPlaceAggregateFixture(t)
@@ -714,7 +785,6 @@ func TestPlaceAggregateBackupUsesPreparedGeneration(t *testing.T) {
 	}
 }
 
-// spec: target-profile-aggregates/deselection-prunes-unchanged-owned-entries-and-preserves-edited-and-unowned-values
 func TestPlaceDeselectionDoesNotRetireAnotherProfileRevision(t *testing.T) {
 	profileBytes := placePublishAggregateProfile()
 	fixture := newApprovedPlaceAggregateFixture(t)

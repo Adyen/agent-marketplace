@@ -3,6 +3,7 @@ package materialize
 import (
 	"bytes"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,7 +93,6 @@ func TestAggregatePatchBytesDoNotDependOnPackageOrder(t *testing.T) {
 }
 
 // spec: target-profile-aggregates/unowned-same-key-entry-survives-even-when-bytes-match
-// spec: target-profile-aggregates/missing-or-corrupt-ownership-state-fails-closed-for-profile-aggregates
 // spec: materialization/colliding-aggregate-fragment-refuses-the-package-as-a-unit-before-file-writes
 func TestAggregatePreservesUnownedSameKey(t *testing.T) {
 	profile, identity := aggregateTestProfile(t)
@@ -127,17 +127,44 @@ func TestAggregateEditCedeAndReadd(t *testing.T) {
 		t.Fatalf("initial aggregate plan = %#v", installed)
 	}
 	edited := []byte(`{"global":{"binding":{"key":"user"}}}`)
-	ceded, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, installed.Entries, nil,
-		map[string]ProfileAggregateDocument{"keys.json": {Bytes: edited, Exists: true}}, nil, true)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name     string
+		document ProfileAggregateDocument
+	}{
+		{name: "edited entry", document: ProfileAggregateDocument{Bytes: edited, Exists: true}},
+		{name: "deleted entry", document: ProfileAggregateDocument{Bytes: []byte(`{"global":{}}`), Exists: true}},
+		{name: "aggregate file absent"},
 	}
-	if len(ceded.Writes) != 0 || len(ceded.Entries) != 0 || len(ceded.Tombstones) != 1 ||
-		ceded.Tombstones[0].PackageID != pkg.ID || ceded.Tombstones[0].Key != "binding" {
-		t.Fatalf("edited cede plan = %#v", ceded)
+	var editedCeded ProfileAggregatePlan
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			documents := map[string]ProfileAggregateDocument{"keys.json": tc.document}
+			ceded, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, installed.Entries, nil,
+				documents, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ceded.Writes) != 0 || len(ceded.Entries) != 0 || len(ceded.Tombstones) != 1 ||
+				ceded.Tombstones[0].PackageID != pkg.ID || ceded.Tombstones[0].File != "keys.json" ||
+				ceded.Tombstones[0].Container != "global" || ceded.Tombstones[0].Key != "binding" ||
+				!slices.Contains(ceded.CededEntries, "keys.json/global/binding") {
+				t.Fatalf("cede plan = %#v", ceded)
+			}
+			repeated, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, nil,
+				ceded.Tombstones, documents, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(repeated.Writes) != 0 || len(repeated.Entries) != 0 || len(repeated.Tombstones) != 1 {
+				t.Fatalf("later sync re-added ceded entry: %#v", repeated)
+			}
+			if tc.name == "edited entry" {
+				editedCeded = ceded
+			}
+		})
 	}
 	removed := map[string]struct{}{pkg.ID: {}}
-	retired, err := PlanProfileAggregates(profile, nil, installed.Entries, ceded.Tombstones,
+	retired, err := PlanProfileAggregates(profile, nil, installed.Entries, editedCeded.Tombstones,
 		map[string]ProfileAggregateDocument{"keys.json": {Bytes: edited, Exists: true}}, removed, true)
 	if err != nil {
 		t.Fatal(err)
@@ -190,14 +217,35 @@ func TestAggregateRestorePolicyReplacesDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edited := []byte(`{"programs":{"theme":{"icon":"user"}}}`)
-	next, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, first.Entries, nil,
-		map[string]ProfileAggregateDocument{"programs.json": {Bytes: edited, Exists: true}}, nil, false)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{name: "edited entry", raw: []byte(`{"programs":{"theme":{"icon":"user"},"other":{"icon":"other.svg"}}}`)},
+		{name: "deleted entry", raw: []byte(`{"programs":{"other":{"icon":"other.svg"}}}`)},
 	}
-	if len(next.Writes["programs.json"]) == 0 || len(next.Tombstones) != 0 ||
-		len(next.Entries) != 1 || next.Entries[0].Entry.ValueDigest == ownership.Digest([]byte(`{"icon":"user"}`)) {
-		t.Fatalf("restore plan = %#v", next)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, first.Entries, nil,
+				map[string]ProfileAggregateDocument{"programs.json": {Bytes: tc.raw, Exists: true}}, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated := next.Writes["programs.json"]
+			if len(updated) == 0 || !strings.Contains(string(updated), `"icons/theme.svg"`) ||
+				!strings.Contains(string(updated), `"other.svg"`) || len(next.Tombstones) != 0 ||
+				len(next.Entries) != 1 ||
+				next.Entries[0].Entry.ValueDigest == ownership.Digest([]byte(`{"icon":"user"}`)) {
+				t.Fatalf("restore plan = %#v; updated document %s", next, updated)
+			}
+			repeated, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, next.Entries, nil,
+				map[string]ProfileAggregateDocument{"programs.json": {Bytes: updated, Exists: true}}, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(repeated.Writes) != 0 || len(repeated.Tombstones) != 0 || len(repeated.Entries) != 1 {
+				t.Fatalf("later sync changed restored entry: %#v", repeated)
+			}
+		})
 	}
 }

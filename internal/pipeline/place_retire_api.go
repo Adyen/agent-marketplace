@@ -10,6 +10,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
@@ -164,16 +165,29 @@ func CommitPreparedPlaceRetirement(ctx context.Context, prepared PreparedPlaceRe
 	if err := ctx.Err(); err != nil {
 		return PlaceRetirementResult{}, err
 	}
-	if len(current.backups) > 0 {
-		store, err := ownership.Open(current.plan.Root, ownership.WithStateRoot(filepath.Dir(current.stateDir)))
-		if err != nil {
-			return PlaceRetirementResult{}, err
+	var committed dependencytxn.PlaceResult
+	commit := func() error {
+		if len(current.backups) > 0 {
+			if err := dependencytxn.CheckPending(current.stateDir); err != nil {
+				return err
+			}
+			store, err := ownership.Open(current.plan.Root, ownership.WithStateRoot(filepath.Dir(current.stateDir)))
+			if err != nil {
+				return err
+			}
+			if err := publishPlaceAggregatesUnderPackagesLock(store, current.plan.Root, current.backups); err != nil {
+				return err
+			}
 		}
-		if err := backupPlaceAggregateSnapshots(store, current.plan.Root, current.backups); err != nil {
-			return PlaceRetirementResult{}, err
-		}
+		var err error
+		committed, err = dependencytxn.CommitPlace(ctx, current.stateDir, current.plan)
+		return err
 	}
-	committed, err := dependencytxn.CommitPlace(ctx, current.stateDir, current.plan)
+	if len(current.backups) > 0 {
+		err = packagegen.WithPackagesLock(ctx, commit)
+	} else {
+		err = commit()
+	}
 	if err != nil {
 		return PlaceRetirementResult{}, err
 	}
