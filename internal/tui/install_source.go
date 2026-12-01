@@ -78,12 +78,21 @@ type installSourceInstallMsg struct {
 	err       error
 }
 
-func (m Model) openInstallSource() (tea.Model, tea.Cmd) {
+const addCustomSourceTitle = "Add custom source"
+
+func (m Model) installSourceRefusal() tea.Cmd {
 	if m.configInvalid {
-		return m, invalidConfigToastCmd()
+		return invalidConfigToastCmd()
 	}
 	if m.operations.Active != nil || m.syncing {
-		return m, operationBlockedCmd()
+		return operationBlockedCmd()
+	}
+	return nil
+}
+
+func (m Model) openInstallSource() (tea.Model, tea.Cmd) {
+	if cmd := m.installSourceRefusal(); cmd != nil {
+		return m, cmd
 	}
 	if m.installSource.pendingRefusal {
 		m.installSource.pendingRefusal = false
@@ -112,7 +121,7 @@ func (m *Model) buildInstallSourceForm() {
 	}
 	values := m.installSource.values
 	fields := []huh.Field{
-		huh.NewInput().Title("URL").Key("url").Placeholder("Git URL, web URL, or directory").Value(&values.url),
+		huh.NewInput().Title("URL").Key("url").Placeholder("Git URL, web URL, or local directory").Value(&values.url),
 		huh.NewInput().Title("Ref").Key("ref").Placeholder("default branch").Value(&values.ref),
 		huh.NewInput().Title("Path").Key("path").Placeholder("registry root").Value(&values.path),
 	}
@@ -176,7 +185,7 @@ func moveInstallSourceFocus(s *installSourceModal, delta int, wrap bool) tea.Cmd
 func renderInstallSourceModal(m Model) string {
 	s := m.installSource
 	t := m.currentTheme()
-	title := titleStyle(t).Render("Install from source")
+	title := titleStyle(t).Render(addCustomSourceTitle)
 	stepParts := []string{"① Source", "② Pick", "③ Review"}
 	for i := 0; i < int(s.step); i++ {
 		stepParts[i] = "✓ " + []string{"Source", "Pick", "Review"}[i]

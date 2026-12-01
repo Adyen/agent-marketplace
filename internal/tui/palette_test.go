@@ -215,6 +215,85 @@ func TestPaletteSyncHiddenWhileLoading(t *testing.T) {
 	}
 }
 
+// spec: tui-feedback/footer-help-and-palette-advertise-add-custom
+func TestPaletteAddCustomOpensSource(t *testing.T) {
+	m := readyPaletteModel()
+	mi, _ := m.Update(keyPress(':'))
+	m = mi.(Model)
+	m = typePaletteQuery(t, m, "add custom")
+	palette := strings.Join(strings.Fields(ansi.Strip(renderPalette(m))), " ")
+	if !strings.Contains(palette, "Add custom source i") {
+		t.Fatalf("palette is missing the Add custom source action and i shortcut: %q", palette)
+	}
+
+	m, _ = submitPalette(t, m)
+	if m.palette.open || m.pane != paneInstallSource {
+		t.Fatalf("selecting Add custom source should open the Source step: pane=%v palette=%v", m.pane, m.palette.open)
+	}
+	if !strings.Contains(ansi.Strip(renderInstallSourceModal(m)), "Add custom source") {
+		t.Fatal("Source step is missing the Add custom source title")
+	}
+}
+
+// spec: tui-feedback/palette-add-custom-honors-mutation-guards
+func TestPaletteAddCustomHonorsMutationGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Model)
+	}{
+		{name: "invalid configuration", mutate: func(m *Model) { m.configInvalid = true }},
+		{name: "active operation", mutate: func(m *Model) { m.operations.Begin(operationMutation) }},
+		{name: "syncing", mutate: func(m *Model) { m.syncing = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := readyPaletteModel()
+			mi, _ := m.Update(keyPress(':'))
+			m = mi.(Model)
+			m = typePaletteQuery(t, m, "add custom")
+			if palette := strings.Join(strings.Fields(ansi.Strip(renderPalette(m))), " "); !strings.Contains(palette, "Add custom source i") {
+				t.Fatalf("eligible palette is missing the Add custom source action and i shortcut: %q", palette)
+			}
+
+			tc.mutate(&m)
+			var cmd tea.Cmd
+			m, cmd = submitPalette(t, m)
+			if cmd != nil {
+				t.Fatal("stale palette action returned a command")
+			}
+			if m.pane != paneList || !m.palette.open {
+				t.Fatalf("refused action should keep the list and palette open: pane=%v palette=%v", m.pane, m.palette.open)
+			}
+			if strings.Contains(ansi.Strip(renderPalette(m)), "Add custom source") {
+				t.Fatal("stale Add custom source match remained after mutation state changed")
+			}
+
+			mi, _ = m.Update(keyNamed("esc"))
+			m = mi.(Model)
+			mi, _ = m.Update(keyPress(':'))
+			m = mi.(Model)
+			m = typePaletteQuery(t, m, "add custom")
+			if strings.Contains(ansi.Strip(renderPalette(m)), "Add custom source") {
+				t.Fatal("newly opened palette exposed Add custom source while mutations were unavailable")
+			}
+
+			mi, _ = m.Update(keyNamed("esc"))
+			m = mi.(Model)
+			mi, cmd = m.Update(keyPress('i'))
+			m = mi.(Model)
+			if m.pane != paneList {
+				t.Fatalf("i opened the source modal while mutations were unavailable: pane=%v", m.pane)
+			}
+			if cmd == nil {
+				t.Fatal("i refusal did not produce the existing refusal toast")
+			}
+			msg := cmd()
+			if _, ok := msg.(toastMsg); !ok {
+				t.Fatalf("i refusal returned %T, want toastMsg", msg)
+			}
+		})
+	}
+}
+
 // spec: tui-feedback/state-changes-after-opening
 func TestPaletteSubmitReevaluatesEligibility(t *testing.T) {
 	m := openPaletteFor(t, readyPaletteModel())

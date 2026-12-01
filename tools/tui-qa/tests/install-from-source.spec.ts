@@ -8,6 +8,7 @@ import type { Fixture } from "./fixture.js";
 import { defineFixture, locate, modalText, step, waitForExit, type TestTerminal } from "./helpers.js";
 import { runAM } from "./process-helpers.js";
 
+// spec: tui-feedback/footer-help-and-palette-advertise-add-custom
 // spec: tui-interactions/previewing-a-source-writes-nothing
 // spec: tui-interactions/picked-resources-install-at-the-chosen-scope
 // spec: tui-interactions/blocked-source-is-refused-before-network-access
@@ -37,8 +38,38 @@ journey.test("previews, picks, rejects a moved ref, then installs the selected r
   await step("settled source list", () => {}, async () => {
     await locate(terminal, "~ in sync").unique().expect();
   });
+  await step("wide footer advertises add custom", () => terminal.resize(160, 40), async () => {
+    await locate(terminal, "i add custom").unique().expect();
+  });
+  await step("keyboard help advertises add custom", () => terminal.write("?"), async () => {
+    await locate(terminal, "agent-marketplace — Keyboard Shortcuts").unique().expect();
+    await locate(terminal, "i add custom").unique().expect();
+  });
+  await step("close keyboard help", () => terminal.write("?"), async () => {
+    await locate(terminal, "agent-marketplace — Keyboard Shortcuts").expect({ not: true });
+    await locate(terminal, "~ in sync").unique().expect();
+  });
+  await step("return to the source list size", () => terminal.resize(80, 24), async () => {
+    await locate(terminal, "~ in sync").unique().expect();
+  });
+  await step("open the add-custom palette", () => terminal.write(":"), async () => {
+    await locate(terminal, "Command palette").unique().expect();
+  });
+  await step("filter the add-custom action", () => terminal.write("add custom"), async () => {
+    await locate(terminal, /▸\s*Add custom source\s+i/).unique().expect();
+  });
+  await step("launch Add custom source", () => terminal.write("\r"), async () => {
+    await locate(terminal, "Add custom source").unique().expect();
+    await locate(terminal, "Source").unique().expect();
+  });
+  assertUnchanged();
+  await step("cancel the palette-launched source", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "~ in sync").unique().expect();
+  });
+  assertUnchanged();
+
   await step("open source modal", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
     await locate(terminal, "Source").unique().expect();
   });
   await step("enter blocked source", () => terminal.write("https://blocked.invalid/quick.git"), async () => {
@@ -51,12 +82,12 @@ journey.test("previews, picks, rejects a moved ref, then installs the selected r
   assertUnchanged();
   await step("cancel blocked source", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "~ in sync").unique().expect();
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   assertUnchanged();
 
   await step("reopen source modal", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter source to cancel from Pick", () => terminal.write(adHocSourceURL), async () => {
     await locate(terminal, "source.git").unique().expect();
@@ -66,12 +97,12 @@ journey.test("previews, picks, rejects a moved ref, then installs the selected r
   });
   await step("cancel from Pick", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "~ in sync").unique().expect();
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   assertUnchanged();
 
   await step("reopen source modal for Review cancellation", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter source for Review cancellation", () => terminal.write(adHocSourceURL), async () => {
     await locate(terminal, "source.git").unique().expect();
@@ -87,12 +118,12 @@ journey.test("previews, picks, rejects a moved ref, then installs the selected r
   });
   await step("cancel from Review", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "~ in sync").unique().expect();
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   assertUnchanged();
 
   await step("open source modal for install", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter unconfigured Git source", () => terminal.write(adHocSourceURL), async () => {
     await locate(terminal, "source.git").unique().expect();
@@ -146,7 +177,7 @@ journey.test("previews, picks, rejects a moved ref, then installs the selected r
   });
   await step("confirm refreshed install", () => terminal.write("\r"), async () => {
     await locate(terminal, /Installed 2 from/).unique().expect({ timeout: 30_000 });
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
     await locate(terminal, "ad-hoc-alpha").expect();
     await locate(terminal, "ad-hoc-command").expect();
     await locate(terminal, /~ (?:in sync|2 out of sync)/).unique().expect({ timeout: 30_000 });
@@ -190,7 +221,7 @@ const snapshotRepo = (fixture: Fixture): (() => void) => {
 
 const openPreview = async (terminal: TestTerminal, source: string): Promise<void> => {
   await step("open source modal", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter source", () => terminal.write(source), async () => {
     await locate(terminal, "Source").expect();
@@ -204,7 +235,7 @@ const openPreview = async (terminal: TestTerminal, source: string): Promise<void
 const cancelAndQuit = async (terminal: TestTerminal): Promise<void> => {
   await step("cancel the modal", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "~ in sync").unique().expect();
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   await step("quit", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
@@ -231,7 +262,7 @@ walk.test("arrow keys walk the install steps without installing", async (termina
   });
   await step("right on Review does not install", () => terminal.write(RIGHT), async () => {
     await locate(terminal, "Selected resources:").unique().expect();
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   assertUnchanged();
   await step("left returns to Pick", () => terminal.write(LEFT), async () => {
@@ -405,7 +436,7 @@ scope.test("arrow keys choose the Local review scope and write the local configu
   });
   await step("confirm the Local install", () => terminal.write("\r"), async () => {
     await locate(terminal, /Installed 1 from/).unique().expect({ timeout: 30_000 });
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   const localConfig = fs.readFileSync(path.join(fixture.repo, ".agents", "config.local.yaml"), "utf8");
   assert.match(localConfig, /ad-hoc-alpha/);
@@ -435,7 +466,7 @@ refusal.test("up from Project keeps Project when user configuration cannot take 
     await locate(terminal, "~ in sync").unique().expect();
   });
   await step("open source modal", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter repo-relative directory", () => terminal.write("./local-source"), async () => {
     await locate(terminal, "local-source").expect();
@@ -492,7 +523,7 @@ lockPinned.test("a lock-pinned source returns to Review with update remediation"
     await locate(terminal, "~ in sync").unique().expect();
   });
   await step("open source modal", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter the configured source", () => terminal.write(adHocURL(fixture)), async () => {
     await locate(terminal, "source.git").unique().expect();
@@ -544,7 +575,7 @@ lockPinned.test("a lock-pinned source returns to Review with update remediation"
   });
   await step("confirm the Local install", () => terminal.write("\r"), async () => {
     await locate(terminal, /Installed 1 from/).unique().expect({ timeout: 30_000 });
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   assert.match(fs.readFileSync(path.join(fixture.repo, ".agents", "config.local.yaml"), "utf8"), /ad-hoc-second/);
   assert.match(fs.readFileSync(path.join(fixture.repo, ".agents", "lock.local.yaml"), "utf8"), new RegExp(advanced));

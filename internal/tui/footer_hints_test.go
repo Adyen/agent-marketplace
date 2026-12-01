@@ -65,7 +65,7 @@ func TestFooterShortcutKeyEmphasis(t *testing.T) {
 		{"H", "harnesses"},
 		{"E", "config"},
 		{"v", "view"},
-		{"i", "install from source"},
+		{"i", "add custom"},
 		{":", "commands"},
 		{"?", "help"},
 		{"q", "quit"},
@@ -139,9 +139,14 @@ func TestFooterShowsActionHintsWhenWide(t *testing.T) {
 	assertFooterFits(t, renderFooter(m), 120, "~ drift unavailable", "/ search", "s sync", ": commands", "v view")
 }
 
+// spec: tui-feedback/footer-help-and-palette-advertise-add-custom
 func TestFooterShowsInstallSourceHintWhenWide(t *testing.T) {
 	m := footerFixture(160)
-	assertFooterFits(t, renderFooter(m), 160, "i install from source")
+	assertFooterFits(t, renderFooter(m), 160, "i add custom")
+	help := strings.Join(strings.Fields(ansi.Strip(renderHelp(m))), " ")
+	if !strings.Contains(help, "i add custom") {
+		t.Fatalf("keyboard help is missing the add custom binding: %q", help)
+	}
 }
 
 func TestFooterErrorStateKeepsDiagnosticsAndFloor(t *testing.T) {

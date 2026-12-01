@@ -25,6 +25,7 @@ const (
 	actionDetail        paletteActionID = "detail"
 	actionToggle        paletteActionID = "toggle"
 	actionToggleSection paletteActionID = "toggle-section"
+	actionInstallSource paletteActionID = "install-source"
 	actionViewSettings  paletteActionID = "view-settings"
 	actionReload        paletteActionID = "reload"
 	actionSync          paletteActionID = "sync"
@@ -60,6 +61,7 @@ func paletteActions() []paletteAction {
 		{actionDetail, "View details / toggle fold", "enter"},
 		{actionToggle, "Toggle resource", "space"},
 		{actionToggleSection, "Toggle all in section", "space"},
+		{actionInstallSource, addCustomSourceTitle, "i"},
 		{actionViewSettings, "View settings (grouping)", "v"},
 		{actionReload, "Reload from disk", "r"},
 		{actionSync, "Sync pending changes", "s"},
@@ -121,6 +123,8 @@ func (m Model) actionEligible(id paletteActionID) bool {
 	case actionToggleSection:
 		_, ok := m.selectedSectionPath()
 		return ok && !m.loading && !m.syncing && !m.configInvalid
+	case actionInstallSource:
+		return m.installSourceRefusal() == nil
 	case actionDetail, actionFoldToggle, actionFoldAll, actionExpandAll:
 		return len(m.flatItems) > 0
 	}

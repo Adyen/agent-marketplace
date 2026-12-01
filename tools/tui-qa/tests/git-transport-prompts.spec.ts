@@ -23,7 +23,7 @@ journey.test("SSH host-key prompts cannot reach the install-from-source TUI", as
     await locate(terminal, "~ in sync").unique().expect();
   });
   await step("open install-from-source", () => terminal.write("i"), async () => {
-    await locate(terminal, "Install from source").unique().expect();
+    await locate(terminal, "Add custom source").unique().expect();
   });
   await step("enter the explicit SSH source", () => terminal.write(source), async () => {
     await locate(terminal, source).unique().expect();
@@ -46,7 +46,7 @@ journey.test("SSH host-key prompts cannot reach the install-from-source TUI", as
   });
 
   await step("Esc closes the source modal", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Install from source").expect({ not: true });
+    await locate(terminal, "Add custom source").expect({ not: true });
   });
   const finalScreen = await terminal.text();
   assert.ok(!finalScreen.includes("Host key verification failed"), "Git host-key stderr appeared on the TUI screen");

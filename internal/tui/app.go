@@ -1300,7 +1300,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.dispatchAction(actionHelp)
 
 	case key.Matches(msg, m.keys.InstallSource):
-		return m.openInstallSource()
+		return m.dispatchAction(actionInstallSource)
 
 	case key.Matches(msg, m.keys.Errors):
 		return m.dispatchAction(actionDiagnostics)
@@ -1392,6 +1392,9 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 	case actionActivityLog:
 		m.openActivityLog()
 		return m, nil
+
+	case actionInstallSource:
+		return m.openInstallSource()
 
 	case actionHarness:
 		if m.configInvalid {

@@ -52,12 +52,16 @@ func TestInstallSourceKeyAndMutationGuard(t *testing.T) {
 	}
 }
 
+// spec: tui-feedback/footer-help-and-palette-advertise-add-custom
 func TestInstallSourceModalCancelsAndDropsSupersededPreview(t *testing.T) {
 	m := NewModel(t.TempDir(), t.TempDir())
 	next, _ := m.Update(keyPress('i'))
 	m = next.(Model)
 	if m.pane != paneInstallSource || m.installSource.step != installSourceStepSource {
 		t.Fatalf("after i: pane=%v step=%v, want source modal", m.pane, m.installSource.step)
+	}
+	if !strings.Contains(ansi.Strip(renderInstallSourceModal(m)), "Add custom source") {
+		t.Fatal("Source step is missing the Add custom source title")
 	}
 
 	old := m.beginRequest(requestInstallPreview)

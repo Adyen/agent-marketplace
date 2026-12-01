@@ -105,7 +105,7 @@ var defaultKeyMap = keyMap{
 	EditConfig:    key.NewBinding(key.WithKeys("E"), key.WithHelp("E", "edit config")),
 	Palette:       key.NewBinding(key.WithKeys("ctrl+k", ":"), key.WithHelp("ctrl+k/:", "command palette")),
 	View:          key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view settings")),
-	InstallSource: key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "install from source")),
+	InstallSource: key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "add custom")),
 	ActivityLog:   key.NewBinding(key.WithKeys("N"), key.WithHelp("N", "activity / sync log")),
 
 	// Fold (vim-style z-prefix)
