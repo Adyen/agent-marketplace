@@ -43,7 +43,7 @@ journey.test("previews, picks, rejects a moved ref, then installs the selected r
   });
   await step("keyboard help advertises add custom", () => terminal.write("?"), async () => {
     await locate(terminal, "agent-marketplace — Keyboard Shortcuts").unique().expect();
-    await locate(terminal, "i add custom").unique().expect();
+    await locate(terminal, /\bi\s+add custom/).unique().expect();
   });
   await step("close keyboard help", () => terminal.write("?"), async () => {
     await locate(terminal, "agent-marketplace — Keyboard Shortcuts").expect({ not: true });
@@ -359,11 +359,11 @@ fields.test("arrow keys move typing between Source fields without leaving the st
   });
   await step("open source modal", () => terminal.write("i"), async () => {
     await locate(terminal, "Web URLs fill ref and path automatically.").unique().expect();
-    await locate(terminal, "> Git URL, web URL, or directory").getByText("G").getByStyle({ inverse: true }).expect();
+    await locate(terminal, "> Git URL, web URL, or local directory").getByText("G").getByStyle({ inverse: true }).expect();
   });
   await step("up on URL keeps focus on URL", () => terminal.write(UP), async () => {
     await locate(terminal, "Web URLs fill ref and path automatically.").unique().expect();
-    await locate(terminal, "> Git URL, web URL, or directory").getByText("G").getByStyle({ inverse: true }).expect();
+    await locate(terminal, "> Git URL, web URL, or local directory").getByText("G").getByStyle({ inverse: true }).expect();
     await locate(terminal, "Previewing source…").expect({ not: true });
   });
   await step("type into URL", () => terminal.write("u"), async () => {
