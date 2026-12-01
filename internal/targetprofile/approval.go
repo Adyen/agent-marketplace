@@ -189,16 +189,24 @@ func approvalRoot(profileRoot UserRoot, env ApprovalEnvironment, bases map[strin
 }
 
 func approvalCommandRoles(profile Profile) []string {
-	roles := make([]string, 0, len(profile.Checks)+1)
+	roles := make([]string, 0, len(profile.Checks)+4)
 	if profile.Host.VersionProbe != nil {
 		roles = append(roles, "version_probe")
+	}
+	if hasRegisterKinds(profile.Kinds) {
+		roles = append(roles, "inventory", "register", "unregister")
 	}
 	checks := make([]string, 0, len(profile.Checks))
 	for name := range profile.Checks {
 		checks = append(checks, name)
 	}
-	sort.Strings(checks)
-	return append(roles, checks...)
+	roles = append(roles, checks...)
+	start := 0
+	if profile.Host.VersionProbe != nil {
+		start = 1
+	}
+	sort.Strings(roles[start:])
+	return roles
 }
 
 func approvalExecutable(command string) (ExecutableBinding, error) {

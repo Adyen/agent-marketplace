@@ -143,19 +143,21 @@ func (e *CommittedScopeError) Unwrap() error { return e.Err }
 type FaultStage string
 
 const (
-	FaultAfterLocks          FaultStage = "after-locks"
-	FaultAfterCAS            FaultStage = "after-cas"
-	FaultAfterStage          FaultStage = "after-stage"
-	FaultAfterJournal        FaultStage = "after-journal"
-	FaultBeforePublish       FaultStage = "before-publish"
-	FaultAfterPublish        FaultStage = "after-publish"
-	FaultAfterFinalize       FaultStage = "after-finalize"
-	FaultPlaceAfterStage     FaultStage = "place-after-stage"
-	FaultPlaceAfterDirectory FaultStage = "place-after-directory"
-	FaultPlaceBeforePublish  FaultStage = "place-before-publish"
-	FaultPlaceAfterPublish   FaultStage = "place-after-publish"
-	FaultPlaceAfterOwnership FaultStage = "place-after-ownership"
-	FaultPlaceAfterPrune     FaultStage = "place-after-prune"
+	FaultAfterLocks            FaultStage = "after-locks"
+	FaultAfterCAS              FaultStage = "after-cas"
+	FaultAfterStage            FaultStage = "after-stage"
+	FaultAfterJournal          FaultStage = "after-journal"
+	FaultBeforePublish         FaultStage = "before-publish"
+	FaultAfterPublish          FaultStage = "after-publish"
+	FaultAfterFinalize         FaultStage = "after-finalize"
+	FaultPlaceAfterStage       FaultStage = "place-after-stage"
+	FaultPlaceAfterDirectory   FaultStage = "place-after-directory"
+	FaultPlaceBeforePublish    FaultStage = "place-before-publish"
+	FaultPlaceAfterPublish     FaultStage = "place-after-publish"
+	FaultPlaceAfterOwnership   FaultStage = "place-after-ownership"
+	FaultPlaceAfterPrune       FaultStage = "place-after-prune"
+	FaultRegisterBeforeCommand FaultStage = "register-before-command"
+	FaultRegisterAfterCommand  FaultStage = "register-after-command"
 )
 
 type FaultPoint struct {
@@ -237,6 +239,7 @@ type journal struct {
 	Assertions []journalAssertion `json:"assertions,omitempty"`
 	Reads      []ReadAssertion    `json:"reads,omitempty"`
 	Place      *placeIntent       `json:"place,omitempty"`
+	Register   *RegisterIntent    `json:"register,omitempty"`
 }
 
 type journalAssertion struct {
@@ -274,10 +277,18 @@ type preparedFile struct {
 }
 
 const (
-	journalVersion              = 1
-	maxDependencyFileSize int64 = 4 << 20
-	maxJournalSize              = maxDependencyFileSize
+	journalVersion               = 1
+	maxDependencyFileSize  int64 = 4 << 20
+	maxJournalSize               = maxDependencyFileSize
+	maxRegisterJournalSize       = 10 << 20
 )
+
+func journalSizeLimit(j *journal) int64 {
+	if j.Register != nil && j.Place == nil && len(j.Files)+len(j.Assertions)+len(j.Reads) == 0 {
+		return maxRegisterJournalSize
+	}
+	return maxJournalSize
+}
 
 func Digest(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -778,7 +789,7 @@ func Recover(ctx context.Context, stateDir string, opts ...Option) error {
 
 func readJournal(path string) (journal, error) {
 	var j journal
-	raw, _, err := readRegularFile(path, maxJournalSize)
+	raw, _, err := readRegularFile(path, maxRegisterJournalSize)
 	if err != nil {
 		return j, fmt.Errorf("%w: read journal %s: %w", ErrRecoveryBlocked, path, err)
 	}
@@ -789,6 +800,9 @@ func readJournal(path string) (journal, error) {
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return j, fmt.Errorf("%w: trailing data in journal %s", ErrRecoveryBlocked, path)
+	}
+	if int64(len(raw)) > journalSizeLimit(&j) {
+		return j, fmt.Errorf("%w: journal %s exceeds its size limit", ErrRecoveryBlocked, path)
 	}
 	if err := validateJournalAt(&j, filepath.Dir(filepath.Dir(path))); err != nil {
 		return j, fmt.Errorf("validate dependency journal %s: %w", path, err)
@@ -820,6 +834,14 @@ func checkPendingDestinations(stateDir string, paths []string) error {
 			}
 			return fmt.Errorf("%w: %s: %s", ErrRecoveryRequired, journalPath, pending)
 		}
+		if j.Register != nil {
+			for _, path := range paths {
+				if path == j.Register.Ownership.Path {
+					return fmt.Errorf("%w: %s", ErrRecoveryRequired, path)
+				}
+			}
+			continue
+		}
 		pending := make(map[string]bool, len(j.Files)+len(j.Assertions)+len(j.Reads))
 		for _, file := range j.Files {
 			pending[file.Path] = true
@@ -849,6 +871,9 @@ func recoverJournal(ctx context.Context, path, stateDir string, cfg options) err
 	}
 	if j.Place != nil {
 		return recoverPlaceJournal(ctx, path, stateDir, j, cfg)
+	}
+	if j.Register != nil {
+		return recoverRegisterJournal(ctx, path, stateDir, j, cfg)
 	}
 	paths := make([]string, 0, len(j.Files)+len(j.Assertions))
 	for i := range j.Files {
@@ -1265,8 +1290,9 @@ func marshalBoundedJournal(j *journal, description string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dependency transaction: marshal journal: %w", err)
 	}
-	if int64(len(raw)) > maxJournalSize {
-		return nil, fmt.Errorf("%w: %s requires %d bytes; limit is %d", ErrRecoveryBlocked, description, len(raw), maxJournalSize)
+	limit := journalSizeLimit(j)
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("%w: %s requires %d bytes; limit is %d", ErrRecoveryBlocked, description, len(raw), limit)
 	}
 	return raw, nil
 }
@@ -1664,11 +1690,20 @@ func validateJournalAt(j *journal, stateRoot string) error {
 	if j.Version != journalVersion || j.ID == "" {
 		return fmt.Errorf("%w: invalid journal header", ErrRecoveryBlocked)
 	}
+	if j.Place != nil && j.Register != nil {
+		return fmt.Errorf("%w: journal mixes place and register intents", ErrRecoveryBlocked)
+	}
 	if j.Place != nil {
 		if len(j.Files) != 0 || len(j.Assertions) != 0 || len(j.Reads) != 0 {
 			return fmt.Errorf("%w: place journal mixes transaction intents", ErrRecoveryBlocked)
 		}
 		return validatePlaceJournal(j, stateRoot)
+	}
+	if j.Register != nil {
+		if len(j.Files) != 0 || len(j.Assertions) != 0 || len(j.Reads) != 0 {
+			return fmt.Errorf("%w: register journal mixes transaction intents", ErrRecoveryBlocked)
+		}
+		return validateRegisterIntent(j.Register, stateRoot)
 	}
 	if len(j.Files) == 0 {
 		return fmt.Errorf("%w: invalid journal header", ErrRecoveryBlocked)

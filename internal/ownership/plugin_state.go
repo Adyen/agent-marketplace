@@ -270,6 +270,9 @@ func ReadCommittedPackageGenerationKeys() ([]string, error) {
 		for _, pkg := range record.PlacePackages {
 			keys[pkg.GenerationKey] = struct{}{}
 		}
+		for _, pkg := range record.RegisterPackages {
+			keys[pkg.GenerationKey] = struct{}{}
+		}
 	}
 	return sortedGenerationKeys(keys), nil
 }

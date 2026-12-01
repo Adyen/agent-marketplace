@@ -114,6 +114,9 @@ func FindPlaceInstallation(
 		for _, pkg := range record.PlacePackages {
 			targets[pkg.Binding.ProfileIdentity.TargetID] = struct{}{}
 		}
+		for _, pkg := range record.RegisterPackages {
+			targets[pkg.Binding.ProfileIdentity.TargetID] = struct{}{}
+		}
 		identity := candidate.Identity()
 		if closeErr := candidate.Close(); closeErr != nil {
 			return "", "", closeErr

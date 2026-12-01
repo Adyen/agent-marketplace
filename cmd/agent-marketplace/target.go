@@ -165,22 +165,35 @@ func newTargetRetireCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			registerRetirement, registerErr := pipeline.PrepareRegisterRetirement(cmd.Context(), args[0])
+			if registerErr == nil {
+				preview := registerRetirement.Preview()
+				if err := confirmTargetRetirement(cmd, in, preview); err != nil {
+					return err
+				}
+				if err := pipeline.CommitPreparedRegisterRetirement(cmd.Context(), registerRetirement); err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Retired %s. Removed: %s. Ceded: %s.\n",
+					preview.InstallationID, formatRetirementPaths(preview.Remove),
+					formatRetirementPaths(preview.Ceded)); err != nil {
+					return err
+				}
+				if len(preview.RemoveEntries) != 0 {
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed aggregate entries: %s\n",
+						formatRetirementEntries(preview.RemoveEntries))
+				}
+				return err
+			}
+			if !errors.Is(registerErr, pipeline.ErrNoRegisterInstallation) {
+				return registerErr
+			}
 			prepared, err := pipeline.PreparePlaceRetirement(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
 			preview := prepared.Preview()
-			entryPreview := ""
-			if len(preview.RemoveEntries) != 0 {
-				entryPreview = "Remove aggregate entries:\n" + formatRetirementEntries(preview.RemoveEntries) + "\n"
-			}
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
-				"Retire installation %s for target %s at %q (state %q)?\nRemove:\n%s\nCede:\n%s\n%sType yes to retire: ",
-				preview.InstallationID, preview.TargetID, preview.CanonicalRoot, preview.StateRoot,
-				formatRetirementPaths(preview.Remove), formatRetirementPaths(preview.Ceded), entryPreview); err != nil {
-				return err
-			}
-			if err := confirmTargetLine(in, "retirement"); err != nil {
+			if err := confirmTargetRetirement(cmd, in, preview); err != nil {
 				return err
 			}
 			result, err := pipeline.CommitPreparedPlaceRetirement(cmd.Context(), prepared)
@@ -201,6 +214,24 @@ func newTargetRetireCmd() *cobra.Command {
 	cmd.Flags().Bool("yes", false, "Skip confirmation (not supported)")
 	_ = cmd.Flags().MarkHidden("yes")
 	return cmd
+}
+
+func confirmTargetRetirement(cmd *cobra.Command, in io.Reader, preview pipeline.PlaceRetirementPreview) error {
+	if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
+		"Retire installation %s for target %s at %q (state %q)?\nRemove:\n%s\nCede:\n%s\n%sType yes to retire: ",
+		preview.InstallationID, preview.TargetID, preview.CanonicalRoot, preview.StateRoot,
+		formatRetirementPaths(preview.Remove), formatRetirementPaths(preview.Ceded),
+		retirementEntryPreview(preview.RemoveEntries)); err != nil {
+		return err
+	}
+	return confirmTargetLine(in, "retirement")
+}
+
+func retirementEntryPreview(entries []string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	return "Remove aggregate entries:\n" + formatRetirementEntries(entries) + "\n"
 }
 
 func formatRetirementPaths(paths []string) string {

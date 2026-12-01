@@ -94,11 +94,26 @@ type (
 		Component string `yaml:"component"`
 	}
 	Kind struct {
-		Deliver      string   `yaml:"deliver"`
-		Into         []string `yaml:"into"`
-		SupportFiles []string `yaml:"support_files"`
-		Aggregates   []string `yaml:"aggregates"`
-		Verify       string   `yaml:"verify"`
+		Deliver      string          `yaml:"deliver"`
+		Into         []string        `yaml:"into"`
+		SupportFiles []string        `yaml:"support_files"`
+		Aggregates   []string        `yaml:"aggregates"`
+		Verify       string          `yaml:"verify"`
+		Identity     *IdentitySource `yaml:"identity,omitempty"`
+		Register     []string        `yaml:"register,omitempty"`
+		Unregister   []string        `yaml:"unregister,omitempty"`
+		Inventory    Inventory       `yaml:"inventory,omitempty"`
+	}
+	IdentitySource struct {
+		File   string `yaml:"file"`
+		Format string `yaml:"format"`
+		Field  string `yaml:"field"`
+	}
+	Inventory struct {
+		Command []string `yaml:"command"`
+		Items   string   `yaml:"items"`
+		ID      string   `yaml:"id"`
+		Path    string   `yaml:"path"`
 	}
 	Aggregate struct {
 		File       string   `yaml:"file"`
@@ -110,7 +125,8 @@ type (
 )
 
 var (
-	envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	envNamePattern       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	registerFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 )
 
 func Parse(data []byte, expected Identity) (Profile, error) {
@@ -258,7 +274,7 @@ func validateProfile(profile Profile, expectedTargetID string) error {
 	if err := validateUserRoot(profile.Roots.User); err != nil {
 		return err
 	}
-	if err := validateHost(profile.Host, len(profile.Checks) != 0); err != nil {
+	if err := validateHost(profile.Host, len(profile.Checks) != 0 || hasRegisterKinds(profile.Kinds)); err != nil {
 		return err
 	}
 	if err := validateChecks(profile.Checks); err != nil {
@@ -267,7 +283,16 @@ func validateProfile(profile Profile, expectedTargetID string) error {
 	if err := validateAggregates(profile.Aggregates); err != nil {
 		return err
 	}
-	return validateKinds(profile.Kinds, profile.Checks, profile.Aggregates)
+	return validateKinds(profile.Kinds, profile.Checks, profile.Aggregates, profile.Host.Executable)
+}
+
+func hasRegisterKinds(kinds map[string]Kind) bool {
+	for _, kind := range kinds {
+		if kind.Deliver == "register" {
+			return true
+		}
+	}
+	return false
 }
 
 func validatePlatforms(platforms []string) error {
@@ -357,49 +382,134 @@ func validateChecks(checks map[string]Check) error {
 	return nil
 }
 
-func validateKinds(kinds map[string]Kind, checks map[string]Check, aggregates map[string]Aggregate) error {
+func validateKinds(kinds map[string]Kind, checks map[string]Check, aggregates map[string]Aggregate, executable string) error {
 	if len(kinds) == 0 {
-		return fmt.Errorf("%s: at least one place kind is required", profileInvalidCode)
+		return fmt.Errorf("%s: at least one delivery kind is required", profileInvalidCode)
 	}
 	for _, name := range slices.Sorted(maps.Keys(kinds)) {
 		kind := kinds[name]
-		if !nameutil.IsTargetIdentifier(name) || kind.Deliver != "place" {
-			return fmt.Errorf("%s: invalid local place kind", profileInvalidCode)
+		if !nameutil.IsTargetIdentifier(name) {
+			return fmt.Errorf("%s: invalid local kind", profileInvalidCode)
 		}
-		if len(kind.Into) == 0 && len(kind.Aggregates) == 0 {
-			return fmt.Errorf("%s: place kind requires destinations or aggregates", profileInvalidCode)
-		}
-		seen := map[string]bool{}
-		for _, prefix := range kind.Into {
-			if !strings.HasSuffix(prefix, "/") || !validProfileRelativePath(strings.TrimSuffix(prefix, "/")) || seen[prefix] {
-				return fmt.Errorf("%s: invalid or duplicate destination prefix", profileInvalidCode)
+		switch kind.Deliver {
+		case "place":
+			if err := validatePlaceKind(kind, checks, aggregates); err != nil {
+				return err
 			}
-			seen[prefix] = true
-		}
-		seen = map[string]bool{}
-		for _, file := range kind.SupportFiles {
-			if !validProfileRelativePath(file) || seen[file] {
-				return fmt.Errorf("%s: invalid or duplicate support file", profileInvalidCode)
+		case "register":
+			if err := ValidateRegisterKind(executable, kind); err != nil {
+				return err
 			}
-			seen[file] = true
-		}
-		seen = map[string]bool{}
-		for _, aggregate := range kind.Aggregates {
-			if _, ok := aggregates[aggregate]; !ok {
-				return fmt.Errorf("%s: kind references an undefined aggregate", profileInvalidCode)
-			}
-			if seen[aggregate] {
-				return fmt.Errorf("%s: kind references a duplicate aggregate", profileInvalidCode)
-			}
-			seen[aggregate] = true
-		}
-		if kind.Verify != "" {
-			if _, ok := checks[kind.Verify]; !ok {
-				return fmt.Errorf("%s: kind references an undefined check", profileInvalidCode)
-			}
+		default:
+			return fmt.Errorf("%s: unsupported delivery kind", profileInvalidCode)
 		}
 	}
 	return nil
+}
+
+func validatePlaceKind(kind Kind, checks map[string]Check, aggregates map[string]Aggregate) error {
+	if len(kind.Into) == 0 && len(kind.Aggregates) == 0 {
+		return fmt.Errorf("%s: place kind requires destinations or aggregates", profileInvalidCode)
+	}
+	seen := map[string]bool{}
+	for _, prefix := range kind.Into {
+		if !strings.HasSuffix(prefix, "/") || !validProfileRelativePath(strings.TrimSuffix(prefix, "/")) || seen[prefix] {
+			return fmt.Errorf("%s: invalid or duplicate destination prefix", profileInvalidCode)
+		}
+		seen[prefix] = true
+	}
+	seen = map[string]bool{}
+	for _, file := range kind.SupportFiles {
+		if !validProfileRelativePath(file) || seen[file] {
+			return fmt.Errorf("%s: invalid or duplicate support file", profileInvalidCode)
+		}
+		seen[file] = true
+	}
+	seen = map[string]bool{}
+	for _, aggregate := range kind.Aggregates {
+		if _, ok := aggregates[aggregate]; !ok {
+			return fmt.Errorf("%s: kind references an undefined aggregate", profileInvalidCode)
+		}
+		if seen[aggregate] {
+			return fmt.Errorf("%s: kind references a duplicate aggregate", profileInvalidCode)
+		}
+		seen[aggregate] = true
+	}
+	if kind.Verify != "" {
+		if _, ok := checks[kind.Verify]; !ok {
+			return fmt.Errorf("%s: kind references an undefined check", profileInvalidCode)
+		}
+	}
+	if kind.Identity != nil || len(kind.Register) != 0 || len(kind.Unregister) != 0 ||
+		len(kind.Inventory.Command) != 0 || kind.Inventory.Items != "" || kind.Inventory.ID != "" || kind.Inventory.Path != "" {
+		return fmt.Errorf("%s: place kind contains register declarations", profileInvalidCode)
+	}
+	return nil
+}
+
+func ValidateRegisterKind(executable string, kind Kind) error {
+	if kind.Identity == nil || !validProfileRelativePath(kind.Identity.File) ||
+		(kind.Identity.Format != "json" && kind.Identity.Format != "yaml" && kind.Identity.Format != "toml") ||
+		!validRegisterFieldPath(kind.Identity.Field) || len(kind.Into) != 0 ||
+		len(kind.SupportFiles) != 0 || len(kind.Aggregates) != 0 || kind.Verify != "" {
+		return fmt.Errorf("%s: invalid register identity mapping", profileInvalidCode)
+	}
+	if err := validateRegisterArgv(executable, kind.Register, true, false); err != nil {
+		return err
+	}
+	if err := validateRegisterArgv(executable, kind.Unregister, false, true); err != nil {
+		return err
+	}
+	if err := validateRegisterArgv(executable, kind.Inventory.Command, false, false); err != nil {
+		return err
+	}
+	if !validRegisterFieldPath(kind.Inventory.Items) || !validRegisterFieldPath(kind.Inventory.ID) ||
+		!validRegisterFieldPath(kind.Inventory.Path) {
+		return fmt.Errorf("%s: invalid register inventory field mapping", profileInvalidCode)
+	}
+	return nil
+}
+
+func validateRegisterArgv(executable string, argv []string, requirePath, requireID bool) error {
+	if len(argv) == 0 || executable == "" || argv[0] != executable {
+		return fmt.Errorf("%s: command argv requires a literal command role", profileInvalidCode)
+	}
+	paths, ids := 0, 0
+	for index, arg := range argv {
+		if strings.TrimSpace(arg) == "" || hasControl(arg) ||
+			strings.Contains(arg, "$(") || strings.Contains(arg, "${") || strings.ContainsRune(arg, '`') {
+			return fmt.Errorf("target.register.argv-invalid: command argv must contain literal arguments")
+		}
+		if strings.Contains(arg, "{path}") {
+			if arg != "{path}" || index == 0 {
+				return fmt.Errorf("target.register.argv-placeholder: {path} must be a standalone non-command argument")
+			}
+			paths++
+		}
+		if strings.Contains(arg, "{id}") {
+			if arg != "{id}" || index == 0 {
+				return fmt.Errorf("target.register.argv-placeholder: {id} must be a standalone non-command argument")
+			}
+			ids++
+		}
+	}
+	if paths > 1 || ids > 1 || requirePath && paths != 1 || !requirePath && paths != 0 ||
+		requireID && ids != 1 || !requireID && ids > 1 {
+		return fmt.Errorf("target.register.argv-placeholder: command argv has invalid placeholder count")
+	}
+	return nil
+}
+
+func validRegisterFieldPath(value string) bool {
+	if value == "" || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, part := range strings.Split(value, ".") {
+		if !registerFieldPattern.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateAggregates(aggregates map[string]Aggregate) error {
