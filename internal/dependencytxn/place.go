@@ -3,6 +3,7 @@ package dependencytxn
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -134,6 +136,60 @@ const (
 	placeFileMode           = 0o600
 )
 
+// PlaceAggregateSource identifies immutable target-profile aggregate generations.
+const PlaceAggregateSource = "aggregate"
+
+// PlaceAggregateGenerationKey derives the stable key for an aggregate payload and mode.
+func PlaceAggregateGenerationKey(digest string, mode fs.FileMode) string {
+	h := sha256.New()
+	for _, value := range []string{
+		"agent-marketplace/place-aggregate-generation/v1",
+		digest,
+		strconv.FormatUint(uint64(mode), 8),
+	} {
+		_, _ = fmt.Fprintf(h, "%d:%s", len(value), value)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (w placeWriteIntent) safetyAggregate() bool {
+	return w.SourcePath == PlaceAggregateSource &&
+		w.GenerationKey == PlaceAggregateGenerationKey(w.Digest, w.Mode)
+}
+
+func placePlanHasSafetyAggregate(plan PlacePlan) bool {
+	for _, write := range plan.Writes {
+		if write.SourcePath == PlaceAggregateSource &&
+			write.GenerationKey == PlaceAggregateGenerationKey(write.Digest, write.Mode) {
+			return true
+		}
+	}
+	return false
+}
+
+func placeIntentHasSafetyAggregate(intent *placeIntent) bool {
+	for _, write := range intent.Writes {
+		if write.safetyAggregate() {
+			return true
+		}
+	}
+	return false
+}
+
+func requirePlaceSafetyBackups(required bool, backups PlaceSafetyBackups, failure error) error {
+	if !required || backups.WithRoot != nil {
+		return nil
+	}
+	return fmt.Errorf("%w: target-profile aggregate safety callbacks are required", failure)
+}
+
+func requirePlaceSafetyCallbacks(backups PlaceSafetyBackups, failure error) error {
+	if backups.Prepare != nil && backups.Published != nil && backups.Abandon != nil {
+		return nil
+	}
+	return fmt.Errorf("%w: target-profile aggregate safety callbacks are required", failure)
+}
+
 func clonePlaceIdentity(identity *fsboundary.Identity) *fsboundary.Identity {
 	if identity == nil {
 		return nil
@@ -156,6 +212,9 @@ func CommitPlace(ctx context.Context, stateDir string, plan PlacePlan, opts ...O
 	}
 	stateRoot := filepath.Dir(stateDir)
 	if err := validatePlacePlan(plan, stateRoot); err != nil {
+		return PlaceResult{}, err
+	}
+	if err := requirePlaceSafetyBackups(placePlanHasSafetyAggregate(plan), cfg.placeSafety, ErrUnsafePath); err != nil {
 		return PlaceResult{}, err
 	}
 	if err := CheckPending(stateDir); err != nil {
@@ -186,6 +245,26 @@ func CommitPlace(ctx context.Context, stateDir string, plan PlacePlan, opts ...O
 	if err := checkPlaceJournalSize(&journal{Version: journalVersion, ID: id, Place: sizingIntent}); err != nil {
 		return PlaceResult{}, err
 	}
+	if placePlanHasSafetyAggregate(plan) {
+		var result PlaceResult
+		err := cfg.placeSafety.WithRoot(ctx, PlaceSafetyBackup{
+			StateRoot: stateRoot, Root: plan.Root, RootIdentity: plan.RootIdentity, ID: id,
+		}, func(scoped PlaceSafetyBackups) error {
+			if err := requirePlaceSafetyCallbacks(scoped, ErrUnsafePath); err != nil {
+				return err
+			}
+			cfg.placeSafety = scoped
+			var err error
+			result, err = commitPlaceWithLocks(ctx, stateDir, plan, cfg, id, sizingIntent)
+			return err
+		})
+		return result, err
+	}
+	return commitPlaceWithLocks(ctx, stateDir, plan, cfg, id, sizingIntent)
+}
+
+func commitPlaceWithLocks(ctx context.Context, stateDir string, plan PlacePlan, cfg options, id string, sizingIntent *placeIntent) (PlaceResult, error) {
+	stateRoot := filepath.Dir(stateDir)
 	pathSet := make(map[string]struct{}, len(plan.Writes)+len(plan.Prunes)+1+len(cfg.reads))
 	for _, path := range placeLockPaths(plan) {
 		pathSet[path] = struct{}{}
@@ -1284,6 +1363,26 @@ func placeStop(kind error, journalPath, targetPath string, cause error) error {
 
 func recoverPlaceJournal(ctx context.Context, journalPath, stateDir string, j journal, cfg options) error {
 	intent := j.Place
+	if err := requirePlaceSafetyBackups(placeIntentHasSafetyAggregate(intent), cfg.placeSafety, ErrRecoveryBlocked); err != nil {
+		return placeStop(ErrRecoveryBlocked, journalPath, placePendingPath(intent), err)
+	}
+	if !placeIntentHasSafetyAggregate(intent) {
+		return recoverPlaceJournalWithLocks(ctx, journalPath, stateDir, j, cfg)
+	}
+	err := cfg.placeSafety.WithRoot(ctx, PlaceSafetyBackup{
+		StateRoot: filepath.Dir(stateDir), Root: intent.Root, RootIdentity: intent.RootIdentity, ID: j.ID,
+	}, func(scoped PlaceSafetyBackups) error {
+		if err := requirePlaceSafetyCallbacks(scoped, ErrRecoveryBlocked); err != nil {
+			return err
+		}
+		cfg.placeSafety = scoped
+		return recoverPlaceJournalWithLocks(ctx, journalPath, stateDir, j, cfg)
+	})
+	return err
+}
+
+func recoverPlaceJournalWithLocks(ctx context.Context, journalPath, stateDir string, j journal, cfg options) error {
+	intent := j.Place
 	stateRoot := filepath.Dir(stateDir)
 	paths := make([]string, 0, len(intent.Writes)+len(intent.Prunes)+1)
 	for _, write := range intent.Writes {
@@ -1318,7 +1417,7 @@ func recoverPlaceJournal(ctx context.Context, journalPath, stateDir string, j jo
 	}
 	if intent.StageIdentity == nil {
 		if intent.Completed == 0 && intent.Pending == nil {
-			return finalizeJournal(journalPath, stateDir, cfg.syncDir)
+			return finishUnappliedPlace(stateDir, journalPath, &j, cfg)
 		}
 		return placeStop(ErrRecoveryBlocked, journalPath, intent.Stage, errors.New("stage identity was not recorded"))
 	}
@@ -1331,14 +1430,14 @@ func recoverPlaceJournal(ctx context.Context, journalPath, stateDir string, j jo
 	}
 	if errors.Is(err, fs.ErrNotExist) && intent.Completed == 0 {
 		if intent.Pending == nil {
-			return finalizeJournal(journalPath, stateDir, cfg.syncDir)
+			return finishUnappliedPlace(stateDir, journalPath, &j, cfg)
 		}
 		unapplied, checkErr := initialPlaceOperationUnapplied(intent, stateRoot, journalPath)
 		if checkErr != nil {
 			return checkErr
 		}
 		if unapplied {
-			return finalizeJournal(journalPath, stateDir, cfg.syncDir)
+			return finishUnappliedPlace(stateDir, journalPath, &j, cfg)
 		}
 		return placeStop(ErrRecoveryBlocked, journalPath, intent.Stage, err)
 	}
@@ -1725,11 +1824,11 @@ func initialPlaceOperationUnapplied(intent *placeIntent, stateRoot, journalPath 
 func clearPlaceBeforeWrites(stateDir, journalPath, stateRoot string, j *journal, cfg options) error {
 	intent := j.Place
 	if intent.StageIdentity == nil {
-		return finalizeJournal(journalPath, stateDir, cfg.syncDir)
+		return finishUnappliedPlace(stateDir, journalPath, j, cfg)
 	}
 	stage, err := openPlaceStage(stateRoot, intent)
 	if errors.Is(err, fs.ErrNotExist) {
-		return finalizeJournal(journalPath, stateDir, cfg.syncDir)
+		return finishUnappliedPlace(stateDir, journalPath, j, cfg)
 	}
 	if err != nil {
 		return placeStop(ErrRecoveryBlocked, journalPath, intent.Stage, err)
@@ -1749,6 +1848,27 @@ func clearPlaceBeforeWrites(stateDir, journalPath, stateRoot string, j *journal,
 	_ = stage.Close()
 	if err := removePlaceStageDir(stateRoot, intent); err != nil {
 		return placeStop(ErrRecoveryBlocked, journalPath, intent.Stage, err)
+	}
+	return finishUnappliedPlace(stateDir, journalPath, j, cfg)
+}
+
+func placeSafetyBackup(stateRoot, id string, intent *placeIntent, write placeWriteIntent) PlaceSafetyBackup {
+	return PlaceSafetyBackup{
+		StateRoot: stateRoot, Root: intent.Root, RootIdentity: intent.RootIdentity,
+		Path: write.Path, ID: id, Expected: write.Expected,
+	}
+}
+
+func finishUnappliedPlace(stateDir, journalPath string, j *journal, cfg options) error {
+	intent := j.Place
+	stateRoot := filepath.Dir(stateDir)
+	for _, write := range intent.Writes {
+		if !write.safetyAggregate() {
+			continue
+		}
+		if err := cfg.placeSafety.Abandon(placeSafetyBackup(stateRoot, j.ID, intent, write)); err != nil {
+			return placeStop(ErrRecoveryBlocked, journalPath, write.Path, err)
+		}
 	}
 	return finalizeJournal(journalPath, stateDir, cfg.syncDir)
 }
@@ -1965,7 +2085,15 @@ func applyPlaceOperation(stateDir, stateRoot, journalPath string, j *journal, st
 					return false, false, placeStop(ErrRecoveryBlocked, journalPath, op.Path, err)
 				}
 				if absent {
-					return false, false, stopAfterParentSync(syncPlaceDestinationParent(destination, cfg.syncPruneParent))
+					if err := syncPlaceDestinationParent(destination, cfg.syncPruneParent); err != nil {
+						return false, false, stopAfterParentSync(err)
+					}
+					if write.safetyAggregate() {
+						if err := cfg.placeSafety.Published(placeSafetyBackup(stateRoot, j.ID, intent, write)); err != nil {
+							return false, false, placeStop(ErrRecoveryBlocked, journalPath, op.Path, err)
+						}
+					}
+					return false, false, nil
 				}
 			}
 			return false, false, placeStop(ErrRecoveryBlocked, journalPath, op.Path, errors.New("destination is neither old nor intended generation"))
@@ -1996,8 +2124,36 @@ func applyPlaceOperation(stateDir, stateRoot, journalPath string, j *journal, st
 			return false, false, placeStop(ErrGenerationConflict, journalPath, op.Path, err)
 		}
 		_ = checkRoot.Close()
+		backup := placeSafetyBackup(stateRoot, j.ID, intent, write)
+		if write.safetyAggregate() {
+			var raw []byte
+			if write.Expected.Exists {
+				var id fsboundary.Identity
+				raw, id, err = destination.ReadTarget(maxDependencyFileSize)
+				if err != nil {
+					return false, false, placeStop(ErrGenerationConflict, journalPath, op.Path, err)
+				}
+				if Digest(raw) != write.Expected.Digest || id.Mode.Perm() != write.ExpectedMode {
+					return false, false, placeStop(ErrGenerationConflict, journalPath, op.Path,
+						errors.New("aggregate preimage changed before safety backup"))
+				}
+			} else if err := destination.Verify(); err != nil {
+				return false, false, placeStop(ErrGenerationConflict, journalPath, op.Path, err)
+			}
+			if err := cfg.placeSafety.Prepare(backup, raw); err != nil {
+				return false, false, placeStop(ErrRecoveryBlocked, journalPath, op.Path, err)
+			}
+		}
 		if err := destination.Publish(stage, write.StageName); err != nil {
+			if write.safetyAggregate() && !errors.Is(err, fsboundary.ErrDurabilityUncertain) {
+				err = errors.Join(err, cfg.placeSafety.Abandon(backup))
+			}
 			return false, false, placeStop(ErrRecoveryBlocked, journalPath, op.Path, err)
+		}
+		if write.safetyAggregate() {
+			if err := cfg.placeSafety.Published(backup); err != nil {
+				return false, false, placeStop(ErrRecoveryBlocked, journalPath, op.Path, err)
+			}
 		}
 		return true, false, nil
 

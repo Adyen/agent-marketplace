@@ -576,7 +576,8 @@ fragments:
 		t.Fatalf("decode refused aggregate report: %v\nstdout:\n%s", err, stdout)
 	}
 	if report.Status != "refused" || len(report.Diagnostics) != 1 ||
-		report.Diagnostics[0].Code != "target.import.destination-invalid" {
+		report.Diagnostics[0].Code != "target.import.destination-invalid" ||
+		report.Diagnostics[0].Path != "keys.json" {
 		t.Fatalf("undeclared-container report = %#v", report)
 	}
 	assertTargetDryRunFixtureUnchanged(t, refused)

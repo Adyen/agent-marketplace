@@ -170,7 +170,7 @@ func TestAggregateEditCedeAndReadd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(retired.Entries) != 0 || len(retired.Tombstones) != 0 || len(retired.Writes) != 0 || len(retired.Ceded) != 1 {
+	if len(retired.Entries) != 0 || len(retired.Tombstones) != 0 || len(retired.Writes) != 0 || len(retired.CededEntries) != 1 {
 		t.Fatalf("retirement plan = %#v", retired)
 	}
 	reinstalled, err := PlanProfileAggregates(profile, []ProfileAggregatePackage{pkg}, retired.Entries, retired.Tombstones,

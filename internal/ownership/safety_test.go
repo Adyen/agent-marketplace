@@ -1,6 +1,7 @@
 package ownership
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/backup"
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 )
 
@@ -104,6 +107,101 @@ func assertRetainedSafetyBackupsUnchanged(t *testing.T, st *Store, rel string, b
 		}
 		assertOwnershipFileUnchanged(t, before[i].path, before[i].bytes, before[i].info)
 		assertOwnershipFileUnchanged(t, metaPathFor(before[i].path), before[i].manifest, before[i].manifestInfo)
+	}
+}
+
+func TestPlaceSafetyBackupPromotionRetryCompletesRetention(t *testing.T) {
+	f := newFixture(t)
+	st := f.store()
+	for i := 0; i < SafetyBackupRetention; i++ {
+		f.writeAggregate(string([]byte{byte('a' + i)}))
+		if _, err := st.BackupOnly(f.rel, f.absFile, ReasonSync); err != nil {
+			t.Fatalf("seed retained backup %d: %v", i, err)
+		}
+	}
+	preimage := []byte("place preimage\n")
+	f.writeAggregate(string(preimage))
+	before := snapshotRetainedSafetyBackups(t, st, f.rel)
+	if len(before) != SafetyBackupRetention {
+		t.Fatalf("seeded backups = %d, want %d", len(before), SafetyBackupRetention)
+	}
+	backup := dependencytxn.PlaceSafetyBackup{
+		StateRoot:    st.canonicalStateRoot,
+		Root:         st.canonicalRoot,
+		RootIdentity: st.rootIdentity,
+		Path:         f.rel,
+		ID:           strings.Repeat("a", 32),
+		Expected:     dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(preimage)},
+	}
+	if err := st.preparePlaceSafetyBackup(backup, preimage); err != nil {
+		t.Fatalf("prepare tentative backup: %v", err)
+	}
+	tentative, err := st.safetyBackups(f.rel, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempt *RetainedBackup
+	for i := range tentative {
+		if id, ok := placeSafetyBackupID(tentative[i].name); ok && id == backup.ID {
+			attempt = &tentative[i]
+			break
+		}
+	}
+	if attempt == nil || attempt.Manifest.Reason != placeBackupPendingReason {
+		t.Fatalf("prepared attempt = %#v, want pending place backup", attempt)
+	}
+	if err := st.promotePlaceSafetyBackup(*attempt); err != nil {
+		t.Fatalf("promote backup without running retention: %v", err)
+	}
+	if err := st.publishPlaceSafetyBackup(backup); err != nil {
+		t.Fatalf("replay publication callback: %v", err)
+	}
+	after := snapshotRetainedSafetyBackups(t, st, f.rel)
+	if len(after) != SafetyBackupRetention || len(after) != len(before) {
+		t.Fatalf("retained backups after promoted replay = %d, want %d", len(after), SafetyBackupRetention)
+	}
+	for i := range after[:len(after)-1] {
+		if after[i].path != before[i+1].path || !bytes.Equal(after[i].bytes, before[i+1].bytes) ||
+			!bytes.Equal(after[i].manifest, before[i+1].manifest) {
+			t.Fatalf("retained backup[%d] = %#v, want prior backup[%d] unchanged", i, after[i], i+1)
+		}
+	}
+	if !bytes.Equal(after[len(after)-1].bytes, preimage) {
+		t.Fatalf("latest backup bytes = %q, want preimage %q", after[len(after)-1].bytes, preimage)
+	}
+	backups, err := st.SafetyBackups(f.rel)
+	if err != nil || len(backups) != SafetyBackupRetention ||
+		backups[len(backups)-1].Manifest.Reason != ReasonSync {
+		t.Fatalf("retained place backups = %#v, %v; want promoted attempt among newest five", backups, err)
+	}
+}
+
+func TestPlaceSafetyBackupRefusesRootReplacement(t *testing.T) {
+	f := newFixture(t)
+	raw := []byte("place preimage\n")
+	f.writeAggregate(string(raw))
+	st := f.store()
+	backup := dependencytxn.PlaceSafetyBackup{
+		StateRoot:    st.canonicalStateRoot,
+		Root:         st.canonicalRoot,
+		RootIdentity: st.rootIdentity,
+		Path:         f.rel,
+		ID:           strings.Repeat("b", 32),
+		Expected:     dependencytxn.Generation{Exists: true, Digest: dependencytxn.Digest(raw)},
+	}
+	movedRoot := f.targetRoot + ".moved"
+	if err := os.Rename(f.targetRoot, movedRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.targetRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.preparePlaceSafetyBackup(backup, raw); !errors.Is(err, fsboundary.ErrGenerationConflict) {
+		t.Fatalf("backup after root replacement = %v, want generation conflict", err)
+	}
+	backups, err := st.SafetyBackups(f.rel)
+	if err != nil || len(backups) != 0 {
+		t.Fatalf("root replacement created a safety backup: %#v, %v", backups, err)
 	}
 }
 

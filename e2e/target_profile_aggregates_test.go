@@ -210,6 +210,9 @@ resources:
 		nestedString(keys, "mod:sample", "mod-key", "key") != "alt+m" {
 		t.Fatalf("merged keys.json = %#v, %v", keys, err)
 	}
+	if _, exists := keys["global"].(map[string]any)["cross"]; exists {
+		t.Fatal("refused aggregate key global.cross was written")
+	}
 	programs, err := aggregateJSONObject(t, programsPath)
 	if err != nil || nestedString(programs, "shells", "0", "name") != "user-shell" ||
 		nestedString(programs, "interpreters", "0", "name") != "user-interpreter" ||
@@ -364,7 +367,7 @@ resources:
 		t.Fatalf("read-only check changed pending stage, target, or ownership: stage=%v target=%v state=%v",
 			stageErr, targetErr, stateErr)
 	}
-	if err := dependencytxn.Recover(context.Background(), transactionDir); err != nil {
+	if err := dependencytxn.Recover(context.Background(), transactionDir, ownership.PlaceSafetyBackupOption()); err != nil {
 		t.Fatalf("recover torn aggregate stage before fresh sync: %v", err)
 	}
 	recoveredStageTargetBytes, targetErr := os.ReadFile(programsPath)
@@ -461,13 +464,20 @@ resources:
 	recoveredProjection := aggregateProjection(t, targetRoot, stateRoot)
 	recoveredProgramFileDigest := ""
 	for _, entry := range recoveredProjection.ProfileEntries {
-		if entry.Entry.Key == "sample-icon" {
+		if entry.File == "programs.json" && entry.Entry.Container == "programs" && entry.Entry.Key == "sample-icon" {
 			recoveredProgramFileDigest = entry.ContentDigest
 		}
 	}
 	if recoveredProgramFileDigest == "" || recoveredProgramFileDigest == previousProgramFileDigest {
 		t.Fatalf("recovery did not commit aggregate ownership digest: before=%s after=%s",
 			previousProgramFileDigest, recoveredProgramFileDigest)
+	}
+	recoveredPrograms, err := os.ReadFile(programsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ownership.Digest(recoveredPrograms); recoveredProgramFileDigest != want {
+		t.Fatalf("recovered programs.json ownership digest = %s, want %s", recoveredProgramFileDigest, want)
 	}
 
 	keys, err = aggregateJSONObject(t, keysPath)
@@ -507,9 +517,13 @@ resources:
 		return found
 	}, "ceded aggregate state")
 
-	retired := runTargetPlaceConfirmation(t, env, commandEnv,
+	retired, retirementPrompt := runTargetPlaceConfirmationWithOutput(t, env, commandEnv,
 		"target", "retire", approvalResult.Binding.InstallationID)
-	if !strings.Contains(string(retired), "Retired "+approvalResult.Binding.InstallationID) {
+	retirementEntries := `"keys.json/global/extra", "keys.json/mod:sample/mod-key", "programs.json/programs/sample-icon"`
+	prompt := strings.ReplaceAll(string(retirementPrompt), "\r\n", "\n")
+	if !strings.Contains(string(retired), "Retired "+approvalResult.Binding.InstallationID) ||
+		!strings.Contains(prompt, "Remove aggregate entries:\n"+retirementEntries) ||
+		!strings.Contains(string(retired), "Removed aggregate entries: "+retirementEntries) {
 		t.Fatalf("target retirement did not complete:\n%s", retired)
 	}
 	assertAggregateState(t, targetRoot, stateRoot, func(projection ownership.PlaceProjection) bool {

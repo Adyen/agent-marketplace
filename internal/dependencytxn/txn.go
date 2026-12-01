@@ -173,12 +173,36 @@ var defaultFault FaultHook
 
 type Option func(*options)
 
+// PlaceSafetyBackup binds a safety snapshot to one aggregate write in a place journal.
+type PlaceSafetyBackup struct {
+	StateRoot    string
+	Root         string
+	RootIdentity fsboundary.Identity
+	Path         string
+	ID           string
+	Expected     Generation
+}
+
+// PlaceSafetyBackups provides transactional safety backup callbacks for place aggregates.
+type PlaceSafetyBackups struct {
+	WithRoot  func(context.Context, PlaceSafetyBackup, func(PlaceSafetyBackups) error) error
+	Prepare   func(PlaceSafetyBackup, []byte) error
+	Published func(PlaceSafetyBackup) error
+	Abandon   func(PlaceSafetyBackup) error
+}
+
 type options struct {
 	fault           FaultHook
 	syncDir         func(string) error
 	syncPruneParent func(*fsboundary.Dir) error
 	reads           []ReadAssertion
 	scope           CommitScope
+	placeSafety     PlaceSafetyBackups
+}
+
+// WithPlaceSafetyBackups installs the callbacks required for place aggregate writes.
+func WithPlaceSafetyBackups(backups PlaceSafetyBackups) Option {
+	return func(o *options) { o.placeSafety = backups }
 }
 
 func WithCommitScope(scope CommitScope) Option {

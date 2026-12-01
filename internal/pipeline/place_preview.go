@@ -121,15 +121,12 @@ func PreviewLocalPlaceImport(destination string, imported targetprofile.Imported
 	if err != nil {
 		return preview, err
 	}
-	if len(aggregatePlan.Refused) != 0 {
-		var conflicts []place.Refusal
-		for _, file := range imported.Files {
-			if file.Aggregate == "" || len(aggregatePlan.Refused[packageID]) == 0 {
-				continue
-			}
+	if reasons := aggregatePlan.Refused[packageID]; len(reasons) != 0 {
+		conflicts := make([]place.Refusal, 0, len(aggregatePlan.RefusedPaths[packageID]))
+		for _, file := range aggregatePlan.RefusedPaths[packageID] {
 			conflicts = append(conflicts, place.Refusal{
-				PackageID: packageID, Path: file.DestinationPath,
-				Reason: strings.Join(aggregatePlan.Refused[packageID], "; "),
+				PackageID: packageID, Path: file,
+				Reason: strings.Join(reasons, "; "),
 			})
 		}
 		return PlaceImportPreview{Conflicts: conflicts, OwnershipChanges: []PlaceImportOwnershipChange{}}, nil

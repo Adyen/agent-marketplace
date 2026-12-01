@@ -123,6 +123,9 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		return ImportedPackage{}, err
 	}
 
+	if err := ValidatePackageDestinations(profile, manifest.Kind, nil); err != nil {
+		return ImportedPackage{}, importFailure("target.import.destination-invalid", "manifest.kind", err)
+	}
 	kindProfile := profile.Kinds[localKind]
 	if len(manifest.Mappings)+len(manifest.Fragments) == 0 ||
 		len(manifest.Mappings)+len(manifest.Fragments)+len(manifest.DisplayFiles) > limits.FileCount ||
@@ -191,9 +194,6 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 			return ImportedPackage{}, importPathFailure("target.import.path-invalid", display, errors.New("a source path cannot be both payload and display"))
 		}
 	}
-	if err := ValidatePackageDestinations(profile, manifest.Kind, nil); err != nil {
-		return ImportedPackage{}, importFailure("target.import.destination-invalid", "manifest.kind", err)
-	}
 	for _, file := range files {
 		if err := ValidatePackageDestinations(profile, manifest.Kind, []PackageFile{file}); err != nil {
 			return ImportedPackage{}, importPathFailure("target.import.destination-invalid", file.DestinationPath, err)
@@ -233,6 +233,12 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		}
 	}
 	if err := ValidatePackageDestinations(profile, manifest.Kind, files); err != nil {
+		var fragmentErr *fragmentPayloadError
+		if errors.As(err, &fragmentErr) {
+			return ImportedPackage{}, importPathFailure(
+				"target.import.destination-invalid", fragmentErr.source, err,
+			)
+		}
 		return ImportedPackage{}, importFailure("target.import.destination-invalid", "manifest.kind", err)
 	}
 	if err := validateCuratedPayload(manifest.Kind, manifest.Name, files); err != nil {

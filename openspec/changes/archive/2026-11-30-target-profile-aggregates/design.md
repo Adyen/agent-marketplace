@@ -80,7 +80,7 @@ kinds:
 - Record a non-secret per-root flag in the ownership record when `keys.json` is first created or mutated by Agent Marketplace, and emit a one-time diagnostic warning explaining this host behavior on that first mutation.
 
 ### 6. Journaled publication, safety backups, and crash recovery
-- Every aggregate file mutation takes a mandatory raw-byte safety backup (retaining the five newest per file, matching Devin/Codex policy) and executes inside the existing `dependencytxn` journal alongside any placed-file and ownership-state updates.
+- Every aggregate file mutation takes a mandatory raw-byte safety backup (retaining the five newest per file, matching Devin/Codex policy) and executes inside the existing `dependencytxn` journal alongside any placed-file and ownership-state updates. Retention runs after confirmed native publication. Definite refusals do not displace retained backups.
 - Read-only commands (`status`, `sync --check`) detect pending journals and return `dependency.recovery-required` without replaying writes.
 - Recovery-capable commands complete or safely unwind the recorded journal before validating fresh inputs and applying new mutations.
 

@@ -199,7 +199,7 @@ func TestSyncPlaceUpsertsOnlineThenOffline(t *testing.T) {
 
 // spec: resource-prerequisites/sidecar-host-prerequisite-is-accepted-and-reported-when-unmet
 func TestSyncPlaceUpsertsReportsUnmetHostPrerequisite(t *testing.T) {
-	result := syncHerdrPrerequisitePackages(t, false)
+	result, _ := syncHerdrPrerequisitePackages(t, false, false)
 	var warning *PlaceUnmetRequirementWarning
 	if len(result.RequirementWarnings) != 1 || !errors.As(result.RequirementWarnings[0], &warning) {
 		t.Fatalf("requirement warnings = %v, want one host prerequisite warning", result.RequirementWarnings)
@@ -228,13 +228,37 @@ func TestSyncPlaceUpsertsReportsUnmetHostPrerequisite(t *testing.T) {
 		t.Fatalf("unrelated install warning filter = %v", unmatched)
 	}
 
-	installed := syncHerdrPrerequisitePackages(t, true)
+	installed, _ := syncHerdrPrerequisitePackages(t, true, false)
 	if len(installed.RequirementWarnings) != 0 {
 		t.Fatalf("installed host prerequisite warnings = %v, want none", installed.RequirementWarnings)
 	}
+	refused, repeated := syncHerdrPrerequisitePackages(t, true, true)
+	for name, result := range map[string]PlaceSyncResult{"initial": refused, "no-op repeat": repeated} {
+		if len(result.AggregateWarnings) == 0 ||
+			!strings.Contains(result.AggregateWarnings[0].Error(), "target.place.aggregate-conflict") {
+			t.Errorf("%s aggregate warnings = %v, want the refused mod conflict", name, result.AggregateWarnings)
+		}
+		var unmet *PlaceUnmetRequirementWarning
+		foundUnmet := false
+		for _, warning := range result.RequirementWarnings {
+			if errors.As(warning, &unmet) {
+				foundUnmet = true
+			}
+			if strings.Contains(warning.Error(), "prerequisite-evidence-unavailable") {
+				t.Errorf("%s prerequisite warning reports unavailable evidence: %v", name, warning)
+			}
+		}
+		if !foundUnmet || unmet == nil || unmet.ResourceName != "workspace-bundle" ||
+			unmet.RequirementName != "pane-switcher" {
+			t.Errorf("%s prerequisite warnings = %v, want typed unmet host prerequisite", name, result.RequirementWarnings)
+		}
+	}
+	if got := repeated.Committed["herdr-app"].Changed; len(got) != 0 {
+		t.Fatalf("repeated refused sync changed files: %v", got)
+	}
 }
 
-func syncHerdrPrerequisitePackages(t *testing.T, includeMod bool) PlaceSyncResult {
+func syncHerdrPrerequisitePackages(t *testing.T, includeMod, conflictingAggregate bool) (PlaceSyncResult, PlaceSyncResult) {
 	t.Helper()
 	raw := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
 id: herdr-app
@@ -251,6 +275,14 @@ kinds:
   mod: {deliver: place, into: [mods/]}
   layout: {deliver: place, into: [layouts/]}
 `)
+	if conflictingAggregate {
+		raw = []byte(strings.Replace(string(raw),
+			"kinds:\n  mod: {deliver: place, into: [mods/]}\n",
+			"aggregates: {keys: {file: keys.json, format: json, fragment: payload/keys.json, containers: [\"mod:*\"], on_edit: cede}}\n"+
+				"kinds:\n  mod: {deliver: place, into: [mods/], aggregates: [keys]}\n",
+			1,
+		))
+	}
 	digest := sha256.Sum256(raw)
 	identity := targetprofile.Identity{
 		TargetID: "herdr-app", SourceID: "builtin:agent-marketplace",
@@ -309,11 +341,22 @@ kinds:
 	)}
 	packages[0].Revision.Requires = `[{"kind":"herdr-app/mod","name":"pane-switcher"}]`
 	if includeMod {
+		modFiles := []targetprofile.PackageFile{{
+			SourcePath: "payload/main.js", DestinationPath: "mods/pane-switcher/main.js",
+			Mode: 0o644, Bytes: []byte("export const pane = true\n"),
+		}}
+		if conflictingAggregate {
+			modFiles = append(modFiles, targetprofile.PackageFile{
+				SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys",
+				Mode: 0o644, Bytes: []byte(`{"mod:pane-switcher":{"user-key":{"key":"alt+x"}}}`),
+			})
+			if err := os.WriteFile(filepath.Join(root, "keys.json"),
+				[]byte(`{"mod:pane-switcher":{"user-key":{"key":"user"}}}`), 0o640); err != nil {
+				t.Fatal(err)
+			}
+		}
 		packages = append(packages, resolvedPlacePackageKindForPublish(
-			t, fixture, "herdr-app/mod", "pane-switcher", []targetprofile.PackageFile{{
-				SourcePath: "payload/main.js", DestinationPath: "mods/pane-switcher/main.js",
-				Mode: 0o644, Bytes: []byte("export const pane = true\n"),
-			}},
+			t, fixture, "herdr-app/mod", "pane-switcher", modFiles,
 		))
 	}
 
@@ -408,5 +451,15 @@ kinds:
 	if len(result.Committed) != 1 {
 		t.Fatalf("SyncPlaceUpserts() committed = %v, want one target", result.Committed)
 	}
-	return result
+	var repeated PlaceSyncResult
+	if conflictingAggregate {
+		repeated, err = SyncPlaceUpserts(
+			context.Background(), fixture.config, []string{identity.TargetID}, environment,
+			reader, fixture.resolver, resolver.MarketplaceResolveModeRefresh,
+		)
+		if err != nil {
+			t.Fatalf("repeated SyncPlaceUpserts() error = %v", err)
+		}
+	}
+	return result, repeated
 }

@@ -74,6 +74,15 @@ type packageFileMapping struct {
 	DestinationPath string `yaml:"destination_path"`
 }
 
+type fragmentPayloadError struct {
+	source string
+	err    error
+}
+
+func (e *fragmentPayloadError) Error() string { return e.err.Error() }
+
+func (e *fragmentPayloadError) Unwrap() error { return e.err }
+
 // LoadPackage reads one exact-profile scoped package without writing or executing it.
 func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byte, profileIdentity Identity, limits PackageLimits) (LoadedPackage, error) {
 	if registry == nil || limits.FileCount <= 0 || limits.FileBytes <= 0 || limits.TotalBytes <= 0 {
@@ -288,7 +297,10 @@ func ValidatePackageDestinations(profile Profile, scopedKind string, files []Pac
 			}
 			if file.Bytes != nil {
 				if _, err := DecodeAggregateFragment(profile, scopedKind, file.Aggregate, file.Bytes); err != nil {
-					return fmt.Errorf("%s: %w", packagePayloadInvalidCode, err)
+					return &fragmentPayloadError{
+						source: file.SourcePath,
+						err:    fmt.Errorf("%s: %w", packagePayloadInvalidCode, err),
+					}
 				}
 			}
 			continue

@@ -16,6 +16,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/marketplacelock"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 )
 
@@ -274,7 +275,7 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 	if err != nil {
 		return nil, err
 	}
-	if err := dependencytxn.Recover(ctx, stateDir); err != nil {
+	if err := dependencytxn.Recover(ctx, stateDir, ownership.PlaceSafetyBackupOption()); err != nil {
 		return nil, err
 	}
 	lockFileMode := lockMode

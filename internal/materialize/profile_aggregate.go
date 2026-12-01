@@ -26,10 +26,11 @@ type ProfileAggregateDocument struct {
 type ProfileAggregatePlan struct {
 	Writes             map[string][]byte
 	Entries            []ownership.ProfileEntry
-	Ceded              []string
 	CededEntries       []string
+	RemovedEntries     map[string][]string
 	Tombstones         []ownership.CededProfileEntry
 	Refused            map[string][]string
+	RefusedPaths       map[string][]string
 	KeysWarning        bool
 	KeysWarningEmitted bool
 }
@@ -55,8 +56,13 @@ func PlanProfileAggregates(
 ) (ProfileAggregatePlan, error) {
 	plan := ProfileAggregatePlan{
 		Writes: make(map[string][]byte), Refused: make(map[string][]string),
+		RefusedPaths: make(map[string][]string), RemovedEntries: make(map[string][]string),
 		Entries:     make([]ownership.ProfileEntry, 0),
 		KeysWarning: keysWarning,
+	}
+	refuse := func(id, file, reason string) {
+		plan.Refused[id] = append(plan.Refused[id], reason)
+		plan.RefusedPaths[id] = append(plan.RefusedPaths[id], file)
 	}
 	for _, tombstone := range tombstones {
 		if _, removing := removed[tombstone.PackageID]; !removing {
@@ -115,7 +121,7 @@ func PlanProfileAggregates(
 		}
 		sort.Strings(orderedIDs)
 		for _, id := range orderedIDs {
-			plan.Refused[id] = append(plan.Refused[id], "aggregate key is claimed by another selected package")
+			refuse(id, aggregateClaimFile(key), "aggregate key is claimed by another selected package")
 		}
 	}
 
@@ -183,13 +189,13 @@ func PlanProfileAggregates(
 			for _, key := range orderedClaimKeys {
 				claim := claims[key]
 				if aggregateClaimFile(key) == file {
-					plan.Refused[claim.packageID] = append(plan.Refused[claim.packageID], "aggregate file is malformed")
+					refuse(claim.packageID, file, "aggregate file is malformed")
 				}
 			}
 			for _, key := range orderedPriorKeys {
 				priorEntry := priorByKey[key]
 				if priorEntry.File == file {
-					plan.Refused[priorEntry.Entry.Resource] = append(plan.Refused[priorEntry.Entry.Resource], "aggregate file is malformed")
+					refuse(priorEntry.Entry.Resource, file, "aggregate file is malformed")
 				}
 			}
 			continue
@@ -204,7 +210,7 @@ func PlanProfileAggregates(
 				continue
 			}
 			if container, exists := doc.Root().Member(claim.container); exists && container.Kind() != jsonc.KindObject {
-				plan.Refused[claim.packageID] = append(plan.Refused[claim.packageID], "aggregate container is not an object")
+				refuse(claim.packageID, file, "aggregate container is not an object")
 				continue
 			}
 			if _, ceded := tombstoneSet[key+"\x00"+claim.packageID]; ceded {
@@ -214,7 +220,7 @@ func PlanProfileAggregates(
 			proven := owned && priorEntry.Entry.Resource == claim.packageID &&
 				priorEntry.Entry.ProfileDigest == claim.profile
 			if _, present := current[key]; present && !proven {
-				plan.Refused[claim.packageID] = append(plan.Refused[claim.packageID], "aggregate key collides with an unmanaged entry")
+				refuse(claim.packageID, file, "aggregate key collides with an unmanaged entry")
 			}
 		}
 		parsed[file] = aggregateDocument{document: doc, current: current}
@@ -228,17 +234,15 @@ func PlanProfileAggregates(
 		doc := parsedDocument.document
 		changed := false
 		current := parsedDocument.current
-		fileClaims := make(map[string]profileAggregateClaim)
 		orderedFileClaims := make([]string, 0)
 		for _, key := range orderedClaimKeys {
-			claim := claims[key]
 			if aggregateClaimFile(key) == file {
-				fileClaims[key] = claim
 				orderedFileClaims = append(orderedFileClaims, key)
 			}
 		}
+		handled := make(map[string]struct{}, len(orderedFileClaims))
 		for _, key := range orderedFileClaims {
-			claim := fileClaims[key]
+			claim := claims[key]
 			if _, refused := plan.Refused[claim.packageID]; refused {
 				continue
 			}
@@ -258,10 +262,11 @@ func PlanProfileAggregates(
 						PackageID: claim.packageID, File: file, Container: claim.container, Key: claim.key,
 					})
 					plan.CededEntries = append(plan.CededEntries, profileEntryPath(file, claim.container, claim.key))
+					handled[key] = struct{}{}
 					continue
 				}
 				if !proven {
-					plan.Refused[claim.packageID] = append(plan.Refused[claim.packageID], "aggregate key collides with an unmanaged entry")
+					refuse(claim.packageID, file, "aggregate key collides with an unmanaged entry")
 					continue
 				}
 			}
@@ -270,6 +275,7 @@ func PlanProfileAggregates(
 					PackageID: claim.packageID, File: file, Container: claim.container, Key: claim.key,
 				})
 				plan.CededEntries = append(plan.CededEntries, profileEntryPath(file, claim.container, claim.key))
+				handled[key] = struct{}{}
 				continue
 			}
 			if !present || !bytes.Equal(currentValue, claim.value) {
@@ -280,13 +286,14 @@ func PlanProfileAggregates(
 				}
 			}
 			plan.Entries = append(plan.Entries, profileOwnershipEntry(file, claim))
+			handled[key] = struct{}{}
 		}
 		for _, key := range orderedPriorKeys {
 			priorEntry := priorByKey[key]
 			if aggregateClaimFile(key) != file {
 				continue
 			}
-			if _, desired := fileClaims[key]; desired {
+			if _, reconciled := handled[key]; reconciled {
 				continue
 			}
 			if _, refused := plan.Refused[priorEntry.Entry.Resource]; refused {
@@ -297,32 +304,37 @@ func PlanProfileAggregates(
 				if presentValue, exists := current[key]; exists && ownership.Digest(presentValue) == priorEntry.Entry.ValueDigest {
 					if deleteAggregateDocumentEntry(doc, priorEntry.Entry.Container, priorEntry.Entry.Key) {
 						changed = true
+						plan.RemovedEntries[file] = append(plan.RemovedEntries[file],
+							profileEntryPath(file, priorEntry.Entry.Container, priorEntry.Entry.Key))
 					}
 				} else if exists {
-					plan.Ceded = append(plan.Ceded, file)
 					plan.CededEntries = append(plan.CededEntries,
 						profileEntryPath(file, priorEntry.Entry.Container, priorEntry.Entry.Key))
 				}
 				continue
 			}
-			if _, packageSelected := pkgByID[priorEntry.Entry.Resource]; !packageSelected {
+			selected, packageSelected := pkgByID[priorEntry.Entry.Resource]
+			if !packageSelected || selected.ProfileDigest != priorEntry.Entry.ProfileDigest {
 				plan.Entries = append(plan.Entries, priorEntry)
 				continue
 			}
-			if presentValue, exists := current[key]; exists && ownership.Digest(presentValue) == priorEntry.Entry.ValueDigest {
+			presentValue, exists := current[key]
+			if exists && ownership.Digest(presentValue) == priorEntry.Entry.ValueDigest {
 				if deleteAggregateDocumentEntry(doc, priorEntry.Entry.Container, priorEntry.Entry.Key) {
 					changed = true
 				}
+				continue
+			}
+			if profile.Aggregates[profileAggregateName(profile, file)].OnEdit == "cede" {
+				plan.Tombstones = appendCededProfileEntry(plan.Tombstones, ownership.CededProfileEntry{
+					PackageID: priorEntry.Entry.Resource, File: file,
+					Container: priorEntry.Entry.Container, Key: priorEntry.Entry.Key,
+				})
+				plan.CededEntries = append(plan.CededEntries,
+					profileEntryPath(file, priorEntry.Entry.Container, priorEntry.Entry.Key))
 			} else if exists {
-				plan.Ceded = append(plan.Ceded, file)
-				if profile.Aggregates[profileAggregateName(profile, file)].OnEdit == "cede" {
-					plan.Tombstones = appendCededProfileEntry(plan.Tombstones, ownership.CededProfileEntry{
-						PackageID: priorEntry.Entry.Resource, File: file,
-						Container: priorEntry.Entry.Container, Key: priorEntry.Entry.Key,
-					})
-					plan.CededEntries = append(plan.CededEntries,
-						profileEntryPath(file, priorEntry.Entry.Container, priorEntry.Entry.Key))
-				}
+				plan.CededEntries = append(plan.CededEntries,
+					profileEntryPath(file, priorEntry.Entry.Container, priorEntry.Entry.Key))
 			}
 		}
 		finalBytes := doc.Bytes()
@@ -365,6 +377,8 @@ func PlanProfileAggregates(
 	for i := range plan.Refused {
 		sort.Strings(plan.Refused[i])
 		plan.Refused[i] = slices.Compact(plan.Refused[i])
+		sort.Strings(plan.RefusedPaths[i])
+		plan.RefusedPaths[i] = slices.Compact(plan.RefusedPaths[i])
 	}
 	sort.Slice(plan.Entries, func(i, j int) bool {
 		left, right := plan.Entries[i], plan.Entries[j]
@@ -380,10 +394,12 @@ func PlanProfileAggregates(
 		return left.PackageID+"\x00"+left.File+"\x00"+left.Container+"\x00"+left.Key <
 			right.PackageID+"\x00"+right.File+"\x00"+right.Container+"\x00"+right.Key
 	})
-	sort.Strings(plan.Ceded)
-	plan.Ceded = slices.Compact(plan.Ceded)
 	sort.Strings(plan.CededEntries)
 	plan.CededEntries = slices.Compact(plan.CededEntries)
+	for file := range plan.RemovedEntries {
+		sort.Strings(plan.RemovedEntries[file])
+		plan.RemovedEntries[file] = slices.Compact(plan.RemovedEntries[file])
+	}
 	return plan, nil
 }
 

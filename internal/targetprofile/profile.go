@@ -432,7 +432,7 @@ func validAggregateContainerPattern(value string) bool {
 	if strings.HasSuffix(value, ":*") {
 		return nameutil.IsTargetIdentifier(strings.TrimSuffix(value, ":*"))
 	}
-	return nameutil.IsTargetIdentifier(value)
+	return nameutil.IsOwnershipToken(value)
 }
 
 func aggregatePathsConflict(left, right string) bool {

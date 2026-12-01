@@ -10,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
@@ -24,7 +23,7 @@ type PlaceInput struct {
 }
 
 // PlaceAggregateSource is the immutable generation source path for aggregate payloads.
-const PlaceAggregateSource = "aggregate"
+const PlaceAggregateSource = dependencytxn.PlaceAggregateSource
 
 // PlanPlace verifies the binding and derives its immutable generation without writing.
 func PlanPlace(input PlaceInput) (Generation, error) {
@@ -59,11 +58,7 @@ func PlanPlaceAggregate(data []byte, mode fs.FileMode) (Generation, error) {
 	if err != nil {
 		return Generation{}, err
 	}
-	hash := sha256.New()
-	writeIdentity(hash, "agent-marketplace/place-aggregate-generation/v1")
-	writeIdentity(hash, dependencytxn.Digest(data))
-	writeIdentity(hash, strconv.FormatUint(uint64(mode), 8))
-	key := hex.EncodeToString(hash.Sum(nil))
+	key := dependencytxn.PlaceAggregateGenerationKey(dependencytxn.Digest(data), mode)
 	return Generation{Key: key, Path: filepath.Join(stateRoot, "packages", key)}, nil
 }
 

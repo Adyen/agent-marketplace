@@ -20,12 +20,13 @@ import (
 )
 
 type placeRetirementPlan struct {
-	Projection     ownership.PlaceProjection
-	Prunes         []dependencytxn.PlacePrune
-	Writes         []dependencytxn.PlaceWrite
-	Backups        []placeAggregateBackup
-	Ceded          []string
-	AggregateCeded []string
+	Projection       ownership.PlaceProjection
+	Prunes           []dependencytxn.PlacePrune
+	Writes           []dependencytxn.PlaceWrite
+	Generations      []placeAggregateGeneration
+	Ceded            []string
+	AggregateCeded   []string
+	AggregateRemoved map[string][]string
 	// Unproven paths must block committing Projection and preserve their files.
 	Unproven []string
 }
@@ -267,7 +268,7 @@ func planPlacePackageRemoval(
 	if len(aggregatePlan.Writes) > 0 {
 		next.AggregateDigests = make(map[string]string, len(aggregatePlan.Writes))
 	}
-	preparedAggregates := make(map[string]placeAggregateBackup, len(aggregatePlan.Writes))
+	preparedAggregates := make(map[string]placeAggregateGeneration, len(aggregatePlan.Writes))
 	for rel, raw := range aggregatePlan.Writes {
 		write := aggregateState[rel]
 		generation, err := packagegen.PlanPlaceAggregate(raw, write.Mode)
@@ -279,9 +280,8 @@ func planPlacePackageRemoval(
 		write.GenerationKey = generation.Key
 		write.SourcePath = packagegen.PlaceAggregateSource
 		aggregateState[rel] = write
-		document := documents[rel]
-		preparedAggregates[rel] = placeAggregateBackup{
-			Path: rel, Expected: write.Expected, Raw: append([]byte(nil), document.Bytes...),
+		preparedAggregates[rel] = placeAggregateGeneration{
+			Path:    rel,
 			Desired: append([]byte(nil), raw...), Mode: write.Mode, Generation: generation,
 		}
 		next.AggregateDigests[rel] = ownership.Digest(raw)
@@ -360,14 +360,15 @@ func planPlacePackageRemoval(
 	}
 	result := placeRetirementPlan{
 		Projection: next, Unproven: unproven,
-		AggregateCeded: append([]string(nil), aggregatePlan.Ceded...),
+		AggregateCeded:   append([]string(nil), aggregatePlan.CededEntries...),
+		AggregateRemoved: aggregatePlan.RemovedEntries,
 	}
 	for rel := range aggregatePlan.Writes {
 		result.Writes = append(result.Writes, aggregateState[rel])
-		result.Backups = append(result.Backups, preparedAggregates[rel])
+		result.Generations = append(result.Generations, preparedAggregates[rel])
 	}
 	sort.Slice(result.Writes, func(i, j int) bool { return result.Writes[i].Path < result.Writes[j].Path })
-	sort.Slice(result.Backups, func(i, j int) bool { return result.Backups[i].Path < result.Backups[j].Path })
+	sort.Slice(result.Generations, func(i, j int) bool { return result.Generations[i].Path < result.Generations[j].Path })
 	for _, ceded := range planned.Ceded {
 		if _, proven := provenParents[ceded.File.Path]; proven {
 			result.Ceded = append(result.Ceded, ceded.File.Path)

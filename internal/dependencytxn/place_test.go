@@ -13,10 +13,30 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
+
+func TestPlaceAggregateGenerationKeyAndSafetyDiscriminator(t *testing.T) {
+	const want = "c8855c4551bda878c0c642636fa608deaf1ec6bd46582d7e39bce01bd5e7e013"
+	key := PlaceAggregateGenerationKey("deadbeef", 0o644)
+	if key != want {
+		t.Fatalf("place aggregate generation key = %s, want %s", key, want)
+	}
+	aggregate := placeWriteIntent{
+		SourcePath: PlaceAggregateSource, GenerationKey: key, Digest: "deadbeef", Mode: 0o644,
+	}
+	if !aggregate.safetyAggregate() {
+		t.Fatal("aggregate generation was not classified for safety backup")
+	}
+	ordinary := aggregate
+	ordinary.GenerationKey = Digest([]byte("ordinary package file"))
+	if ordinary.safetyAggregate() {
+		t.Fatal("ordinary package file with aggregate source label was classified as an aggregate generation")
+	}
+}
 
 type placeStateFixture struct {
 	CanonicalRoot    string `json:"canonical_root"`
@@ -387,6 +407,82 @@ func TestPlaceCommitPublishesGenerationAndOwnership(t *testing.T) {
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("pending generation keys = %v, %v", keys, err)
 	}
+}
+
+func TestPlaceSafetyRootScopePrecedesParticipantLocks(t *testing.T) {
+	makeAggregatePlan := func(t *testing.T) (string, string, PlacePlan, string) {
+		t.Helper()
+		root, stateDir, plan := newPlaceFixture(t, false)
+		source, err := os.ReadFile(filepath.Join(filepath.Dir(stateDir), "packages",
+			plan.Writes[0].GenerationKey, filepath.FromSlash(plan.Writes[0].SourcePath)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.Writes[0].SourcePath = PlaceAggregateSource
+		plan.Writes[0].GenerationKey = PlaceAggregateGenerationKey(plan.Writes[0].Digest, plan.Writes[0].Mode)
+		sourcePath := filepath.Join(filepath.Dir(stateDir), "packages", plan.Writes[0].GenerationKey, PlaceAggregateSource)
+		if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sourcePath, source, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(sourcePath, plan.Writes[0].Mode); err != nil {
+			t.Fatal(err)
+		}
+		return root, stateDir, plan, filepath.Join(root, filepath.FromSlash(plan.Writes[0].Path))
+	}
+	newOption := func(path string, calls *int) Option {
+		return WithPlaceSafetyBackups(PlaceSafetyBackups{
+			WithRoot: func(ctx context.Context, backup PlaceSafetyBackup, fn func(PlaceSafetyBackups) error) error {
+				lockCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+				err := WithPathLock(lockCtx, path, func() error { return nil })
+				cancel()
+				if err != nil {
+					return fmt.Errorf("root scope entered after participant lock: %w", err)
+				}
+				(*calls)++
+				return fn(PlaceSafetyBackups{
+					Prepare:   func(PlaceSafetyBackup, []byte) error { return nil },
+					Published: func(PlaceSafetyBackup) error { return nil },
+					Abandon:   func(PlaceSafetyBackup) error { return nil },
+				})
+			},
+		})
+	}
+
+	t.Run("commit", func(t *testing.T) {
+		_, stateDir, plan, path := makeAggregatePlan(t)
+		calls := 0
+		if _, err := CommitPlace(context.Background(), stateDir, plan, newOption(path, &calls)); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 {
+			t.Fatalf("root scope calls = %d, want 1", calls)
+		}
+	})
+	t.Run("recovery", func(t *testing.T) {
+		_, stateDir, plan, path := makeAggregatePlan(t)
+		calls := 0
+		crash := errors.New("stop after publication")
+		_, err := CommitPlace(context.Background(), stateDir, plan,
+			newOption(path, &calls),
+			WithFaultHook(func(point FaultPoint) error {
+				if point.Stage == FaultPlaceAfterPublish {
+					return crash
+				}
+				return nil
+			}))
+		if !errors.Is(err, crash) {
+			t.Fatalf("interrupted commit = %v, want injected post-publication fault", err)
+		}
+		if err := Recover(context.Background(), stateDir, newOption(path, &calls)); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 2 {
+			t.Fatalf("root scope calls across commit/recovery = %d, want 2", calls)
+		}
+	})
 }
 
 func TestPlaceCommitsOwnershipWithoutTargetOperations(t *testing.T) {

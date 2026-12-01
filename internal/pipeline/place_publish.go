@@ -35,45 +35,34 @@ type placeUpsert struct {
 	sourceFiles map[string]targetprofile.PackageFile
 }
 
-type preparedPlaceUpserts struct {
-	profile              targetprofile.Profile
-	stateDir             string
-	upserts              map[string]placeUpsert
-	ceded                []string
-	plan                 dependencytxn.PlacePlan
-	changed              bool
-	profileAggregates    materialize.ProfileAggregatePlan
-	aggregateGenerations map[string]dependencytxn.Generation
-	aggregateModes       map[string]fs.FileMode
-	aggregateParents     map[string]fsboundary.Identity
-	aggregateBackups     []placeAggregateBackup
+type placeCommitResult struct {
+	dependencytxn.PlaceResult
+	refused map[string][]string
 }
 
-type placeAggregateBackup struct {
+type preparedPlaceUpserts struct {
+	profile                  targetprofile.Profile
+	stateDir                 string
+	upserts                  map[string]placeUpsert
+	ceded                    []string
+	plan                     dependencytxn.PlacePlan
+	changed                  bool
+	profileAggregates        materialize.ProfileAggregatePlan
+	aggregateGenerations     map[string]dependencytxn.Generation
+	aggregateModes           map[string]fs.FileMode
+	aggregateParents         map[string]fsboundary.Identity
+	aggregatePlanGenerations []placeAggregateGeneration
+}
+
+type placeAggregateGeneration struct {
 	Path       string
-	Expected   dependencytxn.Generation
-	Raw        []byte
 	Desired    []byte
 	Mode       fs.FileMode
 	Generation packagegen.Generation
 }
 
-func backupPlaceAggregateSnapshots(store *ownership.Store, root string, backups []placeAggregateBackup) error {
-	sort.Slice(backups, func(i, j int) bool { return backups[i].Path < backups[j].Path })
-	for _, backup := range backups {
-		if _, err := store.BackupPlaceSnapshot(
-			backup.Path, filepath.Join(root, filepath.FromSlash(backup.Path)), backup.Expected, backup.Raw,
-		); err != nil {
-			return fmt.Errorf("safety backup for aggregate %s: %w", backup.Path, err)
-		}
-	}
-	return nil
-}
-
-func publishPlaceAggregatesUnderPackagesLock(store *ownership.Store, root string, aggregates []placeAggregateBackup) error {
-	if err := backupPlaceAggregateSnapshots(store, root, aggregates); err != nil {
-		return err
-	}
+func publishPlaceAggregateGenerationsUnderPackagesLock(aggregates []placeAggregateGeneration) error {
+	sort.Slice(aggregates, func(i, j int) bool { return aggregates[i].Path < aggregates[j].Path })
 	for _, aggregate := range aggregates {
 		generation, err := packagegen.PublishPlaceAggregateUnderPackagesLock(aggregate.Desired, aggregate.Mode)
 		if err != nil {
@@ -94,9 +83,9 @@ func CommitPlaceUpserts(
 	profileBytes []byte,
 	environment targetprofile.ApprovalEnvironment,
 	packages []marketplace.ResolvedPlacePackage,
-) (result dependencytxn.PlaceResult, retErr error) {
-	result, _, retErr = commitPlaceChanges(ctx, binding, profileBytes, environment, packages, false)
-	return result, retErr
+) (dependencytxn.PlaceResult, error) {
+	committed, _, err := commitPlaceChanges(ctx, binding, profileBytes, environment, packages, false)
+	return committed.PlaceResult, err
 }
 
 func commitPlaceChanges(
@@ -107,7 +96,7 @@ func commitPlaceChanges(
 	packages []marketplace.ResolvedPlacePackage,
 	pruneDeselected bool,
 	assertions ...dependencytxn.ReadAssertion,
-) (result dependencytxn.PlaceResult, ceded []string, retErr error) {
+) (result placeCommitResult, ceded []string, retErr error) {
 	slog.Debug("place upsert transaction started", "target_id", binding.Profile.TargetID, "packages", len(packages))
 	defer func() {
 		if retErr != nil {
@@ -116,18 +105,19 @@ func commitPlaceChanges(
 	}()
 	prepared, err := preparePlaceChanges(ctx, binding, profileBytes, environment, packages, pruneDeselected, nil)
 	if err != nil {
-		return dependencytxn.PlaceResult{}, nil, err
+		return placeCommitResult{}, nil, err
 	}
 	if !prepared.changed {
 		result.Warnings = placeAggregateWarnings(prepared.profileAggregates)
+		result.refused = prepared.profileAggregates.Refused
 		return result, append([]string(nil), prepared.ceded...), nil
 	}
 	if len(assertions) > 0 {
 		if !pruneDeselected {
-			return dependencytxn.PlaceResult{}, nil, fmt.Errorf("place selection assertions require explicit deselection mode")
+			return placeCommitResult{}, nil, fmt.Errorf("place selection assertions require explicit deselection mode")
 		}
 		if err := dependencytxn.ValidateReadAssertions(assertions); err != nil {
-			return dependencytxn.PlaceResult{}, nil, err
+			return placeCommitResult{}, nil, err
 		}
 	}
 	err = packagegen.WithPackagesLock(ctx, func() error {
@@ -140,12 +130,8 @@ func commitPlaceChanges(
 		if err := dependencytxn.CheckPending(prepared.stateDir); err != nil {
 			return err
 		}
-		if len(prepared.aggregateBackups) > 0 {
-			store, err := ownership.Open(binding.CanonicalRoot, ownership.WithStateRoot(binding.CanonicalStateRoot))
-			if err != nil {
-				return err
-			}
-			if err := publishPlaceAggregatesUnderPackagesLock(store, binding.CanonicalRoot, prepared.aggregateBackups); err != nil {
+		if len(prepared.aggregatePlanGenerations) > 0 {
+			if err := publishPlaceAggregateGenerationsUnderPackagesLock(prepared.aggregatePlanGenerations); err != nil {
 				return err
 			}
 		}
@@ -169,13 +155,15 @@ func commitPlaceChanges(
 		if len(assertions) > 0 {
 			commitOptions = append(commitOptions, dependencytxn.WithReadAssertions(assertions))
 		}
-		result, err = dependencytxn.CommitPlace(ctx, prepared.stateDir, prepared.plan, commitOptions...)
+		commitOptions = append(commitOptions, ownership.PlaceSafetyBackupOption())
+		result.PlaceResult, err = dependencytxn.CommitPlace(ctx, prepared.stateDir, prepared.plan, commitOptions...)
 		return err
 	})
 	if err != nil {
-		return dependencytxn.PlaceResult{}, nil, err
+		return placeCommitResult{}, nil, err
 	}
 	result.Warnings = placeAggregateWarnings(prepared.profileAggregates)
+	result.refused = prepared.profileAggregates.Refused
 	ceded = placeCededPaths(prepared.ceded, prepared.plan.Prunes, result.Retained)
 	slog.Info("place upsert transaction committed", "target_id", binding.Profile.TargetID, "packages", len(prepared.upserts), "changed_paths", len(result.Changed))
 	return result, ceded, nil
@@ -350,20 +338,16 @@ func preparePlaceChanges(
 	aggregatePackages := make([]materialize.ProfileAggregatePackage, 0, len(upserts))
 	aggregatePaths := make(map[string]struct{})
 	for id, upsert := range upserts {
-		hasFragment := false
 		for _, file := range upsert.input.Files {
 			if file.Aggregate == "" {
 				continue
 			}
-			hasFragment = true
 			aggregatePaths[file.DestinationPath] = struct{}{}
 		}
-		if hasFragment {
-			aggregatePackages = append(aggregatePackages, materialize.ProfileAggregatePackage{
-				ID: id, Kind: upsert.owner.Kind, ProfileDigest: upsert.owner.Binding.ProfileDigest,
-				Files: upsert.input.Files,
-			})
-		}
+		aggregatePackages = append(aggregatePackages, materialize.ProfileAggregatePackage{
+			ID: id, Kind: upsert.owner.Kind, ProfileDigest: upsert.owner.Binding.ProfileDigest,
+			Files: upsert.input.Files,
+		})
 	}
 	for _, entry := range current.ProfileEntries {
 		aggregatePaths[entry.File] = struct{}{}
@@ -390,6 +374,9 @@ func preparePlaceChanges(
 		} else {
 			parent, err := root.OpenPath(filepath.FromSlash(parentPath))
 			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) && !aggregateGenerations[rel].Exists {
+					continue
+				}
 				return prepared, fmt.Errorf("open target-profile aggregate parent %s: %w", parentPath, err)
 			}
 			aggregateParents[rel] = parent.Identity()
@@ -434,9 +421,8 @@ func preparePlaceChanges(
 	prepared.aggregateGenerations = aggregateGenerations
 	prepared.aggregateModes = aggregateModes
 	prepared.aggregateParents = aggregateParents
-	aggregateSources := make(map[string]placeAggregateBackup, len(aggregatePlan.Writes))
+	aggregateSources := make(map[string]placeAggregateGeneration, len(aggregatePlan.Writes))
 	for rel := range aggregatePlan.Writes {
-		document := documents[rel]
 		mode := aggregateModes[rel]
 		if mode == 0 {
 			mode = 0o600
@@ -446,11 +432,11 @@ func preparePlaceChanges(
 		if err != nil {
 			return prepared, fmt.Errorf("plan place aggregate generation %s: %w", rel, err)
 		}
-		aggregate := placeAggregateBackup{
-			Path: rel, Expected: aggregateGenerations[rel], Raw: append([]byte(nil), document.Bytes...),
+		aggregate := placeAggregateGeneration{
 			Desired: append([]byte(nil), next...), Mode: mode, Generation: generation,
 		}
-		prepared.aggregateBackups = append(prepared.aggregateBackups, aggregate)
+		aggregate.Path = rel
+		prepared.aggregatePlanGenerations = append(prepared.aggregatePlanGenerations, aggregate)
 		aggregateSources[rel] = aggregate
 	}
 	desiredPackages := make([]place.Package, 0, len(placeByID))
@@ -505,7 +491,6 @@ func preparePlaceChanges(
 		if len(pruneByPath) != 0 || len(cededByPath) != 0 {
 			return prepared, fmt.Errorf("combined place plan differs from proven deselection plan")
 		}
-		ceded = append(ceded, deselection.AggregateCeded...)
 		sort.Strings(ceded)
 		ceded = slices.Compact(ceded)
 	} else if len(plan.Removes) != 0 || len(plan.Ceded) != 0 {
@@ -519,14 +504,18 @@ func preparePlaceChanges(
 		return prepared, err
 	}
 	for rel, next := range aggregatePlan.Writes {
-		parent := aggregateParents[rel]
 		aggregate := aggregateSources[rel]
-		writes = append(writes, dependencytxn.PlaceWrite{
+		write := dependencytxn.PlaceWrite{
 			Path: rel, GenerationKey: aggregate.Generation.Key, SourcePath: packagegen.PlaceAggregateSource,
 			Expected: aggregateGenerations[rel], ExpectedMode: aggregateModes[rel],
 			Digest: dependencytxn.Digest(next), Size: int64(len(next)), Mode: aggregate.Mode,
-			Parent: &parent,
-		})
+		}
+		if parent, exists := aggregateParents[rel]; exists {
+			write.Parent = &parent
+		} else {
+			write.ParentCreated = true
+		}
+		writes = append(writes, write)
 	}
 	for id, upsert := range upserts {
 		ownerByID[id] = upsert.owner

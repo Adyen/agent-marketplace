@@ -277,11 +277,11 @@ func (s *Store) BackupPreparedMutation(m Mutation) (string, error) {
 		if _, _, err := s.preparedMutationRecord(m, snapshot, &emptySatisfactions); err != nil {
 			return err
 		}
-		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(m.Rel, m.AbsFile, snapshot.currentGeneration+1, m.Reason, m.Entries, snapshot.raw, snapshot.priorAbsent)
+		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(m.Rel, m.AbsFile, snapshot.currentGeneration+1, m.Reason, m.Entries, snapshot.raw, snapshot.priorAbsent, "")
 		if err != nil {
 			return err
 		}
-		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel))
+		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel), m.Rel)
 	})
 	return backupPath, err
 }
@@ -318,12 +318,12 @@ func (s *Store) BackupPreparedMutationSnapshot(m Mutation, snapshot StateSnapsho
 	err := s.withMutation("backup-prepared-mutation", func() error {
 		var err error
 		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(
-			m.Rel, m.AbsFile, m.ExpectPriorGeneration+1, m.Reason, m.Entries, raw, priorAbsent,
+			m.Rel, m.AbsFile, m.ExpectPriorGeneration+1, m.Reason, m.Entries, raw, priorAbsent, "",
 		)
 		if err != nil {
 			return err
 		}
-		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel))
+		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel), m.Rel)
 	})
 	return backupPath, err
 }

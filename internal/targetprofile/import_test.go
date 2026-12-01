@@ -222,6 +222,26 @@ mapping_digest: "` + imported.Binding.DeliveryMappingDigest + `"
 	}
 }
 
+// spec: target-profile-import/invalid-or-mismatched-package-identity-refuses
+func TestImportLocalPackageRejectsFragmentForUnknownKind(t *testing.T) {
+	profileBytes := profileWithAggregateDeclarations()
+	source := t.TempDir()
+	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
+target_id: invented-app
+kind: invented-app/unknown
+name: sample-shortcuts
+fragments:
+  - aggregate: keys
+    source_path: keys.json
+`)
+	_, err := ImportLocalPackage(profileBytes, source, manifest, importTestLimits())
+	var importErr *ImportError
+	if !errors.As(err, &importErr) || importErr.Code != "target.import.destination-invalid" ||
+		importErr.Path != "manifest.kind" || importErr.LiteralPath {
+		t.Fatalf("ImportLocalPackage() error = %#v, want destination-invalid at manifest.kind", err)
+	}
+}
+
 func TestImportLocalPackageRejectsWholeFileMappingToUnboundAggregate(t *testing.T) {
 	profileBytes := []byte(strings.Replace(string(profileWithAggregateDeclarations()),
 		"verify: initial-load, aggregates: [keys]}", "verify: initial-load, support_files: [keys.json]}", 1))
@@ -252,15 +272,21 @@ fragments:
   - aggregate: keys
     source_path: keys.json
 `)
+	exactAllowlist := []byte(strings.Replace(
+		string(profileBytes), `"mod:*"`, `"mod:My_Layout-2.0"`, 1,
+	))
 	tests := []struct {
 		name      string
 		container string
+		profile   []byte
 		accept    bool
 	}{
-		{"unkeyed list", "shells", false},
-		{"container with spaces", "mod:my layout", false},
-		{"container exceeds ownership token limit", "mod:" + strings.Repeat("a", 125), false},
-		{"valid scoped container", "mod:My_Layout-2.0", true},
+		{"unkeyed list", "shells", profileBytes, false},
+		{"container with spaces", "mod:my layout", profileBytes, false},
+		{"container exceeds ownership token limit", "mod:" + strings.Repeat("a", 125), profileBytes, false},
+		{"valid scoped container", "mod:My_Layout-2.0", profileBytes, true},
+		{"exact allowlisted scoped container", "mod:My_Layout-2.0", exactAllowlist, true},
+		{"valid but not exact allowlisted scoped container", "mod:Other", exactAllowlist, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,7 +295,7 @@ fragments:
 			if err := os.WriteFile(filepath.Join(source, "keys.json"), fragment, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			_, err := ImportLocalPackage(profileBytes, source, manifest, importTestLimits())
+			_, err := ImportLocalPackage(tt.profile, source, manifest, importTestLimits())
 			if tt.accept {
 				if err != nil {
 					t.Fatalf("ImportLocalPackage() rejected valid container %q: %v", tt.container, err)
