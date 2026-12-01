@@ -82,7 +82,7 @@ When sync, update, or a Marketplace install changes owned hooks, diagnostics ope
 | Jump to top / bottom | `g` or `home` / `G` or `end` |
 | Fuzzy search | `/` |
 | Apply / clear search | `enter` / `esc` |
-| Install from an unconfigured source | `i` |
+| Add custom source | `i` |
 | Open the resource's scope dialog, or the section bulk-toggle dialog on a section header | `space` |
 | Open View settings (grouping) | `v` |
 | View resource details or cached files | `enter` |

@@ -8,4 +8,4 @@
 
 - [x] 2.1 Add spec-annotated Go tests in `internal/tui/palette_test.go`, `internal/tui/footer_hints_test.go`, and `internal/tui/install_source_test.go`.
 - [x] 2.2 Update/extend a real-terminal TUI QA journey under `tools/tui-qa/tests/` proving the new label and palette launch flow, and update `tools/tui-qa/README.md`.
-- [ ] 2.3 Run `make validate`, `make spec-check`, and `make tui-qa`.
+- [x] 2.3 Run `make validate`, `make spec-check`, and `make tui-qa`.
