@@ -154,7 +154,7 @@ func syncRegisterUpserts(
 					transition = "verify"
 				}
 			}
-			intent, err := registerIntent(binding, kindProfileFor(profile, item.kind), profileBytes,
+			intent, err := registerIntent(binding, profileBytes,
 				item.resolved.Entry.InstanceID, string(item.resolved.Pin.RegistryID), item.kind, item.name,
 				item.input.Binding, item.registrationID, transition, previousPath, item.generation.Path,
 				previousKey, item.generation.Key, ownershipFile, reads)
@@ -195,7 +195,7 @@ func syncRegisterUpserts(
 			if err != nil {
 				return err
 			}
-			intent, err := registerIntent(binding, kind, profileBytes, previous.MarketplaceID, previous.RegistryID,
+			intent, err := registerIntent(binding, profileBytes, previous.MarketplaceID, previous.RegistryID,
 				previous.Kind, previous.Name, previous.Binding, previous.RegistrationID, "unregister",
 				previous.Path, "", previous.GenerationKey, "", ownershipFile, reads)
 			if err != nil {
@@ -279,14 +279,8 @@ func checkRegisterPackages(
 	return !slices.Equal(actual, selected), nil
 }
 
-func kindProfileFor(profile targetprofile.Profile, kind string) targetprofile.Kind {
-	_, local, _ := nameutil.SplitPlaceKind(kind)
-	return profile.Kinds[local]
-}
-
 func registerIntent(
 	binding targetprofile.ApprovalBinding,
-	kind targetprofile.Kind,
 	profileBytes []byte,
 	marketplaceID, registryID, packageKind, packageName string,
 	packageBinding targetprofile.Binding,

@@ -20,7 +20,6 @@ type PreparedRegisterRetirement struct {
 	preview       PlaceRetirementPreview
 	stateDir      string
 	binding       targetprofile.ApprovalBinding
-	profile       targetprofile.Profile
 	profileBytes  []byte
 	reads         []dependencytxn.ReadAssertion
 	installations []ownership.RegisterInstallation
@@ -58,24 +57,11 @@ func PrepareRegisterRetirement(ctx context.Context, installationID string) (Prep
 	if err != nil {
 		return PreparedRegisterRetirement{}, fmt.Errorf("target.register.installation-unavailable: %w", err)
 	}
-	owner, err := ownership.Open(rootPath, ownership.WithStateRoot(stateRoot))
+	owner, snapshot, projection, err := registerRetirementSnapshot(rootPath, stateRoot)
 	if err != nil {
 		return PreparedRegisterRetirement{}, err
 	}
-	snapshot, err := owner.SnapshotState()
-	if err != nil {
-		return PreparedRegisterRetirement{}, err
-	}
-	projection, err := owner.RegisterFromSnapshot(snapshot)
-	if err != nil {
-		return PreparedRegisterRetirement{}, err
-	}
-	var installations []ownership.RegisterInstallation
-	for _, item := range projection.Installations {
-		if item.InstallationID == installationID {
-			installations = append(installations, item)
-		}
-	}
+	installations := retirementInstallations(projection, installationID)
 	if len(installations) == 0 {
 		return PreparedRegisterRetirement{}, ErrNoRegisterInstallation
 	}
@@ -133,10 +119,28 @@ func PrepareRegisterRetirement(ctx context.Context, installationID string) (Prep
 		preview.Remove = append(preview.Remove, remove...)
 	}
 	return PreparedRegisterRetirement{
-		preview: preview, stateDir: stateDir, binding: approval.binding, profile: profile,
+		preview: preview, stateDir: stateDir, binding: approval.binding,
 		profileBytes: append([]byte(nil), approval.raw...), reads: append([]dependencytxn.ReadAssertion(nil), approval.reads...),
 		installations: installations, place: place,
 	}, nil
+}
+
+func registerRetirementSnapshot(
+	rootPath, stateRoot string,
+) (*ownership.Store, ownership.StateSnapshot, ownership.RegisterProjection, error) {
+	owner, err := ownership.Open(rootPath, ownership.WithStateRoot(stateRoot))
+	if err != nil {
+		return nil, ownership.StateSnapshot{}, ownership.RegisterProjection{}, err
+	}
+	snapshot, err := owner.SnapshotState()
+	if err != nil {
+		return nil, ownership.StateSnapshot{}, ownership.RegisterProjection{}, err
+	}
+	projection, err := owner.RegisterFromSnapshot(snapshot)
+	if err != nil {
+		return nil, ownership.StateSnapshot{}, ownership.RegisterProjection{}, err
+	}
+	return owner, snapshot, projection, nil
 }
 
 func CommitPreparedRegisterRetirement(ctx context.Context, prepared PreparedRegisterRetirement) error {
@@ -146,48 +150,38 @@ func CommitPreparedRegisterRetirement(ctx context.Context, prepared PreparedRegi
 	}
 	if current.stateDir != prepared.stateDir || !reflect.DeepEqual(current.binding, prepared.binding) ||
 		!reflect.DeepEqual(current.installations, prepared.installations) ||
-		!reflect.DeepEqual(current.preview, prepared.preview) {
+		!reflect.DeepEqual(current.preview, prepared.preview) ||
+		!reflect.DeepEqual(current.reads, prepared.reads) {
 		return fmt.Errorf("target.register.retirement-context-changed: recorded installation changed during confirmation")
 	}
+	if (current.place == nil) != (prepared.place == nil) {
+		return fmt.Errorf("target.register.retirement-context-changed: place retirement content changed during confirmation")
+	}
 	if current.place != nil {
-		if _, err := CommitPreparedPlaceRetirement(ctx, *current.place); err != nil {
+		if err := preflightMixedRegisterRetirement(ctx, current); err != nil {
 			return err
 		}
-		current, err = PrepareRegisterRetirement(ctx, prepared.preview.InstallationID)
-		if err != nil {
+		if _, err := CommitPreparedPlaceRetirement(ctx, *prepared.place); err != nil {
 			return err
-		}
-		if current.stateDir != prepared.stateDir || !reflect.DeepEqual(current.binding, prepared.binding) ||
-			!reflect.DeepEqual(current.installations, prepared.installations) ||
-			!reflect.DeepEqual(current.reads, prepared.reads) {
-			return fmt.Errorf("target.register.retirement-context-changed: register ownership changed during place retirement")
 		}
 	}
 	return packagegen.WithPackagesLock(ctx, func() error {
-		owner, err := ownership.Open(current.preview.CanonicalRoot, ownership.WithStateRoot(current.preview.StateRoot))
+		owner, snapshot, projection, err := registerRetirementSnapshot(
+			current.preview.CanonicalRoot, current.preview.StateRoot,
+		)
 		if err != nil {
 			return err
 		}
-		snapshot, err := owner.SnapshotState()
-		if err != nil {
-			return err
-		}
-		projection, err := owner.RegisterFromSnapshot(snapshot)
-		if err != nil {
-			return err
+		if !reflect.DeepEqual(retirementInstallations(projection, current.preview.InstallationID), current.installations) {
+			return fmt.Errorf("target.register.retirement-context-changed: register ownership changed under lock")
 		}
 		for _, item := range current.installations {
-			if actual := findRegisterInstallation(projection.Installations, item.RegistrationID); !reflect.DeepEqual(actual, &item) {
-				return fmt.Errorf("target.register.retirement-context-changed: register ownership changed under lock")
-			}
-			_, localKind, _ := nameutil.SplitPlaceKind(item.Kind)
-			kind := current.profile.Kinds[localKind]
 			next := ownership.RegisterProjection{Installations: removeRegisterInstallation(projection.Installations, item.RegistrationID)}
 			ownershipFile, err := owner.PrepareRegister(snapshot, next)
 			if err != nil {
 				return err
 			}
-			intent, err := registerIntent(current.binding, kind, current.profileBytes,
+			intent, err := registerIntent(current.binding, current.profileBytes,
 				item.MarketplaceID, item.RegistryID, item.Kind, item.Name, item.Binding,
 				item.RegistrationID, "retire", item.Path, "", item.GenerationKey, "",
 				ownershipFile, current.reads)
@@ -210,11 +204,43 @@ func CommitPreparedRegisterRetirement(ctx context.Context, prepared PreparedRegi
 	})
 }
 
-func findRegisterInstallation(items []ownership.RegisterInstallation, id string) *ownership.RegisterInstallation {
-	for index := range items {
-		if items[index].RegistrationID == id {
-			return &items[index]
+func preflightMixedRegisterRetirement(ctx context.Context, current PreparedRegisterRetirement) error {
+	owner, snapshot, projection, err := registerRetirementSnapshot(
+		current.preview.CanonicalRoot, current.preview.StateRoot,
+	)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(retirementInstallations(projection, current.preview.InstallationID), current.installations) {
+		return fmt.Errorf("target.register.retirement-context-changed: register ownership changed before inventory preflight")
+	}
+	ownershipFile, err := owner.PrepareRegister(snapshot, projection)
+	if err != nil {
+		return err
+	}
+	for _, item := range current.installations {
+		intent, err := registerIntent(current.binding, current.profileBytes,
+			item.MarketplaceID, item.RegistryID, item.Kind, item.Name, item.Binding,
+			item.RegistrationID, "verify", item.Path, item.Path, item.GenerationKey, item.GenerationKey,
+			ownershipFile, current.reads)
+		if err != nil {
+			return err
+		}
+		if err := dependencytxn.CommitRegister(ctx, current.stateDir, intent); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func retirementInstallations(
+	projection ownership.RegisterProjection, id string,
+) []ownership.RegisterInstallation {
+	var result []ownership.RegisterInstallation
+	for _, item := range projection.Installations {
+		if item.InstallationID == id {
+			result = append(result, item)
+		}
+	}
+	return result
 }

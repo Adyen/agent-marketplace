@@ -51,6 +51,7 @@ kinds:
     register: [example-app-host, register, --id, "{id}", --path, "{path}"]
     unregister: [example-app-host, unregister, "{id}"]
     inventory: {command: [example-app-host, inventory], items: items, id: id, path: path}
+  asset: {deliver: place, into: [assets/]}
 `)
 	packageRevision := `target_id: example-app
 kind: example-app/extension
@@ -59,11 +60,20 @@ files:
   - source_path: registration.json
     destination_path: registration.json
 `
+	placePackageRevision := `target_id: example-app
+kind: example-app/asset
+name: example
+files:
+  - source_path: example.txt
+    destination_path: assets/example.txt
+`
 	profilePath := "-example-app.yaml"
 	repoFiles := map[string]string{
 		profilePath: strings.TrimSuffix(string(profile), "\n"),
 		"packages/example-app/extension/sample/agent-marketplace.yaml":    packageRevision,
 		"packages/example-app/extension/sample/payload/registration.json": `{"id":"sample"}`,
+		"packages/example-app/asset/example/agent-marketplace.yaml":       placePackageRevision,
+		"packages/example-app/asset/example/payload/example.txt":          "place payload",
 		"skills/register-fixture/SKILL.md":                                "---\nname: register-fixture\ndescription: E2E source layout fixture\n---\n",
 	}
 	env.CreateBareRepo("register-e2e", repoFiles)
@@ -91,7 +101,14 @@ host_package_assessment_profiles:
       target_id: example-app
       source_id: %q
       revision_digest: %q
-`, profileSourceID, profileRevision)
+  - registry_id: register-source-id
+    kind: example-app/asset
+    name: example
+    profile_identity:
+      target_id: example-app
+      source_id: %q
+      revision_digest: %q
+`, profileSourceID, profileRevision, profileSourceID, profileRevision)
 	closeErr := configFile.Close()
 	if writeErr != nil {
 		t.Fatal(writeErr)
@@ -106,30 +123,8 @@ host_package_assessment_profiles:
 	marketplace := httptest.NewServer(mpapi.NewServer(marketplaceConfigValue, meta, blobs).PublicHandler())
 	defer marketplace.Close()
 
-	latestRequest, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		marketplace.URL+"/api/v1/resources/register-source-id/example-app%2Fextension/sample", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	latestRequest.Header.Set("X-Agent-Marketplace-Features", mpapi.TargetProfilePlaceFeature)
-	latestResponse, err := http.DefaultClient.Do(latestRequest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	latestBytes, err := io.ReadAll(latestResponse.Body)
-	_ = latestResponse.Body.Close()
-	if err != nil || latestResponse.StatusCode != http.StatusOK {
-		t.Fatalf("latest package status/body = %d/%s (%v)", latestResponse.StatusCode, latestBytes, err)
-	}
-	var latest struct {
-		ContentDigest string `json:"content_digest"`
-	}
-	if err := json.Unmarshal(latestBytes, &latest); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(latest.ContentDigest, "sha256:") {
-		t.Fatalf("latest package digest = %q", latest.ContentDigest)
-	}
+	latestDigest := latestRegisterPackageDigest(t, marketplace.URL, "register-source-id", "example-app/extension", "sample")
+	placeDigest := latestRegisterPackageDigest(t, marketplace.URL, "register-source-id", "example-app/asset", "example")
 
 	consumerConfig := fmt.Sprintf(`apiVersion: agent-marketplace/v4
 targets: [factory]
@@ -140,7 +135,8 @@ resources:
     include:
       - register-source/target-profile/example-app: {revision: %q}
       - register-source/example-app%%2Fextension/sample: {revision: %q}
-`, marketplace.URL, profileRevision, latest.ContentDigest)
+      - register-source/example-app%%2Fasset/example: {revision: %q}
+`, marketplace.URL, profileRevision, latestDigest, placeDigest)
 	env.WriteFile("/root/.agents/config.yaml", consumerConfig)
 	inventory := filepath.Join(env.home, "host-inventory.json")
 	log := filepath.Join(env.home, "host.log")
@@ -243,6 +239,58 @@ resources:
 	if err != nil || !bytes.Equal(logBeforeReadOnly, logAfterReadOnly) {
 		t.Fatalf("read-only command replayed host operations: %v", err)
 	}
+
+	desiredPath := readRegisterInventory(t, inventory).Items[0].Path
+	placeFilePath := filepath.Join(canonicalTargetRoot, "assets", "example.txt")
+	pendingPlaceFile := captureRegisterFile(t, placeFilePath)
+	pendingJournalPath, pendingJournal := pendingRegisterJournal(t, env.home)
+	pendingOwnership := captureRegisterFile(t, ownershipPath)
+	movedGenerationPath := filepath.Join(filepath.Dir(desiredPath), ".unavailable-"+filepath.Base(desiredPath))
+	if err := os.Rename(desiredPath, movedGenerationPath); err != nil {
+		t.Fatal(err)
+	}
+	assertGenerationUnavailable := func() {
+		logBefore, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := env.RunAMWithEnv(commandEnv, "sync")
+		if result.ExitCode == 0 || !strings.Contains(result.Combined, "target.register.generation-unavailable") {
+			t.Fatalf("sync with unavailable desired generation = %+v", result)
+		}
+		logAfter, err := os.ReadFile(log)
+		if err != nil || bytes.Count(logAfter, []byte("register ")) != bytes.Count(logBefore, []byte("register ")) {
+			t.Fatalf("unavailable generation invoked register: %s, %v", logAfter, err)
+		}
+		ownershipAfter := captureRegisterFile(t, ownershipPath)
+		if !sameRegisterFile(ownershipAfter, pendingOwnership) {
+			t.Fatalf("unavailable generation advanced ownership: %s", ownershipAfter.bytes)
+		}
+		placeAfter := captureRegisterFile(t, placeFilePath)
+		if !sameRegisterFile(placeAfter, pendingPlaceFile) {
+			t.Fatalf("unavailable generation changed place file: %q", placeAfter.bytes)
+		}
+		journalAfter := captureRegisterFile(t, pendingJournalPath)
+		if !sameRegisterFile(journalAfter, pendingJournal) {
+			t.Fatalf("unavailable generation changed pending journal: %s", journalAfter.bytes)
+		}
+	}
+	assertGenerationUnavailable()
+	if err := os.Rename(movedGenerationPath, desiredPath); err != nil {
+		t.Fatal(err)
+	}
+	registrationPath := filepath.Join(desiredPath, "registration.json")
+	registrationBytes, err := os.ReadFile(registrationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registrationPath, []byte("{\"id\":\"sample\" }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertGenerationUnavailable()
+	if err := os.WriteFile(registrationPath, registrationBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	recovered := env.RunAMWithEnv(commandEnv, "sync")
 	if recovered.ExitCode != 0 {
 		t.Fatalf("register recovery failed (exit %d):\n%s", recovered.ExitCode, recovered.Combined)
@@ -274,11 +322,11 @@ resources:
 	}
 	reindexed := env.RunAM("serve", "reindex", "--config", marketplaceConfig)
 	env.AssertExitCode(reindexed, 0)
-	updatedDigest := latestRegisterPackageDigest(t, marketplace.URL)
-	if updatedDigest == latest.ContentDigest {
+	updatedDigest := latestRegisterPackageDigest(t, marketplace.URL, "register-source", "example-app/extension", "sample")
+	if updatedDigest == latestDigest {
 		t.Fatalf("reindexed package digest stayed at %q after changing package content", updatedDigest)
 	}
-	updatedConfig := strings.Replace(enabledConfig, latest.ContentDigest, updatedDigest, 1)
+	updatedConfig := strings.Replace(enabledConfig, latestDigest, updatedDigest, 1)
 	env.WriteFile("/root/.agents/config.yaml", updatedConfig)
 	refreshedLock := env.RunAMWithEnv(commandEnv, "lock", "--scope", "user")
 	if refreshedLock.ExitCode != 0 {
@@ -363,6 +411,25 @@ resources:
 	logAfterBeforeUnregister, err := os.ReadFile(log)
 	if err != nil || bytes.Contains(logAfterBeforeUnregister, []byte("unregister ")) {
 		t.Fatalf("before-command crash invoked unregister: %s, %v", logAfterBeforeUnregister, err)
+	}
+
+	pendingJournalPath, pendingJournalBeforeUnregister := pendingRegisterJournal(t, env.home)
+	gcSnapshots := map[string]registerFileSnapshot{
+		inventory:          captureRegisterFile(t, inventory),
+		ownershipPath:      captureRegisterFile(t, ownershipPath),
+		log:                captureRegisterFile(t, log),
+		argvLog:            captureRegisterFile(t, argvLog),
+		pendingJournalPath: pendingJournalBeforeUnregister,
+	}
+	gcPreview := env.RunAMWithEnv(commandEnv, "gc", "--dry-run")
+	if gcPreview.ExitCode == 0 || !strings.Contains(gcPreview.Combined, "dependency.recovery-required") {
+		t.Fatalf("gc --dry-run with pending unregister = %+v, want dependency.recovery-required", gcPreview)
+	}
+	for path, before := range gcSnapshots {
+		after := captureRegisterFile(t, path)
+		if !sameRegisterFile(after, before) {
+			t.Fatalf("gc --dry-run changed %s", path)
+		}
 	}
 
 	changedRoot := maps.Clone(commandEnv)
@@ -524,6 +591,37 @@ resources:
 	if owned := readRegisterOwnership(t, ownershipPath); len(owned) != 1 {
 		t.Fatalf("non-interactive retirement changed ownership: %#v", owned)
 	}
+	placeFileBeforeRetirement := captureRegisterFile(t, placeFilePath)
+	if !placeFileBeforeRetirement.exists || string(placeFileBeforeRetirement.bytes) != "place payload\n" {
+		t.Fatalf("place package file before retirement = %q", placeFileBeforeRetirement.bytes)
+	}
+	ownershipBeforeRetirement := captureRegisterFile(t, ownershipPath)
+	inventoryBeforeRetirement := captureRegisterFile(t, inventory)
+	logBeforeRetirement := captureRegisterFile(t, log)
+	if err := writeRegisterInventory(t, inventory, "sample", "/external/replacement"); err != nil {
+		t.Fatal(err)
+	}
+	refusedRetirement, retirementTerminal, retirementErr := runTargetPlaceConfirmationWithExitError(
+		t, env, commandEnv, "target", "retire", approval.Binding.InstallationID,
+	)
+	retirementOutput := append(refusedRetirement, retirementTerminal...)
+	if retirementErr == nil || !bytes.Contains(retirementOutput, []byte("target.register.inventory-mismatch")) {
+		t.Errorf("retirement with externally replaced register path = %s, %v", retirementOutput, retirementErr)
+	}
+	logAfterRetirementRefusal := captureRegisterFile(t, log)
+	if bytes.Count(logAfterRetirementRefusal.bytes, []byte("unregister ")) !=
+		bytes.Count(logBeforeRetirement.bytes, []byte("unregister ")) {
+		t.Fatalf("mismatched retirement invoked unregister: %s", logAfterRetirementRefusal.bytes)
+	}
+	if placeAfterRetirementRefusal := captureRegisterFile(t, placeFilePath); !sameRegisterFile(placeAfterRetirementRefusal, placeFileBeforeRetirement) {
+		t.Fatalf("mismatched retirement changed place package file: %q", placeAfterRetirementRefusal.bytes)
+	}
+	if ownershipAfterRetirementRefusal := captureRegisterFile(t, ownershipPath); !sameRegisterFile(ownershipAfterRetirementRefusal, ownershipBeforeRetirement) {
+		t.Fatalf("mismatched retirement changed ownership: %s", ownershipAfterRetirementRefusal.bytes)
+	}
+	if err := os.WriteFile(inventory, inventoryBeforeRetirement.bytes, inventoryBeforeRetirement.mode); err != nil {
+		t.Fatal(err)
+	}
 	retired := runTargetPlaceConfirmation(t, env, commandEnv, "target", "retire", approval.Binding.InstallationID)
 	if !bytes.Contains(retired, []byte("Retired "+approval.Binding.InstallationID)) {
 		t.Fatalf("retirement output omitted installation ID:\n%s", retired)
@@ -537,6 +635,18 @@ resources:
 	}
 	if owned := readRegisterOwnership(t, ownershipPath); len(owned) != 0 {
 		t.Fatalf("ownership after retirement = %#v, want no register records", owned)
+	}
+	if _, err := os.Lstat(placeFilePath); !os.IsNotExist(err) {
+		t.Fatalf("place package file after retirement = %v, want absent", err)
+	}
+	var ownershipAfterRetirement struct {
+		PlacePackages    []json.RawMessage `json:"place_packages"`
+		RegisterPackages []json.RawMessage `json:"register_packages"`
+	}
+	ownershipBytesAfterRetirement, err := os.ReadFile(ownershipPath)
+	if err != nil || json.Unmarshal(ownershipBytesAfterRetirement, &ownershipAfterRetirement) != nil ||
+		len(ownershipAfterRetirement.PlacePackages) != 0 || len(ownershipAfterRetirement.RegisterPackages) != 0 {
+		t.Fatalf("ownership after retirement = %s, %v", ownershipBytesAfterRetirement, err)
 	}
 }
 
@@ -558,10 +668,49 @@ func readRegisterOwnership(t *testing.T, path string) []struct {
 	return record.RegisterPackages
 }
 
-func latestRegisterPackageDigest(t *testing.T, endpoint string) string {
+type registerFileSnapshot struct {
+	bytes  []byte
+	mode   os.FileMode
+	exists bool
+}
+
+func captureRegisterFile(t *testing.T, path string) registerFileSnapshot {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return registerFileSnapshot{}
+	}
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	return registerFileSnapshot{bytes: raw, mode: info.Mode().Perm(), exists: true}
+}
+
+func sameRegisterFile(left, right registerFileSnapshot) bool {
+	return left.exists == right.exists && left.mode == right.mode && bytes.Equal(left.bytes, right.bytes)
+}
+
+func pendingRegisterJournal(t *testing.T, home string) (string, registerFileSnapshot) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(home, ".local", "state", "agent-marketplace", "dependencies", ".dependencytxn-*.json"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("pending register journal paths = %v, %v", paths, err)
+	}
+	snapshot := captureRegisterFile(t, paths[0])
+	if !snapshot.exists {
+		t.Fatalf("pending register journal %s is absent", paths[0])
+	}
+	return paths[0], snapshot
+}
+
+func latestRegisterPackageDigest(t *testing.T, endpoint, resourceID, kind, name string) string {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		endpoint+"/api/v1/resources/register-source/example-app%2Fextension/sample", nil)
+		endpoint+"/api/v1/resources/"+url.PathEscape(resourceID)+"/"+url.PathEscape(kind)+"/"+url.PathEscape(name), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -747,15 +747,54 @@ func CheckPending(stateDir string) error {
 	return nil
 }
 
-func journalHasPlace(path string) (bool, error) {
-	raw, _, err := readRegularFile(path, maxJournalSize)
+// JournalFileReference names a destination and temporary path from a dependency journal.
+type JournalFileReference struct {
+	Path string `json:"path"`
+	Temp string `json:"temp"`
+}
+
+// ReadJournalFileReferences reads file participants without decoding operation-specific journal payloads.
+func ReadJournalFileReferences(path string) ([]JournalFileReference, error) {
+	envelope, err := readJournalEnvelope(path)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	var envelope struct {
-		Place json.RawMessage `json:"place"`
+	if len(envelope.Files) == 0 || string(envelope.Files) == "null" {
+		return nil, nil
+	}
+	var files []JournalFileReference
+	if err := json.Unmarshal(envelope.Files, &files); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+type journalEnvelope struct {
+	Place    json.RawMessage `json:"place"`
+	Register json.RawMessage `json:"register"`
+	Files    json.RawMessage `json:"files"`
+}
+
+func readJournalEnvelope(path string) (journalEnvelope, error) {
+	var envelope journalEnvelope
+	raw, _, err := readRegularFile(path, maxRegisterJournalSize)
+	if err != nil {
+		return envelope, err
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return envelope, err
+	}
+	hasPlace := len(envelope.Place) != 0 && string(envelope.Place) != "null"
+	hasRegister := len(envelope.Register) != 0 && string(envelope.Register) != "null"
+	if int64(len(raw)) > maxJournalSize && (hasPlace || !hasRegister) {
+		return envelope, fmt.Errorf("%w: file exceeds %d bytes", ErrRecoveryBlocked, maxJournalSize)
+	}
+	return envelope, nil
+}
+
+func journalHasPlace(path string) (bool, error) {
+	envelope, err := readJournalEnvelope(path)
+	if err != nil {
 		return false, err
 	}
 	return len(envelope.Place) != 0 && string(envelope.Place) != "null", nil

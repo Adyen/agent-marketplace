@@ -306,20 +306,11 @@ func ReadPendingPluginGenerationRefs() ([]PluginGenerationRef, error) {
 	}
 	var refs []PluginGenerationRef
 	for _, journalPath := range journals {
-		journalBytes, _, _, err := dependencytxn.ReadSnapshot(journalPath)
+		files, err := dependencytxn.ReadJournalFileReferences(journalPath)
 		if err != nil {
 			return nil, err
 		}
-		var journal struct {
-			Files []struct {
-				Path string `json:"path"`
-				Temp string `json:"temp"`
-			} `json:"files"`
-		}
-		if err := json.Unmarshal(journalBytes, &journal); err != nil {
-			return nil, fmt.Errorf("ownership: invalid pending dependency journal")
-		}
-		for _, file := range journal.Files {
+		for _, file := range files {
 			isPluginState := filepath.Dir(file.Path) == pluginStateDir && filepath.Ext(file.Path) == ".json"
 			if !isPluginState {
 				continue

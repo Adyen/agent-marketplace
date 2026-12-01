@@ -76,7 +76,15 @@ func GarbageCollect(ctx context.Context, dryRun bool) (report GCReport, resultEr
 	if err != nil {
 		return report, err
 	}
-	if err := RecoverDependencyTransactions(ctx); err != nil {
+	if dryRun {
+		stateDir, err := dependencytxn.StateDir()
+		if err != nil {
+			return report, err
+		}
+		if err := dependencytxn.CheckPending(stateDir); err != nil {
+			return report, err
+		}
+	} else if err := RecoverDependencyTransactions(ctx); err != nil {
 		return report, err
 	}
 	err = cache.WithExactGitNamespaceExclusiveLease(ctx, func(leaseCtx context.Context) error {

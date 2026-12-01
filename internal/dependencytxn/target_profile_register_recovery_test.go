@@ -149,17 +149,24 @@ func newRegisterTxnFixture(t *testing.T, livePath, desiredPath, mode string) reg
 	if err := targetprofile.RecordApproval(binding); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("REGISTER_TEST_MODE", modePath)
 	stateDir := filepath.Join(stateRoot, "dependencies")
 	ownerPath := filepath.Join(stateRoot, "ownership", rootkey.ForCanonicalRoot(root), "state.json")
 	marketplaceID, registryID := "test-marketplace", "test-registry"
 	var expected Generation
 	var expectedMode os.FileMode
-	profileBinding := targetprofile.Binding{
-		PackageContentDigest:  "sha256:" + strings.Repeat("1", 64),
-		DeliveryMappingDigest: "sha256:" + strings.Repeat("2", 64),
-		ProfileDigest:         identity.RevisionDigest,
-		ProfileIdentity:       identity,
+	registrationBytes := []byte(`{"id":"sample"}`)
+	if err := os.MkdirAll(desiredPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(desiredPath, "registration.json"), registrationBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	profileBinding, err := targetprofile.BuildBinding(identity, []targetprofile.PackageFile{{
+		SourcePath: "registration.json", DestinationPath: "registration.json",
+		Mode: 0o644, Bytes: registrationBytes,
+	}})
+	if err != nil {
+		t.Fatal(err)
 	}
 	installationID := registerTestInstallationID(identity.TargetID, root, stateRoot)
 	ownershipBytes := registerTestOwnershipBytes(t, root, registerTestInstallation{

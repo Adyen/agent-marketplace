@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/rootkey"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
@@ -219,7 +222,7 @@ func validateRegisterIntent(intent *RegisterIntent, stateRoot string) error {
 	}
 	_ = cwd.Close()
 	for _, role := range []string{"inventory", "register", "unregister"} {
-		if !contains(intent.Approval.CommandRoles, role) {
+		if !slices.Contains(intent.Approval.CommandRoles, role) {
 			return invalid("approval roles")
 		}
 	}
@@ -517,9 +520,7 @@ func sameRegisterRecordRemainder(previous, desired registerOwnershipRecord) bool
 	previous.Generation, desired.Generation = 0, 0
 	previous.UpdatedAt, desired.UpdatedAt = "", ""
 	previous.RegisterPackages, desired.RegisterPackages = nil, nil
-	left, leftErr := json.Marshal(previous)
-	right, rightErr := json.Marshal(desired)
-	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
+	return reflect.DeepEqual(previous, desired)
 }
 
 func withRegisterLocks(ctx context.Context, intent RegisterIntent, fn func() error) error {
@@ -561,9 +562,80 @@ func runRegisterTransition(ctx context.Context, intent RegisterIntent) error {
 		role = "unregister"
 		path = ""
 	}
+	if role == "register" {
+		if err := verifyRegisterGeneration(intent); err != nil {
+			return err
+		}
+	}
 	_, err := runRegisterHost(ctx, intent, role, path)
 	if err != nil {
 		return fmt.Errorf("target.register.command-failed: %w", err)
+	}
+	return nil
+}
+
+func verifyRegisterGeneration(intent RegisterIntent) error {
+	if intent.DesiredPath == "" {
+		return nil
+	}
+	unavailable := func(err error) error {
+		return fmt.Errorf("target.register.generation-unavailable: %w", err)
+	}
+	dir, err := fsboundary.OpenCanonicalDir(intent.DesiredPath)
+	if err != nil {
+		return unavailable(err)
+	}
+	defer func() { _ = dir.Close() }()
+	native, err := dir.NativeRoot()
+	if err != nil {
+		return unavailable(err)
+	}
+	defer func() { _ = native.Close() }()
+	limits := artifact.DefaultArchiveLimits()
+	var files []targetprofile.PackageFile
+	var fileCount, payloadBytes int64
+	err = fs.WalkDir(native.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if name == "." {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return errors.New("package generation contains a symbolic link")
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return errors.New("package generation contains a non-regular file")
+		}
+		if fileCount >= limits.MaxTotalFiles {
+			return fmt.Errorf("package generation exceeds %d files", limits.MaxTotalFiles)
+		}
+		fileCount++
+		remaining := limits.MaxPayloadBytes - payloadBytes
+		data, identity, err := dir.ReadFile(filepath.FromSlash(name), remaining)
+		if err != nil {
+			return err
+		}
+		payloadBytes += int64(len(data))
+		files = append(files, targetprofile.PackageFile{
+			SourcePath: name, DestinationPath: name,
+			Mode:  identity.Mode & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky),
+			Bytes: data,
+		})
+		return nil
+	})
+	if err != nil {
+		return unavailable(err)
+	}
+	binding, err := targetprofile.BuildBinding(intent.Approval.Profile, files)
+	if err != nil {
+		return unavailable(err)
+	}
+	if binding.PackageContentDigest != intent.PackageBinding.PackageContentDigest {
+		return unavailable(errors.New("package content does not match the journal"))
 	}
 	return nil
 }
@@ -728,6 +800,9 @@ func recoverRegisterJournal(ctx context.Context, journalPath, stateDir string, j
 }
 
 func commitRegisterOwnership(ctx context.Context, intent RegisterIntent, cfg options) error {
+	if err := verifyRegisterGeneration(intent); err != nil {
+		return err
+	}
 	if err := ValidateReadAssertions(intent.ReadAssertions); err != nil {
 		return err
 	}
@@ -832,13 +907,4 @@ func readRegisterDestination(destination *fsboundary.Destination) (registerOwner
 	return registerOwnershipSnapshot{
 		bytes: raw, generation: Generation{Exists: true, Digest: Digest(raw)}, mode: identity.Mode.Perm(),
 	}, nil
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }

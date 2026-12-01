@@ -117,6 +117,7 @@ kinds:
     unregister: [host, unregister, "{id}"]
     inventory: {command: [host, inventory], items: items, id: id, path: path}
 `)
+	pendingProfile = append(pendingProfile, []byte("\n#"+strings.Repeat("x", (3<<20)+511))...)
 	profileDigest := sha256.Sum256(pendingProfile)
 	pendingIdentity := targetprofile.Identity{
 		TargetID: "register-app", SourceID: "builtin:agent-marketplace",
