@@ -38,15 +38,20 @@ debugging missing files:
 agent-marketplace status
 ```
 
-- **CLI missing**: direct the user to [Install](https://agent-marketplace.io/docs/install)
-  (`curl -fsSL https://agent-marketplace.io/install.sh | bash`).
-- **No targets (`TARGET HARNESS SET` is `none configured`)**: initialize user
-  targets explicitly (non-interactive shells require `--harnesses`):
-  ```bash
-  agent-marketplace init --harnesses claude,codex,factory
-  ```
-  Valid IDs: `claude`, `codex`, `cursor`, `devin`, `factory`, `gemini`,
-  `opencode`, `windsurf`.
+- **CLI missing**: direct the user to [Install](https://agent-marketplace.io/docs/install).
+- **No targets (`TARGET HARNESS SET` is `none configured`)**: ask which
+  harnesses the user uses (valid IDs: `claude`, `codex`, `cursor`, `devin`,
+  `factory`, `gemini`, `opencode`, `windsurf`).
+  - If `~/.agents/config.yaml` does not exist yet, initialize it explicitly
+    (non-interactive shells require `--harnesses`):
+
+    ```bash
+    agent-marketplace init --harnesses <comma-separated-list>
+    ```
+
+  - If `~/.agents/config.yaml` already exists without `harnesses:`, `init`
+    leaves it unchanged; add `harnesses: [...]` to the existing user or repo
+    config and re-run `agent-marketplace status`.
 
 ## 2. Browse and discover
 
@@ -164,9 +169,13 @@ resolution or error-severity materialization diagnostics exist; warnings exit `0
 - **`list`**: `STATUS` is `available`, `enabled`, `required (org)`,
   `malformed: <reason>`, or a plugin refusal code; appends an out-of-sync count
   or unknown Marketplace cache line when applicable.
-- **`search --output json`**: returns `{"results": [...], "errors": [...]}`.
-  Partial endpoint failures warn on stderr and exit `0`; exits non-zero only if
-  every endpoint failed or an explicit `--marketplace` target failed.
+- **`search --output json`**: returns `{"results": [...], "errors": [...]}`,
+  where `results` is `null` when no matches are found and `errors` is omitted
+  when no endpoint failed (handle `null`/absent fields rather than assuming
+  arrays). Partial endpoint failures warn on stderr and exit `0` when at least
+  one result is returned; exits non-zero when an explicit `--marketplace` target
+  fails or when any endpoint fails and no results are returned (even if another
+  endpoint succeeded with zero matches).
 - **`sync`**: prints `Installed N  Removed N  Malformed N  Errors N` plus a
   `Hook changes` listing whenever owned hooks change (always surface it to the
   user). `sync --check` is silent on exit `0` when in sync and lists planned
