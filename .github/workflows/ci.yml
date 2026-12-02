@@ -1146,11 +1146,13 @@ jobs:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: echo "VERSION=${VERSION:-$(git describe --tags --always)}" >> "$GITHUB_ENV"
       - name: Build universal package
-        run: make gui-package-macos VERSION="$VERSION"
+        run: |
+          mkdir -p dist/gui
+          make gui-package-macos VERSION="$VERSION" GUI_MACOS_DIR=dist/gui-work/macos GUI_MACOS_BUILD_DIR=dist/gui-work/build
       - name: Smoke test packaged app
         run: |
           set -euo pipefail
-          app="dist/gui/macos/Agent Marketplace.app"
+          app="dist/gui-work/macos/Agent Marketplace.app"
           codesign --verify --strict --deep "$app"
           "$app/Contents/MacOS/agent-marketplace-gui" > "$RUNNER_TEMP/gui-launch.log" 2>&1 &
           pid=$!
@@ -1160,11 +1162,13 @@ jobs:
             cat "$RUNNER_TEMP/gui-launch.log" >&2
             exit 1
           fi
+      - name: Verify macOS GUI upload payload
+        run: go run ./tools/gui-release-check check-package --dir dist/gui --tag "$VERSION" --platform macos-universal
       - name: Upload macOS GUI assets
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gui-macos
-          path: dist/gui/agent-marketplace-gui-*-macos-universal.*
+          path: dist/gui
           if-no-files-found: error
           retention-days: 5
 
@@ -1207,14 +1211,16 @@ jobs:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: echo "VERSION=${VERSION:-$(git describe --tags --always)}" >> "$GITHUB_ENV"
       - name: Build Linux packages
-        run: make gui-package-linux VERSION="$VERSION"
+        run: make gui-package-linux VERSION="$VERSION" GUI_LINUX_BUILD_DIR=dist/gui-work/build
+      - name: Verify Linux GUI upload payload
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: go run ./tools/gui-release-check check-package --dir dist/gui --tag "$VERSION" --platform "linux-$ARCH"
       - name: Upload Linux GUI packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gui-linux-${{ matrix.arch }}
-          path: |
-            dist/gui/agent-marketplace-gui-*-linux-${{ matrix.arch }}.rpm
-            dist/gui/agent-marketplace-gui-*-linux-${{ matrix.arch }}.deb
+          path: dist/gui
           if-no-files-found: error
           retention-days: 5
 
@@ -1457,6 +1463,9 @@ jobs:
           go run ./tools/specaudit release-notes -base "$previous" -head "$VERSION" -o release-notes.md
           echo "previous_tag=$previous" >> "$GITHUB_OUTPUT"
           echo "body_path=release-notes.md" >> "$GITHUB_OUTPUT"
+
+      - name: Verify approved release payload
+        run: go run ./tools/gui-release-check check-release --dir dist --tag "$VERSION"
 
       - name: Upload release binaries
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
