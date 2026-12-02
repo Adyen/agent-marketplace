@@ -20,3 +20,7 @@ Target-profile scoped kinds currently require URL-encoded `%2F` in human-facing 
 
 - `pkg/marketplace/nameutil/`, `internal/config/`, `cmd/agent-marketplace/target.go`, `internal/pipeline/`
 - `site/docs/how-to/approve-and-deploy-a-place-target.md`, `site/docs/reference/cli.md`, `site/docs/reference/marketplace-resource-locators.md`
+
+## Release note
+
+Breaking: Place package locators in v4 configuration and CLI arguments now use `<target-id>.<local-kind>`. Replace `%2F` with `.` in the kind segment of those locators; Marketplace HTTP URLs are unchanged.
