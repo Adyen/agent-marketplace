@@ -1458,6 +1458,9 @@ jobs:
           echo "previous_tag=$previous" >> "$GITHUB_OUTPUT"
           echo "body_path=release-notes.md" >> "$GITHUB_OUTPUT"
 
+      - name: Verify approved release payload
+        run: go run ./tools/gui-release-check check-release --dir dist --tag "$VERSION"
+
       - name: Upload release binaries
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:

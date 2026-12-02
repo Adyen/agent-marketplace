@@ -2,7 +2,7 @@
 
 The [quick start](./quick-start.md) installs `agent-marketplace` with the install script. This page covers other ways to install it.
 
-`agent-marketplace` is one program file with no other runtime dependencies. It runs on macOS and Linux, on Intel (`amd64`) and ARM (`arm64`) processors. There is no Windows build.
+`agent-marketplace` is one program file with no other runtime dependencies. Official downloads support macOS and Linux, on Intel (`amd64`) and ARM (`arm64`) processors; no Windows CLI or GUI download is published. Native Windows source testing covers only a limited contributor slice, not a supported build; see the [Windows contributor guide](https://github.com/Adyen/agent-marketplace/blob/main/docs/windows-contributors.md).
 
 Pick a method below, then [check that it works](#verify). You also need [Git](./glossary.md#git) to install resources from Git registries. Run `git --version` to check.
 

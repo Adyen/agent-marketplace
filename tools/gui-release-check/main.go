@@ -35,7 +35,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("expected check-matrix, audit-signing, snapshot, verify-digests, or compare-cli")
+		return errors.New("expected check-matrix, check-release, audit-signing, snapshot, verify-digests, or compare-cli")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := flags.String("dir", "", "artifact directory")
@@ -54,6 +54,11 @@ func run(args []string) error {
 			return errors.New("check-matrix requires --dir and --tag")
 		}
 		return checkMatrix(*dir, *tag)
+	case "check-release":
+		if *dir == "" || *tag == "" {
+			return errors.New("check-release requires --dir and --tag")
+		}
+		return checkRelease(*dir, *tag)
 	case "audit-signing":
 		if *root == "" {
 			return errors.New("audit-signing requires --root")
@@ -96,14 +101,7 @@ func run(args []string) error {
 }
 
 func checkMatrix(dir, tag string) error {
-	expected := []string{
-		"agent-marketplace-gui-" + tag + "-macos-universal.dmg",
-		"agent-marketplace-gui-" + tag + "-macos-universal.zip",
-		"agent-marketplace-gui-" + tag + "-linux-amd64.rpm",
-		"agent-marketplace-gui-" + tag + "-linux-amd64.deb",
-		"agent-marketplace-gui-" + tag + "-linux-arm64.rpm",
-		"agent-marketplace-gui-" + tag + "-linux-arm64.deb",
-	}
+	expected := guiAssetNames(tag)
 	for _, name := range expected {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
@@ -114,14 +112,63 @@ func checkMatrix(dir, tag string) error {
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS")); err == nil {
-		return verifyPackageChecksums(dir, expected)
+		return verifyPackageChecksums(dir, expected, false)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-func verifyPackageChecksums(dir string, assets []string) error {
+func guiAssetNames(tag string) []string {
+	return []string{
+		"agent-marketplace-gui-" + tag + "-macos-universal.dmg",
+		"agent-marketplace-gui-" + tag + "-macos-universal.zip",
+		"agent-marketplace-gui-" + tag + "-linux-amd64.rpm",
+		"agent-marketplace-gui-" + tag + "-linux-amd64.deb",
+		"agent-marketplace-gui-" + tag + "-linux-arm64.rpm",
+		"agent-marketplace-gui-" + tag + "-linux-arm64.deb",
+	}
+}
+
+func checkRelease(dir, tag string) error {
+	assets := guiAssetNames(tag)
+	for _, suffix := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"} {
+		assets = append(assets, "agent-marketplace-"+tag+"-"+suffix)
+	}
+	expected := make(map[string]bool, len(assets)+1)
+	expected["SHA256SUMS"] = true
+	for _, name := range assets {
+		expected[name] = true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !expected[entry.Name()] {
+			return fmt.Errorf("unexpected release asset %q", entry.Name())
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("release asset %q is not a regular file", entry.Name())
+		}
+		delete(expected, entry.Name())
+	}
+	if len(expected) != 0 {
+		missing := make([]string, 0, len(expected))
+		for name := range expected {
+			missing = append(missing, name)
+		}
+		slices.Sort(missing)
+		return fmt.Errorf("missing release assets: %s", strings.Join(missing, ", "))
+	}
+	return verifyPackageChecksums(dir, assets, true)
+}
+
+func verifyPackageChecksums(dir string, assets []string, strict bool) error {
 	data, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
 	if err != nil {
 		return err
@@ -134,18 +181,24 @@ func verifyPackageChecksums(dir string, assets []string) error {
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
+			if strict && len(fields) != 0 {
+				return fmt.Errorf("malformed release checksum line %q", line)
+			}
 			continue
 		}
 		name := strings.TrimPrefix(fields[1], "*")
 		if !expected[name] {
+			if strict {
+				return fmt.Errorf("unexpected release checksum for %q", name)
+			}
 			continue
 		}
 		if found[name] {
-			return fmt.Errorf("duplicate GUI checksum for %q", name)
+			return fmt.Errorf("duplicate release checksum for %q", name)
 		}
 		digest, err := hex.DecodeString(fields[0])
 		if err != nil || len(digest) != sha256.Size {
-			return fmt.Errorf("invalid GUI checksum for %q", name)
+			return fmt.Errorf("invalid release checksum for %q", name)
 		}
 		content, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -153,13 +206,13 @@ func verifyPackageChecksums(dir string, assets []string) error {
 		}
 		actual := sha256.Sum256(content)
 		if !slices.Equal(digest, actual[:]) {
-			return fmt.Errorf("GUI checksum does not match %q", name)
+			return fmt.Errorf("release checksum does not match %q", name)
 		}
 		found[name] = true
 	}
 	for name := range expected {
 		if !found[name] {
-			return fmt.Errorf("missing GUI checksum for %q", name)
+			return fmt.Errorf("missing release checksum for %q", name)
 		}
 	}
 	return nil
