@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
@@ -754,6 +755,15 @@ func (a *API) snapshotPresentationLocked(snapshot session.Snapshot, op *operatio
 	return dto
 }
 
+func stripPrerequisiteControls(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, value)
+}
+
 func (a *API) resourceRowsPresentation(rows []session.Row) []rowDTO {
 	projected := make([]rowDTO, len(rows))
 	type prerequisiteTarget struct {
@@ -776,9 +786,9 @@ func (a *API) resourceRowsPresentation(rows []session.Row) []rowDTO {
 		for _, requirement := range row.Prerequisites {
 			entry := prerequisiteEntryDTO{
 				Kind:  requirement.Kind.String(),
-				Name:  session.TerminalSafeLine(requirement.Name),
+				Name:  stripPrerequisiteControls(requirement.Name),
 				State: requirement.State.Marker(),
-				Hint:  session.TerminalSafeLine(requirement.Hint),
+				Hint:  stripPrerequisiteControls(requirement.Hint),
 			}
 			if requirement.UnmetReason != resolver.UnmetReasonSourceNotConfigured {
 				target := targets[resolver.ResourceRef{Kind: requirement.Kind, Name: requirement.Name}]
@@ -791,7 +801,7 @@ func (a *API) resourceRowsPresentation(rows []session.Row) []rowDTO {
 			ref := resolver.ResourceRef{Kind: dependent.Kind, Name: dependent.Name}
 			requiredBy = append(requiredBy, prerequisiteRefDTO{
 				Kind:  dependent.Kind.String(),
-				Name:  session.TerminalSafeLine(dependent.Name),
+				Name:  stripPrerequisiteControls(dependent.Name),
 				RowID: targets[ref].id,
 			})
 		}

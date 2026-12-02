@@ -109,20 +109,6 @@ func TestSnapshotPrerequisites(t *testing.T) {
 	}
 	session.AnnotatePrerequisiteRows(rows, resolved, []resolver.ResolvedArtifact{preview}, warnings, false)
 
-	present := func() prerequisiteWireSnapshot {
-		t.Helper()
-		body, err := json.Marshal((&API{}).snapshotPresentationLocked(session.Snapshot{
-			Stage: session.SnapshotStageFinal, DriftAssessment: session.DriftReady, Rows: rows,
-		}, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got prerequisiteWireSnapshot
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
 	find := func(got prerequisiteWireSnapshot, name, scope string) prerequisiteWireRow {
 		t.Helper()
 		for _, row := range got.Rows {
@@ -161,8 +147,8 @@ func TestSnapshotPrerequisites(t *testing.T) {
 		if consumer.Requires[4].RowID != "" {
 			t.Fatalf("source-not-configured prerequisite rowId = %q, want none despite matching available row", consumer.Requires[4].RowID)
 		}
-		if consumer.Requires[4].Name != "unconfigured\\x1B[31m" {
-			t.Fatalf("unconfigured name = %q, want sanitized text", consumer.Requires[4].Name)
+		if consumer.Requires[4].Name != "unconfigured[31m" {
+			t.Fatalf("unconfigured name = %q, want control character removed", consumer.Requires[4].Name)
 		}
 		hint := consumer.Requires[4].Hint
 		if strings.Contains(hint, "alice") || strings.Contains(hint, "bad") || strings.Contains(hint, "secret") ||
@@ -190,7 +176,16 @@ func TestSnapshotPrerequisites(t *testing.T) {
 		}
 	}
 
-	snapshot := present()
+	body, err := json.Marshal((&API{}).snapshotPresentationLocked(session.Snapshot{
+		Stage: session.SnapshotStageFinal, DriftAssessment: session.DriftReady, Rows: rows,
+	}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot prerequisiteWireSnapshot
+	if err := json.Unmarshal(body, &snapshot); err != nil {
+		t.Fatal(err)
+	}
 	assertRelationships(snapshot)
 
 	api := &API{
@@ -199,7 +194,7 @@ func TestSnapshotPrerequisites(t *testing.T) {
 		authoritativeRows: rows,
 	}
 	api.publishDiscoveryLocked()
-	body, err := json.Marshal(api.current)
+	body, err = json.Marshal(api.current)
 	if err != nil {
 		t.Fatal(err)
 	}
