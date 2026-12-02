@@ -36,6 +36,12 @@ type targetApprovalResult struct {
 	Binding targetApprovalDisplay `json:"binding"`
 }
 
+func writeTargetJSON(out io.Writer, value any) error {
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(value)
+}
+
 func newTargetCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "target", Short: "Manage target-profile selection and approval"}
 	cmd.AddCommand(
@@ -143,7 +149,7 @@ func newTargetApproveCmd() *cobra.Command {
 			}
 			result := targetApprovalResult{Status: "approved", Binding: approvalDisplay(current)}
 			if jsonOutput, _ := cmd.Flags().GetBool("json"); jsonOutput {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
+				return writeTargetJSON(cmd.OutOrStdout(), result)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Target %s approval recorded; future installation ID for this approved root: %s. This does not enable or install the target.\n",
 				current.Profile.TargetID, pipeline.PlaceInstallationID(current))

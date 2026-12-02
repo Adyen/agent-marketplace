@@ -21,3 +21,7 @@
 - `cmd/agent-marketplace/target_dry_run.go`, `cmd/agent-marketplace/target.go`
 - `cmd/agent-marketplace/target_dry_run_test.go`, `cmd/agent-marketplace/docs_contract_test.go`
 - `site/docs/reference/cli.md`, `site/docs/tutorials/validate-your-first-target-package.md`
+
+## Release note
+
+Breaking: `target dry-run` prints a readable summary by default. Add `--json` to scripts to keep receiving the version 1 JSON report.
