@@ -7,4 +7,4 @@
 
 - [x] 2.1 Add annotated command tests in `cmd/agent-marketplace/target_dry_run_test.go` covering dry-run preview in a directory outside `allowed_bases` (both clean claim and unowned collision) and non-existent destination refusal.
 - [x] 2.2 Verify `target approve` and `sync` still refuse roots outside `allowed_bases`.
-- [ ] 2.3 Update `site/docs/reference/cli.md` and run `make spec-check && make validate && make validate-e2e`.
+- [x] 2.3 Update `site/docs/reference/cli.md` and run `make spec-check && make validate && make validate-e2e`.
