@@ -35,12 +35,13 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("expected check-matrix, check-release, audit-signing, snapshot, verify-digests, or compare-cli")
+		return errors.New("expected check-matrix, check-package, check-release, audit-signing, snapshot, verify-digests, or compare-cli")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := flags.String("dir", "", "artifact directory")
 	root := flags.String("root", "", "repository root")
 	tag := flags.String("tag", "", "release tag")
+	platform := flags.String("platform", "", "GUI package platform")
 	actual := flags.String("actual", "", "published release directory")
 	expected := flags.String("expected", "", "make release output directory")
 	output := flags.String("output", "", "digest snapshot output path")
@@ -54,6 +55,15 @@ func run(args []string) error {
 			return errors.New("check-matrix requires --dir and --tag")
 		}
 		return checkMatrix(*dir, *tag)
+	case "check-package":
+		if *dir == "" || *tag == "" || *platform == "" {
+			return errors.New("check-package requires --dir, --tag, and --platform")
+		}
+		assets := guiPackageNames(*tag, *platform)
+		if len(assets) == 0 {
+			return fmt.Errorf("unsupported GUI package platform %q", *platform)
+		}
+		return checkExactAssets(*dir, assets)
 	case "check-release":
 		if *dir == "" || *tag == "" {
 			return errors.New("check-release requires --dir and --tag")
@@ -120,13 +130,22 @@ func checkMatrix(dir, tag string) error {
 }
 
 func guiAssetNames(tag string) []string {
-	return []string{
-		"agent-marketplace-gui-" + tag + "-macos-universal.dmg",
-		"agent-marketplace-gui-" + tag + "-macos-universal.zip",
-		"agent-marketplace-gui-" + tag + "-linux-amd64.rpm",
-		"agent-marketplace-gui-" + tag + "-linux-amd64.deb",
-		"agent-marketplace-gui-" + tag + "-linux-arm64.rpm",
-		"agent-marketplace-gui-" + tag + "-linux-arm64.deb",
+	var names []string
+	for _, platform := range []string{"macos-universal", "linux-amd64", "linux-arm64"} {
+		names = append(names, guiPackageNames(tag, platform)...)
+	}
+	return names
+}
+
+func guiPackageNames(tag, platform string) []string {
+	prefix := "agent-marketplace-gui-" + tag + "-" + platform + "."
+	switch platform {
+	case "macos-universal":
+		return []string{prefix + "dmg", prefix + "zip"}
+	case "linux-amd64", "linux-arm64":
+		return []string{prefix + "rpm", prefix + "deb"}
+	default:
+		return nil
 	}
 }
 
@@ -135,8 +154,14 @@ func checkRelease(dir, tag string) error {
 	for _, suffix := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"} {
 		assets = append(assets, "agent-marketplace-"+tag+"-"+suffix)
 	}
-	expected := make(map[string]bool, len(assets)+1)
-	expected["SHA256SUMS"] = true
+	if err := checkExactAssets(dir, append(slices.Clone(assets), "SHA256SUMS")); err != nil {
+		return err
+	}
+	return verifyPackageChecksums(dir, assets, true)
+}
+
+func checkExactAssets(dir string, assets []string) error {
+	expected := make(map[string]bool, len(assets))
 	for _, name := range assets {
 		expected[name] = true
 	}
@@ -165,7 +190,7 @@ func checkRelease(dir, tag string) error {
 		slices.Sort(missing)
 		return fmt.Errorf("missing release assets: %s", strings.Join(missing, ", "))
 	}
-	return verifyPackageChecksums(dir, assets, true)
+	return nil
 }
 
 func verifyPackageChecksums(dir string, assets []string, strict bool) error {
