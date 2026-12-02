@@ -199,7 +199,7 @@ func newTargetDryRunCmd() *cobra.Command {
 	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile or builtin:<target-id>")
 	cmd.Flags().StringVar(&sourcePath, "source", "", "Path to the local source directory")
 	cmd.Flags().StringVar(&importPath, "import", "", "Path to the target-import/v1 manifest")
-	cmd.Flags().StringVar(&destinationPath, "destination", "", "Existing admitted target root to preview")
+	cmd.Flags().StringVar(&destinationPath, "destination", "", "Existing local directory to preview")
 	_ = cmd.MarkFlagRequired("profile")
 	_ = cmd.MarkFlagRequired("source")
 	_ = cmd.MarkFlagRequired("import")

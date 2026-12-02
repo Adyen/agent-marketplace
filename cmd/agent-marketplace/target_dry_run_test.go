@@ -300,15 +300,17 @@ func TestTargetDryRunDiagnosticsNamePackageAndDestination(t *testing.T) {
 // spec: target-profile-import/unchanged-owned-paths-are-not-new-claims
 // spec: target-profile-import/refused-whole-package-preview-has-no-ownership-changes
 // spec: target-profile-import/dry-run-leaves-all-existing-state-unchanged
+// spec: target-profile-import/destination-preview-accepts-an-existing-directory-outside-allowed-bases
+// spec: target-profile-import/non-existent-or-non-directory-destination-still-refuses
 func TestTargetDryRunDestinationPreview(t *testing.T) {
 	if isolateCommandTest(t) {
 		return
 	}
-	t.Run("new paths predict claims", func(t *testing.T) {
-		fixture := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+	assertPredictedClaims := func(t *testing.T, fixture targetDryRunFixture) {
+		t.Helper()
 		stdout, stderr, err := executeTargetDryRun(fixture, true)
 		if err != nil {
-			t.Fatalf("target dry-run failed: %v\nstderr:\n%s", err, stderr)
+			t.Fatalf("target dry-run failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 		}
 		var report targetDryRunReport
 		if err := json.Unmarshal(stdout, &report); err != nil {
@@ -337,6 +339,24 @@ func TestTargetDryRunDestinationPreview(t *testing.T) {
 			t.Fatalf("destination report = %#v", report.DestinationCheck)
 		}
 		assertTargetDryRunFixtureUnchanged(t, fixture)
+	}
+	t.Run("new paths predict claims", func(t *testing.T) {
+		fixture := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+		assertPredictedClaims(t, fixture)
+	})
+	t.Run("new paths predict claims through an outside-base symlink", func(t *testing.T) {
+		fixture := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+		scratch := filepath.Join(fixture.root, "scratch")
+		if err := os.Mkdir(scratch, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fixture.destination = filepath.Join(fixture.root, "scratch-link")
+		if err := os.Symlink(scratch, fixture.destination); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("INVENTED_APP_HOME", scratch)
+		refreshTargetDryRunSnapshot(t, &fixture)
+		assertPredictedClaims(t, fixture)
 	})
 	t.Run("unrelated installed payload is not read and its paths stay reserved", func(t *testing.T) {
 		owned := newTargetApprovalFixture(t)
@@ -395,6 +415,12 @@ func TestTargetDryRunDestinationPreview(t *testing.T) {
 	})
 	t.Run("identical unowned file refuses whole preview", func(t *testing.T) {
 		fixture := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+		scratch := filepath.Join(fixture.root, "scratch")
+		if err := os.Mkdir(scratch, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fixture.destination = scratch
+		t.Setenv("INVENTED_APP_HOME", scratch)
 		path := filepath.Join(fixture.destination, "mods", "sample-links", "main.js")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -402,27 +428,51 @@ func TestTargetDryRunDestinationPreview(t *testing.T) {
 		want := []byte("export const value = 1;\n")
 		writeTargetDryRunFile(t, path, want, 0o644)
 		refreshTargetDryRunSnapshot(t, &fixture)
-		report := assertTargetDryRunRefused(t, fixture, true, "mods/sample-links/main.js")
-		if report.DestinationCheck.Status != "checked" ||
-			len(report.DestinationCheck.Conflicts) == 0 ||
-			len(report.DestinationCheck.OwnershipChanges) != 0 {
-			t.Fatalf("refused destination report = %#v", report.DestinationCheck)
+		stdout, stderr, err := executeTargetDryRun(fixture, true)
+		if err == nil {
+			t.Fatalf("target dry-run accepted an identical unowned collision:\n%s", stdout)
+		}
+		var report targetDryRunReport
+		if err := json.Unmarshal(stdout, &report); err != nil {
+			t.Fatalf("decode refused report: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+		}
+		if report.Status != "refused" || report.DestinationCheck.Status != "checked" ||
+			len(report.DestinationCheck.Conflicts) != 1 ||
+			report.DestinationCheck.Conflicts[0].Code != "target.import.destination-conflict" ||
+			report.DestinationCheck.Conflicts[0].DestinationPath != "mods/sample-links/main.js" ||
+			report.DestinationCheck.OwnershipChanges == nil || len(report.DestinationCheck.OwnershipChanges) != 0 {
+			t.Fatalf("refused destination report = %#v", report)
 		}
 		assertTargetDryRunFixtureUnchanged(t, fixture)
 	})
-	t.Run("destination outside admitted root refuses", func(t *testing.T) {
-		fixture := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
-		fixture.destination = filepath.Join(fixture.home, "outside")
-		if err := os.MkdirAll(fixture.destination, 0o755); err != nil {
-			t.Fatal(err)
+	t.Run("missing and non-directory destinations refuse", func(t *testing.T) {
+		for _, destination := range []struct {
+			name string
+			path string
+			file bool
+		}{
+			{name: "missing", path: "missing"},
+			{name: "regular file", path: "not-a-directory", file: true},
+		} {
+			t.Run(destination.name, func(t *testing.T) {
+				fixture := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+				fixture.destination = filepath.Join(fixture.root, destination.path)
+				if destination.file {
+					if err := os.WriteFile(fixture.destination, []byte("not a directory\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				refreshTargetDryRunSnapshot(t, &fixture)
+				report := assertTargetDryRunRefused(t, fixture, true, "destination")
+				if len(report.Diagnostics) != 1 ||
+					report.Diagnostics[0].Code != "target.import.destination-invalid" ||
+					report.DestinationCheck.Status != "refused" ||
+					report.DestinationCheck.OwnershipChanges == nil || len(report.DestinationCheck.OwnershipChanges) != 0 {
+					t.Fatalf("refused destination report = %#v", report)
+				}
+				assertTargetDryRunFixtureUnchanged(t, fixture)
+			})
 		}
-		refreshTargetDryRunSnapshot(t, &fixture)
-		report := assertTargetDryRunRefused(t, fixture, true, "destination")
-		if report.DestinationCheck.Status != "refused" ||
-			len(report.DestinationCheck.OwnershipChanges) != 0 {
-			t.Fatalf("refused destination report = %#v", report.DestinationCheck)
-		}
-		assertTargetDryRunFixtureUnchanged(t, fixture)
 	})
 	t.Run("unchanged owned path is omitted", func(t *testing.T) {
 		owned := newTargetApprovalFixture(t)
@@ -472,6 +522,20 @@ mappings:
 		writeTargetDryRunFile(t, guidePath, files[0].Bytes, 0o644)
 		refreshTargetDryRunSnapshot(t, &fixture)
 		targetBefore := snapshotTargetDryRunTree(t, owned.targetRoot)
+		component, rest, ok := strings.Cut(strings.TrimPrefix(owned.targetRoot, string(filepath.Separator)), string(filepath.Separator))
+		caseAlias := filepath.Join(string(filepath.Separator), strings.ToUpper(component), rest)
+		destination := owned.targetRoot
+		aliasExercised := false
+		if ok && caseAlias != owned.targetRoot {
+			aliasInfo, aliasErr := os.Stat(caseAlias)
+			targetInfo, targetErr := os.Stat(owned.targetRoot)
+			aliasExercised = aliasErr == nil && targetErr == nil && os.SameFile(aliasInfo, targetInfo)
+		}
+		if aliasExercised {
+			destination = caseAlias
+		}
+		fixture.destination = destination
+		t.Logf("first-component case alias exercised: %t", aliasExercised)
 		t.Setenv(ownership.LockTimeoutEnvVar, "0")
 		holder, err := ownership.Open(owned.targetRoot, ownership.WithStateRoot(owned.stateRoot))
 		if err != nil {
