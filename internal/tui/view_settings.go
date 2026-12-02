@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,10 +87,8 @@ func (m Model) handleViewSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.pane = paneList
 		m.viewModal = viewModalState{}
 		if sel != original {
-			if err := saveViewPreferences(m.homeDir, sel); err != nil {
-				return m, func() tea.Msg {
-					return toastMsg{text: fmt.Sprintf("view preferences not saved: %v", err), historyText: "View preferences could not be saved", duration: 5e9}
-				}
+			if err := saveViewPreferences(m.homeDir, sel, m.descriptionLayout); err != nil {
+				return m, viewPreferencesNotSavedToast(err)
 			}
 		}
 		return m, nil
@@ -105,6 +104,29 @@ func (m Model) handleViewSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.cycleViewField(1)
 	}
 	return m, nil
+}
+
+func (m Model) toggleDescriptionLayout() (tea.Model, tea.Cmd) {
+	if m.descriptionLayout.normalized() == descriptionLayoutSideBySide {
+		m.descriptionLayout = descriptionLayoutStacked
+	} else {
+		m.descriptionLayout = descriptionLayoutSideBySide
+	}
+	m.previewSel = previewSelection{}
+	m.pendingClick = pendingClick{}
+	m.clampListOffset()
+	slog.Info("tui description layout changed", "layout", m.descriptionLayout)
+	if err := saveViewPreferences(m.homeDir, m.viewSettings, m.descriptionLayout); err != nil {
+		slog.Warn("tui description layout preference could not be saved", "error", err)
+		return m, viewPreferencesNotSavedToast(err)
+	}
+	return m, nil
+}
+
+func viewPreferencesNotSavedToast(err error) tea.Cmd {
+	return func() tea.Msg {
+		return toastMsg{text: fmt.Sprintf("view preferences not saved: %v", err), historyText: "View preferences could not be saved", duration: 5e9}
+	}
 }
 
 // cycleViewField advances the focused field's axis by delta and previews.
@@ -164,8 +186,9 @@ func renderViewSettingsModal(m Model) string {
 const viewPreferencesVersion = 1
 
 type viewPreferencesFile struct {
-	Version int          `json:"version"`
-	View    viewSettings `json:"view"`
+	Version           int               `json:"version"`
+	View              viewSettings      `json:"view"`
+	DescriptionLayout descriptionLayout `json:"descriptionLayout,omitempty"`
 }
 
 // viewPreferencesPath resolves $XDG_STATE_HOME/agent-marketplace/tui.json,
@@ -182,29 +205,33 @@ func viewPreferencesPath(homeDir string) string {
 // file yields defaults silently; an unreadable, malformed, unsupported, or
 // invalid file yields defaults plus a warning message. The file is never
 // modified here.
-func loadViewPreferences(homeDir string) (viewSettings, string) {
+func loadViewPreferences(homeDir string) (viewSettings, descriptionLayout, string) {
 	defaults := viewSettings{GroupBy: axisStatus, ThenBy: axisNone}
+	defaultLayout := descriptionLayoutSideBySide
 	data, err := readViewPreferencesFile(homeDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return defaults, ""
+			return defaults, defaultLayout, ""
 		}
-		return defaults, fmt.Sprintf("view preferences unreadable (%v); using defaults", err)
+		return defaults, defaultLayout, fmt.Sprintf("view preferences unreadable (%v); using defaults", err)
 	}
 	var f viewPreferencesFile
 	if err := json.Unmarshal(data, &f); err != nil {
-		return defaults, "view preferences file is malformed; using defaults"
+		return defaults, defaultLayout, "view preferences file is malformed; using defaults"
 	}
 	if f.Version != viewPreferencesVersion {
-		return defaults, fmt.Sprintf("view preferences version %d unsupported; using defaults", f.Version)
+		return defaults, defaultLayout, fmt.Sprintf("view preferences version %d unsupported; using defaults", f.Version)
 	}
 	s := f.View
 	primaryOK := s.GroupBy == axisStatus || s.GroupBy == axisSource || s.GroupBy == axisKind
 	secondaryOK := s.ThenBy == axisNone || s.ThenBy == axisSource || s.ThenBy == axisKind
 	if !primaryOK || !secondaryOK || s.ThenBy == s.GroupBy {
-		return defaults, "view preferences contain invalid axes; using defaults"
+		return defaults, defaultLayout, "view preferences contain invalid axes; using defaults"
 	}
-	return s.normalized(), ""
+	if f.DescriptionLayout != "" && !f.DescriptionLayout.known() {
+		return defaults, defaultLayout, "view preferences contain an invalid description layout; using defaults"
+	}
+	return s.normalized(), f.DescriptionLayout.normalized(), ""
 }
 
 // readViewPreferencesFile opens the preference file through the fsboundary
@@ -228,9 +255,10 @@ func readViewPreferencesFile(homeDir string) ([]byte, error) {
 
 // saveViewPreferences writes the confirmed settings atomically (private temp
 // file plus rename). A failure preserves any previous file bytes.
-func saveViewPreferences(homeDir string, s viewSettings) error {
+func saveViewPreferences(homeDir string, s viewSettings, layout descriptionLayout) error {
 	s = s.normalized()
-	data, err := json.Marshal(viewPreferencesFile{Version: viewPreferencesVersion, View: s})
+	layout = layout.normalized()
+	data, err := json.Marshal(viewPreferencesFile{Version: viewPreferencesVersion, View: s, DescriptionLayout: layout})
 	if err != nil {
 		return err
 	}

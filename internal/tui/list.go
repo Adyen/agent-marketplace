@@ -26,7 +26,7 @@ func renderList(m Model, visibleHeight int) string {
 		return styleListEmpty.Render("No resources found")
 	}
 
-	listWidth, _ := paneWidths(m.width)
+	listWidth := m.resourceListWidth()
 	if visibleHeight < 1 || listWidth < 1 {
 		return ""
 	}

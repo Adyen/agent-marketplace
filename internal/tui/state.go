@@ -122,6 +122,10 @@ type Model struct {
 	// viewSettings is the confirmed (or live-previewed) grouping selection.
 	viewSettings viewSettings
 
+	// descriptionLayout controls whether the selected resource summary renders
+	// beside the list or below it.
+	descriptionLayout descriptionLayout
+
 	// foldedSections keeps fold state per grouping combination for the
 	// session, keyed by the normalized viewSettings; each inner map is keyed
 	// by section path ("status:enabled", "src:<id>:kind:skills", ...).

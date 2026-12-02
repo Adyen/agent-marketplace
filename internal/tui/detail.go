@@ -214,7 +214,7 @@ func renderDetail(m Model) string {
 		return ""
 	}
 
-	_, detailWidth := paneWidths(m.width)
+	detailWidth := m.descriptionWidth()
 	contentWidth := detailWidth - 1
 	if contentWidth < 1 {
 		return ""
@@ -232,11 +232,14 @@ func renderDetail(m Model) string {
 		b.WriteString("\n")
 	}
 
+	// The stacked summary has half the height, so it lists only identity
+	// and status; full detail and the side-by-side summary keep every field.
+	compact := m.descriptionLayout == descriptionLayoutStacked
 	fields := [][2]string{
 		{"Kind:", r.KindLabel()},
 		{"Name:", safe(r.Artifact.Name)},
 	}
-	if !r.IsMalformed {
+	if !r.IsMalformed && !compact {
 		if r.Artifact.RegistryURL != "" {
 			fields = append(fields, [2]string{"Registry:", safe(r.Artifact.RegistryURL)})
 		}
@@ -265,7 +268,7 @@ func renderDetail(m Model) string {
 		}
 	}
 	fields = append(fields, [2]string{"Status:", safe(r.StatusText())})
-	if discovery := r.MarketplaceDiscovery; discovery != nil {
+	if discovery := r.MarketplaceDiscovery; discovery != nil && !compact {
 		fields = append(fields,
 			[2]string{"Marketplace:", safe(marketplaceEndpointDisplay(discovery.Endpoint))},
 			[2]string{"Registry:", safe(discovery.Item.RegistrySlug + " (" + discovery.Item.RegistryID + ")")},
@@ -280,10 +283,24 @@ func renderDetail(m Model) string {
 			[2]string{"Metadata:", "discovery only; verified during install"},
 		)
 	}
-	if r.Artifact.Path != "" {
+	if r.Artifact.Path != "" && !compact {
 		fields = append(fields, [2]string{"Source:", safe(r.Artifact.Path)})
 	}
-	b.WriteString(keyValueTable(m.currentTheme(), fields))
+	table := keyValueTable(m.currentTheme(), fields)
+	toggleable := rowToggleDenial(r) == toggleEligible
+	hintBesideFields := false
+	if compact {
+		hints := "enter - Full View"
+		if toggleable {
+			hints = "space - Toggle\nenter - Full View"
+		}
+		hintColumn := styleDim.Render(hints)
+		if gap := contentWidth - lipgloss.Width(table) - lipgloss.Width(hintColumn); gap >= 2 {
+			table = lipgloss.JoinHorizontal(lipgloss.Bottom, table, strings.Repeat(" ", gap), hintColumn)
+			hintBesideFields = true
+		}
+	}
+	b.WriteString(table)
 	b.WriteString("\n")
 
 	if r.Artifact.Description != "" {
@@ -303,10 +320,12 @@ func renderDetail(m Model) string {
 		writeLine(styleGlyphBroken.Render("Error: ") + value(safe(r.MalformedMsg)))
 	}
 
-	// Hint line
+	if hintBesideFields {
+		return strings.TrimRight(b.String(), "\n")
+	}
 	b.WriteString("\n")
 	hint := "enter = full view"
-	if rowToggleDenial(r) == toggleEligible {
+	if toggleable {
 		hint = "space = toggle · enter = full view"
 	}
 	b.WriteString(styleDim.Render(hint))

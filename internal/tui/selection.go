@@ -35,15 +35,26 @@ func (m Model) previewSelectionRegion() (x0, y0, w, h int, ok bool) {
 	if m.belowMinimumTerminal() || m.palette.open {
 		return 0, 0, 0, 0, false
 	}
-	listWidth, rightWidth := paneWidths(m.width)
 	switch m.pane {
 	case paneList:
 		layout := m.screenLayout()
-		if !layout.header || layout.mainHeight <= 0 || rightWidth < 2 {
+		if !layout.header || layout.mainHeight <= 0 {
+			return 0, 0, 0, 0, false
+		}
+		if m.descriptionLayout == descriptionLayoutStacked {
+			listHeight, separatorHeight, detailHeight := m.mainPaneHeights(layout.mainHeight)
+			if detailHeight <= 0 || m.width < 2 {
+				return 0, 0, 0, 0, false
+			}
+			return 1, layout.listTop() + listHeight + separatorHeight, m.width - 1, detailHeight, true
+		}
+		listWidth, rightWidth := paneWidths(m.width)
+		if rightWidth < 2 {
 			return 0, 0, 0, 0, false
 		}
 		return listWidth + 1, layout.listTop(), rightWidth - 1, layout.mainHeight, true
 	case paneDetail:
+		listWidth, rightWidth := paneWidths(m.width)
 		return listWidth, 0, rightWidth - 1, max(1, m.height-1), true
 	case paneErrors:
 		return 0, 0, m.width, m.height - 1, true

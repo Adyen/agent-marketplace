@@ -36,6 +36,25 @@ type viewSettings struct {
 	ThenBy  groupingAxis `json:"thenBy"`
 }
 
+type descriptionLayout string
+
+const (
+	descriptionLayoutSideBySide descriptionLayout = "side-by-side"
+	descriptionLayoutStacked    descriptionLayout = "stacked"
+)
+
+func (layout descriptionLayout) known() bool {
+	return layout == descriptionLayoutSideBySide || layout == descriptionLayoutStacked
+}
+
+// normalized maps an unset or unknown layout to the side-by-side default.
+func (layout descriptionLayout) normalized() descriptionLayout {
+	if layout.known() {
+		return layout
+	}
+	return descriptionLayoutSideBySide
+}
+
 // normalized enforces the valid axis set: primary defaults to status, the
 // secondary defaults to none and may never be status or repeat the primary.
 func (s viewSettings) normalized() viewSettings {

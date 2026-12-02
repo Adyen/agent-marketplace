@@ -101,8 +101,9 @@ func NewModel(repoRoot, homeDir string, options ...Option) Model {
 	for _, option := range options {
 		option(&m)
 	}
-	settings, prefsWarning := loadViewPreferences(homeDir)
+	settings, descriptionLayout, prefsWarning := loadViewPreferences(homeDir)
 	m.viewSettings = settings
+	m.descriptionLayout = descriptionLayout
 	m.viewPrefsWarning = prefsWarning
 	if !testSkipInitModal && shouldShowInitModal(homeDir) {
 		slog.Info("init modal opened", "home_dir", homeDir)
@@ -485,9 +486,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resizeInstallSourceForm()
 		m.clampListOffset()
 		m.refreshHarnessFormsForSize()
-		layout := m.screenLayout()
-		listWidth, detailWidth := paneWidths(m.width)
-		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height, "list_width", listWidth, "detail_width", detailWidth, "visible_height", layout.mainHeight)
+		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height,
+			"list_width", m.resourceListWidth(), "detail_width", m.descriptionWidth(), "visible_height", m.listVisibleHeight())
 		m.previewSel = previewSelection{}
 		if !m.belowMinimumTerminal() && m.pane == paneDetail && previewWidthFor(msg.Width) != m.detailRenderWidth {
 			if rerender := m.rerenderDetailAtWidth(msg.Width); rerender != nil {
@@ -1078,7 +1078,7 @@ func (m *Model) moveCursorByRows(direction, step int) {
 		return
 	}
 	m.cursor = min(max(0, m.cursor), len(m.flatItems)-1)
-	listWidth, _ := paneWidths(m.width)
+	listWidth := m.resourceListWidth()
 	heights := m.listHeightOffsets(listWidth)
 	target := heights[m.cursor] + direction*max(1, step)
 	if target <= 0 {
@@ -1314,6 +1314,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.View):
 		return m.dispatchAction(actionViewSettings)
 
+	case key.Matches(msg, m.keys.ToggleLayout):
+		return m.dispatchAction(actionToggleDescriptionLayout)
+
 	case key.Matches(msg, m.keys.Enter):
 		return m.dispatchAction(actionDetail)
 
@@ -1451,6 +1454,9 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 	case actionViewSettings:
 		m.openViewSettingsModal()
 		return m, nil
+
+	case actionToggleDescriptionLayout:
+		return m.toggleDescriptionLayout()
 
 	case actionToggleSection:
 		if m.loading || m.syncing {
@@ -2101,21 +2107,38 @@ func (m Model) renderBaseScreen() string {
 		parts = append(parts, renderNotificationStrip(m, toasts))
 	}
 	if layout.mainHeight > 0 {
-		listWidth, detailWidth := paneWidths(m.width)
+		listWidth := m.resourceListWidth()
+		detailWidth := m.descriptionWidth()
+		listHeight, separatorHeight, detailHeight := m.mainPaneHeights(layout.mainHeight)
 		listBox := lipgloss.NewStyle().
 			Width(listWidth).
-			Height(layout.mainHeight).
-			MaxHeight(layout.mainHeight).
-			Render(renderList(m, layout.mainHeight))
+			Height(listHeight).
+			MaxHeight(listHeight).
+			Render(renderList(m, listHeight))
 
-		detailBox := lipgloss.NewStyle().
-			Width(detailWidth).
-			Height(layout.mainHeight).
-			MaxHeight(layout.mainHeight).
-			PaddingLeft(1).
-			Render(renderDetail(m))
-
-		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, listBox, detailBox))
+		if m.descriptionLayout == descriptionLayoutStacked {
+			parts = append(parts, listBox)
+			if separatorHeight > 0 {
+				parts = append(parts, styleDim.Render(strings.Repeat("─", max(0, m.width))))
+			}
+			if detailHeight > 0 {
+				detailBox := lipgloss.NewStyle().
+					Width(detailWidth).
+					Height(detailHeight).
+					MaxHeight(detailHeight).
+					PaddingLeft(1).
+					Render(renderDetail(m))
+				parts = append(parts, detailBox)
+			}
+		} else {
+			detailBox := lipgloss.NewStyle().
+				Width(detailWidth).
+				Height(layout.mainHeight).
+				MaxHeight(layout.mainHeight).
+				PaddingLeft(1).
+				Render(renderDetail(m))
+			parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, listBox, detailBox))
+		}
 	}
 	if layout.footer {
 		parts = append(parts, renderFooter(m))
@@ -2181,6 +2204,35 @@ func screenLayoutFor(height int, searchRow bool, notificationRows int) screenLay
 
 func (m Model) screenLayout() screenLayout {
 	return screenLayoutFor(m.height, m.searchRowVisible(), len(m.visibleToasts()))
+}
+
+// mainPaneHeights splits the main area into list, separator, and summary
+// rows. Side-by-side panes share every row, so it reports no separator.
+func (m Model) mainPaneHeights(available int) (listHeight, separatorHeight, detailHeight int) {
+	if m.descriptionLayout != descriptionLayoutStacked {
+		return available, 0, available
+	}
+	if available >= 3 {
+		separatorHeight = 1
+	}
+	listHeight = (available - separatorHeight + 1) / 2
+	return listHeight, separatorHeight, available - separatorHeight - listHeight
+}
+
+func (m Model) resourceListWidth() int {
+	if m.descriptionLayout == descriptionLayoutStacked {
+		return max(0, m.width)
+	}
+	listWidth, _ := paneWidths(m.width)
+	return listWidth
+}
+
+func (m Model) descriptionWidth() int {
+	if m.descriptionLayout == descriptionLayoutStacked {
+		return max(0, m.width)
+	}
+	_, detailWidth := paneWidths(m.width)
+	return detailWidth
 }
 
 func (layout screenLayout) listTop() int {
@@ -2382,7 +2434,8 @@ func (m *Model) listHeightOffsets(width int) []int {
 // listVisibleHeight computes how many rows fit in the left pane,
 // mirroring the same calculation used in View().
 func (m Model) listVisibleHeight() int {
-	return max(1, m.screenLayout().mainHeight)
+	listHeight, _, _ := m.mainPaneHeights(m.screenLayout().mainHeight)
+	return max(1, listHeight)
 }
 
 func Run(ctx context.Context, repoRoot, homeDir string, options ...Option) error {
