@@ -51,9 +51,10 @@ type PackageMetadata struct {
 
 // LoadedPackage contains a package verified against an exact profile identity.
 type LoadedPackage struct {
-	Binding  Binding
-	Files    []PackageFile
-	Metadata PackageMetadata
+	Binding        Binding
+	Files          []PackageFile
+	Metadata       PackageMetadata
+	RegistrationID string
 }
 
 type packageSidecar struct {
@@ -189,6 +190,13 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	if err := ValidatePackageDestinations(profile, kind, files); err != nil {
 		return LoadedPackage{}, err
 	}
+	registrationID := ""
+	if kindProfile.Deliver == "register" {
+		registrationID, err = ParseRegisterIdentity(*kindProfile.Identity, files)
+		if err != nil {
+			return LoadedPackage{}, err
+		}
+	}
 	if len(mapped) != 0 {
 		return LoadedPackage{}, fmt.Errorf("%s: mapped payload file is missing", packagePayloadInvalidCode)
 	}
@@ -206,7 +214,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	slices.SortFunc(files, func(a, b PackageFile) int {
 		return strings.Compare(a.SourcePath, b.SourcePath)
 	})
-	return LoadedPackage{Binding: binding, Files: files, Metadata: sidecar.Metadata}, nil
+	return LoadedPackage{
+		Binding: binding, Files: files, Metadata: sidecar.Metadata, RegistrationID: registrationID,
+	}, nil
 }
 
 func ValidateManualSetup(notes []string) error {
@@ -276,8 +286,8 @@ func ValidatePackageDestinations(profile Profile, scopedKind string, files []Pac
 		return fmt.Errorf("%s: scoped kind does not match profile", packageDestinationInvalidCode)
 	}
 	kind, ok := profile.Kinds[localKind]
-	if !ok || kind.Deliver != "place" {
-		return fmt.Errorf("%s: profile kind is not place-delivered", packageDestinationInvalidCode)
+	if !ok {
+		return fmt.Errorf("%s: profile kind is not declared", packageDestinationInvalidCode)
 	}
 	seen := make(map[string]struct{}, len(files))
 	for _, file := range files {
@@ -289,6 +299,12 @@ func ValidatePackageDestinations(profile Profile, scopedKind string, files []Pac
 			return fmt.Errorf("%s: duplicate destination path", packageDestinationInvalidCode)
 		}
 		seen[dst] = struct{}{}
+		if kind.Deliver == "register" {
+			if file.Aggregate != "" {
+				return fmt.Errorf("%s: register package cannot declare aggregate files", packageDestinationInvalidCode)
+			}
+			continue
+		}
 		if file.Aggregate != "" {
 			declaration, exists := profile.Aggregates[file.Aggregate]
 			if !exists || !slices.Contains(kind.Aggregates, file.Aggregate) ||

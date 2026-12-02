@@ -112,7 +112,7 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 			continue
 		}
 		root, _, rootErr := targetprofile.ResolvePlaceRoot(
-			profile, identity, placeProfileEnvironment(profile, environment),
+			profile, identity, environment.ForProfile(profile),
 		)
 		if rootErr != nil {
 			view.Targets = append(view.Targets, PlaceTargetView{
@@ -310,7 +310,7 @@ func InspectDeployedPlaceStatus(ctx context.Context, resolved ResolveResult) ([]
 			continue
 		}
 		root, _, err := targetprofile.ResolvePlaceRoot(
-			profile, identity, placeProfileEnvironment(profile, environment),
+			profile, identity, environment.ForProfile(profile),
 		)
 		if err != nil {
 			warnings = append(warnings, warn(targetID, err))

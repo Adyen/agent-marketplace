@@ -263,6 +263,7 @@ func assertTargetPlaceInvocationCoverage(t *testing.T) {
 }
 
 func runTargetPlaceConfirmation(t *testing.T, env *Env, extra map[string]string, args ...string) []byte {
+	t.Helper()
 	stdout, _ := runTargetPlaceConfirmationWithOutput(t, env, extra, args...)
 	return stdout
 }
@@ -273,6 +274,19 @@ func runTargetPlaceConfirmationWithOutput(
 	extra map[string]string,
 	args ...string,
 ) ([]byte, []byte) {
+	stdout, output, err := runTargetPlaceConfirmationWithExitError(t, env, extra, args...)
+	if err != nil {
+		t.Fatalf("interactive %s failed: %v\n%s", strings.Join(args, " "), err, output)
+	}
+	return stdout, output
+}
+
+func runTargetPlaceConfirmationWithExitError(
+	t *testing.T,
+	env *Env,
+	extra map[string]string,
+	args ...string,
+) ([]byte, []byte, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -312,12 +326,10 @@ func runTargetPlaceConfirmationWithOutput(
 	if _, err := terminal.Write([]byte("yes\n")); err != nil {
 		t.Fatalf("confirm %s: %v", strings.Join(args, " "), err)
 	}
+	var commandErr error
 	select {
-	case err := <-wait:
+	case commandErr = <-wait:
 		finished = true
-		if err != nil {
-			t.Fatalf("interactive %s failed: %v\n%s", strings.Join(args, " "), err, output.String())
-		}
 	case <-time.After(30 * time.Second):
 		t.Fatalf("interactive %s timed out:\n%s", strings.Join(args, " "), output.String())
 	}
@@ -326,5 +338,5 @@ func runTargetPlaceConfirmationWithOutput(
 	case <-ctx.Done():
 		t.Fatalf("interactive %s exited before PTY output drained:\n%s", strings.Join(args, " "), output.String())
 	}
-	return stdout.Bytes(), []byte(output.String())
+	return stdout.Bytes(), []byte(output.String()), commandErr
 }

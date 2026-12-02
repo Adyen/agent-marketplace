@@ -44,6 +44,10 @@ func garbageCollect(dryRun bool, readPendingPlugins func() ([]ownership.PluginGe
 		if err != nil {
 			return err
 		}
+		pendingRegister, err := dependencytxn.ReadPendingRegisterGenerationKeys(filepath.Join(stateRoot, "dependencies"))
+		if err != nil {
+			return err
+		}
 		// Recovery publishes state before removing its journal. If it moves the
 		// staged plugin state during the pending scan, the committed scan sees it.
 		pending, err := readPendingPlugins()
@@ -54,11 +58,14 @@ func garbageCollect(dryRun bool, readPendingPlugins func() ([]ownership.PluginGe
 		if err != nil {
 			return err
 		}
-		live := make(map[string]bool, len(committed)+len(pendingPlace)+len(pending))
+		live := make(map[string]bool, len(committed)+len(pendingPlace)+len(pendingRegister)+len(pending))
 		for _, key := range committed {
 			live[key] = true
 		}
 		for _, key := range pendingPlace {
+			live[key] = true
+		}
+		for _, key := range pendingRegister {
 			live[key] = true
 		}
 		for _, ref := range pending {

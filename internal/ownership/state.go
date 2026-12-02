@@ -141,6 +141,7 @@ type Record struct {
 	UpdatedAt           string                         `json:"updated_at"`
 	Files               map[string]FileState           `json:"files"`
 	PlacePackages       []PlacePackage                 `json:"place_packages,omitempty"`
+	RegisterPackages    []RegisterInstallation         `json:"register_packages,omitempty"`
 	PlaceDirectories    []dependencytxn.PlaceDirectory `json:"place_directories,omitempty"`
 	CededProfileEntries []CededProfileEntry            `json:"ceded_profile_entries,omitempty"`
 	HerdrKeysWarning    bool                           `json:"herdr_keys_warning,omitempty"`
@@ -382,6 +383,9 @@ func validateRecord(r *Record, canonicalRoot, rootKey string) error {
 	placePackages := make(map[string]PlacePackage, len(r.PlacePackages))
 	for _, pkg := range r.PlacePackages {
 		placePackages[pkg.ID] = pkg
+	}
+	if err := validateRegisterInstallations(r.RegisterPackages); err != nil {
+		return fmt.Errorf("%w: invalid register ownership records: %v", ErrStateCorrupt, err)
 	}
 	activeProfileEntries := make(map[string]struct{})
 	seenProfileEntries := make(map[string]struct{})

@@ -2,8 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -32,6 +30,7 @@ type deployedPlaceApproval struct {
 	binding     targetprofile.ApprovalBinding
 	environment targetprofile.ApprovalEnvironment
 	raw         []byte
+	reads       []dependencytxn.ReadAssertion
 }
 
 func loadDeployedPlaceApproval(ctx context.Context, ws Workspace, targetID string) (deployedPlaceApproval, error) {
@@ -70,7 +69,11 @@ func loadDeployedPlaceApproval(ctx context.Context, ws Workspace, targetID strin
 	if err != nil {
 		return deployedPlaceApproval{}, err
 	}
-	return deployedPlaceApproval{binding: binding, environment: environment, raw: raw}, nil
+	reads, err := deployedPolicyReadAssertions(intent, evidence)
+	if err != nil {
+		return deployedPlaceApproval{}, err
+	}
+	return deployedPlaceApproval{binding: binding, environment: environment, raw: raw, reads: reads}, nil
 }
 
 // PlaceInstallationID identifies a target root independently of profile and package revisions.
@@ -79,9 +82,7 @@ func PlaceInstallationID(binding targetprofile.ApprovalBinding) string {
 }
 
 func placeInstallationID(targetID, canonicalRoot, canonicalStateRoot string) string {
-	sum := sha256.Sum256([]byte("agent-marketplace/place-installation/v1\x00" +
-		targetID + "\x00" + canonicalRoot + "\x00" + canonicalStateRoot))
-	return hex.EncodeToString(sum[:])
+	return targetprofile.InstallationID(targetID, canonicalRoot, canonicalStateRoot)
 }
 
 func validatePlaceTargetID(targetID string) error {

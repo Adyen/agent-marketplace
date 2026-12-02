@@ -44,7 +44,7 @@ func PreviewLocalPlaceImport(destination string, imported targetprofile.Imported
 		return preview, err
 	}
 	admitted, _, err := targetprofile.ResolvePlaceRoot(
-		imported.Profile, imported.Identity, placeProfileEnvironment(imported.Profile, environment),
+		imported.Profile, imported.Identity, environment.ForProfile(imported.Profile),
 	)
 	if err != nil {
 		return preview, err

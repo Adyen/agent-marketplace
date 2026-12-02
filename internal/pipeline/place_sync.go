@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -41,8 +39,10 @@ func syncDeployedPlace(ctx context.Context, resolved ResolveResult, offline bool
 		mode = resolver.MarketplaceResolveModeCachedNoFetch
 	}
 	reads := deployedPlacePruneReads(resolved, cfg)
+	registerReads := append([]dependencytxn.ReadAssertion(nil), resolved.placeSelectionReads...)
 	preapproval := resolved.deployedPlacePreapproval(targetprofile.RecordOrganizationApproval)
-	return syncPlaceUpserts(ctx, cfg, resolved.placeTargets, environment, resolved.placeProfileReader, marketplace.NewResolver(), mode, repoRoot, reads, preapproval)
+	return syncPlaceUpserts(ctx, cfg, resolved.placeTargets, environment, resolved.placeProfileReader,
+		marketplace.NewResolver(), mode, repoRoot, reads, registerReads, preapproval)
 }
 
 var errPreapprovalStateRootMismatch = errors.New("organization preapproval names a different canonical state root")
@@ -85,29 +85,11 @@ func deployedPlacePruneReads(resolved ResolveResult, cfg *config.Config) []depen
 }
 
 func currentPlaceApprovalEnvironment() (targetprofile.ApprovalEnvironment, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return targetprofile.ApprovalEnvironment{}, fmt.Errorf("resolve home for place approval: %w", err)
-	}
-	platform := runtime.GOOS
-	if platform == "darwin" {
-		platform = "macos"
-	}
-	if platform != "macos" && platform != "linux" {
-		return targetprofile.ApprovalEnvironment{}, fmt.Errorf("target.approval.unsupported-platform: %q", platform)
-	}
-	xdgConfig := os.Getenv("XDG_CONFIG_HOME")
-	if !filepath.IsAbs(xdgConfig) {
-		xdgConfig = filepath.Join(home, ".config")
-	}
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return targetprofile.ApprovalEnvironment{}, fmt.Errorf("resolve state for place approval: %w", err)
 	}
-	return targetprofile.ApprovalEnvironment{
-		Platform: platform, Home: home, XDGConfig: xdgConfig,
-		CanonicalStateRoot: filepath.Dir(stateDir),
-	}, nil
+	return targetprofile.CurrentApprovalEnvironment(filepath.Dir(stateDir))
 }
 
 // PlaceSyncResult contains pending profiles, independently committed roots,
@@ -159,6 +141,29 @@ type placeSyncGroup struct {
 	packages []marketplace.ResolvedPlacePackage
 }
 
+func classifyPlaceSyncPackages(group *placeSyncGroup) (
+	placePackages, registerPackages []marketplace.ResolvedPlacePackage,
+	hasRegisters bool,
+	err error,
+) {
+	profile, err := targetprofile.Parse(group.profile, group.identity)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	for _, pkg := range group.packages {
+		_, localKind, _ := nameutil.SplitPlaceKind(pkg.Pin.Kind)
+		if profile.Kinds[localKind].Deliver == "register" {
+			registerPackages = append(registerPackages, pkg)
+		} else {
+			placePackages = append(placePackages, pkg)
+		}
+	}
+	for _, kind := range profile.Kinds {
+		hasRegisters = hasRegisters || kind.Deliver == "register"
+	}
+	return placePackages, registerPackages, hasRegisters, nil
+}
+
 // SyncPlaceUpserts admits exact approved profiles, resolves their locked
 // packages, and commits each target root independently. A later group failure
 // does not roll back earlier root commits.
@@ -171,7 +176,7 @@ func SyncPlaceUpserts(
 	packages *marketplace.Resolver,
 	mode resolver.MarketplaceResolveMode,
 ) (result PlaceSyncResult, retErr error) {
-	return syncPlaceUpserts(ctx, cfg, enabled, environment, readProfile, packages, mode, "", nil, nil)
+	return syncPlaceUpserts(ctx, cfg, enabled, environment, readProfile, packages, mode, "", nil, nil, nil)
 }
 
 func syncPlaceUpserts(
@@ -184,6 +189,7 @@ func syncPlaceUpserts(
 	mode resolver.MarketplaceResolveMode,
 	repoRoot string,
 	reads []dependencytxn.ReadAssertion,
+	registerReads []dependencytxn.ReadAssertion,
 	preapproval placePreapproval,
 ) (result PlaceSyncResult, retErr error) {
 	slog.Debug("place sync started", "enabled_targets", len(enabled))
@@ -212,8 +218,19 @@ func syncPlaceUpserts(
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		placePackages, registerPackages, hasRegisters, err := classifyPlaceSyncPackages(group)
+		if err != nil {
+			return result, err
+		}
+		if hasRegisters {
+			if err := syncRegisterUpserts(
+				ctx, group.binding, group.profile, environment, registerPackages, pruneDeselected, registerReads,
+			); err != nil {
+				return result, fmt.Errorf("commit register upserts for target %s: %w", group.identity.TargetID, err)
+			}
+		}
 		committed, ceded, err := commitPlaceChanges(
-			ctx, group.binding, group.profile, environment, group.packages, pruneDeselected, reads...,
+			ctx, group.binding, group.profile, environment, placePackages, pruneDeselected, reads...,
 		)
 		if err != nil {
 			return result, fmt.Errorf("commit place upserts for target %s: %w", group.identity.TargetID, err)
@@ -229,8 +246,8 @@ func syncPlaceUpserts(
 			result.Ceded[group.identity.TargetID] = append([]string(nil), ceded...)
 		}
 		filtered := *group
-		filtered.packages = make([]marketplace.ResolvedPlacePackage, 0, len(group.packages))
-		for _, pkg := range group.packages {
+		filtered.packages = make([]marketplace.ResolvedPlacePackage, 0, len(placePackages))
+		for _, pkg := range placePackages {
 			if _, refused := committed.refused[placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)]; !refused {
 				filtered.packages = append(filtered.packages, pkg)
 			}
@@ -527,13 +544,24 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		placePackages, registerPackages, hasRegisters, err := classifyPlaceSyncPackages(group)
+		if err != nil {
+			return result, err
+		}
+		registerDrift := false
+		if hasRegisters {
+			registerDrift, err = checkRegisterPackages(group.binding, group.profile, registerPackages)
+			if err != nil {
+				return result, fmt.Errorf("check register ownership for target %s: %w", group.identity.TargetID, err)
+			}
+		}
 		prepared, err := preparePlaceChanges(
-			ctx, group.binding, group.profile, environment, group.packages, pruneDeselected, preapproval,
+			ctx, group.binding, group.profile, environment, placePackages, pruneDeselected, preapproval,
 		)
 		if err != nil {
 			return result, fmt.Errorf("check place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		if prepared.changed || len(prepared.profileAggregates.Refused) != 0 {
+		if registerDrift || prepared.changed || len(prepared.profileAggregates.Refused) != 0 {
 			result.Drift = append(result.Drift, group.identity.TargetID)
 		}
 	}
