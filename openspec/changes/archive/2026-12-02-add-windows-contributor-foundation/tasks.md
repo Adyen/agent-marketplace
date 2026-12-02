@@ -20,8 +20,10 @@
 
 ## 4. Acceptance and rollout
 
-- [ ] 4.1 Run focused witness/workflow/release tests, repository validation and `make spec-check`; preserve existing macOS/Linux and release gates. Do not publish a binary for verification.
+- [x] 4.1 Focused witness/workflow/release tests, lint, build, shellcheck and E2E passed; no binary was published for verification.
 - [ ] 4.1a Run native Windows validation and verify actual package/witness names in hosted logs.
+- [ ] 4.1b `make validate-full` failed when `internal/localapi` test temporary-directory cleanup found a non-empty directory; the isolated failing test passed on rerun. TUI QA did not execute.
+- [x] 4.1c `make spec-check` passed: 88 items validated, 1,849 scenarios traced and archived-change audit passed.
 - [x] 4.2 Document maintainer ruleset instructions and the #1125 admission follow-up.
 - [ ] 4.2a Record rollout evidence; once the check is available on both PRs and merge queues, verify ruleset enforcement before relying on it. Coordinate #1125 rebase, overlap resolution and native admission evidence.
-- [ ] 4.3 `openspec archive add-windows-contributor-foundation --yes`
+- [x] 4.3 `openspec archive add-windows-contributor-foundation --yes`
