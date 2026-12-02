@@ -56,7 +56,9 @@ func renderHelp(m Model) string {
 
 func renderErrors(m Model) string {
 	discoveryErrs := m.marketplaceDiscoveryErrors()
-	if len(m.errs) == 0 && len(m.warnings) == 0 && len(discoveryErrs) == 0 && len(m.hookChanges) == 0 {
+	truncatedSearches, _, _ := m.marketplaceSearchTruncationCounts()
+	if len(m.errs) == 0 && len(m.warnings) == 0 && len(discoveryErrs) == 0 &&
+		truncatedSearches == 0 && len(m.hookChanges) == 0 {
 		return styleGlyphSynced.Render("No errors")
 	}
 
@@ -117,8 +119,27 @@ func renderErrors(m Model) string {
 		}
 	}
 
-	if len(m.warnings) > 0 {
+	if truncatedSearches > 0 {
 		if len(m.errs) > 0 || len(discoveryErrs) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(styleSectionHeader.Render(fmt.Sprintf("Marketplace search truncated (%d)", truncatedSearches)))
+		b.WriteString("\n\n")
+		for _, outcome := range m.discoveryOutcomes {
+			if !marketplaceSearchTruncated(outcome) {
+				continue
+			}
+			writeDiagnostic(
+				textStyle(m.currentTheme()),
+				"• ",
+				fmt.Sprintf("%s: showing %d of %d matches", marketplaceEndpointDisplay(outcome.Endpoint), len(outcome.Items), outcome.Total),
+			)
+			writeDiagnostic(styleDim, "  → ", "Refine your search query to narrow results.")
+		}
+	}
+
+	if len(m.warnings) > 0 {
+		if len(m.errs) > 0 || len(discoveryErrs) > 0 || truncatedSearches > 0 {
 			b.WriteString("\n")
 		}
 		b.WriteString(styleWarningTitle.Render(fmt.Sprintf("Warnings (%d)", len(m.warnings))))

@@ -515,6 +515,21 @@ func marketplaceEndpointIdentity(endpoint config.MarketplaceEntry) string {
 	return url + "\x00" + endpoint.InstanceID
 }
 
+func marketplaceSearchTruncated(outcome marketplace.DiscoveryOutcome) bool {
+	return outcome.Truncated && outcome.Err == nil && len(outcome.Items) < outcome.Total
+}
+
+func (m Model) marketplaceSearchTruncationCounts() (count, shown, total int) {
+	for _, outcome := range m.discoveryOutcomes {
+		if marketplaceSearchTruncated(outcome) {
+			count++
+			shown += len(outcome.Items)
+			total += outcome.Total
+		}
+	}
+	return count, shown, total
+}
+
 func (m *Model) setProvisionalRows(rows []row) {
 	if m.authoritativeRows != nil {
 		m.provisionalRows = nil

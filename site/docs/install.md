@@ -97,7 +97,15 @@ With Go 1.27.4 or newer, you can install the newest code from the main branch:
 go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@latest
 ```
 
-This builds the latest commit on `main`, which may be newer than the latest release. Go can't select `v4.x.x` release tags for this module, so `@latest` never means a release. To install a release, build it from source (next section).
+This builds the latest commit on `main`, which may be newer than the latest release. Go can't select release tags for this module, so `@latest` never means a release. To install a release, either pin its commit with `go install` (below) or build it from source (next section).
+
+To pin a specific release with `go install`, pass the commit of the release tag instead. For example, `v5.1.1` is commit `216362b4ef53`:
+
+```bash
+go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@216362b4ef53
+```
+
+A build installed this way reports the pseudo-version (`v0.0.0-20261109125335-216362b4ef53`), not the release tag.
 
 Go puts the program in `$(go env GOBIN)` if set, otherwise `$(go env GOPATH)/bin` (usually `~/go/bin`). Add that folder to your `PATH` if it isn't there, as in option B. If Go reports a `404` or an authentication error during download, run `export GOPRIVATE="${GOPRIVATE:+$GOPRIVATE,}github.com/Adyen/agent-marketplace"` and try again. Go then downloads directly from GitHub with your Git credentials.
 

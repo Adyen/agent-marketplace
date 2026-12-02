@@ -12,6 +12,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/session"
+	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -142,6 +143,51 @@ func TestFooterShowsActionHintsWhenWide(t *testing.T) {
 func TestFooterShowsInstallSourceHintWhenWide(t *testing.T) {
 	m := footerFixture(160)
 	assertFooterFits(t, renderFooter(m), 160, "i install from source")
+}
+
+// spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
+// spec: tui-feedback/truncation-remains-non-error-and-bounded-at-minimum-width
+func TestFooterTruncatedMarketplaceSearch(t *testing.T) {
+	m := footerFixture(240)
+	m.driftAssessment = driftReady
+	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{{
+		Items:     make([]mpapi.ResourceListItem, 50),
+		Total:     142,
+		Truncated: true,
+	}}
+	m.browseOutcomes = []marketplace.DiscoveryOutcome{{
+		Items:     make([]mpapi.ResourceListItem, 30),
+		Total:     90,
+		Truncated: true,
+	}}
+	output := ansi.Strip(m.View().Content)
+	if !strings.Contains(output, "Marketplace search: showing 50 of 142 matches — refine search") {
+		t.Fatalf("footer omitted explicit search match guidance: %q", output)
+	}
+	if strings.Contains(output, "Marketplace: 1 limited") {
+		t.Fatalf("footer retained opaque limited indicator: %q", output)
+	}
+
+	m.discoveryOutcomes = append(m.discoveryOutcomes, marketplace.DiscoveryOutcome{
+		Items:     make([]mpapi.ResourceListItem, 20),
+		Total:     40,
+		Truncated: true,
+	})
+	output = ansi.Strip(m.View().Content)
+	if !strings.Contains(output, "Marketplace search: showing 70 of 182 matches — refine search") {
+		t.Fatalf("footer did not sum truncated search responses: %q", output)
+	}
+
+	m.width, m.height = 50, 12
+	output = ansi.Strip(m.View().Content)
+	assertTerminalBounds(t, output, 50, 12)
+	if !strings.Contains(output, "70/182 refine") {
+		t.Fatalf("narrow footer omitted its compact refinement hint: %q", output)
+	}
+	assertFooterFits(t, renderFooter(m), 50, ": commands", "? help", "q quit")
+	if len(m.errs) != 0 || len(m.warnings) != 0 || m.driftAssessment != driftReady || !m.driftReport.InSync() {
+		t.Fatalf("truncated search changed error or drift state: errors=%v warnings=%v assessment=%v drift=%+v", m.errs, m.warnings, m.driftAssessment, m.driftReport)
+	}
 }
 
 func TestFooterErrorStateKeepsDiagnosticsAndFloor(t *testing.T) {
