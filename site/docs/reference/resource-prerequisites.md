@@ -205,6 +205,13 @@ badge or `⚠` marker, and toggles report `also selected` / `would also select`
 prerequisites or resulting unmet warnings in the footer. See the
 [TUI reference](./tui.md).
 
+The desktop GUI shows the same relationships for resources in its local
+snapshot: resource rows carry `Req` and `Unmet req` badges, and the
+details inspector lists **Requires** and **Required by** sections with
+redacted hint text. When a listed prerequisite or dependent is another
+visible workspace resource, a keyboard-accessible jump control reveals,
+selects, and scrolls to that row.
+
 ## Exit status
 
 `install`, `sync`, `sync --check`, `status`, and `doctor` exit with status 0

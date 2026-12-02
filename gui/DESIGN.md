@@ -226,6 +226,8 @@ The active Resources or Diagnostics row uses `aria-current="page"` and the
     - name (`--gui-ink`, ellipsis; search matches use a `--gui-layer`
       highlight and weight 600)
     - registry (`--gui-ink-3`, ellipsis)
+    - `Req` badge when the row is expansion-implied, `Unmet req` warning
+      badge when a declared prerequisite is unmet
     - scope tag (right-aligned)
     - harness-override tag, when one applies
   - Hover and selection use the `--gui-layer` overlay; selection also has a
@@ -272,7 +274,11 @@ the title "Details". It holds only the selected resource: the caps eyebrow
 (kind), the display name in mono, the description in `--gui-ink-2`, and a
 `dl` with Registry, Scope, and Status. When the row belongs to a configured
 source, Registry shows that source's sidebar label, the same one the filter
-chip and browse header title use. Its actions sit in a row of outlined
+chip and browse header title use. When the selected resource declares
+prerequisites or has selected dependents, the inspector also shows
+**Requires** and **Required by** sections; entries that name another visible
+workspace resource render as jump controls that reveal and select that row.
+Its actions sit in a row of outlined
 buttons, 28 px tall with 8 px radius, each with a leading icon and a text
 label. Open resource comes first, `file`. The resource action follows it:
 Install and Restore use `plus`, Uninstall and Exclude use `minus`. Uninstall

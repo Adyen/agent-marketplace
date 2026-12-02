@@ -50,6 +50,17 @@ const workspaceRows: Row[] = [
     registry: 'team-tools',
     description: 'Reviews a diff for correctness, security, and style issues before it is pushed.',
     harnesses: ['devin', 'claude'],
+    hasUnmetPrerequisites: true,
+    requires: [
+      { kind: 'skill', name: 'review-helper', state: 'implied', rowId: 'user/team-tools/skill/review-helper' },
+      { kind: 'skill', name: 'missing-prerequisite', state: 'unmet', hint: 'https://***@registry.example/skills' },
+    ],
+  }),
+  row('review-helper', {
+    id: 'user/team-tools/skill/review-helper',
+    registry: 'team-tools',
+    implied: true,
+    requiredBy: [{ kind: 'skill', name: 'code-review', rowId: 'user/team-tools/skill/code-review' }],
   }),
   row('commit-message', {
     id: 'user/team-tools/skill/commit-message',

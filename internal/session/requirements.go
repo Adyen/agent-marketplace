@@ -41,10 +41,11 @@ func (s PrerequisiteState) Marker() string {
 // PrerequisiteEntry is one valid declared prerequisite of a row's resource,
 // precomputed when the snapshot rows are built.
 type PrerequisiteEntry struct {
-	Kind  ir.ResourceKind
-	Name  string
-	Hint  string // redacted provider hint; empty when undeclared
-	State PrerequisiteState
+	Kind        ir.ResourceKind
+	Name        string
+	Hint        string // redacted provider hint; empty when undeclared
+	State       PrerequisiteState
+	UnmetReason resolver.UnmetRequirementReason
 }
 
 func prerequisiteKey(kind ir.ResourceKind, name string) string {
@@ -57,12 +58,19 @@ func prerequisiteKey(kind ir.ResourceKind, name string) string {
 func RequirementHint(req catalog.Requirement) string {
 	var hints []string
 	if strings.TrimSpace(req.Registry) != "" {
-		hints = append(hints, redact.URL(req.Registry))
+		hints = append(hints, redactRequirementHint(req.Registry))
 	}
 	if strings.TrimSpace(req.Path) != "" {
-		hints = append(hints, redact.URL(req.Path))
+		hints = append(hints, redactRequirementHint(req.Path))
 	}
 	return strings.Join(hints, " ")
+}
+
+func redactRequirementHint(value string) string {
+	if strings.Contains(value, "://") {
+		return redact.URLValue(value)
+	}
+	return redact.URL(value)
 }
 
 // AnnotatePrerequisiteRows precomputes each resolved row's prerequisite state:
@@ -103,6 +111,10 @@ func AnnotatePrerequisiteRows(rows []Row, resolved []resolver.ResolvedArtifact, 
 		if r.IsAvailable || r.IsMalformed {
 			continue
 		}
+		r.Implied = r.Artifact.Implied && !r.Artifact.PreviewOnly
+		if !r.Artifact.PreviewOnly {
+			r.RequiredBy = append([]resolver.ResourceRef(nil), r.Artifact.RequiredBy...)
+		}
 		requirements := catalog.RequirementsFromResource(r.Artifact.Resource)
 		if len(requirements) == 0 {
 			continue
@@ -124,6 +136,7 @@ func AnnotatePrerequisiteRows(rows []Row, resolved []resolver.ResolvedArtifact, 
 				// under enabled expansion or override an explicit exclusion.
 				entry.State = PrerequisitePreview
 			} else if reason, isUnmet := unmet[requirer][key]; isUnmet {
+				entry.UnmetReason = reason
 				entry.State = PrerequisiteUnmet
 				if reason == resolver.UnmetReasonExcluded {
 					entry.State = PrerequisiteExcluded
