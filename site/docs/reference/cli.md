@@ -672,7 +672,7 @@ Removes a place target from the user target list without changing its Marketplac
 ### `target verify`
 
 ```text
-agent-marketplace target verify <target-id>%2F<kind>/<name> --installation <id>
+agent-marketplace target verify <target-id>.<local-kind>/<name> --installation <id>
 ```
 
 Runs only the named approved check for an already-installed package. It records the exact package and profile revisions, generation, and check result without installing, activating, repairing, or synchronizing packages. The required `--installation` ID must identify the current approved target root. When the profile declares an approved `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.

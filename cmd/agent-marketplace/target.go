@@ -254,16 +254,16 @@ func formatRetirementEntries(entries []string) string {
 
 func newTargetVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:  "verify <target-id>%2F<kind>/<name>",
+		Use:  "verify " + nameutil.PlaceKindDisplayFormat + "/<name>",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kindToken, name, hasSeparator := strings.Cut(args[0], "/")
 			if !hasSeparator || strings.Contains(name, "/") {
-				return fmt.Errorf("target.place.package-invalid: expected one target-kind/package-name separator")
+				return fmt.Errorf("target.place.package-invalid: expected %s/<name>", nameutil.PlaceKindDisplayFormat)
 			}
-			kind, ok := nameutil.DecodePlaceKindToken(kindToken)
+			kind, ok := nameutil.ParsePlaceKindDisplay(kindToken)
 			if !ok || !nameutil.IsPlacePackageName(name) {
-				return fmt.Errorf("target.place.package-invalid: target kind token or package name is invalid")
+				return fmt.Errorf("target.place.package-invalid: expected %s/<name>", nameutil.PlaceKindDisplayFormat)
 			}
 			installationID, _ := cmd.Flags().GetString("installation")
 			if installationID == "" {
@@ -294,7 +294,7 @@ func writePlaceVerificationResult(out io.Writer, kind, name string, result owner
 	}
 	_, err := fmt.Fprintf(out,
 		"Verified %s/%s with check %s: %s (package %s, profile %s, generation %s, host version %s, evidence %s).\n",
-		kind, name, result.Check, result.Outcome,
+		nameutil.FormatPlaceKindDisplay(kind), name, result.Check, result.Outcome,
 		result.Binding.PackageContentDigest, result.Binding.ProfileIdentity.RevisionDigest,
 		result.GenerationKey, version, result.EvidenceSource,
 	)

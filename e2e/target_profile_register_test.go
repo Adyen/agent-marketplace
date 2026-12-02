@@ -134,8 +134,8 @@ resources:
   register-source:
     include:
       - register-source/target-profile/example-app: {revision: %q}
-      - register-source/example-app%%2Fextension/sample: {revision: %q}
-      - register-source/example-app%%2Fasset/example: {revision: %q}
+      - register-source/example-app.extension/sample: {revision: %q}
+      - register-source/example-app.asset/example: {revision: %q}
 `, marketplace.URL, profileRevision, latestDigest, placeDigest)
 	env.WriteFile("/root/.agents/config.yaml", consumerConfig)
 	inventory := filepath.Join(env.home, "host-inventory.json")
@@ -374,7 +374,7 @@ resources:
 		t.Fatal(err)
 	}
 	deselectedConfig := strings.Replace(updatedConfig,
-		fmt.Sprintf("      - register-source/example-app%%2Fextension/sample: {revision: %q}\n", updatedDigest), "", 1)
+		fmt.Sprintf("      - register-source/example-app.extension/sample: {revision: %q}\n", updatedDigest), "", 1)
 	env.WriteFile("/root/.agents/config.yaml", deselectedConfig)
 	lockPath := filepath.Join(env.home, ".agents", "lock.yaml")
 	if err := os.Remove(lockPath); err != nil {

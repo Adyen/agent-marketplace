@@ -1506,17 +1506,17 @@ func parseV4Locator(value, source string) (kind, registry, name string, err erro
 	if qualified {
 		registry, kind, name = first, second, last
 	}
-	if scopedKind, ok := nameutil.DecodePlaceKindToken(kind); ok {
+	if scopedKind, ok := nameutil.ParsePlaceKindDisplay(kind); ok {
 		if !nameutil.IsPlacePackageName(name) {
 			return "", "", "", errors.New("marketplace.locator.invalid-name: invalid scoped package name")
 		}
 		kind = scopedKind
-	} else if strings.Contains(kind, "%") {
-		return "", "", "", errors.New("marketplace.locator.invalid-encoding: kind requires a single uppercase %2F escape")
 	} else if kind == nameutil.TargetProfileKind {
 		if !nameutil.IsTargetIdentifier(name) {
 			return "", "", "", errors.New("marketplace.locator.invalid-name: invalid target-profile name")
 		}
+	} else if strings.ContainsAny(kind, ".%") {
+		return "", "", "", fmt.Errorf("invalid scoped kind %q: expected %s", kind, nameutil.PlaceKindDisplayFormat)
 	} else if _, ok := v4Kinds[kind]; !ok || !v4NameRE.MatchString(name) || name == "." || name == ".." || strings.ContainsAny(name, "*?") {
 		return "", "", "", errors.New("has invalid kind or resource name")
 	}
@@ -1559,8 +1559,11 @@ func validateV4Exclusion(value, source string) error {
 			return nil
 		}
 		if !strings.Contains(last, "/") && v4SlugRE.MatchString(first) {
-			_, scoped := nameutil.DecodePlaceKindToken(last)
+			_, scoped := nameutil.ParsePlaceKindDisplay(last)
 			if _, ok := v4Kinds[last]; !ok && !scoped {
+				if strings.ContainsAny(last, ".%") {
+					return v4err("v4.exclusion", value, 0, "invalid scoped kind %q: expected %s", last, nameutil.PlaceKindDisplayFormat)
+				}
 				return v4err("v4.exclusion", value, 0, "invalid kind wildcard")
 			}
 			return nil
@@ -1598,8 +1601,11 @@ func validateV4ExclusionForSource(value string, kind V4SourceKind) error {
 			if strings.Contains(last, "/") || !v4SlugRE.MatchString(first) {
 				return v4err("v4.exclusion", value, 0, "Marketplace wildcard exclusion must be registry/kind/*, registry/*, or *")
 			}
-			_, scoped := nameutil.DecodePlaceKindToken(last)
+			_, scoped := nameutil.ParsePlaceKindDisplay(last)
 			if _, isKind := v4Kinds[last]; !isKind && !scoped {
+				if strings.ContainsAny(last, ".%") {
+					return v4err("v4.exclusion", value, 0, "invalid scoped kind %q: expected %s", last, nameutil.PlaceKindDisplayFormat)
+				}
 				return v4err("v4.exclusion", value, 0, "invalid Marketplace kind wildcard")
 			}
 		}

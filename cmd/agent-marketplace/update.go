@@ -13,6 +13,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // newUpdateCmd builds the update command with scope, Git target, ref bump,
@@ -235,7 +236,7 @@ func writeUpdateOutput(out io.Writer, result *pipeline.UpdateResult, bump, verbo
 		if pin.Source == config.Organization && !pin.Updated && !verbose {
 			continue
 		}
-		identity := fmt.Sprintf("%s/%s/%s", marketplace.QuoteTerminal(pin.OldPin.RegistryID), marketplace.QuoteTerminal(pin.OldPin.Kind), marketplace.QuoteTerminal(pin.OldPin.Name))
+		identity := marketplaceUpdatePinDisplay(pin.OldPin)
 		if pin.Updated {
 			if pin.NewPin.Digest == pin.OldPin.Digest && pin.OldPin.LockArchiveDigest != "" && pin.ArchiveDigest != "" && pin.ArchiveDigest != pin.OldPin.LockArchiveDigest {
 				if err := writeGroupedWarnings(out, []error{&resolver.ArchiveEvidenceRefreshedWarning{
@@ -270,6 +271,10 @@ func writeUpdateOutput(out io.Writer, result *pipeline.UpdateResult, bump, verbo
 		}
 	}
 	return nil
+}
+
+func marketplaceUpdatePinDisplay(pin config.MarketplaceResourcePin) string {
+	return fmt.Sprintf("%s/%s/%s", marketplace.QuoteTerminal(pin.RegistryID), marketplace.QuoteTerminal(nameutil.FormatPlaceKindDisplay(pin.Kind)), marketplace.QuoteTerminal(pin.Name))
 }
 
 func writeMarketplaceSkipSummary(out io.Writer, result *pipeline.UpdateResult, verbose bool) error {

@@ -137,7 +137,7 @@ resources:
   place-source:
     include:
       - place-source/target-profile/example-app: {revision: %q}
-      - place-source/example-app%%2Fmod/sample: {revision: %q}
+      - place-source/example-app.mod/sample: {revision: %q}
 `, marketplace.URL, profileRevision, packageIdentity.ContentDigest))
 	targetGroup := env.RunAM("target")
 	env.AssertExitCode(targetGroup, 0)
@@ -208,8 +208,8 @@ resources:
 		t.Fatalf("installed package = %q, err=%v", got, err)
 	}
 
-	verify := env.RunAMWithEnv(commandEnv, "target", "verify", "example-app%2Fmod/sample", "--installation", installationID)
-	if verify.ExitCode != 0 || !strings.Contains(verify.Combined, "Verified example-app/mod/sample") {
+	verify := env.RunAMWithEnv(commandEnv, "target", "verify", "example-app.mod/sample", "--installation", installationID)
+	if verify.ExitCode != 0 || !strings.Contains(verify.Combined, "Verified example-app.mod/sample") {
 		t.Fatalf("target verify failed (exit %d):\n%s", verify.ExitCode, verify.Combined)
 	}
 

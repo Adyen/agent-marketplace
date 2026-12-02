@@ -7,6 +7,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type layerKind int
@@ -65,9 +66,9 @@ func uniqueSourceName(sources map[string]struct{}, base string) string {
 
 func marketplaceKindName(kind string) string {
 	if kind == api.KindMcpServer {
-		return "mcp"
+		kind = "mcp"
 	}
-	return kind
+	return nameutil.FormatPlaceKindDisplay(kind)
 }
 
 func v4ResourceKindName(kind ir.ResourceKind) string {

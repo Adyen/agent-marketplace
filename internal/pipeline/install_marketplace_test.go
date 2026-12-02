@@ -61,6 +61,7 @@ func TestMarketplaceInstallPreviewUsesPinnedAcquisitionAndExactRegistry(t *testi
 	}
 }
 
+// spec: target-profile-place/consumer-config-and-cli-accept-dot-separated-scoped-kinds-without-percent-encoding
 func TestMarketplaceCollectionInstallPreviewIncludesRootAndSortedLeafMetadata(t *testing.T) {
 	revision := store.ResourceRevision{
 		Coordinate:    store.ResourceCoordinate{Marketplace: "mp", Registry: "collection-source", Kind: "collection", Name: "secure"},
@@ -75,7 +76,7 @@ func TestMarketplaceCollectionInstallPreviewIncludesRootAndSortedLeafMetadata(t 
 			{
 				Pin: config.MarketplaceResourcePin{Kind: "collection", Name: "base", Revision: "base-revision", Digest: "base-digest", Acquisition: config.MarketplaceAcquisitionMirror},
 				CollectionMembers: []*marketplace.PreparedInstall{{
-					Pin:      config.MarketplaceResourcePin{RegistryID: "z-source", RegistrySlug: "z", Kind: "skill", Name: "zeta", Revision: "z-revision", Digest: "z-digest", Acquisition: config.MarketplaceAcquisitionMirror},
+					Pin:      config.MarketplaceResourcePin{RegistryID: "z-source", RegistrySlug: "z", Kind: "invented-app/mod", Name: "sample", Revision: "z-revision", Digest: "z-digest", Acquisition: config.MarketplaceAcquisitionMirror},
 					Artifact: hccartifact.CanonicalArtifact{Manifest: hccartifact.CanonicalManifest{Capabilities: []string{"read", "write"}}},
 				}},
 			},
@@ -93,13 +94,13 @@ func TestMarketplaceCollectionInstallPreviewIncludesRootAndSortedLeafMetadata(t 
 		`kind: "collection"`, `name: "secure"`, `collection-policy`,
 		`"kind":"command"`, `"name":"alpha"`, `"revision":"a-revision"`, `"acquisition":"index-only"`,
 		`"registry_commit":"` + strings.Repeat("c", 40) + `"`, `"registry_manifest_digest":"sha256:` + strings.Repeat("d", 64) + `"`,
-		`"kind":"skill"`, `"name":"zeta"`, `"acquisition":"mirror"`, `"capabilities":["execute"]`,
+		`"kind":"invented-app.mod"`, `"name":"sample"`, `"acquisition":"mirror"`, `"capabilities":["execute"]`,
 	} {
 		if !strings.Contains(preview, want) {
 			t.Fatalf("collection preview missing %q:\n%s", want, preview)
 		}
 	}
-	if strings.Index(preview, `"name":"alpha"`) > strings.Index(preview, `"name":"zeta"`) {
+	if strings.Index(preview, `"name":"alpha"`) > strings.Index(preview, `"name":"sample"`) {
 		t.Fatalf("collection leaves are not deterministic:\n%s", preview)
 	}
 	typed := root.Preview()

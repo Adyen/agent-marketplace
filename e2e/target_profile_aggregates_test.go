@@ -134,10 +134,10 @@ func TestTargetProfileAggregatePublicGate(t *testing.T) {
 	writeConsumer := func() {
 		var includes strings.Builder
 		fmt.Fprintf(&includes, "      - aggregate-source/target-profile/herdr-app: {revision: %q}\n", profileRevision)
-		fmt.Fprintf(&includes, "      - aggregate-source/herdr-app%%2Fmod/sample: {revision: %q}\n", digests["herdr-app/mod/sample"])
-		fmt.Fprintf(&includes, "      - aggregate-source/herdr-app%%2Ficons/sample: {revision: %q}\n", digests["herdr-app/icons/sample"])
+		fmt.Fprintf(&includes, "      - aggregate-source/herdr-app.mod/sample: {revision: %q}\n", digests["herdr-app/mod/sample"])
+		fmt.Fprintf(&includes, "      - aggregate-source/herdr-app.icons/sample: {revision: %q}\n", digests["herdr-app/icons/sample"])
 		for _, name := range []string{"quick", "collision", "extra", "cross-a", "cross-b"} {
-			fmt.Fprintf(&includes, "      - aggregate-source/herdr-app%%2Fshortcuts/%s: {revision: %q}\n",
+			fmt.Fprintf(&includes, "      - aggregate-source/herdr-app.shortcuts/%s: {revision: %q}\n",
 				name, digests["herdr-app/shortcuts/"+name])
 		}
 		env.WriteFile("/root/.agents/config.yaml", fmt.Sprintf(`apiVersion: agent-marketplace/v4

@@ -607,6 +607,7 @@ func TestTargetApprovalForChangedRootKeepsOldInstallation(t *testing.T) {
 	}
 }
 
+// spec: target-profile-place/consumer-config-and-cli-accept-dot-separated-scoped-kinds-without-percent-encoding
 // spec: target-profile-place/target-verify-runs-only-the-named-check
 func TestTargetVerifyRunsOnlyNamedCheck(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -659,12 +660,12 @@ func TestTargetVerifyRunsOnlyNamedCheck(t *testing.T) {
 	packageTreeBefore := snapshotTargetStateTree(t, filepath.Join(fixture.stateRoot, "packages"))
 
 	output, err := executeCommand(
-		"target", "verify", "invented-app%2Fmod/sample", "--installation", installationID,
+		"target", "verify", "invented-app.mod/sample", "--installation", installationID,
 	)
 	if err != nil {
 		t.Fatalf("verify installed place package: %v\n%s", err, output)
 	}
-	if strings.Count(output, "\n") != 1 || strings.Contains(output, "sensitive") ||
+	if strings.Count(output, "\n") != 1 || !strings.Contains(output, "Verified invented-app.mod/sample") || strings.Contains(output, "sensitive") ||
 		!strings.Contains(output, "initial-load") || !strings.Contains(output, "pass") ||
 		!strings.Contains(output, fixture.identity.RevisionDigest) || !strings.Contains(output, generation) ||
 		!strings.Contains(output, packageDigest) || !strings.Contains(output, "target-verify") ||
@@ -715,6 +716,31 @@ func TestTargetVerifyRunsOnlyNamedCheck(t *testing.T) {
 	}
 }
 
+// spec: target-profile-place/malformed-or-percent-encoded-human-facing-scoped-kind-refuses-clearly
+func TestTargetVerifyRejectsMalformedScopedKind(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	for _, locator := range []string{
+		"invented-app%2Fmod/sample",
+		"invented-app%2fmod/sample",
+		"invented-appmod/sample",
+		"invented-app..mod/sample",
+		"invented-app/mod/sample",
+		"invented-app.mod",
+		"invented-app.mod/sample/extra",
+		"invented-app.mod/.",
+	} {
+		_, err := executeCommand(
+			"target", "verify", locator, "--installation", strings.Repeat("a", 64),
+		)
+		if err == nil ||
+			!strings.Contains(err.Error(), "target.place.package-invalid: expected <target-id>.<local-kind>/<name>") {
+			t.Errorf("target verify %q error = %v, want scoped kind display format diagnostic", locator, err)
+		}
+	}
+}
+
 // spec: target-profile-place/a-root-alias-or-replaced-destination-symlink-is-not-ownership-proof
 func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -731,7 +757,7 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 	installationID := pipeline.PlaceInstallationID(binding)
 	for _, needle := range []string{
 		"PLACE PACKAGES", "verification-pending", "in-sync", "invented-app",
-		"invented-app/mod/sample", installationID,
+		"invented-app.mod/sample", installationID,
 	} {
 		if !strings.Contains(baseline, needle) {
 			t.Fatalf("baseline status missing %q:\n%s", needle, baseline)
@@ -781,13 +807,13 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 		!strings.Contains(statusDiagnostics, "target.approval.root-alias") {
 		t.Errorf("case-variant status = %v\n%s", statusErr, statusOutput)
 	}
-	if strings.Contains(statusOutput, installationID) || strings.Contains(statusOutput, "invented-app/mod/sample") {
+	if strings.Contains(statusOutput, installationID) || strings.Contains(statusOutput, "invented-app.mod/sample") {
 		t.Errorf("status claimed the canonical installation with an aliased root:\n%s", statusOutput)
 	}
 	assertUnchanged("status")
 
 	verifyOutput, verifyErr := executeCommand(
-		"target", "verify", "invented-app%2Fmod/sample", "--installation",
+		"target", "verify", "invented-app.mod/sample", "--installation",
 		expectedTargetInstallationID(binding),
 	)
 	verifyDiagnostics := verifyOutput
@@ -826,7 +852,7 @@ func TestTargetVerifyDoesNotRunVersionProbe(t *testing.T) {
 		t, []byte(targetVerifyProfileYAML), false, 0, true,
 	)
 	output, err := executeCommand(
-		"target", "verify", "invented-app%2Fmod/sample",
+		"target", "verify", "invented-app.mod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "check\n" {
@@ -863,7 +889,7 @@ func TestTargetVerifyRecordsHostVersionStatus(t *testing.T) {
 	}
 	fixture, binding, marker, _, _, _ := newInstalledTargetVerificationFixtureWithProbe(t)
 	output, err := executeCommand(
-		"target", "verify", "invented-app%2Fmod/sample",
+		"target", "verify", "invented-app.mod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if data, readErr := os.ReadFile(marker); readErr != nil || string(data) != "version\ncheck\n" {
@@ -977,7 +1003,7 @@ func TestTargetVerifyRefusesHerdrThemeWithoutConfiguredCheck(t *testing.T) {
 		t.Fatalf("unmanaged neighbour bytes = %q, %v", afterNeighbour, err)
 	}
 	output, err := executeCommand(
-		"target", "verify", "herdr-app%2Ftheme/midnight-theme",
+		"target", "verify", "herdr-app.theme/midnight-theme",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if err == nil || !strings.Contains(err.Error(), "target.place.check-unavailable") ||
@@ -1001,7 +1027,7 @@ func TestTargetVerifyRefusesDrift(t *testing.T) {
 			t.Fatal(err)
 		}
 		output, err := executeCommand(
-			"target", "verify", "invented-app%2Fmod/sample",
+			"target", "verify", "invented-app.mod/sample",
 			"--installation", strings.Repeat("0", 64),
 		)
 		if err == nil || !strings.Contains(err.Error(), "target.place.installation-unavailable") || strings.Contains(output, "Verified") {
@@ -1029,7 +1055,7 @@ func TestTargetVerifyRefusesDrift(t *testing.T) {
 			t.Fatal(err)
 		}
 		output, err := executeCommand(
-			"target", "verify", "invented-app%2Fmod/sample",
+			"target", "verify", "invented-app.mod/sample",
 			"--installation", expectedTargetInstallationID(binding),
 		)
 		if err == nil || !strings.Contains(err.Error(), "target.place.drift") ||
@@ -1063,7 +1089,7 @@ func TestTargetVerifyRefusesChangedApprovedExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	output, err := executeCommand(
-		"target", "verify", "invented-app%2Fmod/sample",
+		"target", "verify", "invented-app.mod/sample",
 		"--installation", expectedTargetInstallationID(binding),
 	)
 	if err == nil || !strings.Contains(err.Error(), "target.approval.executable-mismatch") ||
@@ -1125,7 +1151,7 @@ func TestStatusReportsPlaceVerificationAndFileDrift(t *testing.T) {
 		t.Fatalf("status before explicit verification: %v\n%s", err, pendingOutput)
 	}
 	for _, needle := range []string{"PLACE PACKAGES", "verification-pending", "in-sync",
-		"invented-app", "sample", pipeline.PlaceInstallationID(binding)} {
+		"invented-app.mod/sample", "sample", pipeline.PlaceInstallationID(binding)} {
 		if !strings.Contains(pendingOutput, needle) {
 			t.Fatalf("pre-verification status missing %q:\n%s", needle, pendingOutput)
 		}
@@ -1138,7 +1164,7 @@ func TestStatusReportsPlaceVerificationAndFileDrift(t *testing.T) {
 	}
 
 	verifyOutput, err := executeCommand(
-		"target", "verify", "invented-app%2Fmod/sample",
+		"target", "verify", "invented-app.mod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if err == nil || !strings.Contains(err.Error(), "target.place.check-failed") ||

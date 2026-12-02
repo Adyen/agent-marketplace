@@ -28,7 +28,7 @@ func TestProspectiveMarketplacePlaceLocksRefuseMismatchedProfile(t *testing.T) {
 	}
 	withPackage := strings.Replace(string(userConfig),
 		"resources:\n  hosted: [tools/target-profile/invented-app]",
-		"resources:\n  hosted:\n    include:\n      - tools/target-profile/invented-app\n      - tools/invented-app%2Fmod/sample: {revision: "+packageDigest+"}",
+		"resources:\n  hosted:\n    include:\n      - tools/target-profile/invented-app\n      - tools/invented-app.mod/sample: {revision: "+packageDigest+"}",
 		1,
 	)
 	if withPackage == string(userConfig) {

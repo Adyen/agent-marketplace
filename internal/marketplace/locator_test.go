@@ -19,8 +19,8 @@ func TestParseMarketplaceLocator(t *testing.T) {
 		},
 		{
 			name:  "alias scoped package kind",
-			input: "public:registry-one/team%2Fmod/example",
-			want:  MarketplaceLocator{Marketplace: "public", Alias: "public", Registry: "registry-one", Kind: "team/mod", Name: "example"},
+			input: "public:registry-one/team.mod/example.v2",
+			want:  MarketplaceLocator{Marketplace: "public", Alias: "public", Registry: "registry-one", Kind: "team/mod", Name: "example.v2"},
 		},
 		{
 			name:  "alias target profile",
@@ -44,8 +44,8 @@ func TestParseMarketplaceLocator(t *testing.T) {
 		},
 		{
 			name:  "browser scoped package kind",
-			input: "https://market.example/r/registry-one/team%2Fmod/example",
-			want:  MarketplaceLocator{Marketplace: "https://market.example", URL: "https://market.example", Registry: "registry-one", Kind: "team/mod", Name: "example"},
+			input: "https://market.example/r/registry-one/team.mod/example.v2",
+			want:  MarketplaceLocator{Marketplace: "https://market.example", URL: "https://market.example", Registry: "registry-one", Kind: "team/mod", Name: "example.v2"},
 		},
 		{
 			name:  "browser target profile",
@@ -142,6 +142,19 @@ func TestParseMarketplaceLocatorRejectsUnsafeAndMalformedInput(t *testing.T) {
 				t.Fatalf("ParseMarketplaceLocator(%q) succeeded; want error", input)
 			}
 		})
+	}
+	for _, input := range []string{
+		"public:registry/team%2Fmod/example",
+		"public:registry/team%2fmod/example",
+		"public:registry/team..mod/example",
+		"https://market.example/r/registry/team%2Fmod/example",
+		"https://market.example/r/registry/team%2fmod/example",
+		"https://market.example/r/registry/team..mod/example",
+	} {
+		if _, err := ParseMarketplaceLocator(input); err == nil ||
+			!strings.Contains(err.Error(), "expected <target-id>.<local-kind>") {
+			t.Errorf("ParseMarketplaceLocator(%q) error = %v, want scoped kind display format diagnostic", input, err)
+		}
 	}
 }
 

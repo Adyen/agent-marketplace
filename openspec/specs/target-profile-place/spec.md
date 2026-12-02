@@ -420,7 +420,7 @@ Local CLI `status` and TUI target/package inspection views SHALL display pending
 When a profile declares an approved `version_probe`, `target verify` SHALL probe and record the host version and verified-range status consistently with `sync` alongside the named verification check result.
 
 #### Scenario: Target verify records probed host version status
-- **WHEN** a user runs `target verify <target-id>%2F<kind>/<name> --installation <id>` for a profile with an approved `version_probe`
+- **WHEN** a user runs `target verify <target-id>.<local-kind>/<name> --installation <id>` for a profile with an approved `version_probe`
 - **THEN** the command runs the approved version probe and named check and records the detected host version and verified-range status in both output and ownership state
 
 ### Requirement: Post-commit prerequisite reporting does not gate sync
@@ -430,3 +430,17 @@ If a reporting-only read cannot establish prerequisites after a Place root has c
 - **GIVEN** a Place target has committed successfully
 - **WHEN** its advisory prerequisite evidence cannot be read
 - **THEN** sync reports a target-specific evidence warning and continues independent work without undoing placement
+
+### Requirement: Human-facing scoped kind locators use dot syntax without percent-encoding
+
+Human-facing configuration locators and CLI arguments SHALL represent a target-profile scoped kind as `<target-id>.<local-kind>` (for example `tools/herdr-app.mod/night-light` and `herdr-app.mod/night-light`) rather than URL-encoded `%2F`. Any percent-encoding required for HTTP URL paths MUST remain strictly inside the HTTP transport layer. Unscoped built-in resource kinds MUST remain unchanged.
+
+#### Scenario: Consumer config and CLI accept dot-separated scoped kinds without percent-encoding
+
+- **WHEN** a user selects `tools/herdr-app.mod/night-light` in v4 configuration and runs `agent-marketplace target verify herdr-app.mod/night-light --installation <id>`
+- **THEN** the CLI MUST parse the scoped kind as target `herdr-app` and local kind `mod` without requiring `%2F`, and encode any HTTP transport path internally
+
+#### Scenario: Malformed or percent-encoded human-facing scoped kind refuses clearly
+
+- **WHEN** a user supplies a malformed scoped kind token or literal `%2F` in a human-facing locator or CLI argument
+- **THEN** the command MUST refuse with a diagnostic naming the expected `<target-id>.<local-kind>` format
