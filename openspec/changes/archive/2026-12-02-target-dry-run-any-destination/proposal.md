@@ -21,3 +21,7 @@
 - `internal/pipeline/place_preview.go`
 - `cmd/agent-marketplace/target_dry_run.go` and `cmd/agent-marketplace/target_dry_run_test.go`
 - `site/docs/tutorials/validate-your-first-target-package.md`, `site/docs/reference/cli.md`
+
+## Release note
+
+`target dry-run --destination` can preview an existing directory outside the profile's allowed bases. It reports predicted claims and refuses unowned collisions without writing files or changing ownership.
