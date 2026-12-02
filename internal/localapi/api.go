@@ -14,14 +14,17 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/guiupdate"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/telemetry"
 )
@@ -56,29 +59,47 @@ type sourceDTO struct {
 	AssociationID string `json:"associationId,omitempty"`
 }
 
+type prerequisiteEntryDTO struct {
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Hint  string `json:"hint,omitempty"`
+	RowID string `json:"rowId,omitempty"`
+}
+
+type prerequisiteRefDTO struct {
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	RowID string `json:"rowId,omitempty"`
+}
+
 type rowDTO struct {
-	ID                  string    `json:"id"`
-	Name                string    `json:"name"`
-	DisplayName         string    `json:"displayName"`
-	SearchName          string    `json:"searchName"`
-	SearchWords         []string  `json:"searchWords"`
-	Kind                string    `json:"kind"`
-	Description         string    `json:"description"`
-	Registry            string    `json:"registry"`
-	Source              sourceDTO `json:"source"`
-	Scope               string    `json:"scope"`
-	Required            bool      `json:"required"`
-	PendingVerification bool      `json:"pendingVerification"`
-	Checked             bool      `json:"checked"`
-	Disabled            bool      `json:"disabled"`
-	HarnessOverride     bool      `json:"harnessOverride"`
-	Harnesses           []string  `json:"harnesses"`
-	Status              string    `json:"status"`
-	Group               string    `json:"group"`
-	Discovery           bool      `json:"discovery"`
-	Inspectable         bool      `json:"inspectable"`
-	InstalledFiles      bool      `json:"installedFiles"`
-	ResourceAction      string    `json:"resourceAction"`
+	ID                    string                 `json:"id"`
+	Name                  string                 `json:"name"`
+	DisplayName           string                 `json:"displayName"`
+	SearchName            string                 `json:"searchName"`
+	SearchWords           []string               `json:"searchWords"`
+	Kind                  string                 `json:"kind"`
+	Description           string                 `json:"description"`
+	Registry              string                 `json:"registry"`
+	Source                sourceDTO              `json:"source"`
+	Scope                 string                 `json:"scope"`
+	Required              bool                   `json:"required"`
+	PendingVerification   bool                   `json:"pendingVerification"`
+	Checked               bool                   `json:"checked"`
+	Disabled              bool                   `json:"disabled"`
+	HarnessOverride       bool                   `json:"harnessOverride"`
+	Harnesses             []string               `json:"harnesses"`
+	Status                string                 `json:"status"`
+	Group                 string                 `json:"group"`
+	Discovery             bool                   `json:"discovery"`
+	Inspectable           bool                   `json:"inspectable"`
+	InstalledFiles        bool                   `json:"installedFiles"`
+	ResourceAction        string                 `json:"resourceAction"`
+	Implied               bool                   `json:"implied"`
+	HasUnmetPrerequisites bool                   `json:"hasUnmetPrerequisites"`
+	Requires              []prerequisiteEntryDTO `json:"requires"`
+	RequiredBy            []prerequisiteRefDTO   `json:"requiredBy"`
 }
 
 type diagnosticDTO struct {
@@ -684,8 +705,8 @@ func (a *API) snapshotPresentationLocked(snapshot session.Snapshot, op *operatio
 			rows = session.MergeDiscoveryRows(rows, nil, a.discovery.rows)
 		}
 	}
-	for _, row := range rows {
-		dto.Rows = append(dto.Rows, a.resourceRowPresentation(row))
+	if rows != nil {
+		dto.Rows = a.resourceRowsPresentation(rows)
 	}
 	for _, d := range a.diag.All() {
 		if d.Err == nil {
@@ -702,10 +723,82 @@ func (a *API) snapshotPresentationLocked(snapshot session.Snapshot, op *operatio
 			Message:  session.SanitizeReturnedError(d.Err).Error(),
 		})
 	}
+	if snapshot.InventoryResult != nil {
+		catalogs := snapshot.InventoryResult.CatalogLoad.Catalogs
+		catalogKeys := make([]string, 0, len(catalogs))
+		for key := range catalogs {
+			catalogKeys = append(catalogKeys, key)
+		}
+		slices.Sort(catalogKeys)
+		for _, key := range catalogKeys {
+			for _, diagnostic := range catalogs[key].Diagnostics {
+				if diagnostic.Code != catalog.CodeRequiresInvalid {
+					continue
+				}
+				message := diagnostic.Message
+				if diagnostic.Resource != "" {
+					message = diagnostic.Resource + ": " + message
+				}
+				dto.Diagnostics = append(dto.Diagnostics, diagnosticDTO{
+					Severity: "warning",
+					Category: string(session.DiagnosticCatalog),
+					Code:     diagnostic.Code,
+					Message:  session.TerminalSafeLine(message),
+				})
+			}
+		}
+	}
 	for _, target := range snapshot.TargetHarnesses {
 		dto.Harnesses = append(dto.Harnesses, string(target))
 	}
 	return dto
+}
+
+func (a *API) resourceRowsPresentation(rows []session.Row) []rowDTO {
+	projected := make([]rowDTO, len(rows))
+	type prerequisiteTarget struct {
+		id        string
+		available bool
+	}
+	targets := make(map[resolver.ResourceRef]prerequisiteTarget, len(rows))
+	for i, row := range rows {
+		projected[i] = a.resourceRowPresentation(row)
+		if row.IsMalformed || row.UnavailableReason != "" {
+			continue
+		}
+		key := resolver.ResourceRef{Kind: row.Artifact.Kind, Name: row.Artifact.Name}
+		if prior, exists := targets[key]; !exists || prior.available && !row.IsAvailable {
+			targets[key] = prerequisiteTarget{id: projected[i].ID, available: row.IsAvailable}
+		}
+	}
+	for i, row := range rows {
+		requires := make([]prerequisiteEntryDTO, 0, len(row.Prerequisites))
+		for _, requirement := range row.Prerequisites {
+			entry := prerequisiteEntryDTO{
+				Kind:  requirement.Kind.String(),
+				Name:  session.TerminalSafeLine(requirement.Name),
+				State: requirement.State.Marker(),
+				Hint:  session.TerminalSafeLine(requirement.Hint),
+			}
+			if requirement.UnmetReason != resolver.UnmetReasonSourceNotConfigured {
+				target := targets[resolver.ResourceRef{Kind: requirement.Kind, Name: requirement.Name}]
+				entry.RowID = target.id
+			}
+			requires = append(requires, entry)
+		}
+		requiredBy := make([]prerequisiteRefDTO, 0, len(row.RequiredBy))
+		for _, dependent := range row.RequiredBy {
+			ref := resolver.ResourceRef{Kind: dependent.Kind, Name: dependent.Name}
+			requiredBy = append(requiredBy, prerequisiteRefDTO{
+				Kind:  dependent.Kind.String(),
+				Name:  session.TerminalSafeLine(dependent.Name),
+				RowID: targets[ref].id,
+			})
+		}
+		projected[i].Requires = requires
+		projected[i].RequiredBy = requiredBy
+	}
+	return projected
 }
 
 func activeOperation(gate *session.OperationGate) *operationRef {
@@ -894,28 +987,30 @@ func rowPresentationForUser(row session.Row, userOnly bool) rowDTO {
 	}
 	sum := sha256.Sum256(identity)
 	return rowDTO{
-		ID:                  kind + "/" + row.Artifact.Name + "#" + hex.EncodeToString(sum[:]),
-		Name:                row.Artifact.Name,
-		DisplayName:         displayName,
-		SearchName:          row.SearchName,
-		SearchWords:         append([]string{}, row.SearchWords...),
-		Kind:                kind,
-		Description:         description,
-		Registry:            registry,
-		Source:              sourceIdentityPresentation(row),
-		Scope:               scope,
-		Required:            row.Artifact.Required,
-		PendingVerification: row.PendingVerification,
-		Checked:             row.Artifact.Required || (!row.IsAvailable && (row.EnabledGlobal || row.EnabledProject || row.EnabledLocal)),
-		Disabled:            row.IsExcluded,
-		HarnessOverride:     row.HarnessSource == "registry override",
-		Harnesses:           harnesses,
-		Status:              status,
-		Group:               row.StatusGroup().ID(),
-		Discovery:           row.MarketplaceDiscovery != nil,
-		Inspectable:         session.MarketplaceInspectableSkill(row),
-		InstalledFiles:      installedSkillFilesEligible(row),
-		ResourceAction:      session.UserMarketplaceActionNone,
+		ID:                    kind + "/" + row.Artifact.Name + "#" + hex.EncodeToString(sum[:]),
+		Name:                  row.Artifact.Name,
+		DisplayName:           displayName,
+		SearchName:            row.SearchName,
+		SearchWords:           append([]string{}, row.SearchWords...),
+		Kind:                  kind,
+		Description:           description,
+		Registry:              registry,
+		Source:                sourceIdentityPresentation(row),
+		Scope:                 scope,
+		Required:              row.Artifact.Required,
+		PendingVerification:   row.PendingVerification,
+		Checked:               row.Artifact.Required || (!row.IsAvailable && (row.EnabledGlobal || row.EnabledProject || row.EnabledLocal)),
+		Disabled:              row.IsExcluded,
+		HarnessOverride:       row.HarnessSource == "registry override",
+		Harnesses:             harnesses,
+		Status:                status,
+		Group:                 row.StatusGroup().ID(),
+		Discovery:             row.MarketplaceDiscovery != nil,
+		Inspectable:           session.MarketplaceInspectableSkill(row),
+		InstalledFiles:        installedSkillFilesEligible(row),
+		ResourceAction:        session.UserMarketplaceActionNone,
+		Implied:               row.Implied,
+		HasUnmetPrerequisites: row.HasUnmetPrerequisite,
 	}
 }
 

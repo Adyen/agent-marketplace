@@ -85,8 +85,10 @@ type Row struct {
 
 	// Prerequisites holds the row's valid declared prerequisites with their
 	// resolved markers, precomputed by AnnotatePrerequisiteRows for detail
-	// views' "Requires" section. HasUnmetPrerequisite drives row warning
-	// markers.
+	// views. RequiredBy keeps prerequisite provenance separate from collection
+	// provenance.
+	Implied              bool
+	RequiredBy           []resolver.ResourceRef
 	Prerequisites        []PrerequisiteEntry
 	HasUnmetPrerequisite bool
 

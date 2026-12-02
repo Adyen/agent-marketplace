@@ -649,10 +649,7 @@ func (a *API) finishCancelledDiscovery(launch *discoveryLaunch) {
 func (a *API) publishDiscoveryLocked() {
 	a.syncVisibleBrowseLocked()
 	rows := session.MergeDiscoveryRows(a.authoritativeRows, a.provisionalRows, a.discovery.rows)
-	projected := make([]rowDTO, 0, len(rows))
-	for _, row := range rows {
-		projected = append(projected, a.resourceRowPresentation(row))
-	}
+	projected := a.resourceRowsPresentation(rows)
 	health := append([]discoveryHealthDTO{}, a.discovery.health...)
 	browseHealth := append([]discoveryHealthDTO{}, a.discovery.browse.health...)
 	payload := discoveryEventPayload{

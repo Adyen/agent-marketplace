@@ -714,9 +714,35 @@ components:
         id:
           $ref: '#/components/schemas/StatusGroupID'
         title: { type: string }
+    PrerequisiteState:
+      type: string
+      enum: [met, implied, preview, excluded, unmet]
+    PrerequisiteEntry:
+      type: object
+      required: [kind, name, state]
+      properties:
+        kind: { type: string }
+        name: { type: string }
+        state:
+          $ref: '#/components/schemas/PrerequisiteState'
+        hint:
+          type: string
+          description: Sanitized, credential-redacted provider hint.
+        rowId:
+          type: string
+          description: Opaque identity of the matching target in the current snapshot, when present.
+    PrerequisiteRef:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string }
+        name: { type: string }
+        rowId:
+          type: string
+          description: Opaque identity of the matching dependent in the current snapshot, when present.
     SnapshotRow:
       type: object
-      required: [id, name, displayName, searchName, searchWords, kind, description, registry, source, scope, required, pendingVerification, checked, disabled, harnessOverride, harnesses, status, group, discovery, inspectable, installedFiles, resourceAction]
+      required: [id, name, displayName, searchName, searchWords, kind, description, registry, source, scope, required, pendingVerification, checked, disabled, harnessOverride, harnesses, status, group, discovery, inspectable, installedFiles, resourceAction, implied, hasUnmetPrerequisites, requires, requiredBy]
       properties:
         id:
           type: string
@@ -783,6 +809,20 @@ components:
         resourceAction:
           $ref: '#/components/schemas/ResourceAction'
           description: Server-derived user-only Marketplace action; none in other session modes or for ineligible rows.
+        implied:
+          type: boolean
+          description: Whether this row is an expansion-selected implied Resource.
+        hasUnmetPrerequisites:
+          type: boolean
+          description: Whether any declared prerequisite is unmet or excluded.
+        requires:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrerequisiteEntry'
+        requiredBy:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrerequisiteRef'
     Diagnostic:
       type: object
       required: [severity, category, code, message]
