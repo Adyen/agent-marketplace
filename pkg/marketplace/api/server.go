@@ -1227,6 +1227,9 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 		}
 		matched := false
 		if row.Requires != "" {
+			if errors.Is(rootsErr, store.ErrAmbiguousOccurrence) {
+				continue
+			}
 			var entries []store.ResourceRequirement
 			if err := json.Unmarshal([]byte(row.Requires), &entries); err != nil {
 				return nil, fmt.Errorf("decode indexed requires: %w", err)

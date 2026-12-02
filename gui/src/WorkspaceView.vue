@@ -1102,6 +1102,9 @@ async function selectPrerequisiteRow(rowID: string) {
   }
   await nextTick()
   select(row)
+  if (inspectorOverlayOpen.value) {
+    setInspectorFolded(true)
+  }
   await nextTick()
   const element = document.getElementById(rowElementId(row.id))
   element?.focus({ preventScroll: true })

@@ -1,6 +1,7 @@
 package materialize
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -93,7 +94,7 @@ func TestImpliedPreviewPreservesExistingSkillLink(t *testing.T) {
 	if targetAfter != targetBefore {
 		t.Fatalf("preview link retargeted: %q -> %q", targetBefore, targetAfter)
 	}
-	if statAfter, err := os.Lstat(link); err != nil || statAfter.ModTime() != statBefore.ModTime() {
+	if statAfter, err := os.Lstat(link); err != nil || !os.SameFile(statAfter, statBefore) || !statAfter.ModTime().Equal(statBefore.ModTime()) {
 		t.Fatalf("preview link rewritten: %v", err)
 	}
 	missing := previewSkill(t, "missing", false)
@@ -261,6 +262,9 @@ func TestImpliedPreviewOwnershipStateFailClosed(t *testing.T) {
 				}
 				if hasErrorDiagnostics(report.Diags) {
 					t.Fatalf("missing ownership under preview became an error: %#v", report.Diags)
+				}
+				if _, statErr := os.Lstat(stateFile); !os.IsNotExist(statErr) {
+					t.Fatalf("missing-state run must leave the ownership record absent: %v", statErr)
 				}
 			case "corrupt":
 				if !hasDiagCode(report.Diags, diag.CodeOwnershipStateCorrupt) {
@@ -1384,5 +1388,95 @@ func TestImpliedPreviewOpenCodeSharedAggregateUsesOwningScope(t *testing.T) {
 				t.Fatalf("preview entry duplicated under %+v", tc.emptyKey)
 			}
 		})
+	}
+}
+
+// spec: materialization/preview-preserves-existing-aggregate-identity-without-adoption
+// spec: materialization/preview-retention-does-not-suppress-unrelated-pruning
+func TestImpliedPreviewPreservesOpenCodeAggregateAndPrunesStale(t *testing.T) {
+	repo := openCodeSandbox(t)
+	file := filepath.Join(repo, "opencode.jsonc")
+	t.Setenv("OPENCODE_CONFIG", file)
+	initial := []byte("{\n  // handwritten settings\n  \"mcp\": {\n    \"handwritten\": {\"type\":\"local\",\"command\":[\"manual\"]}\n  }\n}\n")
+	if err := os.WriteFile(file, initial, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keep := openCodeResource(ir.NewMcpServer("keep", "keep-command", nil, nil, nil, ir.SourceRef{}))
+	stale := openCodeResource(ir.NewMcpServer("stale", "stale-command", nil, nil, nil, ir.SourceRef{}))
+	report, err := Run(context.Background(), repo, []resolver.ResolvedArtifact{keep, stale})
+	if err != nil || hasErrorDiagnostics(report.Diags) {
+		t.Fatalf("seed: %v %#v", err, report)
+	}
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(before, []byte("keep-command")) || !bytes.Contains(before, []byte("stale-command")) || !bytes.Contains(before, []byte("handwritten")) {
+		t.Fatalf("seeded aggregate missing expected entries:\n%s", before)
+	}
+
+	entryID := func(name string) ownership.EntryID {
+		return ownership.EntryID{Kind: ownership.KindMcpServer, Container: "mcp", Key: name, IdentityDigest: ownership.McpIdentityDigest(name)}
+	}
+	proof := func() ownership.Proof {
+		t.Helper()
+		store, err := ownership.Open(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proof, err := store.Proof(filepath.Base(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return proof
+	}
+	beforeProof := proof()
+	if _, ok := beforeProof.Entry(entryID("keep")); !ok {
+		t.Fatal("seed produced no ownership record for keep")
+	}
+	if _, ok := beforeProof.Entry(entryID("stale")); !ok {
+		t.Fatal("seed produced no ownership record for stale")
+	}
+
+	parent := openCodeResource(ir.NewSkill("parent", "Parent", "Parent\n", nil, nil, ir.SourceRef{}))
+	keep.RequiredBy = []resolver.ResourceRef{{Kind: ir.KindSkill, Name: "parent"}}
+	candidate := openCodeResource(ir.NewMcpServer("candidate", "candidate-command", nil, nil, nil, ir.SourceRef{}))
+	candidate.RequiredBy = []resolver.ResourceRef{{Kind: ir.KindSkill, Name: "parent"}}
+	preview := []resolver.ResolvedArtifact{keep, candidate}
+	report, err = Run(context.Background(), repo, []resolver.ResolvedArtifact{parent}, WithImpliedPreview(preview), WithDryRun())
+	if err != nil || hasErrorDiagnostics(report.Diags) {
+		t.Fatalf("dry run: %v %#v", err, report)
+	}
+	afterDry, err := os.ReadFile(file)
+	if err != nil || !bytes.Equal(afterDry, before) {
+		t.Fatalf("dry run changed aggregate: %v\nbefore:\n%s\nafter:\n%s", err, before, afterDry)
+	}
+	dryProof := proof()
+	for _, name := range []string{"keep", "stale"} {
+		if _, ok := dryProof.Entry(entryID(name)); !ok {
+			t.Fatalf("dry run changed %s ownership", name)
+		}
+	}
+
+	report, err = Run(context.Background(), repo, []resolver.ResolvedArtifact{parent}, WithImpliedPreview(preview))
+	if err != nil || hasErrorDiagnostics(report.Diags) {
+		t.Fatalf("live run: %v %#v", err, report)
+	}
+	afterLive, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(afterLive, []byte("keep-command")) || !bytes.Contains(afterLive, []byte("handwritten")) ||
+		bytes.Contains(afterLive, []byte("stale-command")) || bytes.Contains(afterLive, []byte("candidate-command")) {
+		t.Fatalf("live aggregate did not retain only the preview identity and handwritten entry:\n%s", afterLive)
+	}
+	liveProof := proof()
+	if _, ok := liveProof.Entry(entryID("keep")); !ok {
+		t.Fatal("live run dropped the retained preview ownership record")
+	}
+	for _, name := range []string{"stale", "candidate", "handwritten"} {
+		if _, ok := liveProof.Entry(entryID(name)); ok {
+			t.Fatalf("live run adopted or retained ownership for %s", name)
+		}
 	}
 }

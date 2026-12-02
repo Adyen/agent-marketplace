@@ -117,6 +117,7 @@ func (m *MarketplaceLayerMutation) RemoveRequiresHeldPin(entry config.Marketplac
 	m.strip = append(m.strip, pin)
 	m.endpoint = entry
 	m.endpointS = true
+	m.removesPins = true
 	return nil
 }
 

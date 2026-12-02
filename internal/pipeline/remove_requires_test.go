@@ -35,21 +35,31 @@ func TestRequiresHeldPinResolvesAsRequiresHeldNotCollectionOnly(t *testing.T) {
 
 func TestRequiresHeldPinMatchesCountsSameNamedPinsAcrossEntries(t *testing.T) {
 	heldPin := config.MarketplaceResourcePin{
-		RegistryID: "registry-id",
-		Kind:       "skill",
-		Name:       "helper",
-		Digest:     "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		RegistryID:   "registry-id",
+		RegistrySlug: "tools",
+		Kind:         "skill",
+		Name:         "helper",
+		Digest:       "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		RequiresEdges: config.MarketplaceRequirementEdgesFrom([]config.MarketplaceRequirementEdge{{
 			RegistryID: "registry-id", Kind: "skill", Name: "parent",
 			Revision: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		}}),
 	}
+	first := config.MarketplaceEntry{URL: "https://market-a.example", InstanceID: "mp-a", Source: config.RepoCommitted, Resources: []config.MarketplaceResourcePin{heldPin}}
+	second := config.MarketplaceEntry{URL: "https://market-b.example", InstanceID: "mp-b", Source: config.RepoCommitted, Resources: []config.MarketplaceResourcePin{heldPin}}
 	cfg := &config.Config{Marketplaces: []config.MarketplaceEntry{
-		{URL: "https://market.example", InstanceID: "mp-a", Resources: []config.MarketplaceResourcePin{heldPin}},
-		{URL: "https://market.example", InstanceID: "mp-b", Resources: []config.MarketplaceResourcePin{heldPin}},
+		first,
+		second,
 	}}
 
 	if _, _, matches := marketplaceRequiresHeldPinMatches(cfg, "helper", ir.KindSkill, true); matches != 2 {
 		t.Fatalf("same-named requires-held pins across entries must be counted as ambiguous, got matches=%d", matches)
+	}
+	cfg.MarketplaceExclusions = []config.MarketplaceExclusion{{
+		URL: first.URL, Locator: "tools/skill/helper", Source: config.RepoCommitted,
+	}}
+	_, entry, matches := marketplaceRequiresHeldPinMatches(cfg, "helper", ir.KindSkill, true)
+	if matches != 1 || entry.URL != second.URL {
+		t.Fatalf("exactly excluded endpoint was not skipped: matches=%d entry=%#v", matches, entry)
 	}
 }

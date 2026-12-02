@@ -175,21 +175,24 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) tea.Cmd {
 	m.pendingToggleOperation = 0
 	m.pendingToggleReload = 0
 	slog.Info("tui toggle authoritative reload completed", "generation", msg.generation, "healthy", !m.rowsStale)
-	for _, note := range prerequisiteToggleNotes(m.pendingToggle, msg, m.pendingTogglePreexisting) {
-		m.pushToast(note, 5*time.Second)
-	}
+	m.pendingPrerequisiteToasts = append(m.pendingPrerequisiteToasts, prerequisiteToggleNotes(m.pendingToggle, msg, m.pendingTogglePreexisting)...)
 	m.pendingToggle = nil
 	m.pendingTogglePreexisting = nil
 	if !m.rowsStale {
 		m.recordOperationSuccess(operationMutation)
 		m.finishMutationReview()
-		return nil
+		return m.showPendingPrerequisiteToasts()
 	}
 	msg.driftAssessment = m.driftAssessment
 	failure := snapshotAcceptanceError(msg)
 	m.recordOperationFailure(operationMutation, diagnosticMutation, failure)
 	m.finishMutationReview()
-	return m.enqueueToast(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
+	errorCmd := m.enqueueToast(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
+	noteCmd := m.showPendingPrerequisiteToasts()
+	if noteCmd == nil {
+		return errorCmd
+	}
+	return tea.Batch(errorCmd, noteCmd)
 }
 
 func (m *Model) dismissInvalidConfigMutationPane() bool {

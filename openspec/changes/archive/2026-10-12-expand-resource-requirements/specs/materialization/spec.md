@@ -8,7 +8,7 @@ When resource-requirement expansion is disabled, materialization SHALL tolerate 
 
 - **WHEN** an implied-preview resource has an existing managed file or cache-backed link in an admitted scope and harness target
 - **THEN** sync and check MUST preserve that exact output path and its ownership evidence without rewriting or overwriting it
-- **AND** neither operation MUST create a missing preview output
+- **AND** sync and check MUST NOT create a missing preview output
 
 #### Scenario: Preview preserves existing aggregate identity without adoption
 

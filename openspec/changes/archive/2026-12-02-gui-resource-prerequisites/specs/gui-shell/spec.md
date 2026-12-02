@@ -19,7 +19,8 @@ When the selected Resource has `requires` entries, the Details inspector SHALL d
 - **WHEN** a user selects a Resource with declared prerequisites and a Resource with dependents
 - **THEN** the Details inspector MUST show the "Requires" section in declaration order with one status badge per entry and plain-text hints
 - **AND** it MUST show the "Required by" section listing only prerequisite dependents
-- **AND** selecting a Resource with no prerequisites or only malformed declarations MUST show neither section while keeping the existing diagnostic
+- **AND** an empty Requires or Required by section MUST NOT render, independently of the other section
+- **AND** malformed declarations MUST keep their existing diagnostic
 
 ### Requirement: Inspector prerequisite navigation
 

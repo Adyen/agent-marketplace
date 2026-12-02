@@ -232,10 +232,11 @@ type Model struct {
 
 	// toast/toastExp mirror the newest visible toast; toastQueue holds the
 	// whole visible stack (newest last, bounded by toastStackMax).
-	toast       string
-	toastExp    time.Time
-	toastQueue  []queuedToast
-	activityLog []activityEntry
+	toast                     string
+	toastExp                  time.Time
+	toastQueue                []queuedToast
+	pendingPrerequisiteToasts []string
+	activityLog               []activityEntry
 
 	// progress is the active operation's phase observation source;
 	// operationPhase is the newest accepted phase label (empty = generic

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
@@ -97,9 +98,14 @@ func findUnmet(errs []error) *UnmetRequirementWarning {
 // spec: resource-prerequisites/requires-provenance-is-not-collection-provenance
 func TestResolveRequiresHeldPinAdmitsAsImplied(t *testing.T) {
 	cfg, artifacts := marketplaceRequiresFixture(true, []any{"skill:helper"}, true)
+	artifacts[0].Harnesses = []hcc.Target{hcc.TargetClaude}
+	artifacts[1].Harnesses = []hcc.Target{hcc.TargetClaude, hcc.TargetDevin}
 	mp := &recordingMarketplaceLookup{staticMarketplaceResolver: staticMarketplaceResolver{artifacts: artifacts}}
 
-	resolved, errs := Resolve(cfg, nil, nil, WithMarketplaceResolver(mp))
+	resolved, errs := Resolve(cfg, nil, nil,
+		WithTargetHarnesses([]hcc.Target{hcc.TargetClaude}),
+		WithMachineTargetHarnesses([]hcc.Target{hcc.TargetDevin}),
+		WithMarketplaceResolver(mp))
 
 	if len(errs) != 0 {
 		t.Fatalf("errors = %v, want none", errs)
@@ -123,6 +129,9 @@ func TestResolveRequiresHeldPinAdmitsAsImplied(t *testing.T) {
 	if helper.Via != "" {
 		t.Fatalf("prerequisite provenance must not use collection Via, got %q", helper.Via)
 	}
+	if !slices.Equal(helper.Harnesses, []hcc.Target{hcc.TargetClaude}) || helper.Source != config.RepoCommitted {
+		t.Fatalf("held helper scope = source %v targets %v, want repository Claude only", helper.Source, helper.Harnesses)
+	}
 	if len(mp.queries) != 0 {
 		t.Fatalf("requires-held match must not consult Marketplace lookup, got %d queries", len(mp.queries))
 	}
@@ -131,16 +140,124 @@ func TestResolveRequiresHeldPinAdmitsAsImplied(t *testing.T) {
 // spec: resource-prerequisites/disabled-expansion-previews-a-requires-held-pin
 func TestResolveRequiresHeldPinPreviewsWhenDisabled(t *testing.T) {
 	cfg, artifacts := marketplaceRequiresFixture(false, []any{"skill:helper"}, true)
+	artifacts[0].Harnesses = []hcc.Target{hcc.TargetClaude}
+	artifacts[1].Harnesses = []hcc.Target{hcc.TargetClaude, hcc.TargetDevin}
 	mp := staticMarketplaceResolver{artifacts: artifacts}
 	var preview []ResolvedArtifact
 
-	resolved, _ := Resolve(cfg, nil, nil, WithMarketplaceResolver(mp), WithImpliedPreview(&preview))
+	resolved, _ := Resolve(cfg, nil, nil,
+		WithTargetHarnesses([]hcc.Target{hcc.TargetClaude}),
+		WithMachineTargetHarnesses([]hcc.Target{hcc.TargetDevin}),
+		WithMarketplaceResolver(mp),
+		WithImpliedPreview(&preview))
 
 	if len(resolved) != 1 || resolved[0].Name != "parent" {
 		t.Fatalf("disabled expansion must not select the held pin, got %#v", resolvedNames(resolved))
 	}
 	if len(preview) != 1 || preview[0].Name != "helper" {
 		t.Fatalf("preview = %#v, want [helper]", resolvedNames(preview))
+	}
+	if !slices.Equal(preview[0].Harnesses, []hcc.Target{hcc.TargetClaude}) || preview[0].Source != config.RepoCommitted {
+		t.Fatalf("held helper preview scope = source %v targets %v, want repository Claude only", preview[0].Source, preview[0].Harnesses)
+	}
+}
+
+// spec: resource-prerequisites/direct-selection-wins-an-implied-collision
+func TestResolveRequiresHeldPinDoesNotDivertDirectUserSelection(t *testing.T) {
+	for _, expand := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enabled", false: "advisory"}[expand], func(t *testing.T) {
+			userPin := config.MarketplaceResourcePin{
+				RegistryID: "src", RegistrySlug: "tools", Kind: "skill", Name: "helper",
+				Digest: requiresHelperDig, Direct: true,
+			}
+			parentPin := config.MarketplaceResourcePin{
+				RegistryID: "src", RegistrySlug: "tools", Kind: "skill", Name: "parent",
+				Digest: requiresParentDig, Direct: true,
+			}
+			heldPin := config.MarketplaceResourcePin{
+				RegistryID: "src", RegistrySlug: "tools", Kind: "skill", Name: "helper",
+				Digest: requiresHelperDig,
+				RequiresEdges: config.MarketplaceRequirementEdgesFrom([]config.MarketplaceRequirementEdge{
+					{RegistryID: "src", Kind: "skill", Name: "parent", Revision: requiresParentDig},
+				}),
+			}
+			userEntry := config.MarketplaceEntry{
+				URL: requiresMPEndpoint, InstanceID: "mp", Source: config.UserPersonal,
+				Resources: []config.MarketplaceResourcePin{userPin},
+			}
+			repoEntry := config.MarketplaceEntry{
+				URL: requiresMPEndpoint, InstanceID: "mp", Source: config.RepoCommitted,
+				Resources: []config.MarketplaceResourcePin{parentPin, heldPin},
+			}
+			cfg := &config.Config{
+				Requires:     &config.RequiresConfig{Expand: &expand},
+				Marketplaces: []config.MarketplaceEntry{userEntry, repoEntry},
+			}
+			artifacts := []ResolvedArtifact{
+				{
+					Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "helper", Resource: requiringSkill("helper")},
+					Source:                  config.UserPersonal,
+					IsMarketplace:           true,
+					MarketplaceURL:          requiresMPEndpoint,
+					MarketplaceInstanceID:   "mp",
+					MarketplaceRegistryID:   "src",
+					MarketplaceResourceName: "helper",
+					MarketplaceDigest:       requiresHelperDig,
+					CatalogKey:              config.MarketplaceCatalogKey(userEntry, userPin),
+				},
+				{
+					Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "parent", Resource: requiringSkill("parent", "skill:helper")},
+					Source:                  config.RepoCommitted,
+					IsMarketplace:           true,
+					MarketplaceURL:          requiresMPEndpoint,
+					MarketplaceInstanceID:   "mp",
+					MarketplaceRegistryID:   "src",
+					MarketplaceResourceName: "parent",
+					MarketplaceDigest:       requiresParentDig,
+					CatalogKey:              config.MarketplaceCatalogKey(repoEntry, parentPin),
+				},
+				{
+					Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "helper", Resource: requiringSkill("helper")},
+					Source:                  config.RepoCommitted,
+					IsMarketplace:           true,
+					MarketplaceURL:          requiresMPEndpoint,
+					MarketplaceInstanceID:   "mp",
+					MarketplaceRegistryID:   "src",
+					MarketplaceResourceName: "helper",
+					MarketplaceDigest:       requiresHelperDig,
+					CatalogKey:              config.MarketplaceCatalogKey(repoEntry, heldPin),
+				},
+			}
+			var preview []ResolvedArtifact
+			resolved, errs := Resolve(cfg, nil, nil,
+				WithTargetHarnesses([]hcc.Target{hcc.TargetClaude}),
+				WithMachineTargetHarnesses([]hcc.Target{hcc.TargetDevin}),
+				WithMarketplaceResolver(staticMarketplaceResolver{artifacts: artifacts}),
+				WithImpliedPreview(&preview))
+			if len(errs) != 0 {
+				t.Fatalf("Resolve errors = %v", errs)
+			}
+			var helper *ResolvedArtifact
+			for i := range resolved {
+				if resolved[i].Name == "helper" {
+					if helper != nil {
+						t.Fatalf("resolved duplicate helper: %#v", resolved)
+					}
+					helper = &resolved[i]
+				}
+			}
+			if helper == nil || helper.Source != config.UserPersonal || helper.Implied {
+				t.Fatalf("direct user helper = %#v, want selected direct user artifact", helper)
+			}
+			if expand && !slices.Equal(helper.RequiredBy, []ResourceRef{{Kind: ir.KindSkill, Name: "parent"}}) {
+				t.Fatalf("direct user helper RequiredBy = %#v, want [skill parent]", helper.RequiredBy)
+			}
+			for _, candidate := range preview {
+				if candidate.Name == "helper" {
+					t.Fatalf("direct user helper duplicated in preview: %#v", preview)
+				}
+			}
+		})
 	}
 }
 

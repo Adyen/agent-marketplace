@@ -23,11 +23,12 @@ before(async () => {
       `---\nname: ${name}\ndescription: Prerequisite fixture ${name}\n${requires}---\n\n# ${name}\n`,
       { encoding: "utf8", mode: 0o644 }
     );
-  for (const name of ["parent-skill", "child-skill"]) {
+  const children = ["child-skill", "child-two", "child-three", "child-four"];
+  for (const name of ["parent-skill", ...children]) {
     fs.mkdirSync(path.join(source, "skills", name), { recursive: true, mode: 0o700 });
   }
-  writeSkill("parent-skill", "metadata:\n  requires:\n    - skill:child-skill\n");
-  writeSkill("child-skill", "");
+  writeSkill("parent-skill", `metadata:\n  requires:\n${children.map(name => `    - skill:${name}\n`).join("")}`);
+  for (const name of children) writeSkill(name, "");
   const repoConfig = `apiVersion: agent-marketplace/v4\nharnesses: [factory]\nrequires: {expand: true}\nsources:\n  reqsrc:\n    directory: ${source}\nresources:\n  reqsrc:\n    include:\n      - skill/parent-skill\n`;
   fs.mkdirSync(path.join(fixture.repo, ".agents"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(fixture.repo, ".agents", "config.yaml"), repoConfig, { encoding: "utf8", mode: 0o600 });
@@ -37,9 +38,27 @@ before(async () => {
   fs.writeFileSync(path.join(fixture.home, ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n", { encoding: "utf8", mode: 0o600 });
 });
 
+// spec: tui-interactions/prerequisite-toggle-feedback-continues-after-notifications-expire
 journey.test("prerequisite sections, markers, and toggle feedback", async (terminal) => {
   const fixture = journey.current();
   const repoConfig = path.join(fixture.repo, ".agents", "config.yaml");
+  const hasSourceSelector = (config: string, selector: "include" | "exclude", resource: string): boolean => {
+    const marker = "resources:\n  reqsrc:\n";
+    const start = config.indexOf(marker);
+    assert.notEqual(start, -1, "repository config is missing the reqsrc resource binding");
+    const after = config.slice(start + marker.length);
+    const nextSource = after.search(/\n  [^ \t\n#][^:\n]*:/);
+    const source = after.slice(0, nextSource < 0 ? after.length : nextSource);
+    const lines = source.split("\n");
+    return lines.some((line, index) =>
+      line === `    ${selector}: [${resource}]` ||
+      (line === `    ${selector}:` && lines[index + 1] === `      - ${resource}`)
+    );
+  };
+  const assertParentFocused = async () => {
+    await locate(terminal, /\/\s+parent-skill\s+1 match/).expect();
+    await locate(terminal, /Name:\s+parent-skill/).expect();
+  };
 
   await step("expansion-selected child carries the req marker", () => {}, async () => {
     await locate(terminal, "parent-skill").expect();
@@ -48,32 +67,50 @@ journey.test("prerequisite sections, markers, and toggle feedback", async (termi
   });
 
   await step("filter for parent", () => terminal.write("/parent-skill\r"), async () => {
-    await locate(terminal, /Name:\s+parent-skill/).expect();
-  });
-
-  await step("detail shows the implied prerequisite", () => {}, async () => {
-    await locate(terminal, "Requires:").expect();
-    await locate(terminal, /implied\s+skill\s+"child-skill"/).expect();
+    await assertParentFocused();
   });
 
   await step("clear filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "beta-skill").expect();
   });
 
-  await step("open parent project toggle", () => terminal.write("/parent-skill\r "), async () => {
+  await step("refilter parent before the first project toggle", () => terminal.write("/\x15parent-skill\r"), async () => {
+    await assertParentFocused();
+    await locate(terminal, "Requires:").expect();
+    await locate(terminal, /implied\s+skill\s+"child-skill"/).expect();
+  });
+
+  await step("open parent project toggle", () => terminal.write(" "), async () => {
     await locate(terminal, "toggle project").expect();
   });
 
   await step("toggle parent off", () => terminal.write("p"), async () => {
     await locate(terminal, /Status:\s+(available|excluded)/).expect({ timeout: 15_000 });
+    const config = fs.readFileSync(repoConfig, "utf8");
+    assert.equal(hasSourceSelector(config, "exclude", "skill/parent-skill"), true, config);
+    assert.equal(hasSourceSelector(config, "include", "skill/parent-skill"), false, config);
+  });
+
+  await step("refilter parent after toggle off", () => terminal.write("/\x15parent-skill\r"), async () => {
+    await assertParentFocused();
   });
 
   await step("open parent project toggle again", () => terminal.write(" "), async () => {
     await locate(terminal, "toggle project").expect();
   });
 
-  await step("toggle parent on reports the also-selected prerequisite", () => terminal.write("p"), async () => {
+  await step("toggle parent on reports the first prerequisite", () => terminal.write("p"), async () => {
     await locate(terminal, /also selected skill "child-skill" \(required by skill "parent-skill"\)/).expect({ timeout: 15_000 });
+    await locate(terminal, /also selected skill "child-two" \(required by skill "parent-skill"\)/).expect();
+    await locate(terminal, /also selected skill "child-three" \(required by skill "parent-skill"\)/).expect();
+    await locate(terminal, /also selected skill "child-four" \(required by skill "parent-skill"\)/).expect({ not: true });
+    const config = fs.readFileSync(repoConfig, "utf8");
+    assert.equal(hasSourceSelector(config, "exclude", "skill/parent-skill"), false, config);
+    assert.equal(hasSourceSelector(config, "include", "skill/parent-skill"), true, config);
+  });
+
+  await step("the queued prerequisite appears after notification expiry", () => {}, async () => {
+    await locate(terminal, /also selected skill "child-four" \(required by skill "parent-skill"\)/).expect({ timeout: 15_000 });
   });
 
   await step("clear filter", () => terminal.write("\x1b"), async () => {

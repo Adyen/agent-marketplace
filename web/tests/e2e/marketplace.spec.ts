@@ -972,6 +972,31 @@ test.describe('Marketplace browser discovery', () => {
     expect(exact?.headers()['content-type']).toContain('text/html')
   })
 
+  // spec: marketplace-web-ui/long-relationship-lists-remain-complete-and-reachable
+  test('long prerequisite relationships remain complete and reachable', async ({ page }) => {
+    await page.goto('/r/team-tools/skill/long-relations')
+    const requires = page.getByTestId('requires-section')
+    const dependents = page.getByTestId('required-by-section')
+    await expect(page.getByRole('heading', { name: 'long-relations', exact: true })).toBeVisible()
+    await expect(page.getByTestId('requires-note')).toContainText('Requires 257 resources.')
+    await expect(requires.locator('li')).toHaveCount(256)
+    await expect(dependents.locator('li')).toHaveCount(256)
+    await expect(requires).toContainText('Showing 1-256 of 257')
+    await expect(dependents).toContainText('Showing 1-256 of 257')
+
+    await requires.getByRole('button', { name: 'Next prerequisites' }).click()
+    await expect(requires.locator('li')).toHaveCount(1)
+    await expect(requires).toContainText('Showing 257-257 of 257')
+    await expect(requires.getByRole('link', { name: 'required-256' })).toHaveAttribute('href', '/r/team-tools/skill/required-256')
+    await expect(dependents.locator('li')).toHaveCount(256)
+
+    await dependents.getByRole('button', { name: 'Next dependents' }).click()
+    await expect(dependents.locator('li')).toHaveCount(1)
+    await expect(dependents).toContainText('Showing 257-257 of 257')
+    await expect(dependents.getByRole('link', { name: 'dependent-256' })).toHaveAttribute('href', '/r/team-tools/skill/dependent-256')
+    await expect(requires.locator('li')).toHaveCount(1)
+  })
+
   test('follows an exact resource link and exposes the same install pin', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: appURL })
     const previousDigest = `sha256:${'9'.repeat(64)}`

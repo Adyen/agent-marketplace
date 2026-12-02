@@ -676,7 +676,14 @@ func withNativeHookSupportCommitFault(fault dependencytxn.FaultHook) RunOption {
 // resolver: only already-present managed outputs at preview identities are
 // retained; nothing is written or adopted.
 func WithImpliedPreview(preview []resolver.ResolvedArtifact) RunOption {
-	return func(c *runConfig) { c.impliedPreview = preview }
+	return func(c *runConfig) {
+		c.impliedPreview = make([]resolver.ResolvedArtifact, 0, len(preview))
+		for _, art := range preview {
+			if !art.PreviewOnly {
+				c.impliedPreview = append(c.impliedPreview, art)
+			}
+		}
+	}
 }
 
 // skillTarget pairs a resolved skill with a specific compilation target.
@@ -3455,8 +3462,9 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 		return report
 	}
 	state.publicationHook = boundary.manifestPublicationHook
-	fileDesired := make(map[string]bool, len(hookSupportPaths)+len(forwardSupportPaths))
-	for path := range previewKeepPaths(key, outDir, preview) {
+	previewPaths := previewKeepPaths(key, outDir, preview)
+	fileDesired := make(map[string]bool, len(hookSupportPaths)+len(forwardSupportPaths)+len(previewPaths))
+	for path := range previewPaths {
 		fileDesired[path] = true
 	}
 	previewMerge := previewMergeBytes(key, outDir, preview)
@@ -3556,7 +3564,16 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 
 		cacheDir := cachedPlanDirectoryForOutput(key, outDir, plan, coalescedCodexPartitions)
 		pruneCache := !hasSupportPublication && !componentBlocked(blocked, plan.reportPrefix) && !componentProtectedByNativePath(protectedPaths, plan.reportPrefix)
-		if matErr := prepareArtifactLinkCacheWithPrune(cacheDir, regularArtifacts, dryRun, pruneCache); matErr != nil {
+		var retainedCachePaths []string
+		if pruneCache && !dryRun && len(regularArtifacts) > 0 && len(previewPaths) > 0 {
+			paths, retainErr := retainedPreviewCachePaths(plan, cacheDir, previewPaths, boundary)
+			if retainErr != nil {
+				report.Diags = append(report.Diags, diag.Diagnostic{Code: "materialize.write.error", Severity: diag.SeverityError, Target: string(key.target), Message: fmt.Sprintf("retain preview cache paths for target %s: %v", key.target, retainErr)})
+				continue
+			}
+			retainedCachePaths = paths
+		}
+		if matErr := prepareArtifactLinkCacheWithPrune(cacheDir, regularArtifacts, dryRun, pruneCache, retainedCachePaths...); matErr != nil {
 			report.Diags = append(report.Diags, diag.Diagnostic{
 				Code:     "materialize.write.error",
 				Severity: diag.SeverityError,
@@ -4914,15 +4931,15 @@ func cachedPlanDirectoryForOutput(key outputKey, outDir string, plan materialize
 	return cachedPlanDir(key.target, cacheMachineScope, cacheOutDir, plan.reportPrefix, plan.artifacts)
 }
 
-func prepareArtifactLinkCacheWithPrune(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool) error {
+func prepareArtifactLinkCacheWithPrune(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool, retainedPaths ...string) error {
 	if dryRun || len(artifacts) == 0 {
 		return nil
 	}
-	_, err := materializeArtifactLinkCache(cacheDir, artifacts, dryRun, prune)
+	_, err := materializeArtifactLinkCache(cacheDir, artifacts, dryRun, prune, retainedPaths...)
 	return err
 }
 
-func materializeArtifactLinkCache(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool) (*hcc.WriteReport, error) {
+func materializeArtifactLinkCache(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool, retainedPaths ...string) (*hcc.WriteReport, error) {
 	if len(artifacts) == 0 {
 		return &hcc.WriteReport{OutDir: cacheDir}, nil
 	}
@@ -4936,10 +4953,81 @@ func materializeArtifactLinkCache(cacheDir string, artifacts []artifact.Artifact
 		writeMode = hcc.WriteModeSync
 	}
 	options := []hcc.WriteOption{hcc.WithWriteMode(writeMode), hcc.WithPruneStale(prune)}
+	if len(retainedPaths) > 0 {
+		options = append(options, hcc.WithRetainedArtifactPaths(retainedPaths))
+	}
 	if dryRun {
 		options = append(options, hcc.WithDryRun())
 	}
 	return hcc.Materialize(&hcc.Result{Artifacts: artifacts}, cacheDir, options...)
+}
+
+func planRelativeArtifactPath(reportPrefix, path string) (string, bool) {
+	rel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
+	prefix := filepath.ToSlash(filepath.Clean(filepath.FromSlash(reportPrefix)))
+	if prefix == "" || prefix == "." {
+		return rel, true
+	}
+	return strings.CutPrefix(rel, prefix+"/")
+}
+
+func retainedPreviewCachePaths(plan materializePlan, cacheDir string, previewPaths map[string]bool, boundary *destinationBoundary) (retained []string, err error) {
+	if len(previewPaths) == 0 {
+		return nil, nil
+	}
+	root, err := capturePruneDirectory(plan.outDir, boundary)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fsboundary.ErrUnsafePath) && !errors.Is(err, fsboundary.ErrGenerationConflict) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if root == nil {
+		return nil, nil
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	native, err := root.NativeRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := native.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	for path, wanted := range previewPaths {
+		if !wanted {
+			continue
+		}
+		rel, ok := planRelativeArtifactPath(plan.reportPrefix, path)
+		if !ok {
+			continue
+		}
+		candidate := artifact.Artifact{Path: rel}
+		if err := candidate.Validate(); err != nil {
+			return nil, err
+		}
+		snapshot, err := observeManagedLink(filepath.FromSlash(rel), native)
+		if missingPruneEntry(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.observed == nil || snapshot.observed.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if snapshot.text != filepath.Join(cacheDir, filepath.FromSlash(rel)) {
+			continue
+		}
+		retained = append(retained, rel)
+	}
+	sort.Strings(retained)
+	return retained, nil
 }
 
 func splitMergeArtifacts(artifacts []artifact.Artifact) ([]artifact.Artifact, []artifact.Artifact) {
@@ -4970,10 +5058,6 @@ func materializeMergeArtifacts(outDir string, artifacts []artifact.Artifact, pre
 	// symlink target only contains managed entries; we read through it first
 	// so hcc.Materialize can merge from the real content, then replace the
 	// symlink with a regular file.
-	var capturedBoundary *destinationBoundary
-	if len(boundary) > 0 {
-		capturedBoundary = boundary[0]
-	}
 	for _, a := range artifacts {
 		if err := a.Validate(); err != nil {
 			return nil, nil, fmt.Errorf("invalid merge artifact path %q: %w", a.Path, err)
@@ -4991,26 +5075,16 @@ func materializeMergeArtifacts(outDir string, artifacts []artifact.Artifact, pre
 			}
 		}
 	}
-	for i := range artifacts {
-		destPath := filepath.Join(outDir, filepath.FromSlash(artifacts[i].Path))
-		previewBytes, ok := preview[destPath]
-		if !ok {
-			continue
-		}
-		existing, _, readErr := markerAliasSnapshot(outDir, destPath, capturedBoundary)
-		if readErr != nil {
-			if nativeAggregateInventoryAbsent(readErr) {
-				continue
-			}
-			return nil, nil, fmt.Errorf("retain preview merge members in %s: %w", artifacts[i].Path, readErr)
-		}
-		augmented, err := retainedPreviewMergeBytes(existing, artifacts[i].Bytes, previewBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("retain preview merge members in %s: %w", artifacts[i].Path, err)
-		}
-		artifacts[i].Bytes = augmented
-	}
 	options := []hcc.WriteOption{hcc.WithWriteMode(hcc.WriteModeOverwrite)}
+	if len(preview) > 0 {
+		options = append(options, hcc.WithMarkerMergeDesired(func(rel string, existing, desired []byte) ([]byte, error) {
+			previewBytes, ok := preview[filepath.Join(outDir, filepath.FromSlash(rel))]
+			if !ok || len(existing) == 0 {
+				return desired, nil
+			}
+			return retainedPreviewMergeBytes(existing, desired, previewBytes)
+		}))
+	}
 	if dryRun {
 		options = append(options, hcc.WithDryRun())
 	}
@@ -6340,17 +6414,13 @@ func syncArtifactLinks(outDir string, artifacts []artifact.Artifact, cacheDir st
 		var readBoundary *destinationBoundary
 		if len(portable) > 0 {
 			readBoundary = portable[0].boundary
-			prefix := filepath.ToSlash(reportPrefix)
 			for path := range portableDesired {
-				rel := filepath.ToSlash(path)
-				if prefix != "" && prefix != "." {
-					var ok bool
-					if rel, ok = strings.CutPrefix(rel, prefix+"/"); !ok {
-						continue
-					}
+				rel, ok := planRelativeArtifactPath(reportPrefix, path)
+				if !ok {
+					continue
 				}
-				if _, wanted := desired[rel]; !wanted {
-					desired[rel] = ""
+				if _, wanted := pruneDesired[rel]; !wanted {
+					pruneDesired[rel] = ""
 				}
 			}
 		}

@@ -1946,7 +1946,8 @@ func removeFromAdHoc(ctx context.Context, opts RemoveOptions, fromURL string) (*
 	}
 	editEntry = removalEditEntry(editEntry, fromURL, selectedPath, shadowRef)
 	operation := config.SelectionExclude
-	if entryInTarget && !requiresShadow && removalDropsInclude(editEntry, resolvedKind, name) {
+	stillRequired := target != nil && len(target.RequiredBy) > 0 && mergedCfg.RequiresExpansionEnabled()
+	if entryInTarget && !requiresShadow && !stillRequired && removalDropsInclude(editEntry, resolvedKind, name) {
 		operation = config.SelectionRemoveInclude
 	}
 	if err := editRemoveLayer(func(m *LayerMutation) error {
@@ -2059,7 +2060,7 @@ func removeMarketplaceSelection(ctx context.Context, opts RemoveOptions, cfg *co
 	}
 
 	if pin, entry, matches := marketplaceDirectPinMatches(cfg, name, opts.Kind, opts.HasKind); matches > 1 {
-		return nil, true, fmt.Errorf("%q matches %d Marketplace pins by local or canonical name; remove by an unambiguous installed name", name, matches)
+		return nil, true, marketplacePinAmbiguousError(name, matches)
 	} else if matches == 1 {
 		if entry.Source == config.Organization {
 			result, err := excludeOrganizationMarketplacePin(ctx, opts, entry, pin, name)
@@ -2255,7 +2256,7 @@ func marketplaceRequiresHeldPinMatches(cfg *config.Config, name string, kind ir.
 	count := 0
 	for _, entry := range cfg.Marketplaces {
 		for _, pin := range entry.Resources {
-			if pin.Kind == "collection" || !marketplacePinNamed(pin, name) {
+			if pin.Kind == "collection" || !marketplacePinNamed(pin, name) || cfg.MarketplacePinExcluded(entry, pin) {
 				continue
 			}
 			if hasKind && marketplaceProtocolKind(kind) != pin.Kind {

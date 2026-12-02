@@ -798,7 +798,8 @@ When the selected Resource has `requires` entries, the Details inspector SHALL d
 - **WHEN** a user selects a Resource with declared prerequisites and a Resource with dependents
 - **THEN** the Details inspector MUST show the "Requires" section in declaration order with one status badge per entry and plain-text hints
 - **AND** it MUST show the "Required by" section listing only prerequisite dependents
-- **AND** selecting a Resource with no prerequisites or only malformed declarations MUST show neither section while keeping the existing diagnostic
+- **AND** an empty Requires or Required by section MUST NOT render, independently of the other section
+- **AND** malformed declarations MUST keep their existing diagnostic
 
 ### Requirement: Inspector prerequisite navigation
 
@@ -809,3 +810,13 @@ In the Details inspector, any "Requires" or "Required by" entry carrying a `rowI
 - **WHEN** a user activates a "Requires" or "Required by" entry that carries a `rowId`, even while a filter or folded section hides the target row
 - **THEN** the workspace MUST reveal, select, and scroll to that target Resource
 - **AND** an unmet entry without a `rowId` MUST remain non-interactive plain text
+
+### Requirement: Prerequisite jumps dismiss the narrow inspector overlay
+
+A successful prerequisite or dependent jump from the Details overlay SHALL dismiss the overlay before focusing the target Resource. A docked Details inspector SHALL remain open.
+
+#### Scenario: Prerequisite jump dismisses the narrow inspector overlay
+
+- **WHEN** a user activates a prerequisite jump in the narrow Details overlay
+- **THEN** the overlay and its scrim MUST close
+- **AND** the revealed target Resource row MUST be selected, focused, and in view

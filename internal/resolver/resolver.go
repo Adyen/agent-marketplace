@@ -1225,19 +1225,25 @@ func buildMarketplaceOccurrences(ctx context.Context, mpResolver MarketplaceReso
 		entry config.MarketplaceEntry
 		pin   config.MarketplaceResourcePin
 	}
-	heldPins := make(map[string]heldPin)
+	type heldPinKey struct {
+		source                                 config.Source
+		instance, registry, kind, name, digest string
+	}
+	heldPins := make(map[heldPinKey]heldPin)
 	for _, entry := range cfg.Marketplaces {
 		for _, pin := range entry.Resources {
 			if !pin.RequiresHeld() {
 				continue
 			}
-			key := entry.InstanceID + "\x00" + pin.RegistryID + "\x00" + pin.Kind + "\x00" + pin.Name + "\x00" + pin.Digest
+			key := heldPinKey{entry.Source, entry.InstanceID, pin.RegistryID, pin.Kind, pin.Name, pin.Digest}
 			heldPins[key] = heldPin{entry: entry, pin: pin}
 		}
 	}
 	occurrencesByName := make(map[resourceSelection][]skillOccurrence, len(artifacts))
 	for i, a := range artifacts {
-		if hp, ok := heldPins[a.MarketplaceInstanceID+"\x00"+a.MarketplaceRegistryID+"\x00"+mpapi.FromIR(a.Kind)+"\x00"+a.MarketplaceResourceName+"\x00"+a.MarketplaceDigest]; ok {
+		a.Harnesses = targets.narrow(a.Source, a.Harnesses)
+		key := heldPinKey{a.Source, a.MarketplaceInstanceID, a.MarketplaceRegistryID, mpapi.FromIR(a.Kind), a.MarketplaceResourceName, a.MarketplaceDigest}
+		if hp, ok := heldPins[key]; ok {
 			sel := resourceSelection{kind: a.Kind, name: a.Name}
 			held[sel] = append(held[sel], marketplaceHeldCandidate{artifact: a, entry: hp.entry, pin: hp.pin})
 			continue
@@ -1245,7 +1251,6 @@ func buildMarketplaceOccurrences(ctx context.Context, mpResolver MarketplaceReso
 		if a.IsMarketplace && !a.Required && suppressed[ownedPin{a.Source, a.CatalogKey}] {
 			continue
 		}
-		a.Harnesses = targets.narrow(a.Source, a.Harnesses)
 		sel := resourceSelection{kind: a.Kind, name: a.Name}
 		source := a.MarketplaceURL
 		if a.MarketplaceRegistryID != "" {

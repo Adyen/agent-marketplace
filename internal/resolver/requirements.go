@@ -199,6 +199,12 @@ func impliedCandidateExcluded(art ResolvedArtifact, cand requirementCandidate, c
 	if artifactShadowedByEntries(probe, cfg.Registries) {
 		return true
 	}
+	if !art.Source.IsMachineScope() && cand.entry.Source.IsMachineScope() {
+		probe.Source = cand.entry.Source
+		if artifactShadowedByEntries(probe, cfg.Registries) {
+			return true
+		}
+	}
 	return localResourceExcluded(localExcludes, localExcludeAll, art.Kind, art.Name, cand.entry.Required, art.Source)
 }
 

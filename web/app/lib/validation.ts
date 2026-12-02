@@ -27,10 +27,6 @@ export const MAX_RESOURCE_REVISION_ENTRIES = 100
 // security record renderable while still bounding an untrusted API response.
 export const MAX_ASSESSMENT_FINDINGS = 1_000
 
-// The API does not bound prerequisite or dependent lists. Cap them client-side
-// so a hostile response cannot make the browser render an unbounded list.
-export const MAX_RESOURCE_REQUIREMENTS = 256
-
 export function isSha256Digest(value: string): boolean {
   return DIGEST_PATTERN.test(value)
 }
@@ -100,7 +96,7 @@ export function normalizeRegistry(input: unknown): Registry {
     ...(aliases === undefined ? {} : { aliases }),
     origins: requiredStringArray(object.origins, 'origins'),
     ref: requiredString(object.ref, 'ref'),
-    roots: requiredArray(object.roots, 'roots').map((root, index) => normalizeRegistryRoot(root, `roots[${index}]`)),
+    roots: requiredNonEmptyArray(object.roots, 'roots').map((root, index) => normalizeRegistryRoot(root, `roots[${index}]`)),
     acquisition,
     ...(publisher === undefined ? {} : { publisher }),
     ...(object.license === undefined ? {} : { license: boundedString(object.license, 'license') }),
@@ -122,7 +118,7 @@ export function normalizeRegistryOccurrence(input: unknown, label = 'registry oc
   return {
     registry_id: requiredString(object.registry_id, `${label}.registry_id`),
     ref: requiredString(object.ref, `${label}.ref`),
-    roots: requiredArray(object.roots, `${label}.roots`).map((root, index) => normalizeRegistryRoot(root, `${label}.roots[${index}]`)),
+    roots: requiredNonEmptyArray(object.roots, `${label}.roots`).map((root, index) => normalizeRegistryRoot(root, `${label}.roots[${index}]`)),
     commit: requiredCommit(object.commit, `${label}.commit`),
     registry_revision_manifest_digest: requiredDigest(object.registry_revision_manifest_digest, `${label}.registry_revision_manifest_digest`),
     acquisition: requiredAcquisition(object.acquisition, `${label}.acquisition`),
@@ -296,8 +292,8 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
   const revocationObject = object.revocation === undefined ? undefined : asObject(object.revocation, 'revocation')
   const revocationKind = revocationObject === undefined ? undefined : requiredString(revocationObject.kind, 'revocation.kind')
   if (revocationKind !== undefined && !['registry', 'coordinate', 'revision'].includes(revocationKind)) throw new ApiValidationError('revocation.kind is unsupported')
-  const requires = object.requires === undefined ? undefined : boundedArray(object.requires, 'requires', MAX_RESOURCE_REQUIREMENTS).map((value, index) => normalizeResourceRequirement(value, `requires[${index}]`))
-  const requiredBy = object.required_by === undefined ? undefined : boundedArray(object.required_by, 'required_by', MAX_RESOURCE_REQUIREMENTS).map((value, index) => normalizeResourceRelation(value, `required_by[${index}]`))
+  const requires = object.requires === undefined ? undefined : requiredArray(object.requires, 'requires').map((value, index) => normalizeResourceRequirement(value, `requires[${index}]`))
+  const requiredBy = object.required_by === undefined ? undefined : requiredArray(object.required_by, 'required_by').map((value, index) => normalizeResourceRelation(value, `required_by[${index}]`))
   return {
     coordinate,
     content_digest: digest,
@@ -550,6 +546,11 @@ function requiredStringArray(value: unknown, label: string): string[] {
 }
 
 function requiredArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) throw new ApiValidationError(`${label} must be an array`)
+  return value
+}
+
+function requiredNonEmptyArray(value: unknown, label: string): unknown[] {
   const values = boundedArray(value, label)
   if (values.length === 0) throw new ApiValidationError(`${label} must not be empty`)
   return values

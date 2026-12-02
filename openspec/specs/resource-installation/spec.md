@@ -55,8 +55,9 @@ Named batches MUST preserve existing single-name selection semantics, collection
 #### Scenario: Singleton and no-name install behavior is retained
 
 - **WHEN** a user installs one resource or collection, or uses `--from` without names
-- **THEN** existing selection, collection expansion, inferred-name or bulk behavior, and output MUST remain unchanged apart from the target scope
+- **THEN** existing selection, collection expansion, inferred-name or bulk behavior, and the install summary MUST remain unchanged apart from the target scope
 - **AND** the target scope MUST follow `--scope` when given and otherwise the user-scope install default
+- **AND** when applicable, the summary MUST be followed by the prerequisite lines defined by the `Install reports associated implied prerequisites` requirement
 
 #### Scenario: Incompatible batch arguments are rejected before writes
 

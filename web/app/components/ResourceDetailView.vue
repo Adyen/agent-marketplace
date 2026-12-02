@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import CopyButton from '~/components/CopyButton.vue'
+import ResourceRelationPage from '~/components/ResourceRelationPage.vue'
 import { useCopyText } from '~/composables/useCopyText'
 import { useResourceInspectionPreview } from '~/composables/useResourceInspectionPreview'
 import { isResourceKind } from '~/lib/api'
@@ -363,28 +364,32 @@ function formatValue(value: unknown): string {
       <div v-if="hasPrerequisiteData" class="mt-7 grid gap-6 border-t border-default pt-6 sm:grid-cols-2">
         <section data-testid="requires-section" aria-labelledby="requires-heading">
           <h2 id="requires-heading" class="text-sm font-semibold text-highlighted">Requires</h2>
-          <ul v-if="resource.requires?.length" class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
-            <li v-for="requirement in resource.requires" :key="`${requirement.kind}:${requirement.name}`" class="py-3">
-              <div class="flex min-w-0 items-baseline gap-3">
-                <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(requirement.kind) }}</span>
-                <NuxtLink v-if="resolvedRequirementRoute(requirement)" :to="resolvedRequirementRoute(requirement)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ requirement.name }}</NuxtLink>
-                <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ requirement.name }}</span>
-                <span data-testid="requirement-badge" class="ml-auto inline-flex shrink-0 rounded border border-default bg-(--am-color-bg-subtle) px-2 py-0.5 text-xs font-medium text-muted">{{ requirementBadge(requirement) }}</span>
-              </div>
-              <p v-if="requirement.registry || requirement.path" class="mt-1 break-all font-mono text-xs text-muted"><template v-if="requirement.registry">{{ requirement.registry }}</template><template v-if="requirement.registry && requirement.path"> · </template>{{ requirement.path }}</p>
-            </li>
-          </ul>
+          <ResourceRelationPage v-if="resource.requires?.length" v-slot="{ entries, start }" :items="resource.requires" label="prerequisites">
+            <ul class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
+              <li v-for="(requirement, index) in entries" :key="start + index" class="py-3">
+                <div class="flex min-w-0 items-baseline gap-3">
+                  <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(requirement.kind) }}</span>
+                  <NuxtLink v-if="resolvedRequirementRoute(requirement)" :to="resolvedRequirementRoute(requirement)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ requirement.name }}</NuxtLink>
+                  <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ requirement.name }}</span>
+                  <span data-testid="requirement-badge" class="ml-auto inline-flex shrink-0 rounded border border-default bg-(--am-color-bg-subtle) px-2 py-0.5 text-xs font-medium text-muted">{{ requirementBadge(requirement) }}</span>
+                </div>
+                <p v-if="requirement.registry || requirement.path" class="mt-1 break-all font-mono text-xs text-muted"><template v-if="requirement.registry">{{ requirement.registry }}</template><template v-if="requirement.registry && requirement.path"> · </template>{{ requirement.path }}</p>
+              </li>
+            </ul>
+          </ResourceRelationPage>
           <p v-else class="mt-3 text-sm text-muted">This resource declares no requirements.</p>
         </section>
         <section data-testid="required-by-section" aria-labelledby="required-by-heading">
           <h2 id="required-by-heading" class="text-sm font-semibold text-highlighted">Required by</h2>
-          <ul v-if="resource.required_by?.length" class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
-            <li v-for="dependent in resource.required_by" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="flex min-w-0 items-baseline gap-3 py-3">
-              <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(dependent.kind) }}</span>
-              <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
-              <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
-            </li>
-          </ul>
+          <ResourceRelationPage v-if="resource.required_by?.length" v-slot="{ entries }" :items="resource.required_by" label="dependents">
+            <ul class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
+              <li v-for="dependent in entries" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="flex min-w-0 items-baseline gap-3 py-3">
+                <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(dependent.kind) }}</span>
+                <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
+                <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
+              </li>
+            </ul>
+          </ResourceRelationPage>
           <p v-else-if="resource.required_by" class="mt-3 text-sm text-muted">None.</p>
           <p v-else class="mt-3 text-sm text-muted">Dependents are unknown because some revisions are not yet indexed.</p>
         </section>
