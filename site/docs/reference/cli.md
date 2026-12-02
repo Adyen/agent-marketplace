@@ -639,7 +639,7 @@ agent-marketplace target dry-run --profile <file|builtin:<target-id>> --source <
 | `--profile` | string | yes | none | Path to the local target profile, or `builtin:<target-id>` for a built-in profile such as `builtin:herdr-app`. |
 | `--source` | string | yes | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
 | `--import` | string | yes | none | Path to the `agent-marketplace.io/target-import/v1` manifest. |
-| `--destination` | string | no | not requested | Existing profile-admitted target root to check for conflicts and predicted ownership changes. |
+| `--destination` | string | no | not requested | Existing local directory to check for conflicts and predicted ownership changes, even outside the profile's allowed bases. |
 
 The command always writes a versioned JSON report. It validates the manifest's `mappings` and `fragments` items against the profile: each fragment names a profile-declared aggregate and a `source_path`, and its JSON entries must fit that aggregate's declared container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone, with `mappings` empty or omitted. The report lists the validated `mappings`, `fragments`, display files, other unselected files, advisory prerequisites, and pending manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request approval, probe a host, or run package code.
 

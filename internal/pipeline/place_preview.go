@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/place"
@@ -43,21 +44,12 @@ func PreviewLocalPlaceImport(destination string, imported targetprofile.Imported
 	if err := dependencytxn.CheckPending(stateDir); err != nil {
 		return preview, err
 	}
-	admitted, _, err := targetprofile.ResolvePlaceRoot(
-		imported.Profile, imported.Identity, environment.ForProfile(imported.Profile),
-	)
-	if err != nil {
-		return preview, err
-	}
-	root, err := openCanonicalPlaceSyncRoot(destination)
+	root, err := fsboundary.OpenResolvedDir(destination)
 	if err != nil {
 		return preview, fmt.Errorf("open target destination: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, root.Close()) }()
 	rootPath := root.Path()
-	if rootPath != admitted {
-		return preview, errors.New("destination is not the profile's admitted root")
-	}
 
 	ownerStore, err := ownership.Open(rootPath, ownership.WithStateRoot(environment.CanonicalStateRoot))
 	if err != nil {

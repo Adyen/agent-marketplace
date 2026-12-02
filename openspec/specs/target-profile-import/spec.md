@@ -72,7 +72,7 @@ Optional `display_files` SHALL be a unique array of source-relative strings. `me
 
 ### Requirement: Destination preview is read-only and uses place collision rules
 
-When supplied, `--destination` SHALL name an existing canonical destination admitted by the profile. The command MUST preview conflicts and ownership using the same rules as place delivery, MUST refuse unowned collisions even when bytes are identical, and MUST NOT create or repair destination or ownership state. `ownership_changes` SHALL list only predicted ownership transitions; a new claim uses `{destination_path, action: claim}` and an unchanged already-owned path is omitted.
+When supplied, `--destination` SHALL name an existing local directory, including temporary or scratch directories outside the profile's `allowed_bases`. The command MUST preview conflicts and ownership using the same rules as place delivery, MUST refuse unowned collisions even when bytes are identical, and MUST NOT create or repair destination or ownership state. `ownership_changes` SHALL list only predicted ownership transitions; a new claim uses `{destination_path, action: claim}` and an unchanged already-owned path is omitted.
 
 #### Scenario: Destination collision refuses without adopting identical bytes
 
@@ -103,3 +103,13 @@ When supplied, `--destination` SHALL name an existing canonical destination admi
 
 - **WHEN** valid local profile, source, and import files are available without organization configuration, approval, or an installation
 - **THEN** the command MUST complete using only those local inputs, MUST NOT acquire a source or acquisition lock, MUST fetch or create no locks, MUST run no probes, host commands, package code, substitutions, or installers, and MUST NOT claim that the package works at runtime
+
+#### Scenario: Destination preview accepts an existing directory outside allowed bases
+
+- **WHEN** an author supplies `--destination` pointing to an existing directory outside the profile's `allowed_bases` (such as a temporary directory under `/tmp`)
+- **THEN** `target dry-run` MUST preview predicted claims and unowned collisions without refusing on `root-outside-allowed-bases`, and MUST leave the destination and all application state unchanged
+
+#### Scenario: Non-existent or non-directory destination still refuses
+
+- **WHEN** `--destination` does not exist or is not a directory
+- **THEN** `target dry-run` MUST refuse with `target.import.destination-invalid`, set `destination_check.ownership_changes` to `[]`, and exit nonzero
