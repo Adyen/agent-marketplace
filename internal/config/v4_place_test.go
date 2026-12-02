@@ -13,9 +13,10 @@ sources: {m: {marketplace: https://MARKET.example/}}
 resources:
   m:
     include:
-      - tools/invented-app%2Fmod/sample
+      - tools/invented-app.mod/sample
 `
 
+// spec: target-profile-place/consumer-config-and-cli-accept-dot-separated-scoped-kinds-without-percent-encoding
 // spec: target-profile-place/malformed-and-repository-scope-selections-remain-errors
 func TestV4PlaceMarketplaceLockHydration(t *testing.T) {
 	cfg, err := ParseV4([]byte(v4PlaceMarketplaceYAML))
@@ -26,7 +27,7 @@ func TestV4PlaceMarketplaceLockHydration(t *testing.T) {
 		t.Fatalf("requests = %#v, want one exact request", cfg.Requests)
 	}
 	request := cfg.Requests[0]
-	if request.Locator != "tools/invented-app%2Fmod/sample" || request.Registry != "tools" ||
+	if request.Locator != "tools/invented-app.mod/sample" || request.Registry != "tools" ||
 		request.Kind != "invented-app/mod" || request.Name != "sample" ||
 		request.MarketplaceKind() != "invented-app/mod" || request.Options.HasAs {
 		t.Fatalf("scoped Marketplace request = %#v", request)
@@ -78,39 +79,60 @@ func TestV4PlaceMarketplaceLockHydration(t *testing.T) {
 	}
 
 	for _, locator := range []string{
-		"tools/invented-app%2fmod/sample",
-		"tools/invented-app%252Fmod/sample",
 		"tools/invented-app/mod/sample",
 	} {
-		raw := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app%2Fmod/sample", locator, 1)
+		raw := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", locator, 1)
 		if _, err := ParseV4([]byte(raw)); err == nil {
 			t.Errorf("ParseV4 accepted malformed scoped locator %q", locator)
 		}
 	}
-	withAs := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app%2Fmod/sample", "tools/invented-app%2Fmod/sample: {as: renamed}", 1)
+	withAs := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", "tools/invented-app.mod/sample: {as: renamed}", 1)
 	if _, err := ParseV4([]byte(withAs)); err == nil || !strings.Contains(err.Error(), "v4.option-combination") {
 		t.Errorf("ParseV4 scoped as override error = %v, want v4.option-combination", err)
 	}
 
 	exclusionYAML := v4PlaceMarketplaceYAML + `    exclude:
-      - tools/invented-app%2Fmod/*
+      - tools/invented-app.mod/*
 `
 	excluded, err := ParseV4([]byte(exclusionYAML))
 	if err != nil {
 		t.Fatalf("ParseV4 scoped wildcard exclusion: %v", err)
 	}
 	if len(excluded.Groups["m"].Include) != 1 || len(excluded.Requests) != 0 || len(excluded.Groups["m"].Exclude) != 1 ||
-		excluded.Groups["m"].Exclude[0] != "tools/invented-app%2Fmod/*" {
+		excluded.Groups["m"].Exclude[0] != "tools/invented-app.mod/*" {
 		t.Fatalf("scoped wildcard exclusion requests/group = %#v / %#v", excluded.Requests, excluded.Groups["m"])
 	}
 	if _, err := excluded.ToLegacyConfigWithLock(repoLayer, nil); err == nil || !strings.Contains(err.Error(), "marketplace.profile.invalid-scope") {
 		t.Errorf("excluded authored scoped request error = %v, want marketplace.profile.invalid-scope", err)
 	}
-	exactExclusion := MarketplaceExclusion{Locator: "tools/invented-app%2Fmod/sample", Source: UserPersonal}
+	exactExclusion := MarketplaceExclusion{Locator: "tools/invented-app.mod/sample", Source: UserPersonal}
 	entry := MarketplaceEntry{Source: UserPersonal}
 	member := MarketplaceResourcePin{RegistrySlug: "tools", Kind: "invented-app/mod", Name: "sample"}
 	if !exactExclusion.Matches(entry, member) {
 		t.Fatal("exact scoped kind exclusion did not match its own collection member")
+	}
+}
+
+// spec: target-profile-place/malformed-or-percent-encoded-human-facing-scoped-kind-refuses-clearly
+func TestV4PlaceScopedKindRefusesLegacyAndMalformed(t *testing.T) {
+	for _, locator := range []string{
+		"tools/invented-app%2Fmod/sample",
+		"tools/invented-app%2fmod/sample",
+		"tools/invented-app..mod/sample",
+		"tools/invented-app%252Fmod/sample",
+	} {
+		raw := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", locator, 1)
+		if _, err := ParseV4([]byte(raw)); err == nil ||
+			!strings.Contains(err.Error(), "expected <target-id>.<local-kind>") {
+			t.Errorf("ParseV4(%q) error = %v, want scoped kind display format diagnostic", locator, err)
+		}
+	}
+	for _, wildcard := range []string{"tools/invented-app%2Fmod/*", "tools/invented-app..mod/*"} {
+		wildcardYAML := v4PlaceMarketplaceYAML + "    exclude:\n      - " + wildcard + "\n"
+		_, err := ParseV4([]byte(wildcardYAML))
+		if err == nil || !strings.Contains(err.Error(), "expected <target-id>.<local-kind>") {
+			t.Errorf("scoped wildcard validation error = %v, want scoped kind display format diagnostic", err)
+		}
 	}
 }
 
@@ -207,7 +229,7 @@ func TestV4VirtualProfileSelectionUsesItsOwnLockRecord(t *testing.T) {
 		t.Fatalf("conflicting cross-layer selection error = %v", err)
 	}
 
-	virtualOnlyYAML := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app%2Fmod/sample", "tools/target-profile/invented-app", 1)
+	virtualOnlyYAML := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", "tools/target-profile/invented-app", 1)
 	virtualOnly, err := ParseV4([]byte(virtualOnlyYAML))
 	if err != nil {
 		t.Fatal(err)

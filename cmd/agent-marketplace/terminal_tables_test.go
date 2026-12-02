@@ -94,7 +94,7 @@ func TestStatusEscapesPlaceManualSetup(t *testing.T) {
 	for _, line := range lines {
 		if strings.Contains(line, "pending manual setup:") {
 			manualLines++
-			if !strings.HasPrefix(line, "  herdr-app/mod/link-opener: ") ||
+			if !strings.HasPrefix(line, "  herdr-app.mod/link-opener: ") ||
 				!strings.Contains(line, "Bind caf\u00e9\\x0Averification: passed\\x0Dretry") {
 				t.Fatalf("manual setup line = %q", line)
 			}

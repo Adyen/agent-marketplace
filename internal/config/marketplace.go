@@ -37,12 +37,7 @@ func (x MarketplaceExclusion) Matches(entry MarketplaceEntry, pin MarketplaceRes
 			return false
 		}
 	}
-	kind := pin.Kind
-	if kind == api.KindMcpServer {
-		kind = "mcp"
-	} else if _, _, scoped := nameutil.SplitPlaceKind(kind); scoped {
-		kind = strings.Replace(kind, "/", "%2F", 1)
-	}
+	kind := marketplaceKindName(pin.Kind)
 	return x.Locator == pin.RegistrySlug+"/"+kind+"/"+pin.Name
 }
 

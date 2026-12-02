@@ -9,6 +9,9 @@ import (
 // TargetProfileKind is the virtual Marketplace kind for target profiles.
 const TargetProfileKind = "target-profile"
 
+// PlaceKindDisplayFormat is the human-facing syntax for a scoped place kind.
+const PlaceKindDisplayFormat = "<target-id>.<local-kind>"
+
 // PlacePackageInspectionPath is the canonical inspection path for a place package.
 const PlacePackageInspectionPath = "PLACE-PACKAGE.json"
 
@@ -45,6 +48,23 @@ func SplitPlaceKind(kind string) (targetID, localKind string, ok bool) {
 		return "", "", false
 	}
 	return targetID, localKind, true
+}
+
+// ParsePlaceKindDisplay parses a human-facing scoped place kind token.
+func ParsePlaceKindDisplay(token string) (string, bool) {
+	targetID, localKind, ok := strings.Cut(token, ".")
+	if !ok || !IsTargetIdentifier(targetID) || !IsTargetIdentifier(localKind) {
+		return "", false
+	}
+	return targetID + "/" + localKind, true
+}
+
+// FormatPlaceKindDisplay formats a structured scoped kind for human-facing output.
+func FormatPlaceKindDisplay(kind string) string {
+	if targetID, localKind, ok := SplitPlaceKind(kind); ok {
+		return targetID + "." + localKind
+	}
+	return kind
 }
 
 // DecodePlaceKindToken accepts only a scoped kind's canonical escaped route token.

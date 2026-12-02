@@ -272,13 +272,16 @@ func validateKind(kind string) error {
 }
 
 func decodeKindToken(raw, decoded string) (string, error) {
-	if kind, ok := nameutil.DecodePlaceKindToken(raw); ok {
+	if kind, ok := nameutil.ParsePlaceKindDisplay(raw); ok {
 		return kind, nil
 	}
 	if decoded == nameutil.TargetProfileKind {
 		return decoded, nil
 	}
 	if err := validateKind(decoded); err != nil {
+		if strings.ContainsAny(raw, ".%") || strings.ContainsAny(decoded, "./") {
+			return "", fmt.Errorf("invalid scoped kind %q: expected %s", raw, nameutil.PlaceKindDisplayFormat)
+		}
 		return "", err
 	}
 	return decoded, nil

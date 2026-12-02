@@ -32,6 +32,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/internal/tui"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type statusRow struct {
@@ -1008,7 +1009,7 @@ func writeStatusSections(out io.Writer, view statusView) error {
 				RuntimeEvidence: row.RuntimeEvidence,
 			}
 			for _, line := range config.FormatPlacePackageEvidence(evidence) {
-				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", row.Kind, row.Name, tui.TerminalSafeLine(line)); err != nil {
+				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", nameutil.FormatPlaceKindDisplay(row.Kind), row.Name, tui.TerminalSafeLine(line)); err != nil {
 					return err
 				}
 			}
@@ -1135,7 +1136,7 @@ func placeStatusRowsToCells(rows []pipeline.PlaceStatusRow) [][]string {
 			drift = strings.Join(row.Drift, ", ")
 		}
 		cells = append(cells, []string{
-			row.TargetID, row.Kind + "/" + row.Name, row.InstallationID, verification, drift,
+			row.TargetID, nameutil.FormatPlaceKindDisplay(row.Kind) + "/" + row.Name, row.InstallationID, verification, drift,
 		})
 	}
 	return cells

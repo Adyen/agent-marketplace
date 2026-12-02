@@ -286,12 +286,12 @@ resources:
     include:
       - %s/target-profile/herdr-app
       - %s/target-profile/pending-app
-      - %s/herdr-app%%2Fmod/pane-switcher
-      - %s/herdr-app%%2Flayout/workspace-bundle
-      - %s/herdr-app%%2Ftheme/midnight-theme
-      - %s/herdr-app%%2Fmod/queue-board
-      - %s/herdr-app%%2Fmod/helper-preview
-      - %s/pending-app%%2Fmod/pending-helper
+      - %s/herdr-app.mod/pane-switcher
+      - %s/herdr-app.layout/workspace-bundle
+      - %s/herdr-app.theme/midnight-theme
+      - %s/herdr-app.mod/queue-board
+      - %s/herdr-app.mod/helper-preview
+      - %s/pending-app.mod/pending-helper
 `, marketplaceURL, registryName, registryName, registryName, registryName, registryName, registryName, registryName, registryName))
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		return err

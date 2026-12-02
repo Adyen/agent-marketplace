@@ -310,7 +310,7 @@ resources:
   hosted:
     include:
       - tools/target-profile/invented-app
-      - tools/invented-app%%2Fmod/sample
+      - tools/invented-app.mod/sample
 `, gitFixture.rawURL, gitFixture.ref, peer.URL)
 	repoConfig := fmt.Sprintf(`apiVersion: agent-marketplace/v4
 targets: [factory]
@@ -709,7 +709,7 @@ target_preapprovals:
 	if err := os.WriteFile(targetFile, tampered, files[0].Mode); err != nil {
 		t.Fatal(err)
 	}
-	configWithoutPackage := strings.Replace(userConfig, "      - tools/invented-app%2Fmod/sample\n", "", 1)
+	configWithoutPackage := strings.Replace(userConfig, "      - tools/invented-app.mod/sample\n", "", 1)
 	if configWithoutPackage == userConfig {
 		t.Fatal("could not remove scoped package pin from fixture")
 	}

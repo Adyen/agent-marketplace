@@ -947,6 +947,7 @@ sources:
 	}
 }
 
+// spec: target-profile-place/consumer-config-and-cli-accept-dot-separated-scoped-kinds-without-percent-encoding
 // spec: update-output/default-organization-pin-output-omits-owner-guidance
 func TestUpdateCommandOutputIncludesMarketplaceDecisions(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -958,7 +959,7 @@ func TestUpdateCommandOutputIncludesMarketplaceDecisions(t *testing.T) {
 		UpdatedRegistries: 2, Bumps: []pipeline.RefBump{{URL: "https://git.example/repo.git", OldRef: "v1", NewRef: "v2"}},
 		UpdatedMarketplacePins: 1, SkippedMarketplacePins: 3,
 		MarketplacePins: []pipeline.MarketplacePinUpdate{
-			{Entry: config.MarketplaceEntry{URL: "https://market.example\nunsafe"}, OldPin: config.MarketplaceResourcePin{RegistryID: "src", Kind: "skill", Name: "review", Digest: oldDigest}, NewPin: config.MarketplaceResourcePin{Digest: newDigest}, Updated: true},
+			{Entry: config.MarketplaceEntry{URL: "https://market.example\nunsafe"}, OldPin: config.MarketplaceResourcePin{RegistryID: "src", Kind: "invented-app/mod", Name: "review", Digest: oldDigest}, NewPin: config.MarketplaceResourcePin{Digest: newDigest}, Updated: true},
 			{Entry: config.MarketplaceEntry{URL: "https://market.example"}, OldPin: config.MarketplaceResourcePin{RegistryID: "src", Kind: "skill", Name: "unchanged"}, Skipped: true, Reason: "content digest unchanged"},
 			{Entry: config.MarketplaceEntry{URL: "https://org.example"}, OldPin: config.MarketplaceResourcePin{RegistryID: "org", Kind: "skill", Name: "required"}, Source: config.Organization, Required: true, Skipped: true, Reason: "organization pin is required and managed externally"},
 			{Entry: config.MarketplaceEntry{URL: "https://org.example"}, OldPin: config.MarketplaceResourcePin{RegistryID: "org", Kind: "collection", Name: "onboarding"}, Source: config.Organization, Required: true, Skipped: true, Reason: "organization pin is required and managed externally"},
@@ -975,6 +976,7 @@ func TestUpdateCommandOutputIncludesMarketplaceDecisions(t *testing.T) {
 		"Other Marketplace pins skipped: 1\n",
 		"Organization-managed Marketplace pins: 2 (not checked for newer revisions; pins unchanged)\n",
 		"Use `agent-marketplace update --verbose` to list organization-managed pins.\n",
+		`"src"/"invented-app.mod"/"review"`,
 		"updated \"" + oldDigest + "\" -> \"" + newDigest + "\"",
 		"\"unchanged\": skipped (\"content digest unchanged\")",
 	} {
@@ -990,6 +992,13 @@ func TestUpdateCommandOutputIncludesMarketplaceDecisions(t *testing.T) {
 	}
 	if strings.Contains(text, "unsafe\\n") || strings.ContainsAny(text, "\x00\x1b\r\t") {
 		t.Fatalf("output contains unsafe terminal data: %q", text)
+	}
+	var preview bytes.Buffer
+	if err := writeUpdateProposalSummary(&preview, result, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preview.String(), `"src"/"invented-app.mod"/"review"`) {
+		t.Fatalf("update preview does not display the scoped kind with dot syntax: %s", preview.String())
 	}
 }
 

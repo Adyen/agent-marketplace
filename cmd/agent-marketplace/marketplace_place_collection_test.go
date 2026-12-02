@@ -144,7 +144,7 @@ func TestMarketplacePlaceCollectionSkipsUnavailableMember(t *testing.T) {
 			!strings.Contains(output, "target.approval.executable-unavailable") {
 			t.Fatalf("collection sync with unreadable executable: %v\n%s", err, output)
 		}
-		output, err = executeCommand("install", "--scope", "user", hosted.endpoint+"/r/tools/invented-app%2Fmod/sample")
+		output, err = executeCommand("install", "--scope", "user", hosted.endpoint+"/r/tools/invented-app.mod/sample")
 		if !errors.Is(err, os.ErrPermission) || !errors.Is(err, targetprofile.ErrPlaceTargetUnavailable) {
 			t.Fatalf("direct install with unreadable executable: %v\n%s", err, output)
 		}

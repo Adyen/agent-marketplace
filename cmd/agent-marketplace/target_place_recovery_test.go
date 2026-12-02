@@ -129,7 +129,7 @@ func TestPlaceRecoveryLeavesVerificationPendingDespiteDrift(t *testing.T) {
 		section := statusSection(output, "PLACE PACKAGES")
 		rows := strings.Split(strings.TrimSpace(section), "\n")
 		if len(rows) != 2 || !strings.Contains(rows[0], "PACKAGE") ||
-			!strings.Contains(rows[1], "invented-app/mod/sample") ||
+			!strings.Contains(rows[1], "invented-app.mod/sample") ||
 			!strings.Contains(rows[1], "verification-pending") || strings.Contains(rows[1], "failed") {
 			t.Fatalf("place package status rows = %q, want one pending sample row", section)
 		}

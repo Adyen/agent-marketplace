@@ -22,10 +22,10 @@ resources:
   hosted:
     include:
       - tools/target-profile/example-app: {revision: "sha256:<profile-digest>"}
-      - tools/example-app%2Fmod/sample: {revision: "sha256:<package-digest>"}
+      - tools/example-app.mod/sample: {revision: "sha256:<package-digest>"}
 ```
 
-The package's kind is `example-app/mod`. Use `%2F` for the slash inside a scoped kind in a locator. Leave the place target disabled for now and run `agent-marketplace sync` to write the exact acquisition lock and cache the profile. This step does not download the place package archive. Direct `install` is not supported for scoped packages.
+The package's structured kind is `example-app/mod`; use `example-app.mod` in the locator. Leave the place target disabled for now and run `agent-marketplace sync` to write the exact acquisition lock and cache the profile. This step does not download the place package archive. Direct `install` is not supported for scoped packages.
 
 ## 2. Approve the target
 
@@ -53,7 +53,7 @@ If a sync is interrupted, `status` and `sync --check` return `dependency.recover
 ## 4. Verify an installation
 
 ```bash
-agent-marketplace target verify 'example-app%2Fmod/sample' --installation "<installation-id>"
+agent-marketplace target verify example-app.mod/sample --installation "<installation-id>"
 ```
 
 `target verify` runs only the named approved check for an already-installed package and records the exact revisions, host-version status, and result. It installs, activates, and repairs nothing, and it refuses without running anything when the files have drifted. The installation ID is the one the approval binding reported; `status` also reports recorded verification results. Edited or deleted package files are reported as drift, keep the whole installed projection, and block upgrades as a unit.

@@ -156,7 +156,7 @@ resources:
   hosted:
     include:
       - tools/target-profile/invented-app: {revision: %s}
-      - tools/invented-app%%2Fmod/sample: {revision: %s}
+      - tools/invented-app.mod/sample: {revision: %s}
 `, server.URL, profileDigest, packageDigest)
 	if err := os.WriteFile(userConfigPath, []byte(userConfig), 0o600); err != nil {
 		t.Fatal(err)

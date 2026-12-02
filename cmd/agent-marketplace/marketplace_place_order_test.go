@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -207,8 +206,8 @@ resources:
       - tools/target-profile/invented-app: {revision: %s}
       - tools/%s/%s: {revision: %s}
       - tools/%s/%s: {revision: %s}
-`, endpoint, fixture.identity.RevisionDigest, url.PathEscape("invented-app/layout"), layoutName, layoutDigest,
-		url.PathEscape("invented-app/mod"), modName, modDigest)
+`, endpoint, fixture.identity.RevisionDigest, "invented-app.layout", layoutName, layoutDigest,
+		"invented-app.mod", modName, modDigest)
 	if err := os.WriteFile(fixture.userConfig, []byte(userConfig), 0o600); err != nil {
 		t.Fatalf("write hosted place configuration: %v", err)
 	}

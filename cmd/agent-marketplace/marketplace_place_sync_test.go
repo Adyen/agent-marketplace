@@ -150,7 +150,7 @@ resources:
   hosted:
     include:
       - tools/target-profile/invented-app: {revision: %s}
-      - tools/invented-app%%2Fmod/sample: {revision: %s}
+      - tools/invented-app.mod/sample: {revision: %s}
 `, server.URL, fixture.identity.RevisionDigest, packageDigest)
 	if err := os.WriteFile(fixture.userConfig, []byte(userConfig), 0o600); err != nil {
 		t.Fatalf("write hosted-only v4 config: %v", err)
@@ -516,7 +516,7 @@ func assertHostedDirectInstallRefusals(
 			configBefore := snapshotTargetStateTree(t, fixture.userConfig)
 			requestsBefore := requests.snapshot()
 			output, err := executeCommand(
-				"install", "--scope", "user", endpoint+"/r/tools/invented-app%2Fmod/sample",
+				"install", "--scope", "user", endpoint+"/r/tools/invented-app.mod/sample",
 			)
 			if after := requests.snapshot(); after != requestsBefore {
 				t.Fatalf("direct install made Marketplace requests: before=%+v after=%+v output=%s err=%v", requestsBefore, after, output, err)
@@ -573,7 +573,7 @@ func assertHostedInstallationUnavailableAtChangedStateRoot(
 	if err != nil || !strings.Contains(statusOutput, "target.place.ownership-unavailable") {
 		t.Fatalf("status with changed state root = %v\n%s; want target.place.ownership-unavailable", err, statusOutput)
 	}
-	if rows := statusSection(statusOutput, "PLACE PACKAGES"); strings.Contains(rows, "invented-app/mod/sample") {
+	if rows := statusSection(statusOutput, "PLACE PACKAGES"); strings.Contains(rows, "invented-app.mod/sample") {
 		t.Fatalf("status claimed the old package at the changed state root:\n%s", rows)
 	}
 	assertUnchanged()

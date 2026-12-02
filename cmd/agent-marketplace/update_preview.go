@@ -642,7 +642,7 @@ func writeUpdateProposalSummary(out io.Writer, result *pipeline.UpdateResult, bu
 		if pin.Source == config.Organization && !pin.Updated && !verbose {
 			continue
 		}
-		identity := fmt.Sprintf("%s/%s/%s", marketplace.QuoteTerminal(pin.OldPin.RegistryID), marketplace.QuoteTerminal(pin.OldPin.Kind), marketplace.QuoteTerminal(pin.OldPin.Name))
+		identity := marketplaceUpdatePinDisplay(pin.OldPin)
 		if pin.Updated {
 			if pin.OldPin.Digest == "" {
 				if _, err := fmt.Fprintf(out, "Marketplace %s %s: initial acquisition at %s\n", marketplace.QuoteTerminal(pin.Entry.URL), identity, marketplace.QuoteTerminal(pin.NewPin.Digest)); err != nil {

@@ -1112,11 +1112,15 @@ func marketplaceInstallPreview(plan *marketplace.PreparedInstall) (string, error
 	if len(preview.CollectionMembers) == 0 {
 		return result, nil
 	}
-	leaves, err := json.Marshal(marketplacePreviewLeaves(preview.CollectionMembers))
+	leaves := marketplacePreviewLeaves(preview.CollectionMembers)
+	for i := range leaves {
+		leaves[i].Kind = marketplace.TerminalString(nameutil.FormatPlaceKindDisplay(string(leaves[i].Kind)))
+	}
+	encodedLeaves, err := json.Marshal(leaves)
 	if err != nil {
 		return "", fmt.Errorf("encode Marketplace collection leaf preview: %w", err)
 	}
-	return result + "\ncollection_leaves: " + string(leaves), nil
+	return result + "\ncollection_leaves: " + string(encodedLeaves), nil
 }
 
 func displayMarketplace(plan *marketplace.PreparedInstall) string {

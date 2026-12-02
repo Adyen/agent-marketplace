@@ -276,7 +276,7 @@ For a Marketplace group with `all: true` or non-empty `tags`, `registries` must 
 
 ## Resource locators and options
 
-A locator names one resource. Git and directory sources use `<kind>/<name>`. Marketplace sources use `<registry-slug>/<kind>/<name>`, because one endpoint serves many registries. The kinds are `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, and `plugin`. `plugin/<name>` selects a plugin package from a Git or directory source that declares `format`; the plugin's members are not separately selectable. A locator in the wrong shape for its source fails with `v4.locator`.
+A locator names one resource. Git and directory sources use `<kind>/<name>`. Marketplace sources use `<registry-slug>/<kind>/<name>`, because one endpoint serves many registries. The built-in kinds are `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, and `plugin`. Marketplace place packages use `<registry-slug>/<target-id>.<local-kind>/<name>`, for example `tools/herdr-app.mod/pane-switcher`; their structured kind is `<target-id>/<local-kind>`. `plugin/<name>` selects a plugin package from a Git or directory source that declares `format`; the plugin's members are not separately selectable. A locator in the wrong shape for its source fails with `v4.locator`.
 
 Each `include` item is a locator string, a mapping with one locator key and an options mapping, or a structured plugin entry `{kind: plugin, name: <name>}` for plugin names the locator grammar cannot carry:
 
