@@ -21,5 +21,5 @@
 ## 4. GUI verification and archive
 
 - [x] 4.1 Add Vitest component tests and real-core Playwright tests proving badges, inspector sections, clickable jump navigation, and non-interactive unmet entries, annotated with `// spec: gui-shell/implied-and-unmet-rows-display-inline-prerequisite-badges`, `// spec: gui-shell/inspector-displays-requires-and-required-by-sections`, and `// spec: gui-shell/clicking-a-prerequisite-or-dependent-jumps-to-that-resource`.
-- [ ] 4.2 Run `make spec-check`, `make validate`, `cd gui && ./node_modules/.bin/vue-tsc --noEmit && ./node_modules/.bin/vitest run`, and Playwright GUI specs (`tests/drift.spec.ts` and the new prerequisite spec).
-- [ ] 4.3 Run `openspec archive gui-resource-prerequisites --yes` as the final commit of the implementation PR.
+- [x] 4.2 Run `make spec-check`, `make validate`, `cd gui && ./node_modules/.bin/vue-tsc --noEmit && ./node_modules/.bin/vitest run` (including `tests/drift.spec.ts`), and the Playwright prerequisite spec.
+- [x] 4.3 Run `openspec archive gui-resource-prerequisites --yes` as the final commit of the implementation PR.
