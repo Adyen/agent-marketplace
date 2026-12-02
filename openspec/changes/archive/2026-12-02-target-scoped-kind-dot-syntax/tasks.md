@@ -7,4 +7,4 @@
 
 - [x] 2.1 Add annotated unit and command tests covering dot-separated scoped kinds, malformed/%2F refusal diagnostics, and HTTP transport encoding isolation.
 - [x] 2.2 Update `site/docs/how-to/approve-and-deploy-a-place-target.md`, `site/docs/reference/cli.md`, and `site/docs/reference/marketplace-resource-locators.md`.
-- [ ] 2.3 Run `make spec-check && make validate && make validate-e2e`.
+- [x] 2.3 Run `make spec-check && make validate && make validate-e2e`.
