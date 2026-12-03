@@ -9,6 +9,8 @@ The resource list already renders a selected-resource summary, supports mouse na
 - Reduce only the stacked summary field list. Preserve descriptions, collection summaries, malformed-resource errors, and the complete full detail view.
 - Compute stacked hint placement from rendered field and hint widths. Retain the existing below-fields hint line when two columns cannot fit.
 - Preserve the active layout in memory if saving preferences fails, report the existing view-preferences warning, and leave existing preference bytes unchanged.
+- Read the latest preferences before saving and replace only the confirmed field, keeping grouping previews and independently saved settings separate.
+- Keep the summary's normal height when notifications arrive by taking their rows from the list first. Reserve enough summary rows for narrow identity fields and the fallback hint while retaining a navigable list row.
 
 ## Risks and Verification
 

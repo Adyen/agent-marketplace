@@ -118,26 +118,26 @@ A malformed TUI row SHALL show the kind its failed load was for in its label and
 
 ### Requirement: Abbreviated digests in the TUI detail summary pane
 
-The TUI detail summary pane SHALL abbreviate 64-hex SHA-256 digests (`sha256:<64 hex>`) to `sha256:<first 12 hex>…` while keeping short non-digest revisions and non-SHA-256 or malformed values intact. When a Marketplace row's `Revision` equals its `Digest`, the summary pane SHALL omit the duplicate `Revision:` line. The full detail view (`enter`) SHALL retain the complete digest, and verification SHALL remain exact.
+The side-by-side TUI detail summary pane SHALL abbreviate 64-hex SHA-256 digests (`sha256:<64 hex>`) to `sha256:<first 12 hex>…` while keeping short non-digest revisions and non-SHA-256 or malformed values intact. When a Marketplace row's `Revision` equals its `Digest`, the summary pane SHALL omit the duplicate `Revision:` line. The full detail view (`enter`) SHALL retain the complete digest, and verification SHALL remain exact.
 
 #### Scenario: Summary pane abbreviates SHA-256 digests and deduplicates identical revision
 
-- **WHEN** the user selects a Marketplace discovery row whose `Revision` and `ContentDigest` are the same 64-hex `sha256:` digest
+- **WHEN** the user selects a Marketplace discovery row in side-by-side layout whose `Revision` and `ContentDigest` are the same 64-hex `sha256:` digest
 - **THEN** the summary pane MUST show a single abbreviated `Digest:` line with the algorithm and first 12 hex characters followed by `…` and MUST NOT repeat an identical `Revision:` line
 - **AND** pressing `enter` to open full detail MUST still display the complete unabbreviated digest
 
 #### Scenario: Distinct non-digest revision stays visible
 
-- **WHEN** a Marketplace row has a human-readable revision such as `v1.2.0` distinct from its `sha256:` content digest
+- **WHEN** a Marketplace row in side-by-side layout has a human-readable revision such as `v1.2.0` distinct from its `sha256:` content digest
 - **THEN** the summary pane MUST display `Revision: v1.2.0` alongside the abbreviated `Digest:` line
 
 ### Requirement: Selection layer and collection provenance in the detail pane
 
-The TUI detail summary pane SHALL display a `Source layer:` field describing which configuration layer(s) selected the resource (`organization default (optional)`, `organization (required)`, `user`, `project`, or `local`), and SHALL display an `Included via:` field listing the collection name(s) whenever the resource was pulled in through a collection revision or Git collection.
+The side-by-side TUI detail summary pane SHALL display a `Source layer:` field describing which configuration layer(s) selected the resource (`organization default (optional)`, `organization (required)`, `user`, `project`, or `local`), and SHALL display an `Included via:` field listing the collection name(s) whenever the resource was pulled in through a collection revision or Git collection.
 
 #### Scenario: Optional organization default and collection-selected resource show provenance
 
-- **WHEN** the user selects an optional organization default resource and then a resource pulled in by a collection
+- **WHEN** the user selects an optional organization default resource and then a resource pulled in by a collection in side-by-side layout
 - **THEN** the optional organization resource MUST show badge `O` in the list and `Source layer: organization default (optional)` in the detail pane
 - **AND** the collection-selected resource MUST show `Included via:` naming its parent collection in the detail pane
 
