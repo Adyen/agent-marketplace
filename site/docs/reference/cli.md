@@ -626,6 +626,36 @@ Unreadable configuration does not stop the teardown. The command prints a warnin
 
 Manage local approval receipts for exact deployed target profiles.
 
+`target list` and `target show` read local configuration, deployed locks, cached profile bytes, and approval receipts only. They never fetch registries, resolve packages, write state or locks, or run host commands.
+
+### `target list`
+
+Lists built-in and configured target profiles from shipped definitions and already-deployed local lock/cache evidence:
+
+```text
+agent-marketplace target list [--json]
+```
+
+The table shows target ID, source, revision digest, and local status. A configured target is marked enabled when it appears in the effective place-target selection; approval status is reported separately. Built-ins remain visible alongside a configured profile with the same target ID. `--json` emits summary records without profile definitions.
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--json` | boolean | no | `false` | Emit indented JSON profile summaries instead of the human-readable table. |
+
+### `target show`
+
+Displays one built-in or configured target profile definition:
+
+```text
+agent-marketplace target show <target-id> [--json]
+```
+
+A bare ID prefers its configured profile and otherwise selects a built-in; use `builtin:<target-id>` to select a shipped definition explicitly. The output includes identity, status, platforms, user-root defaults and override, `allowed_bases`, supported kinds, aggregates, checks, and shipped names. Unknown IDs fail with `target.profile.not-found`. `--json` emits the validated authored definition with stable field names.
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--json` | boolean | no | `false` | Emit the profile definition as indented JSON instead of human-readable YAML-style detail. |
+
 ### `target dry-run`
 
 Validate a local `target-import/v1` manifest against its profile and source directory:

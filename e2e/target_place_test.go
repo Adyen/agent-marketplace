@@ -148,6 +148,18 @@ resources:
 	}
 	initialSync := env.RunAM("sync")
 	env.AssertExitCode(initialSync, 0)
+	for _, args := range [][]string{
+		{"target", "list"},
+		{"target", "list", "--json"},
+		{"target", "show", "example-app"},
+		{"target", "show", "example-app", "--json"},
+	} {
+		inspection := env.RunAM(args...)
+		if inspection.ExitCode != 0 {
+			t.Fatalf("%s failed at the exact-cached v4 point (exit %d):\n%s",
+				strings.Join(args, " "), inspection.ExitCode, inspection.Combined)
+		}
+	}
 
 	canonicalHome, err := filepath.EvalSymlinks(env.home)
 	if err != nil {
@@ -248,6 +260,10 @@ func assertTargetPlaceInvocationCoverage(t *testing.T) {
 	covered := coveredRequirements(invocations)
 	for _, requirement := range []string{
 		"target [v4]",
+		"target list [v4]",
+		"target list --json [v4]",
+		"target show [v4]",
+		"target show --json [v4]",
 		"target approve [v4]",
 		"target approve --json [v4]",
 		"target enable [v4]",

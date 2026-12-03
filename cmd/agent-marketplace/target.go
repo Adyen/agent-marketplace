@@ -45,6 +45,8 @@ func writeTargetJSON(out io.Writer, value any) error {
 func newTargetCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "target", Short: "Manage target-profile selection and approval"}
 	cmd.AddCommand(
+		newTargetListCmd(),
+		newTargetShowCmd(),
 		newTargetApproveCmd(),
 		newTargetToggleCmd("enable"),
 		newTargetToggleCmd("disable"),
