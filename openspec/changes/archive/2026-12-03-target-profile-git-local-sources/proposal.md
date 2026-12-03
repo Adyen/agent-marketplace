@@ -10,6 +10,10 @@ Target-profile packages (such as `herdr-app.mod/night-light`) currently can only
 - Allow built-in profiles (such as `herdr-app`) and Git/local target profiles to be approved (`target approve`), enabled (`target enable`), synced (`sync`), verified (`target verify`), and retired (`target retire`) using the same lifecycle as hosted profiles.
 - Preserve all safety guarantees: interactive root approval, `fsboundary` containment, unowned collision refusal, durable ownership tracking, and exact Git lockfile pinning.
 
+## Release note
+
+Select target-profile packages from Git registries and local directories without a hosted Marketplace. Git sources pin an exact commit, and placement still requires approval of the target root.
+
 ## Capabilities
 
 ### Modified Capabilities
