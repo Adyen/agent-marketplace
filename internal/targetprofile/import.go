@@ -38,16 +38,17 @@ func (e *ImportError) Error() string {
 func (e *ImportError) Unwrap() error { return e.err }
 
 type ImportedPackage struct {
-	Identity      Identity
-	Profile       Profile
-	TargetID      string
-	Kind          string
-	Name          string
-	Files         []PackageFile
-	DisplayFiles  []string
-	Metadata      PackageMetadata
-	ExcludedFiles []ImportExcludedFile
-	Binding       Binding
+	Identity       Identity
+	Profile        Profile
+	TargetID       string
+	Kind           string
+	Name           string
+	Files          []PackageFile
+	DisplayFiles   []string
+	DisplayPayload []PackageFile
+	Metadata       PackageMetadata
+	ExcludedFiles  []ImportExcludedFile
+	Binding        Binding
 }
 
 type ImportExcludedFile struct {
@@ -96,20 +97,15 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 	if !nameutil.IsPlacePackageName(manifest.Name) {
 		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.name", nil)
 	}
-	profileID, err := profileTargetID(profileBytes)
+	identity, err := IdentityForProfile(profileBytes)
 	if err != nil {
 		return ImportedPackage{}, importFailure("target.import.profile-invalid", "profile", err)
-	}
-	digest := sha256.Sum256(profileBytes)
-	identity := Identity{
-		TargetID: profileID, SourceID: "builtin:agent-marketplace",
-		RevisionDigest: "sha256:" + hex.EncodeToString(digest[:]),
 	}
 	profile, err := Parse(profileBytes, identity)
 	if err != nil {
 		return ImportedPackage{}, importFailure("target.import.profile-invalid", "profile", err)
 	}
-	if profile.ID != manifest.TargetID {
+	if identity.TargetID != manifest.TargetID {
 		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.target_id", nil)
 	}
 	localTarget, localKind, scoped := nameutil.SplitPlaceKind(manifest.Kind)
@@ -226,11 +222,17 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		files[i].Mode = mode
 		files[i].Bytes = fileBytes
 	}
+	displayPayload := make([]PackageFile, 0, len(manifest.DisplayFiles))
 	for _, display := range manifest.DisplayFiles {
-		_, _, err := readPackageFile(source, display, limits, &remaining)
+		fileBytes, fileIdentity, err := readPackageFile(source, display, limits, &remaining)
 		if err != nil {
 			return ImportedPackage{}, importPathFailure("target.import.display-file-invalid", display, err)
 		}
+		displayPayload = append(displayPayload, PackageFile{
+			SourcePath: display,
+			Mode:       fileIdentity.Mode & fs.ModePerm,
+			Bytes:      fileBytes,
+		})
 	}
 	if err := ValidatePackageDestinations(profile, manifest.Kind, files); err != nil {
 		var fragmentErr *fragmentPayloadError
@@ -257,8 +259,21 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 	return ImportedPackage{
 		Identity: identity, Profile: profile,
 		TargetID: manifest.TargetID, Kind: manifest.Kind, Name: manifest.Name,
-		Files: files, DisplayFiles: append([]string(nil), manifest.DisplayFiles...),
+		Files: files, DisplayFiles: append([]string(nil), manifest.DisplayFiles...), DisplayPayload: displayPayload,
 		Metadata: manifest.Metadata, ExcludedFiles: excluded, Binding: binding,
+	}, nil
+}
+
+// IdentityForProfile derives the local source identity from profile bytes.
+func IdentityForProfile(profileBytes []byte) (Identity, error) {
+	targetID, err := profileTargetID(profileBytes)
+	if err != nil {
+		return Identity{}, err
+	}
+	digest := sha256.Sum256(profileBytes)
+	return Identity{
+		TargetID: targetID, SourceID: "builtin:agent-marketplace",
+		RevisionDigest: "sha256:" + hex.EncodeToString(digest[:]),
 	}, nil
 }
 

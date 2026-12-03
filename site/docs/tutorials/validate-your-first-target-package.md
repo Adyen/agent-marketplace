@@ -1,6 +1,6 @@
 # Validate your first target package
 
-Use `target dry-run` to check a local target package before importing it. The command does not write package files or run package code.
+Use `target dry-run` to check a local target import or a curated package directory. `target pack` validates an import and writes the curated registry layout without running package code.
 
 ## Create and validate a small package
 
@@ -46,6 +46,22 @@ agent-marketplace target dry-run \
   --source ./source \
   --import ./import.yaml
 ```
+
+Pack the validated source into a curated registry package, then validate that directory directly:
+
+```bash
+agent-marketplace target pack \
+  --profile ./profile.yaml \
+  --source ./source \
+  --import ./import.yaml \
+  --out ./registry
+
+agent-marketplace target dry-run \
+  --profile ./profile.yaml \
+  --package ./registry/packages/sample-app/mod/hello
+```
+
+The pack command prints `Packed packages/sample-app/mod/hello`. The curated dry-run reports `Status: VALID`, the `sample-app/mod` package and its mapping, and the declared `README.md` display file. The package contains `agent-marketplace.yaml`, `payload/mods/hello/main.js`, and `README.md`; an existing package directory is never overwritten.
 
 For scripts, add `--json` to get the same report as indented JSON with `schema_version: 1`:
 
