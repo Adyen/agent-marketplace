@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -24,6 +25,8 @@ kinds: {mod: {deliver: place, into: [mods/]}}
 
 // spec: target-profile-import/dry-run-leaves-all-existing-state-unchanged
 // spec: target-profile-import/local-dry-run-needs-no-configuration-approval-acquisition-or-host-execution
+// spec: target-profile-import/curated-package-directory-validates-directly-with-target-dry-run
+// spec: target-profile-import/target-pack-writes-a-curated-registry-package-from-a-validated-import
 func TestTargetDryRunUsesOnlyLocalInputs(t *testing.T) {
 	env := newEnv(t)
 	destination := filepath.Join(env.home, ".config", "invented-app")
@@ -81,8 +84,8 @@ metadata:
 		"agent-marketplace.io/target-import/v1", "agent-marketplace.io/target-import/v2", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(source, "mods", "sample-links", "main.js"),
-		[]byte("#!/bin/sh\nprintf package >> \"$TARGET_DRY_RUN_HOST_COUNTER\"\n"), 0o755); err != nil {
+	mainJS := []byte("#!/bin/sh\nprintf package >> \"$TARGET_DRY_RUN_HOST_COUNTER\"\n")
+	if err := os.WriteFile(filepath.Join(source, "mods", "sample-links", "main.js"), mainJS, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(source, "mods", "sample-links", "mod.json"),
@@ -151,6 +154,13 @@ logging: {level: debug, file: %q}
 			t.Fatalf("dry-run touched sentinel log: mode=%v mtime=%v err=%v", afterInfo.Mode(), afterInfo.ModTime(), err)
 		}
 	}
+	guardEnv := map[string]string{
+		"AGENT_MARKETPLACE_LOG_ENABLED": "true",
+		"AGENT_MARKETPLACE_LOG_FILE":    logPath,
+		"AGENT_MARKETPLACE_LOG_LEVEL":   "debug",
+		"INVENTED_APP_HOME":             destination,
+		"TARGET_DRY_RUN_HOST_COUNTER":   hostCounter,
+	}
 	run := func(manifestPath string, withDestination bool) ExecResult {
 		t.Helper()
 		args := []string{
@@ -160,13 +170,7 @@ logging: {level: debug, file: %q}
 		if withDestination {
 			args = append(args, "--destination", destination)
 		}
-		return env.RunAMWithEnv(map[string]string{
-			"AGENT_MARKETPLACE_LOG_ENABLED": "true",
-			"AGENT_MARKETPLACE_LOG_FILE":    logPath,
-			"AGENT_MARKETPLACE_LOG_LEVEL":   "debug",
-			"INVENTED_APP_HOME":             destination,
-			"TARGET_DRY_RUN_HOST_COUNTER":   hostCounter,
-		}, args...)
+		return env.RunAMWithEnv(guardEnv, args...)
 	}
 	decodeStatus := func(stdout string) string {
 		t.Helper()
@@ -195,6 +199,43 @@ logging: {level: debug, file: %q}
 	result := run(refusedImportPath, true)
 	if result.ExitCode == 0 || decodeStatus(result.Stdout) != "refused" {
 		t.Fatalf("refused dry-run exited %d:\n%s", result.ExitCode, result.Combined)
+	}
+	assertUnchanged(before)
+	outRoot := filepath.Join(inputRoot, "curated")
+	result = env.RunAMWithEnv(guardEnv, "target", "pack", "--profile", profilePath, "--source", source,
+		"--import", importPath, "--out", outRoot)
+	if result.ExitCode != 0 {
+		t.Fatalf("target pack exited %d:\n%s", result.ExitCode, result.Combined)
+	}
+	packageDir := filepath.Join(outRoot, "packages", "invented-app", "mod", "sample-links")
+	if _, err := os.Stat(filepath.Join(packageDir, "agent-marketplace.yaml")); err != nil {
+		t.Fatalf("stat packed package manifest: %v", err)
+	}
+	sourceMain := filepath.Join(source, "mods", "sample-links", "main.js")
+	packedMain := filepath.Join(packageDir, "payload", "mods", "sample-links", "main.js")
+	packedBytes, err := os.ReadFile(packedMain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(packedBytes, mainJS) {
+		t.Fatal("packed payload bytes differ from source")
+	}
+	sourceInfo, err := os.Stat(sourceMain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packedInfo, err := os.Stat(packedMain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packedInfo.Mode() != sourceInfo.Mode() {
+		t.Fatalf("packed payload mode = %v, source mode = %v", packedInfo.Mode(), sourceInfo.Mode())
+	}
+	before = writeSnapshot()
+	result = env.RunAMWithEnv(guardEnv, "target", "dry-run", "--profile", profilePath,
+		"--package", packageDir, "--destination", destination, "--json")
+	if result.ExitCode != 0 || decodeStatus(result.Stdout) != "valid" {
+		t.Fatalf("curated dry-run exited %d:\n%s", result.ExitCode, result.Combined)
 	}
 	assertUnchanged(before)
 	if requests.Load() != 0 {
