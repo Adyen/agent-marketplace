@@ -2153,10 +2153,6 @@ func normalizeV4Tree(c *V4Config) error {
 		}
 		formatSource := src.Format != ""
 		for i := range g.Include {
-			_, _, scoped := nameutil.SplitPlaceKind(g.Include[i].Kind)
-			if (scoped || g.Include[i].Kind == nameutil.TargetProfileKind) && src.Kind != V4SourceMarketplace {
-				return v4err("v4.locator", "resources."+name+".include", 0, "scoped place packages and target profiles require a Marketplace source")
-			}
 			if g.Include[i].Kind == "plugin" && !formatSource {
 				return v4err("v4.locator", "resources."+name+".include", 0, "plugin requests are only valid for sources declaring a format")
 			}
@@ -2521,6 +2517,9 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 			// from Include/Exclude sets loses a later root include after a child
 			// exclusion, and cannot represent re-inclusion after a wildcard.
 			entry.V4Decisions = cloneV4Decisions(group.Decisions)
+			entry.V4PlaceRequests = v4PlaceRequests(group)
+			entry.V4PlaceOnly = len(entry.V4PlaceRequests) > 0 &&
+				len(effectiveV4Requests(group)) == len(entry.V4PlaceRequests) && !group.HasAll && !group.HasTags
 			if entry.V4Decisions == nil {
 				entry.V4Decisions = []V4SelectionDecision{}
 			}
@@ -2547,6 +2546,10 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 			for _, request := range requests {
 				if request.Options.HasAs && request.Options.As != request.Name {
 					return nil, v4err("v4.runtime-option", "resources."+name+".include", 0, "installed aliases are not supported for consumer selections")
+				}
+				_, _, scopedPlaceKind := nameutil.SplitPlaceKind(request.Kind)
+				if scopedPlaceKind || request.Kind == nameutil.TargetProfileKind {
+					continue
 				}
 				if request.Kind == "plugin" {
 					// Plugin selections ride the ordered decision stream; the
@@ -2595,6 +2598,17 @@ func firstV4File(c *V4Config) string {
 // policy: includes, tags, or all:true. A group without one selects nothing.
 func v4GroupHasSelection(group V4ResourceGroup) bool {
 	return len(group.Include) > 0 || (group.HasTags && len(group.Tags) > 0) || (group.HasAll && group.All != nil && *group.All)
+}
+
+func v4PlaceRequests(group V4ResourceGroup) []V4ResourceRequest {
+	var requests []V4ResourceRequest
+	for _, request := range effectiveV4Requests(group) {
+		_, _, scoped := nameutil.SplitPlaceKind(request.Kind)
+		if scoped || request.Kind == nameutil.TargetProfileKind {
+			requests = append(requests, request)
+		}
+	}
+	return requests
 }
 
 func effectiveV4GroupPrecedence(group V4ResourceGroup) int {

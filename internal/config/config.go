@@ -611,8 +611,10 @@ type RegistryEntry struct {
 	AuthoredDirectory string `yaml:"-"`
 	// V4All preserves v4 all:true as an additive selection policy for the
 	// runtime resolver; Default alone cannot distinguish it from legacy policy.
-	V4All       bool                  `yaml:"-"`
-	V4Decisions []V4SelectionDecision `yaml:"-"`
+	V4All           bool                  `yaml:"-"`
+	V4Decisions     []V4SelectionDecision `yaml:"-"`
+	V4PlaceRequests []V4ResourceRequest   `yaml:"-"`
+	V4PlaceOnly     bool                  `yaml:"-"`
 
 	// Harnesses overrides the top-level harnesses list for this entry.
 	// Optional; inherits from Config.Harnesses if unset.

@@ -256,6 +256,8 @@ func resolveRegistryEntry(cfg *Config, entry RegistryEntry) RegistryEntry {
 		V4Kind:            entry.V4Kind,
 		V4All:             entry.V4All,
 		V4Decisions:       entry.V4Decisions,
+		V4PlaceRequests:   entry.V4PlaceRequests,
+		V4PlaceOnly:       entry.V4PlaceOnly,
 		FilePrecedence:    entry.FilePrecedence,
 		Tags:              resolveInheritedList(cfg.Tags, entry.Tags),
 		Harnesses:         resolveInheritedList(cfg.Harnesses, entry.Harnesses),

@@ -66,6 +66,50 @@ func LockRootPaths(roots []lockfile.GitRoot) []string {
 	return rootPaths
 }
 
+func readOnlyGitRootPaths(registry lockfile.GitRegistry, entries []config.RegistryEntry) ([]string, error) {
+	origin, err := readOnlyCanonicalURL(registry.URL)
+	if err != nil {
+		return nil, err
+	}
+	identity := readOnlyGitIdentity(origin, registry.Ref)
+	rootPaths := make([]string, 0, len(registry.Roots)+len(entries))
+	seen := make(map[string]bool, cap(rootPaths))
+	for _, root := range registry.Roots {
+		rootPath, err := cache.NormalizeExactGitRoot(root.Path)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[rootPath] {
+			rootPaths = append(rootPaths, rootPath)
+			seen[rootPath] = true
+		}
+	}
+	for _, entry := range entries {
+		if !entry.V4PlaceOnly || entry.Ref != registry.Ref {
+			continue
+		}
+		entryOrigin, err := readOnlyCanonicalURL(entry.URL)
+		if err != nil {
+			return nil, err
+		}
+		if readOnlyGitIdentity(entryOrigin, entry.Ref) != identity {
+			continue
+		}
+		rootPath, err := cache.NormalizeExactGitRoot(entry.Path)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[rootPath] {
+			rootPaths = append(rootPaths, rootPath)
+			seen[rootPath] = true
+		}
+	}
+	if len(rootPaths) == 0 {
+		rootPaths = append(rootPaths, ".")
+	}
+	return rootPaths, nil
+}
+
 type LockViewError struct {
 	Code  string
 	Scope lockfile.Scope
@@ -270,17 +314,12 @@ func exactLockViewWithContext(ctx context.Context, ec config.EffectiveConfig, al
 			errorCode := "lock.snapshot-unavailable"
 			openErr := parseErr
 			locked := readOnlyLockedGit{snapshots: make(map[string]string), commit: registry.Commit.String()}
-			roots := registry.Roots
-			if len(roots) == 0 {
-				roots = []lockfile.GitRoot{{Path: "."}}
+			rootPaths, rootsErr := readOnlyGitRootPaths(registry, registries)
+			if rootsErr != nil {
+				openErr = rootsErr
 			}
-			for _, root := range roots {
+			for _, rootPath := range rootPaths {
 				if openErr != nil {
-					break
-				}
-				rootPath, err := cache.NormalizeExactGitRoot(root.Path)
-				if err != nil {
-					openErr = err
 					break
 				}
 				snapshot, release, err := cache.LeaseExactGitReadOnlyWithRootContext(ctx, registry.URL, oid, rootPath)
@@ -291,7 +330,15 @@ func exactLockViewWithContext(ctx context.Context, ec config.EffectiveConfig, al
 				releases = append(releases, release)
 				ctx = cache.ContextWithExactGitNamespaceLease(ctx)
 				locked.snapshots[rootPath] = snapshot
-				if len(registry.Roots) > 0 {
+				for _, root := range registry.Roots {
+					lockedRootPath, err := cache.NormalizeExactGitRoot(root.Path)
+					if err != nil {
+						openErr = err
+						break
+					}
+					if lockedRootPath != rootPath {
+						continue
+					}
 					verified, verifyErr := sourcerevision.VerifyLockedGitRootWithContext(ctx, snapshot, root, pluginContexts.PluginContextFor(registry, root))
 					if verifyErr != nil {
 						errorCode = "lock.manifest-mismatch"
@@ -306,10 +353,13 @@ func exactLockViewWithContext(ctx context.Context, ec config.EffectiveConfig, al
 						verifiedCatalogs[catalogPath][root.SourceHarness] = verified.Catalog
 					}
 				}
+				if openErr != nil {
+					break
+				}
 			}
 			metadata = append(metadata, LockMetadata{
 				Source: layer.Source, Scope: scope, Path: lockPath, URL: registry.URL,
-				Ref: registry.Ref, Commit: registry.Commit.String(), RootPaths: LockRootPaths(registry.Roots),
+				Ref: registry.Ref, Commit: registry.Commit.String(), RootPaths: rootPaths,
 				SnapshotAvailable: openErr == nil,
 			})
 			if openErr != nil {
@@ -427,6 +477,12 @@ func readOnlyGitDocumentMatches(doc lockfile.Document, entries []config.Registry
 			return false
 		}
 		identity := readOnlyGitIdentity(canonical, entry.Ref)
+		if _, ok := wanted[identity]; !ok {
+			wanted[identity] = nil
+		}
+		if entry.V4PlaceOnly {
+			continue
+		}
 		wanted[identity] = append(wanted[identity], lockfile.GitRootRequirement{Path: entry.Path, SourceHarness: entry.SourceHarness})
 	}
 	registries := make([]lockfile.GitRegistry, 0, len(doc.Registries))

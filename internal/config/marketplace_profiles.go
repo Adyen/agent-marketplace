@@ -50,6 +50,33 @@ func (c *Config) SelectedMarketplaceProfiles() (map[string]targetprofile.Identit
 			origins[identity.TargetID] = marketplaceProfileSelection{identity: identity, source: entry.Source}
 		}
 	}
+	directProfiles := make(map[string]bool)
+	directPackages := make(map[string]bool)
+	for _, entry := range c.Registries {
+		for _, request := range entry.V4PlaceRequests {
+			if request.Kind == nameutil.TargetProfileKind {
+				directProfiles[request.Name] = true
+				continue
+			}
+			targetID, _, scoped := nameutil.SplitPlaceKind(request.Kind)
+			if scoped {
+				directPackages[targetID] = true
+			}
+		}
+	}
+	for targetID := range directPackages {
+		if directProfiles[targetID] {
+			continue
+		}
+		if _, exists := selected[targetID]; exists {
+			continue
+		}
+		_, identity, err := targetprofile.BuiltinProfile(targetID)
+		if err == nil {
+			selected[targetID] = identity
+			origins[targetID] = marketplaceProfileSelection{identity: identity, source: UserPersonal}
+		}
+	}
 	for _, entry := range c.Marketplaces {
 		for _, pin := range entry.Resources {
 			if c.MarketplacePinExcluded(entry, pin) {
@@ -81,4 +108,22 @@ func (c *Config) SelectedMarketplaceProfiles() (map[string]targetprofile.Identit
 		}
 	}
 	return selected, nil
+}
+
+func (c *Config) HasDirectPlaceCandidate(targetID string) bool {
+	if c == nil {
+		return false
+	}
+	for _, entry := range c.Registries {
+		for _, request := range entry.V4PlaceRequests {
+			if request.Kind == nameutil.TargetProfileKind && request.Name == targetID {
+				return true
+			}
+			requestTarget, _, scoped := nameutil.SplitPlaceKind(request.Kind)
+			if scoped && requestTarget == targetID {
+				return true
+			}
+		}
+	}
+	return false
 }

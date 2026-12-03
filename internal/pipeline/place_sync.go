@@ -42,7 +42,8 @@ func syncDeployedPlace(ctx context.Context, resolved ResolveResult, offline bool
 	registerReads := append([]dependencytxn.ReadAssertion(nil), resolved.placeSelectionReads...)
 	preapproval := resolved.deployedPlacePreapproval(targetprofile.RecordOrganizationApproval)
 	return syncPlaceUpserts(ctx, cfg, resolved.placeTargets, environment, resolved.placeProfileReader,
-		marketplace.NewResolver(), mode, repoRoot, reads, registerReads, preapproval)
+		marketplace.NewResolver(), mode, repoRoot, reads, registerReads, preapproval,
+		resolved.placeProfileSelector, resolved.placeEvidence)
 }
 
 var errPreapprovalStateRootMismatch = errors.New("organization preapproval names a different canonical state root")
@@ -151,7 +152,7 @@ func classifyPlaceSyncPackages(group *placeSyncGroup) (
 		return nil, nil, false, err
 	}
 	for _, pkg := range group.packages {
-		_, localKind, _ := nameutil.SplitPlaceKind(pkg.Pin.Kind)
+		_, localKind, _ := nameutil.SplitPlaceKind(resolvedPlaceKind(pkg))
 		if profile.Kinds[localKind].Deliver == "register" {
 			registerPackages = append(registerPackages, pkg)
 		} else {
@@ -176,7 +177,7 @@ func SyncPlaceUpserts(
 	packages *marketplace.Resolver,
 	mode resolver.MarketplaceResolveMode,
 ) (result PlaceSyncResult, retErr error) {
-	return syncPlaceUpserts(ctx, cfg, enabled, environment, readProfile, packages, mode, "", nil, nil, nil)
+	return syncPlaceUpserts(ctx, cfg, enabled, environment, readProfile, packages, mode, "", nil, nil, nil, nil, config.Evidence{})
 }
 
 func syncPlaceUpserts(
@@ -191,6 +192,8 @@ func syncPlaceUpserts(
 	reads []dependencytxn.ReadAssertion,
 	registerReads []dependencytxn.ReadAssertion,
 	preapproval placePreapproval,
+	selectProfile PlaceProfileSelector,
+	evidence config.Evidence,
 ) (result PlaceSyncResult, retErr error) {
 	slog.Debug("place sync started", "enabled_targets", len(enabled))
 	defer func() {
@@ -199,7 +202,8 @@ func syncPlaceUpserts(
 		}
 	}()
 	pruneDeselected := len(reads) > 0
-	admission, err := preparePlaceAdmission(ctx, cfg, enabled, environment, readProfile, packages, mode, pruneDeselected, preapproval)
+	admission, err := preparePlaceAdmission(ctx, cfg, enabled, environment, readProfile, packages, mode,
+		pruneDeselected, preapproval, selectProfile, evidence)
 	if err != nil {
 		return PlaceSyncResult{}, err
 	}
@@ -248,7 +252,7 @@ func syncPlaceUpserts(
 		filtered := *group
 		filtered.packages = make([]marketplace.ResolvedPlacePackage, 0, len(placePackages))
 		for _, pkg := range placePackages {
-			if _, refused := committed.refused[placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)]; !refused {
+			if _, refused := committed.refused[resolvedPlacePackageID(pkg)]; !refused {
 				filtered.packages = append(filtered.packages, pkg)
 			}
 		}
@@ -298,10 +302,11 @@ func placeRequirementWarnings(group *placeSyncGroup) ([]error, error) {
 	}
 	var warnings []error
 	for _, pkg := range group.packages {
-		owned, ok := byID[placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)]
-		if !ok || owned.Binding != pkg.Pin.LockHostPackageIdentity {
+		kind, name := resolvedPlaceKind(pkg), resolvedPlaceName(pkg)
+		owned, ok := byID[resolvedPlacePackageID(pkg)]
+		if !ok || owned.Binding != resolvedPlaceBinding(pkg) {
 			return nil, fmt.Errorf("selected package %s/%s is missing from the committed ownership projection",
-				pkg.Pin.Kind, pkg.Pin.Name)
+				kind, name)
 		}
 		for _, requirement := range owned.DeclaredRequires {
 			if _, ok := installed[requirement]; ok {
@@ -310,7 +315,7 @@ func placeRequirementWarnings(group *placeSyncGroup) ([]error, error) {
 			separator := strings.LastIndexByte(requirement, '/')
 			requirementKind, requirementName := requirement[:separator], requirement[separator+1:]
 			warnings = append(warnings, &PlaceUnmetRequirementWarning{
-				ResourceKind: pkg.Pin.Kind, ResourceName: pkg.Pin.Name,
+				ResourceKind: kind, ResourceName: name,
 				RequirementKind: requirementKind, RequirementName: requirementName,
 			})
 		}
@@ -337,11 +342,17 @@ func runPlaceInitialLoadChecks(
 		packages := append([]marketplace.ResolvedPlacePackage(nil), group.packages...)
 		sort.SliceStable(packages, func(i, j int) bool {
 			left, right := packages[i], packages[j]
-			if left.Pin.Kind != right.Pin.Kind {
-				return left.Pin.Kind < right.Pin.Kind
+			if resolvedPlaceKind(left) != resolvedPlaceKind(right) {
+				return resolvedPlaceKind(left) < resolvedPlaceKind(right)
 			}
-			if left.Pin.Name != right.Pin.Name {
-				return left.Pin.Name < right.Pin.Name
+			if resolvedPlaceName(left) != resolvedPlaceName(right) {
+				return resolvedPlaceName(left) < resolvedPlaceName(right)
+			}
+			if left.Direct != nil || right.Direct != nil {
+				if left.Direct != nil && right.Direct != nil && left.Direct.SourceID != right.Direct.SourceID {
+					return left.Direct.SourceID < right.Direct.SourceID
+				}
+				return left.Direct == nil
 			}
 			if left.Pin.RegistryID != right.Pin.RegistryID {
 				return left.Pin.RegistryID < right.Pin.RegistryID
@@ -352,11 +363,12 @@ func runPlaceInitialLoadChecks(
 			if err := ctx.Err(); err != nil {
 				return warnings, err
 			}
-			targetID, localKind, scoped := nameutil.SplitPlaceKind(resolved.Pin.Kind)
+			kindName, packageName := resolvedPlaceKind(resolved), resolvedPlaceName(resolved)
+			targetID, localKind, scoped := nameutil.SplitPlaceKind(kindName)
 			if !scoped || targetID != group.identity.TargetID {
 				warnings = append(warnings, fmt.Errorf(
 					"target.place.initial-load: target %s package %s has an invalid scoped kind",
-					group.identity.TargetID, resolved.Pin.Name,
+					group.identity.TargetID, packageName,
 				))
 				continue
 			}
@@ -365,7 +377,7 @@ func runPlaceInitialLoadChecks(
 				continue
 			}
 			prepared, err := preparePlaceVerification(
-				ctx, group.binding, group.profile, environment, resolved.Pin.Kind, resolved.Pin.Name,
+				ctx, group.binding, group.profile, environment, kindName, packageName,
 			)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -373,7 +385,7 @@ func runPlaceInitialLoadChecks(
 				}
 				warnings = append(warnings, fmt.Errorf(
 					"target.place.initial-load: target %s package %s/%s: %w",
-					group.identity.TargetID, resolved.Pin.Kind, resolved.Pin.Name, err,
+					group.identity.TargetID, kindName, packageName, err,
 				))
 				continue
 			}
@@ -383,7 +395,7 @@ func runPlaceInitialLoadChecks(
 			if err != nil {
 				warnings = append(warnings, fmt.Errorf(
 					"target.place.initial-load: target %s package %s/%s does not match admitted input: %w",
-					group.identity.TargetID, resolved.Pin.Kind, resolved.Pin.Name, err,
+					group.identity.TargetID, kindName, packageName, err,
 				))
 				continue
 			}
@@ -392,7 +404,7 @@ func runPlaceInitialLoadChecks(
 				prepared.pkg.GenerationKey != expected.owner.GenerationKey {
 				warnings = append(warnings, fmt.Errorf(
 					"target.place.initial-load: target %s package %s/%s does not match admitted installation",
-					group.identity.TargetID, resolved.Pin.Kind, resolved.Pin.Name,
+					group.identity.TargetID, kindName, packageName,
 				))
 				continue
 			}
@@ -403,7 +415,7 @@ func runPlaceInitialLoadChecks(
 			}
 			_, err = runPreparedPlaceVerification(
 				ctx, prepared, group.profile, environment, repoRoot,
-				resolved.Pin.Kind, resolved.Pin.Name, "initial-load",
+				kindName, packageName, "initial-load",
 			)
 			if ctx.Err() != nil {
 				return warnings, ctx.Err()
@@ -411,7 +423,7 @@ func runPlaceInitialLoadChecks(
 			if err != nil {
 				warnings = append(warnings, fmt.Errorf(
 					"target.place.initial-load: target %s package %s/%s: %w",
-					group.identity.TargetID, resolved.Pin.Kind, resolved.Pin.Name, err,
+					group.identity.TargetID, kindName, packageName, err,
 				))
 			}
 		}
@@ -433,7 +445,7 @@ func buildPlaceSyncGroups(admission PlaceAdmission, includeEmpty bool) ([]*place
 		}
 	}
 	for _, pkg := range admission.Packages {
-		identity := pkg.Pin.LockHostPackageIdentity.ProfileIdentity
+		identity := resolvedPlaceBinding(pkg).ProfileIdentity
 		approval, approved := admission.Approvals[identity]
 		profile, profileLoaded := admission.profiles[identity]
 		if !approved || !profileLoaded || len(profile) == 0 || approval.Profile != identity {
@@ -527,6 +539,7 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 	admission, err := preparePlaceAdmission(
 		ctx, cfg, resolved.placeTargets, environment, resolved.placeProfileReader,
 		marketplace.NewResolver(), resolver.MarketplaceResolveModeCachedNoFetch, pruneDeselected, preapproval,
+		resolved.placeProfileSelector, resolved.placeEvidence,
 	)
 	if err != nil {
 		return result, fmt.Errorf("prepare deployed place check: %w", err)

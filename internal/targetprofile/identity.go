@@ -115,6 +115,21 @@ func ParseSourceID(raw string) (Source, error) {
 	return invalid()
 }
 
+func GitProfileSourceID(origin, ref, root string) (string, error) {
+	canonical, err := gitidentity.CanonicalV1(origin)
+	if err != nil || canonical != origin || ref == "" || !validRelativePath(root) {
+		return "", fmt.Errorf("%s: invalid Git profile source", identityInvalidCode)
+	}
+	return "git:" + encodeComponent(origin) + "@" + encodeComponent(ref) + "#" + encodeComponent(root), nil
+}
+
+func DirectoryProfileSourceID(root string) (string, error) {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return "", fmt.Errorf("%s: invalid directory profile source", identityInvalidCode)
+	}
+	return "directory:" + encodeComponent(root), nil
+}
+
 func decodeComponent(raw string) (string, bool) {
 	value, err := url.PathUnescape(raw)
 	if err != nil || value == "" || !utf8.ValidString(value) || hasControl(value) || encodeComponent(value) != raw {

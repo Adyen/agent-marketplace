@@ -342,7 +342,7 @@ With `--check`, an in-sync result prints no verdict and returns exit status 0. D
 
 A hard configuration, registry-load, or resolution error stops `--check` before it predicts output changes. It reports the refusal without treating an unloadable registry's installed hooks as deselected or counting them as drift. Warning-only checks still report genuine pending changes.
 
-For enabled Git-backed place targets with deployed locks, `--check` reads only cached profile and package evidence. Missing approval is a warning; an approved target with pending changes reports `target.place.out-of-sync` and exits nonzero. The check does not write approval receipts, publish packages, or run host commands.
+For enabled place targets, `--check` reads exact locked snapshots for Git sources and the current contained bytes for local-directory sources. Missing approval is a warning; an approved target with pending changes reports `target.place.out-of-sync` and exits nonzero. The check does not write approval receipts, publish packages, or run host commands.
 
 Mutating `sync` runs each declared initial-load check after all approved place packages have committed successfully. Checks run locally from the approved target root, including during cached or offline sync; offline mode prohibits CLI fetching, not local checks. A failed check leaves installed files in place, reports a warning, and is retried by a later sync until it passes. A recorded pass is skipped for the same package generation. Read-only commands, including `sync --check`, never run host checks.
 
@@ -408,7 +408,7 @@ agent-marketplace status
 
 The report prints these sections in this order. Sections other than `TARGET HARNESS SET`, `SYNCED RESOURCES`, and `DRIFT` appear only when they have content.
 
-The optional `PLACE PACKAGES` section covers only enabled Git-backed place targets and installations at each target's current root. Recorded verification is historical evidence for the installed generation and is shown separately from current file drift; status never runs the host executable or probes its version.
+The optional `PLACE PACKAGES` section covers enabled place targets selected from built-in, Git, local-directory, or hosted Marketplace profiles, and installations at each target's current root. Git content uses deployed lock evidence; local-directory content is read live. Recorded verification is historical evidence for the installed generation and is shown separately from current file drift; status never runs the host executable or probes its version.
 
 | Section | Contents |
 |---|---|
@@ -649,7 +649,7 @@ The command always writes a versioned JSON report. It validates the manifest's `
 agent-marketplace target approve <target-id> [--json]
 ```
 
-Reads the selected profile from the local cache using its already-deployed acquisition lock, displays the full approval binding, and requires typing `yes` in a terminal. It writes one owner-private local receipt. Approval does not enable the target, install packages, execute host commands, or fetch profile data. `--yes` is rejected; `--json` writes the result to standard output and keeps the confirmation prompt on standard error.
+Reads the selected profile from its source: built-in profile bytes, the exact Git commit in the deployed v2 acquisition lock, live contained bytes from a local directory, or cached hosted Marketplace evidence. It displays the full approval binding and requires typing `yes` in a terminal. It writes one owner-private local receipt. Approval does not enable the target, install packages, execute host commands, or fetch profile data. `--yes` is rejected; `--json` writes the result to standard output and keeps the confirmation prompt on standard error.
 
 The approval binding includes the future installation ID for that approved target root. It identifies the root and state location, not an installed package. For a `deliver: register` profile, the binding also binds the declared `inventory`, `register`, and `unregister` command argv to the approved canonical executable path and SHA-256 digest.
 
@@ -659,7 +659,7 @@ The approval binding includes the future installation ID for that approved targe
 agent-marketplace target enable <target-id>
 ```
 
-Adds a selected, admitted target profile to the existing v4 user config. This is a config-only change; it does not approve the profile, install packages, or run sync. It uses deployed lock evidence and cached profile bytes only. An existing user config is required.
+Adds a selected, admitted target profile to the existing v4 user config. This is a config-only change; it does not approve the profile, install packages, or run sync. It uses deployed Git lock evidence, live local profile bytes, or cached hosted Marketplace evidence without fetching a source. An existing user config is required.
 
 ### `target disable`
 
@@ -667,7 +667,7 @@ Adds a selected, admitted target profile to the existing v4 user config. This is
 agent-marketplace target disable <target-id>
 ```
 
-Removes a place target from the user target list without changing its Marketplace selection, approval receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove packages. Disabling never invokes a register profile's `unregister` command or drops durable register ownership records.
+Removes a place target from the user target list without changing its source selection, approval receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove packages. Disabling never invokes a register profile's `unregister` command or drops durable register ownership records.
 
 ### `target verify`
 
