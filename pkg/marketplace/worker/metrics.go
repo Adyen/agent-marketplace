@@ -129,7 +129,8 @@ func (m *Metrics) RecordSuccessfulIndex(id store.RegistryID, indexedAt time.Time
 	if m == nil || indexedAt.IsZero() {
 		return
 	}
-	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
+	// Match the timestamp precision in the metadata store.
+	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt.Truncate(time.Microsecond)))
 }
 
 func (m *Metrics) RecordRefresh(trigger, outcome string, duration time.Duration) {

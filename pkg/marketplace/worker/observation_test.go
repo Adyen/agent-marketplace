@@ -168,6 +168,24 @@ func TestObserverRestoresLastIndexedGaugeFromStoredIndex(t *testing.T) {
 	}
 }
 
+// spec: marketplace-worker-telemetry/a-source-failure-keeps-the-published-index-timestamp-at-storage-precision
+func TestWorkerIndexGaugePreservesTimestampAcrossStorageRoundTrip(t *testing.T) {
+	metrics := NewMetrics()
+	id := store.RegistryID("src-test")
+	indexedAt := time.Date(2024, 1, 2, 3, 4, 5, 999, time.UTC)
+	gauge := metrics.lastSuccessfulIndex.WithLabelValues(string(id))
+
+	metrics.RecordSuccessfulIndex(id, indexedAt)
+	before := testutil.ToFloat64(gauge)
+	if before <= 0 {
+		t.Fatalf("last successful index timestamp = %v, want a positive sample", before)
+	}
+	metrics.RecordObservation(id, "failed", 0, time.Time{}, time.UnixMicro(indexedAt.UnixMicro()), 1)
+	if after := testutil.ToFloat64(gauge); after != before {
+		t.Fatalf("failed observation changed last successful index timestamp from %v to %v", before, after)
+	}
+}
+
 func TestObserverDoesNotRelistInactiveRegistryAfterAdvancing(t *testing.T) {
 	f := newObservationFixture(t, 1)
 	id := store.RegistryID("src-removed")

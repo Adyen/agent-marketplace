@@ -3,6 +3,7 @@
 - [x] 1.1 Add `--json` flag to `target dry-run` and emit 2-space indented `schema_version: 1` JSON when set.
 - [x] 1.2 Implement human-readable summary formatting as the default output for `target dry-run` (covering valid and refused states).
 - [x] 1.3 Ensure `target approve --json` emits indented JSON consistently.
+- [x] 1.4 Keep the worker's last successful index metric stable across a stored timestamp round trip, with a deterministic regression.
 
 ## 2. Tests and Docs
 
