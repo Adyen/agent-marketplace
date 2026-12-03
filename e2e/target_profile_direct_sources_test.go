@@ -23,8 +23,12 @@ func TestTargetProfilePackagesFromDirectSources(t *testing.T) {
 	env.InitGitRepo()
 
 	localRoot := filepath.Join(env.workspace, "local-place-source")
+	nightLightManifest := directPlacePackageManifest("herdr-app", "night-light") + `metadata:
+  requires:
+    - herdr-app/mod:missing-addon
+`
 	files := map[string]string{
-		"packages/herdr-app/mod/night-light/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "night-light"),
+		"packages/herdr-app/mod/night-light/agent-marketplace.yaml": nightLightManifest,
 		"packages/herdr-app/mod/night-light/payload/guide.md":       "local source one\n",
 		"packages/herdr-app/mod/moon-light/agent-marketplace.yaml":  directPlacePackageManifest("herdr-app", "moon-light"),
 		"packages/herdr-app/mod/moon-light/payload/guide.md":        "git source",
@@ -220,13 +224,56 @@ resources:
 	if synced.ExitCode != 0 {
 		t.Fatalf("sync after approval failed (exit %d):\n%s", synced.ExitCode, synced.Combined)
 	}
+	if !strings.Contains(synced.Combined, "target.place.unmet-prerequisite:") ||
+		!strings.Contains(synced.Combined, "missing-addon") {
+		t.Fatalf("sync omitted direct package prerequisite warning:\n%s", synced.Combined)
+	}
+
+	nightLightPath := filepath.Join(herdrRoot, "mods", "night-light", "guide.md")
+	installedBefore, err := os.ReadFile(nightLightPath)
+	if err != nil {
+		t.Fatalf("read installed night-light package before containment check: %v", err)
+	}
+	sidecarPath := filepath.Join(localRoot, "packages", "herdr-app", "mod", "night-light", "agent-marketplace.yaml")
+	sidecar, err := os.ReadFile(sidecarPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disallowedSidecar := bytes.Replace(
+		sidecar,
+		[]byte("destination_path: mods/night-light/guide.md"),
+		[]byte("destination_path: outside/blocked.txt"),
+		1,
+	)
+	if bytes.Equal(disallowedSidecar, sidecar) {
+		t.Fatal("night-light sidecar did not contain the expected destination")
+	}
+	if err := os.WriteFile(sidecarPath, disallowedSidecar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refused := env.RunAMWithEnv(commandEnv, "sync")
+	if refused.ExitCode == 0 || !strings.Contains(refused.Combined, "marketplace.package.destination-invalid") {
+		t.Fatalf("sync did not refuse the profile-disallowed destination:\n%s", refused.Combined)
+	}
+	rejectedPath := filepath.Join(herdrRoot, "outside", "blocked.txt")
+	if _, err := os.Lstat(rejectedPath); !os.IsNotExist(err) {
+		t.Fatalf("sync wrote the profile-disallowed destination %s: %v", rejectedPath, err)
+	}
+	installedAfter, err := os.ReadFile(nightLightPath)
+	if err != nil || !bytes.Equal(installedAfter, installedBefore) {
+		t.Fatalf("containment refusal changed installed night-light bytes: %q, %v", installedAfter, err)
+	}
+	if err := os.WriteFile(sidecarPath, sidecar, 0o644); err != nil {
+		t.Fatalf("restore night-light sidecar: %v", err)
+	}
 	removeWholeDirectGitSnapshot(t, env.home, "nested-registry", "harness-registry")
 	check := env.RunAMWithEnv(commandEnv, "sync", "--check")
 	if check.ExitCode != 0 {
 		t.Fatalf("sync --check after direct-source deployment failed (exit %d):\n%s", check.ExitCode, check.Combined)
 	}
 	status := env.RunAMWithEnv(commandEnv, "status")
-	if status.ExitCode != 0 || !strings.Contains(status.Combined, "git-addon") {
+	if status.ExitCode != 0 || !strings.Contains(status.Combined, "git-addon") ||
+		!strings.Contains(status.Combined, "missing-addon") {
 		t.Fatalf("status omitted direct Git place package (exit %d):\n%s", status.ExitCode, status.Combined)
 	}
 	localPayload := filepath.Join(localRoot, "packages", "herdr-app", "mod", "night-light", "payload", "guide.md")

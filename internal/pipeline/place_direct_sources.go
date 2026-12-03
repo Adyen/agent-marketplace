@@ -192,6 +192,10 @@ func resolveDirectPlacePackages(
 			if err != nil {
 				return nil, fmt.Errorf("load direct place package %s/%s: %w", request.Kind, request.Name, err)
 			}
+			requirements, err := targetprofile.ParsePackageRequirements(request.Kind, request.Name, loaded.Metadata.Requires)
+			if err != nil {
+				return nil, err
+			}
 			sourceID, err := directPlaceSourceID(entry)
 			if err != nil {
 				return nil, err
@@ -199,6 +203,7 @@ func resolveDirectPlacePackages(
 			resolved = append(resolved, marketplace.ResolvedPlacePackage{
 				Direct: &marketplace.DirectPlacePackage{
 					SourceID: sourceID, Kind: request.Kind, Name: request.Name, Binding: loaded.Binding,
+					Requirements: requirements,
 				},
 				Files: loaded.Files, ManualSetup: append([]string(nil), loaded.Metadata.ManualSetup...),
 			})

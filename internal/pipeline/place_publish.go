@@ -820,10 +820,24 @@ func planDirectPlaceUpsert(
 	if filepath.Dir(generation.Path) != filepath.Join(stateRoot, "packages") {
 		return placeUpsert{}, fmt.Errorf("place package generation is outside the approved state root")
 	}
+	var requires, declaredRequires []string
+	seen := make(map[string]struct{}, len(direct.Requirements))
+	for _, required := range direct.Requirements {
+		id := directPlacePackageID(direct.SourceID, required.Kind, required.Name)
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+		requires = append(requires, id)
+		declaredRequires = append(declaredRequires, required.Kind+"/"+required.Name)
+	}
+	sort.Strings(requires)
+	sort.Strings(declaredRequires)
 	owner := ownership.PlacePackage{
 		ID:   directPlacePackageID(direct.SourceID, direct.Kind, direct.Name),
 		Kind: direct.Kind, Name: direct.Name, Binding: direct.Binding,
-		GenerationKey: generation.Key, ManualSetup: append([]string(nil), resolved.ManualSetup...),
+		GenerationKey: generation.Key, Requires: requires, DeclaredRequires: declaredRequires,
+		ManualSetup: append([]string(nil), resolved.ManualSetup...),
 	}
 	sourceFiles := make(map[string]targetprofile.PackageFile, len(resolved.Files))
 	for _, file := range resolved.Files {

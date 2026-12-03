@@ -23,10 +23,11 @@ type ResolvedPlacePackage struct {
 }
 
 type DirectPlacePackage struct {
-	SourceID string
-	Kind     string
-	Name     string
-	Binding  targetprofile.Binding
+	SourceID     string
+	Kind         string
+	Name         string
+	Binding      targetprofile.Binding
+	Requirements []targetprofile.PackageRequirement
 }
 
 type placeResolutionPlan struct {
