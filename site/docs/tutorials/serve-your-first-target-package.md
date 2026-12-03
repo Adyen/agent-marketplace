@@ -4,7 +4,7 @@ In this tutorial, you will publish a small Herdr App mod from a temporary Git re
 
 ## Before you begin
 
-You need Git 2.28 or later, Python 3, `curl`, and an `agent-marketplace` build with target-package support. Ports `8000` and `8080` must be free.
+You need Git 2.28 or later, Python 3, `curl`, and an `agent-marketplace` build with target-package support. Ports `8000`, `8080`, and `9090` must be free.
 
 Check the CLI:
 
@@ -15,6 +15,7 @@ agent-marketplace --version
 Run every step in the same terminal so the `TUTORIAL_ROOT` variable stays set:
 
 ```bash
+TUTORIAL_ORIGINAL_DIR=$PWD
 TUTORIAL_ROOT=$(mktemp -d)
 cd "$TUTORIAL_ROOT"
 ```
@@ -145,7 +146,7 @@ Stop the two local servers and remove the scratch files:
 
 ```bash
 kill "$API_PID" "$GIT_HTTP_PID"
-rm -rf "$TUTORIAL_ROOT"
+cd "$TUTORIAL_ORIGINAL_DIR" && rm -rf "$TUTORIAL_ROOT"
 ```
 
 ## Next steps
