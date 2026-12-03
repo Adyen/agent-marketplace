@@ -87,8 +87,11 @@ func (m Model) handleViewSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.pane = paneList
 		m.viewModal = viewModalState{}
 		if sel != original {
-			_, layout, _ := loadViewPreferences(m.homeDir)
-			if err := saveViewPreferences(m.homeDir, sel, layout); err != nil {
+			_, layout, err := loadViewPreferencesForSave(m.homeDir, original, m.descriptionLayout)
+			if err == nil {
+				err = saveViewPreferences(m.homeDir, sel, layout)
+			}
+			if err != nil {
 				return m, viewPreferencesNotSavedToast(err)
 			}
 		}
@@ -117,15 +120,22 @@ func (m Model) toggleDescriptionLayout() (tea.Model, tea.Cmd) {
 	m.pendingClick = pendingClick{}
 	m.clampListOffset()
 	slog.Info("tui description layout changed", "layout", m.descriptionLayout)
-	settings, _, _ := loadViewPreferences(m.homeDir)
-	if err := saveViewPreferences(m.homeDir, settings, m.descriptionLayout); err != nil {
-		slog.Warn("tui description layout preference could not be saved", "error", err)
+	confirmed := m.viewSettings
+	if m.pane == paneViewSettings {
+		confirmed = m.viewModal.original
+	}
+	settings, _, err := loadViewPreferencesForSave(m.homeDir, confirmed, m.descriptionLayout)
+	if err == nil {
+		err = saveViewPreferences(m.homeDir, settings, m.descriptionLayout)
+	}
+	if err != nil {
 		return m, viewPreferencesNotSavedToast(err)
 	}
 	return m, nil
 }
 
 func viewPreferencesNotSavedToast(err error) tea.Cmd {
+	slog.Warn("tui view preferences could not be saved", "error", err)
 	return func() tea.Msg {
 		return toastMsg{text: fmt.Sprintf("view preferences not saved: %v", err), historyText: "View preferences could not be saved", duration: 5e9}
 	}
@@ -217,6 +227,31 @@ func loadViewPreferences(homeDir string) (viewSettings, descriptionLayout, strin
 		}
 		return defaults, defaultLayout, fmt.Sprintf("view preferences unreadable (%v); using defaults", err)
 	}
+	return decodeViewPreferences(data)
+}
+
+// loadViewPreferencesForSave refreshes the other preference from disk when
+// valid, or uses confirmed session values when an explicit change repairs a
+// missing or invalid file. Read failures must not replace unknown saved values.
+func loadViewPreferencesForSave(homeDir string, confirmed viewSettings, layout descriptionLayout) (viewSettings, descriptionLayout, error) {
+	data, err := readViewPreferencesFile(homeDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return confirmed, layout, nil
+		}
+		return confirmed, layout, fmt.Errorf("read existing view preferences: %w", err)
+	}
+	settings, savedLayout, warning := decodeViewPreferences(data)
+	if warning != "" {
+		slog.Debug("repairing invalid tui view preferences from confirmed session settings")
+		return confirmed, layout, nil
+	}
+	return settings, savedLayout, nil
+}
+
+func decodeViewPreferences(data []byte) (viewSettings, descriptionLayout, string) {
+	defaults := viewSettings{GroupBy: axisStatus, ThenBy: axisNone}
+	defaultLayout := descriptionLayoutSideBySide
 	var f viewPreferencesFile
 	if err := json.Unmarshal(data, &f); err != nil {
 		return defaults, defaultLayout, "view preferences file is malformed; using defaults"

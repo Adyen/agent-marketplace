@@ -74,3 +74,19 @@ func BenchmarkToggleDescriptionLayoutPopulatedDiskIO(b *testing.B) {
 		m = next.(Model)
 	}
 }
+
+// Includes opening, previewing, and accepting grouping plus preference disk I/O.
+func BenchmarkConfirmViewSettingsDiskIO(b *testing.B) {
+	b.Setenv("XDG_STATE_HOME", b.TempDir())
+	defer benchDiscardLogs()()
+	m := NewModel("/repo", b.TempDir())
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		next, cmd := changeConfirmedPreference(m, true)
+		if cmd != nil {
+			b.Fatal("preference save failed")
+		}
+		m = next
+	}
+}

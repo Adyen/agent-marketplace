@@ -25,7 +25,9 @@ A collection with known members is an expandable parent row (`▼`/`▶`) in eve
 
 `d` switches the resource summary between the right side and below the list. The stacked summary shows Kind, Name, and Status, with action hints beside the fields when space permits. It saves the layout in `$XDG_STATE_HOME/agent-marketplace/tui.json` and restores it on the next launch. The full detail view keeps all fields.
 
-Each confirmed grouping or layout change saves only that preference, preserving the other preference last saved by another TUI window.
+Each confirmed grouping or layout change reads the preferences again before saving. When the file is valid and readable, it preserves the other preference last saved by another TUI window. An explicit change can repair a missing or invalid file using the other confirmed setting from this session, never an unconfirmed grouping preview. An unreadable file is left untouched.
+
+If preferences cannot be read or saved, a `view preferences not saved` warning appears. The change remains active for this session only. Restart reads the existing file again, restoring the last successfully saved preferences when valid or using the startup fallback described above.
 
 ![Side-by-side resource summary using synthetic fixtures](../images/tui-description-layout/side-by-side.png)
 
@@ -109,7 +111,7 @@ When sync, update, or a Marketplace install changes owned hooks, diagnostics ope
 
 In the file browser, `j` / `k` and the arrow keys move, `h` / left folds a directory, `l` / right expands it, `enter` toggles it, and `esc` or `q` returns to the list.
 
-The command palette (`ctrl+k` or `:`) is a fuzzy-filtered list of resource-list actions with their keys: search, clear search (while a filter is applied), details, toggle, reload, sync, update, harnesses, config editor, view settings, Activity / Sync Log, help, diagnostics, fold commands, and quit. It opens only over the resource list at a supported size, and not while a search, dialog, or overlay is open or a `z` fold prefix is pending. Typed characters filter the labels (`q` and other letters are filter text here). `up` / `down` move, `enter` runs the action, `esc` closes, and `ctrl+c` still exits. Disallowed actions are hidden, eligibility is checked again on confirm, and each action has the same guards and confirmations as its key.
+The command palette (`ctrl+k` or `:`) is a fuzzy-filtered list of resource-list actions with their keys: search, clear search (while a filter is applied), details, toggle, reload, sync, update, harnesses, config editor, view settings, **Toggle description layout**, Activity / Sync Log, help, diagnostics, fold commands, and quit. It opens only over the resource list at a supported size, and not while a search, dialog, or overlay is open or a `z` fold prefix is pending. Typed characters filter the labels (`q` and other letters are filter text here). `up` / `down` move, `enter` runs the action, `esc` closes, and `ctrl+c` still exits. Disallowed actions are hidden, eligibility is checked again on confirm, and each action has the same guards and confirmations as its key.
 
 ## Dialogs
 
