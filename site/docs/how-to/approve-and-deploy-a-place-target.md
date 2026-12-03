@@ -29,9 +29,9 @@ The package's structured kind is `example-app/mod`; use `example-app.mod` in the
 
 You can also select target-profile packages directly from a Git or local-directory source. A package-only selection for `herdr-app` uses the built-in profile:
 
+Merge these entries into your existing `sources:` and `resources:` maps, preserve your existing `targets:` or `harnesses:` list and its other entries, and keep the selected place target disabled until approval.
+
 ```yaml
-apiVersion: agent-marketplace/v4
-targets: []
 sources:
   local-apps:
     directory: /absolute/path/to/target-packages
@@ -44,8 +44,6 @@ resources:
 For a profile supplied by the source, select both the profile and a package:
 
 ```yaml
-apiVersion: agent-marketplace/v4
-targets: []
 sources:
   git-apps:
     git: https://git.example.com/team/target-packages.git

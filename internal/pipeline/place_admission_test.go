@@ -199,6 +199,39 @@ func TestPreparePlaceAdmissionRequiresReceiptBeforeResolving(t *testing.T) {
 	}
 }
 
+func TestPreparePlaceAdmissionReadsRepeatedTargetOnce(t *testing.T) {
+	fixture := newPlaceAdmissionFixture(t)
+	calls := 0
+	selector := func(_ context.Context, targetID string, mode resolver.MarketplaceResolveMode) (targetprofile.Identity, []byte, error) {
+		calls++
+		if calls > 1 {
+			return targetprofile.Identity{}, nil, errors.New("unexpected second selection")
+		}
+		if targetID != fixture.identity.TargetID || mode != resolver.MarketplaceResolveModeCachedNoFetch {
+			t.Fatalf("selector arguments = target %q, mode %v", targetID, mode)
+		}
+		return fixture.identity, append([]byte(nil), fixture.raw...), nil
+	}
+
+	admission, err := preparePlaceAdmission(
+		t.Context(), fixture.config, []string{fixture.identity.TargetID, fixture.identity.TargetID},
+		fixture.env, nil, fixture.resolver, resolver.MarketplaceResolveModeCachedNoFetch,
+		false, nil, selector, config.Evidence{},
+	)
+	if err != nil {
+		t.Fatalf("prepare repeated-target admission: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("profile selector calls = %d, want 1", calls)
+	}
+	if len(admission.Pending) != 1 || admission.Pending[0] != fixture.identity {
+		t.Fatalf("pending profiles = %#v, want one matching identity", admission.Pending)
+	}
+	if len(admission.Packages) != 0 {
+		t.Fatalf("pending admission resolved packages: %#v", admission.Packages)
+	}
+}
+
 type placeAdmissionHTTPProbe struct{ requests atomic.Int32 }
 
 func (p *placeAdmissionHTTPProbe) RoundTrip(*http.Request) (*http.Response, error) {

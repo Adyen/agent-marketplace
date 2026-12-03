@@ -79,6 +79,7 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 	}
 	approvedProfiles := make(map[targetprofile.Identity][]byte, len(targets))
 	approvedRoots := make(map[string]string, len(targets))
+	profileByTarget := make(map[string]targetprofile.Identity, len(targets))
 	for _, targetID := range targets {
 		if err := ctx.Err(); err != nil {
 			return view, append(warnings, err)
@@ -118,6 +119,7 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		if bindErr == nil && targetprofile.RequireApproval(binding) == nil {
 			approval = "approved"
 			approvedRoots[targetID] = root
+			profileByTarget[targetID] = identity
 			approvedProfiles[identity] = append([]byte(nil), raw...)
 		}
 		view.Targets = append(view.Targets, PlaceTargetView{
@@ -135,17 +137,19 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 	if err != nil {
 		return view, append(warnings, fmt.Errorf("target.place.package-inspection-unavailable: %w", err))
 	}
-	direct, err := resolveDirectPlacePackages(ctx, resolved.placeConfig, resolved.placeEvidence, approvedProfiles)
-	if err != nil {
-		return view, append(warnings, fmt.Errorf("target.place.package-inspection-unavailable: %w", err))
-	}
-	configured = append(configured, direct...)
 	for _, targetID := range targets {
 		root := approvedRoots[targetID]
 		if root == "" {
 			continue
 		}
-		candidates := make([]marketplace.ResolvedPlacePackage, 0)
+		identity := profileByTarget[targetID]
+		direct, err := resolveDirectPlacePackages(ctx, resolved.placeConfig, resolved.placeEvidence,
+			map[targetprofile.Identity][]byte{identity: approvedProfiles[identity]})
+		if err != nil {
+			warnings = append(warnings, fmt.Errorf("target.place.package-inspection-unavailable: target %s: %w", targetID, err))
+			continue
+		}
+		candidates := direct
 		for _, pkg := range configured {
 			pkgTarget, _, scoped := nameutil.SplitPlaceKind(resolvedPlaceKind(pkg))
 			if scoped && pkgTarget == targetID {
@@ -201,10 +205,17 @@ func inspectPlaceDestinationCollisions(
 		id := resolvedPlacePackageID(pkg)
 		files := make([]place.File, 0, len(pkg.Files))
 		for _, file := range pkg.Files {
+			if file.Aggregate != "" {
+				// Aggregate fragments claim entries, not the whole file.
+				continue
+			}
 			files = append(files, place.File{
 				Path: file.DestinationPath, Digest: ownership.Digest(file.Bytes), Mode: file.Mode,
 			})
 			paths[file.DestinationPath] = struct{}{}
+		}
+		if len(files) == 0 {
+			continue
 		}
 		desired = append(desired, place.Package{
 			ID: id, Revision: resolvedPlaceRevision(pkg), Files: files,

@@ -41,6 +41,12 @@ files:
 `)
 			writeDirectPlaceSourceFile(t, source, "packages/herdr-app/mod/night-light/payload/guide.md", "night light\n")
 			if sourceKind == "git" {
+				for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+					t.Setenv(key, "")
+					if err := os.Unsetenv(key); err != nil {
+						t.Fatalf("unset %s for Git fixture: %v", key, err)
+					}
+				}
 				runGit(t, source, "init", "--object-format=sha1", "--initial-branch=main")
 				runGit(t, source, "add", ".")
 				runGit(t, source, "-c", "user.name=Agent Marketplace", "-c", "user.email=tests@example.invalid", "commit", "-m", "seed place package")

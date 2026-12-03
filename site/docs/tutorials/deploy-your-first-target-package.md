@@ -9,9 +9,10 @@ You need:
 - `agent-marketplace` on your `PATH`;
 - an existing v4 user configuration at `~/.agents/config.yaml`;
 - the target application's supported host executable on your `PATH`; and
-- a location for the application's target directory. The directory must exist before approval.
+- the Herdr App target directory. Create `~/.config/herdr-app` on macOS. On Linux, create `$XDG_CONFIG_HOME/herdr-app` when `XDG_CONFIG_HOME` is absolute, or `~/.config/herdr-app` otherwise.
 
 The example uses the built-in `herdr-app` profile. A package for another target also needs that target's profile file and must select `target-profile/<target-id>`.
+If you set `HERDR_APP_HOME`, create that directory instead and keep the variable set for the remaining steps. The directory must be an existing canonical path below your home or XDG config directory.
 
 ## 1. Create a package source
 
@@ -39,11 +40,9 @@ The sidecar's `kind` uses the structured form `herdr-app/mod`. User-facing v4 lo
 
 ## 2. Select the local package
 
-Merge this source and resource group into `~/.agents/config.yaml`. Keep the target disabled until you approve it:
+Merge only these entries into the existing `sources:` and `resources:` maps in `~/.agents/config.yaml`. Keep the existing `targets:` or `harnesses:` list and its other entries. Leave `herdr-app` disabled until you approve it:
 
 ```yaml
-apiVersion: agent-marketplace/v4
-targets: []
 sources:
   local-apps:
     directory: /absolute/path/to/target-packages

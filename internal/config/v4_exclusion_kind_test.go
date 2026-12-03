@@ -136,6 +136,40 @@ func TestV4ExclusionKindNameReachesRuntimeSelectors(t *testing.T) {
 	}
 }
 
+func TestV4ScopedPlaceExclusionRemainsInDecisionStream(t *testing.T) {
+	authored := []byte(`apiVersion: agent-marketplace/v4
+sources: {place: {directory: /tmp/direct-place}}
+resources:
+  place:
+    include: [herdr-app.mod/keep]
+    exclude: [herdr-app.mod/drop]
+`)
+	parsed, err := ParseV4Config(authored, "/home/user/.agents/config.yaml", true)
+	if err != nil {
+		t.Fatalf("parse scoped Place exclusion: %v", err)
+	}
+	runtime, err := parsed.ToLegacyConfigWithLock(userLayer, nil)
+	if err != nil {
+		t.Fatalf("adapt scoped Place exclusion: %v", err)
+	}
+	if len(runtime.Registries) != 1 {
+		t.Fatalf("runtime registries = %#v, want one source", runtime.Registries)
+	}
+	entry := runtime.Registries[0]
+	if len(entry.V4PlaceRequests) != 1 || entry.V4PlaceRequests[0].Locator != "herdr-app.mod/keep" {
+		t.Fatalf("runtime Place requests = %#v", entry.V4PlaceRequests)
+	}
+	if len(entry.V4Decisions) != 2 || entry.V4Decisions[1].Action != V4SelectionExclude ||
+		entry.V4Decisions[1].Exclusion != "herdr-app.mod/drop" {
+		t.Fatalf("runtime decisions = %#v, want the exact scoped exclusion retained", entry.V4Decisions)
+	}
+	for _, selector := range []KindSelector{entry.Skills, entry.Commands, entry.Subagents, entry.Hooks, entry.MCP, entry.Collections} {
+		if len(selector.Include) != 0 || len(selector.Exclude) != 0 || selector.ExcludeAll {
+			t.Fatalf("scoped Place exclusion leaked into legacy selector: %#v", selector)
+		}
+	}
+}
+
 func TestV4ExclusionKindNameReachesMarketplace(t *testing.T) {
 	for _, count := range []int{1, 64, 1024} {
 		t.Run(fmt.Sprintf("exclusions=%d", count), func(t *testing.T) {

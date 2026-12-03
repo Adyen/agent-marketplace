@@ -87,7 +87,7 @@ func preparePlaceAdmission(
 		Approvals: make(map[targetprofile.Identity]targetprofile.ApprovalBinding),
 	}
 	approvedProfiles := make(map[targetprofile.Identity][]byte)
-	seen := make(map[targetprofile.Identity]struct{})
+	seen := make(map[string]struct{})
 	directTargets := directlySelectedPlaceTargets(cfg)
 	skipReasons := make(map[string]error)
 	for _, targetID := range enabled {
@@ -99,6 +99,10 @@ func preparePlaceAdmission(
 				continue
 			}
 		}
+		if _, duplicate := seen[targetID]; duplicate {
+			continue
+		}
+		seen[targetID] = struct{}{}
 		identity, ok := selected[targetID]
 		if !ok && selectProfile == nil {
 			continue
@@ -115,10 +119,6 @@ func preparePlaceAdmission(
 		if err != nil {
 			return PlaceAdmission{}, fmt.Errorf("target %s read exact profile: %w", targetID, err)
 		}
-		if _, duplicate := seen[identity]; duplicate {
-			continue
-		}
-		seen[identity] = struct{}{}
 		profile, err := targetprofile.Parse(raw, identity)
 		if err != nil {
 			return PlaceAdmission{}, fmt.Errorf("target %s profile validation: %w", targetID, err)

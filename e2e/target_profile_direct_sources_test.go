@@ -13,6 +13,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/gitidentity"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/rootkey"
 )
 
 // spec: target-profile-place/local-directory-target-package-deploys-with-built-in-profile-after-approval
@@ -148,6 +149,9 @@ resources:
 	if !pinned {
 		t.Fatalf("v2 lock does not pin %s@main to %s: %#v", gitOrigin, wantCommit, locked.Registries)
 	}
+	pushRegistryFiles(t, gitURL, map[string]string{
+		"nested-registry/packages/herdr-app/mod/moon-light/payload/guide.md": "moving Git head\n",
+	})
 
 	approvals := make(map[string]string, 3)
 	for _, targetID := range []string{"herdr-app", "invented-local", "invented-git"} {
@@ -190,27 +194,21 @@ resources:
 		if err := os.WriteFile(collision, []byte("unowned bytes\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	collided := env.RunAMWithEnv(commandEnv, "sync")
-	if !strings.Contains(collided.Combined, "unowned path is occupied") {
-		t.Fatalf("sync did not refuse unowned local/Git collisions:\n%s", collided.Combined)
-	}
-	for _, name := range []string{"night-light", "moon-light"} {
-		collision := filepath.Join(herdrRoot, "mods", name, "guide.md")
+		collided := env.RunAMWithEnv(commandEnv, "sync")
+		relative := filepath.ToSlash(filepath.Join("mods", name, "guide.md"))
+		diagnostic := "place upsert refused at " + relative + ": unowned path is occupied"
+		if collided.ExitCode == 0 || strings.Count(collided.Combined, diagnostic) != 1 {
+			t.Fatalf("sync collision for %s = exit %d:\n%s", relative, collided.ExitCode, collided.Combined)
+		}
 		if got, err := os.ReadFile(collision); err != nil || string(got) != "unowned bytes\n" {
 			t.Fatalf("collision changed unowned %s bytes: %q, %v", name, got, err)
 		}
-	}
-	for _, name := range []string{"night-light", "moon-light"} {
-		if err := os.Remove(filepath.Join(herdrRoot, "mods", name, "guide.md")); err != nil {
+		if err := os.Remove(collision); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.Remove(filepath.Join(herdrRoot, "mods", "moon-light")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(herdrRoot, "mods", "night-light")); err != nil {
-		t.Fatal(err)
+		if err := os.Remove(filepath.Dir(collision)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.MkdirAll(herdrRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -227,6 +225,13 @@ resources:
 	if !strings.Contains(synced.Combined, "target.place.unmet-prerequisite:") ||
 		!strings.Contains(synced.Combined, "missing-addon") {
 		t.Fatalf("sync omitted direct package prerequisite warning:\n%s", synced.Combined)
+	}
+	deployedLockBytes, err := os.ReadFile(lockPaths.CanonicalLock)
+	if err != nil || !bytes.Equal(deployedLockBytes, lockBytes) {
+		t.Fatalf("clean deploy changed the pinned Git lock: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(herdrRoot, "mods", "moon-light", "guide.md")); err != nil || string(got) != "git source\n" {
+		t.Fatalf("deployed pinned Git package bytes = %q, %v", got, err)
 	}
 
 	nightLightPath := filepath.Join(herdrRoot, "mods", "night-light", "guide.md")
@@ -266,7 +271,6 @@ resources:
 	if err := os.WriteFile(sidecarPath, sidecar, 0o644); err != nil {
 		t.Fatalf("restore night-light sidecar: %v", err)
 	}
-	removeWholeDirectGitSnapshot(t, env.home, "nested-registry", "harness-registry")
 	check := env.RunAMWithEnv(commandEnv, "sync", "--check")
 	if check.ExitCode != 0 {
 		t.Fatalf("sync --check after direct-source deployment failed (exit %d):\n%s", check.ExitCode, check.Combined)
@@ -296,6 +300,10 @@ resources:
 	if err := os.WriteFile(localProfilePath, updatedProfile, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	localPackagePayload := filepath.Join(localRoot, "packages", "invented-local", "mod", "local-addon", "payload", "guide.md")
+	if err := os.WriteFile(localPackagePayload, []byte("local profile updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	profileChanged := env.RunAMWithEnv(commandEnv, "sync")
 	if profileChanged.ExitCode != 0 {
 		t.Fatalf("sync after a local profile identity change failed (exit %d):\n%s", profileChanged.ExitCode, profileChanged.Combined)
@@ -320,6 +328,9 @@ resources:
 	if reapprovedSync.ExitCode != 0 {
 		t.Fatalf("sync after local profile reapproval failed (exit %d):\n%s", reapprovedSync.ExitCode, reapprovedSync.Combined)
 	}
+	if got, err := os.ReadFile(localInstalled); err != nil || string(got) != "local profile updated\n" {
+		t.Fatalf("reapproved local package bytes = %q, %v", got, err)
+	}
 	for _, check := range []struct {
 		targetID, locator string
 	}{
@@ -335,9 +346,6 @@ resources:
 	}
 	if got, err := os.ReadFile(filepath.Join(herdrRoot, "mods", "night-light", "guide.md")); err != nil || string(got) != "local source two\n" {
 		t.Fatalf("live local package bytes = %q, %v", got, err)
-	}
-	if got, err := os.ReadFile(filepath.Join(herdrRoot, "mods", "moon-light", "guide.md")); err != nil || string(got) != "git source\n" {
-		t.Fatalf("pinned Git package bytes = %q, %v", got, err)
 	}
 
 	for _, targetID := range []string{"herdr-app", "invented-local", "invented-git"} {
@@ -406,34 +414,359 @@ func writeDirectPlaceSourceTree(t *testing.T, root string, files map[string]stri
 	}
 }
 
-func removeWholeDirectGitSnapshot(t *testing.T, home, nestedRoot, harnessRoot string) {
-	t.Helper()
-	snapshots := filepath.Join(home, ".cache", "agent-marketplace", "exact-git", "snapshots")
-	entries, err := os.ReadDir(snapshots)
+// spec: target-profile-place/user-exclusions-suppress-optional-matching-direct-packages
+func TestDirectPlaceSourceExclusions(t *testing.T) {
+	env := newEnv(t)
+	env.InitGitRepo()
+
+	placeRoot := filepath.Join(env.workspace, "organization-place-source")
+	writeDirectPlaceSourceTree(t, placeRoot, map[string]string{
+		"packages/herdr-app/mod/optional-addon/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "optional-addon"),
+		"packages/herdr-app/mod/optional-addon/payload/guide.md":       "optional package\n",
+		"packages/herdr-app/mod/required-addon/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "required-addon"),
+		"packages/herdr-app/mod/required-addon/payload/guide.md":       "required package\n",
+		"skills/shadow-control/SKILL.md":                               (Skill{Name: "shadow-control"}).SkillFile(),
+	}, "")
+	placeURL, err := filepath.Abs(placeRoot)
 	if err != nil {
-		t.Fatalf("read exact Git snapshots: %v", err)
+		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	ordinaryRoot := filepath.Join(env.workspace, "ordinary-source")
+	ordinaryPath := filepath.Join(ordinaryRoot, "skills", "ordinary")
+	if err := os.MkdirAll(ordinaryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ordinarySkill := (Skill{Name: "ordinary", Description: "Ordinary resource control"}).SkillFile()
+	if err := os.WriteFile(filepath.Join(ordinaryPath, "SKILL.md"), []byte(ordinarySkill), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ordinaryURL, err := filepath.Abs(ordinaryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.WriteOrgConfig(fmt.Sprintf(`apiVersion: agent-marketplace/v4
+sources:
+  optional: {directory: %q}
+  required: {directory: %q}
+resources:
+  optional:
+    include: [herdr-app.mod/optional-addon]
+  required:
+    include: [herdr-app.mod/required-addon]
+    required: true
+`, placeURL, placeURL))
+	writeUserConfig := func(excludeSource bool) {
+		t.Helper()
+		directSource, directGroup := "", ""
+		if excludeSource {
+			directSource = fmt.Sprintf("  direct-exclusion: {directory: %q, source_harness: claude}\n", placeURL)
+			directGroup = "  direct-exclusion:\n    exclude: [\"*\"]\n"
 		}
-		snapshot := filepath.Join(snapshots, entry.Name())
-		_, nestedErr := os.Stat(filepath.Join(snapshot, nestedRoot))
-		if os.IsNotExist(nestedErr) {
-			continue
+		env.WriteFile("/root/.agents/config.yaml", fmt.Sprintf(`apiVersion: agent-marketplace/v4
+targets: [factory, herdr-app]
+sources:
+  ordinary: {directory: %q}
+%sresources:
+  ordinary:
+    include: [skill/ordinary]
+%s`, ordinaryURL, directSource, directGroup))
+	}
+	writeUserConfig(false)
+
+	canonicalHome, err := filepath.EvalSymlinks(env.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	herdrRoot := filepath.Join(canonicalHome, ".config", "herdr-app")
+	if err := os.MkdirAll(herdrRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	for _, executable := range []string{"herdr-app", "direct-place-check"} {
+		if err := os.WriteFile(filepath.Join(binDir, executable), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
 		}
-		if nestedErr != nil {
-			t.Fatalf("inspect exact Git snapshot %s: %v", snapshot, nestedErr)
+	}
+	commandEnv := directPlaceCommandEnv(t, env, binDir)
+	initial := env.RunAMWithEnv(commandEnv, "sync")
+	if initial.ExitCode != 0 {
+		t.Fatalf("initial sync failed (exit %d):\n%s", initial.ExitCode, initial.Combined)
+	}
+	approved := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "herdr-app", "--json")
+	var approval struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(approved, &approval); err != nil || approval.Status != "approved" {
+		t.Fatalf("target approval = %s, err=%v", approved, err)
+	}
+	synced := env.RunAMWithEnv(commandEnv, "sync")
+	if synced.ExitCode != 0 {
+		t.Fatalf("sync approved organization Place packages failed (exit %d):\n%s", synced.ExitCode, synced.Combined)
+	}
+	optionalPath := filepath.Join(herdrRoot, "mods", "optional-addon", "guide.md")
+	requiredPath := filepath.Join(herdrRoot, "mods", "required-addon", "guide.md")
+	ordinaryInstalled := filepath.Join(env.home, ".factory", "skills", "ordinary", "SKILL.md")
+	for path, want := range map[string]string{
+		optionalPath:      "optional package\n",
+		requiredPath:      "required package\n",
+		ordinaryInstalled: ordinarySkill,
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("initially installed %s = %q, %v", path, got, err)
 		}
-		_, harnessErr := os.Stat(filepath.Join(snapshot, harnessRoot))
-		if os.IsNotExist(harnessErr) {
-			continue
+	}
+
+	writeUserConfig(true)
+	excludedSync := env.RunAMWithEnv(commandEnv, "sync")
+	if excludedSync.ExitCode != 0 {
+		t.Fatalf("sync with source-wide direct exclusion failed (exit %d):\n%s", excludedSync.ExitCode, excludedSync.Combined)
+	}
+	if _, err := os.Lstat(optionalPath); !os.IsNotExist(err) {
+		t.Fatalf("excluded optional package remains installed: %v", err)
+	}
+	for path, want := range map[string]string{
+		requiredPath:      "required package\n",
+		ordinaryInstalled: ordinarySkill,
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("exclusion changed retained %s = %q, %v", path, got, err)
 		}
-		if harnessErr != nil {
-			t.Fatalf("inspect exact Git snapshot %s: %v", snapshot, harnessErr)
+	}
+	check := env.RunAMWithEnv(commandEnv, "sync", "--check")
+	if check.ExitCode != 0 {
+		t.Fatalf("sync --check after source-wide direct exclusion failed (exit %d):\n%s", check.ExitCode, check.Combined)
+	}
+
+	writeUserConfig(false)
+	shadowConfig := fmt.Sprintf(`apiVersion: agent-marketplace/v4
+sources:
+  shadow: {directory: %q, source_harness: claude}
+resources:
+  shadow:
+    exclude: ["*"]
+`, placeURL)
+	env.WriteRepoConfig(shadowConfig)
+	env.WriteLocalConfig(shadowConfig)
+	shadowed := env.RunAMWithEnv(commandEnv, "sync")
+	if shadowed.ExitCode != 0 {
+		t.Fatalf("sync with repository and personal-local exclusions failed (exit %d):\n%s", shadowed.ExitCode, shadowed.Combined)
+	}
+	if got, err := os.ReadFile(optionalPath); err != nil || string(got) != "optional package\n" {
+		t.Fatalf("repository or personal-local exclusions suppressed machine Place package: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(ordinaryInstalled); err != nil || string(got) != ordinarySkill {
+		t.Fatalf("repository or personal-local exclusions changed the ordinary resource: %q, %v", got, err)
+	}
+	check = env.RunAMWithEnv(commandEnv, "sync", "--check")
+	if check.ExitCode != 0 {
+		t.Fatalf("sync --check with repository and personal-local exclusions failed (exit %d):\n%s", check.ExitCode, check.Combined)
+	}
+}
+
+// spec: target-profile-place/direct-register-packages-refuse-sync-and-check
+func TestDirectPlaceRegisterRefusesSyncAndCheck(t *testing.T) {
+	for _, sourceKind := range []string{"directory", "git"} {
+		t.Run(sourceKind, func(t *testing.T) {
+			env := newEnv(t)
+			env.InitGitRepo()
+
+			profile := `apiVersion: agent-marketplace.io/target-profile/v1
+id: invented-app
+label: Invented App
+platforms: [macos, linux]
+roots:
+  user:
+    override: INVENTED_APP_HOME
+    default:
+      macos: {base: home, path: .config/invented-app}
+      linux: {base: home, path: .config/invented-app}
+    allowed_bases: [home, xdg-config]
+host: {executable: invented-app-host}
+kinds:
+  extension:
+    deliver: register
+    identity: {file: registration.json, format: json, field: id}
+    register: [invented-app-host, register, --id, "{id}", --path, "{path}"]
+    unregister: [invented-app-host, unregister, "{id}"]
+    inventory: {command: [invented-app-host, inventory], items: items, id: id, path: path}
+`
+			files := map[string]string{
+				"profiles/invented-app.yaml": profile,
+				"packages/invented-app/extension/sample/agent-marketplace.yaml": `target_id: invented-app
+kind: invented-app/extension
+name: sample
+files:
+  - source_path: registration.json
+    destination_path: registration.json
+`,
+				"packages/invented-app/extension/sample/payload/registration.json": `{"id":"sample"}`,
+			}
+			sourceRoot := filepath.Join(env.workspace, "direct-register-source")
+			source := ""
+			if sourceKind == "directory" {
+				writeDirectPlaceSourceTree(t, sourceRoot, files, "")
+				sourceURL, err := filepath.Abs(sourceRoot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source = fmt.Sprintf("direct: {directory: %q}", sourceURL)
+			} else {
+				gitFiles := make(map[string]string, len(files))
+				for name, content := range files {
+					gitFiles[filepath.ToSlash(filepath.Join("nested-registry", filepath.FromSlash(name)))] = content
+				}
+				gitURL := env.CreateBareRepo("direct-register", gitFiles)
+				source = fmt.Sprintf("direct: {git: %q, ref: main, path: nested-registry}", gitURL)
+			}
+			env.WriteFile("/root/.agents/config.yaml", fmt.Sprintf(`apiVersion: agent-marketplace/v4
+targets: [invented-app]
+sources:
+  %s
+resources:
+  direct:
+    include:
+      - target-profile/invented-app
+      - invented-app.extension/sample
+`, source))
+
+			canonicalHome, err := filepath.EvalSymlinks(env.home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			targetRoot := filepath.Join(canonicalHome, ".config", "invented-app")
+			if err := os.MkdirAll(targetRoot, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			binDir := t.TempDir()
+			host := filepath.Join(binDir, "invented-app-host")
+			marker := filepath.Join(env.home, "host-invoked")
+			markerLiteral := "'" + strings.ReplaceAll(marker, "'", "'\"'\"'") + "'"
+			hostScript := "#!/bin/sh\n" +
+				"set -eu\n" +
+				"printf invoked >> " + markerLiteral + "\n" +
+				"case \"$1\" in\n" +
+				"inventory) printf '{\"items\":[]}\\n' ;;\n" +
+				"register|unregister) exit 0 ;;\n" +
+				"*) exit 91 ;;\n" +
+				"esac\n"
+			if err := os.WriteFile(host, []byte(hostScript), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			commandEnv := directPlaceCommandEnv(t, env, binDir)
+			commandEnv["INVENTED_APP_HOME"] = targetRoot
+			if sourceKind == "git" {
+				locked := env.RunAMWithEnv(commandEnv, "lock", "--scope", "user")
+				if locked.ExitCode != 0 {
+					t.Fatalf("warm direct Git lock failed (exit %d):\n%s", locked.ExitCode, locked.Combined)
+				}
+			}
+			approval := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "invented-app", "--json")
+			var result struct {
+				Status string `json:"status"`
+			}
+			if err := json.Unmarshal(approval, &result); err != nil || result.Status != "approved" {
+				t.Fatalf("target approval = %s, err=%v", approval, err)
+			}
+			if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+				t.Fatalf("host was invoked during approval: %v", err)
+			}
+
+			canonicalRoot, err := filepath.EvalSymlinks(targetRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stateRoot := filepath.Join(canonicalHome, ".local", "state", "agent-marketplace")
+			ownershipPath := filepath.Join(stateRoot, "ownership", rootkey.ForCanonicalRoot(canonicalRoot), "state.json")
+			targetBefore := directRegisterDirEntries(t, targetRoot)
+			if len(targetBefore) != 0 {
+				t.Fatalf("target root after approval is not empty: %v", targetBefore)
+			}
+			packagesPath := filepath.Join(stateRoot, "packages")
+			packagesBefore := directRegisterDirEntries(t, packagesPath)
+			dependenciesPath := filepath.Join(stateRoot, "dependencies")
+			dependenciesBefore := directRegisterDirEntries(t, dependenciesPath)
+			ownershipBefore := captureRegisterFile(t, ownershipPath)
+			if ownershipBefore.exists {
+				t.Fatalf("approval unexpectedly published ownership: %#v", ownershipBefore)
+			}
+			locator := "invented-app.extension/sample"
+			for _, command := range [][]string{{"sync"}, {"sync", "--check"}} {
+				run := env.RunAMWithEnv(commandEnv, command...)
+				if run.ExitCode == 0 || !strings.Contains(run.Combined, "target.place.direct-register-unsupported") ||
+					!strings.Contains(run.Combined, locator) {
+					t.Fatalf("%s refusal = exit %d:\n%s", strings.Join(command, " "), run.ExitCode, run.Combined)
+				}
+				if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+					t.Fatalf("%s invoked the target host: %v", strings.Join(command, " "), err)
+				}
+				if targetAfter := directRegisterDirEntries(t, targetRoot); !sameDirectRegisterEntries(targetBefore, targetAfter) {
+					t.Fatalf("%s changed target contents: before=%v after=%v",
+						strings.Join(command, " "), targetBefore, targetAfter)
+				}
+				if ownershipAfter := captureRegisterFile(t, ownershipPath); !sameRegisterFile(ownershipBefore, ownershipAfter) {
+					t.Fatalf("%s changed register ownership: before=%#v after=%#v",
+						strings.Join(command, " "), ownershipBefore, ownershipAfter)
+				}
+				if packagesAfter := directRegisterDirEntries(t, packagesPath); !sameDirectRegisterEntries(packagesBefore, packagesAfter) {
+					t.Fatalf("%s changed register generations: before=%v after=%v",
+						strings.Join(command, " "), packagesBefore, packagesAfter)
+				}
+				if dependenciesAfter := directRegisterDirEntries(t, dependenciesPath); !sameDirectRegisterEntries(dependenciesBefore, dependenciesAfter) {
+					t.Fatalf("%s changed dependency journals: before=%v after=%v",
+						strings.Join(command, " "), dependenciesBefore, dependenciesAfter)
+				}
+			}
+		})
+	}
+}
+
+func directRegisterDirEntries(t *testing.T, root string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("read directory %s: %v", root, err)
+	}
+	out := make([]string, len(entries))
+	for i, entry := range entries {
+		out[i] = entry.Name()
+	}
+	return out
+}
+
+func sameDirectRegisterEntries(left, right []string) bool {
+	return strings.Join(left, "\x00") == strings.Join(right, "\x00")
+}
+
+func directPlaceCommandEnv(t *testing.T, env *Env, binDir string) map[string]string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(env.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateHome := filepath.Join(home, ".local", "state")
+	configHome := filepath.Join(home, ".config")
+	for _, directory := range []string{stateHome, configHome} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
 		}
-		if err := os.RemoveAll(snapshot); err != nil {
-			t.Fatalf("remove whole exact Git snapshot %s: %v", snapshot, err)
-		}
+	}
+	if err := os.MkdirAll(filepath.Join(stateHome, "agent-marketplace"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stateHome, err = filepath.EvalSymlinks(stateHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configHome, err = filepath.EvalSymlinks(configHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{
+		"PATH":            strings.Join([]string{binDir, env.path}, string(os.PathListSeparator)),
+		"XDG_STATE_HOME":  stateHome,
+		"XDG_CONFIG_HOME": configHome,
 	}
 }

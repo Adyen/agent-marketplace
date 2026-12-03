@@ -3692,6 +3692,48 @@ func artifactShadowedByEntries(s ResolvedArtifact, entries []config.RegistryEntr
 	return false
 }
 
+// DirectPlaceRequestExcluded reports whether a higher-precedence v4 exclusion
+// suppresses an optional direct Place request from the same source location.
+func DirectPlaceRequestExcluded(owner config.RegistryEntry, request config.V4ResourceRequest, entries []config.RegistryEntry) bool {
+	if owner.Required || request.Required {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.V4Kind != owner.V4Kind || !entryCanShadow(entry, owner.Source, owner.FilePrecedence) {
+			continue
+		}
+		switch owner.V4Kind {
+		case config.V4SourceDirectory:
+			if entry.URL != owner.URL {
+				continue
+			}
+		case config.V4SourceGit:
+			if !registryIdentityMatches(entry.URL, entry.Path, entry.Ref, owner.URL, owner.Path, owner.Ref) {
+				continue
+			}
+		default:
+			continue
+		}
+		excluded := false
+		for _, decision := range entry.V4Decisions {
+			switch decision.Action {
+			case config.V4SelectionExplicit:
+				if decision.Locator == request.Locator {
+					excluded = false
+				}
+			case config.V4SelectionExclude:
+				if decision.Exclusion == "*" || decision.Exclusion == request.Locator {
+					excluded = true
+				}
+			}
+		}
+		if excluded {
+			return true
+		}
+	}
+	return false
+}
+
 // collectionMemberShadowedByEntries also honors exclusions in the entry that
 // binds the member; other entries must have higher authority.
 func collectionMemberShadowedByEntries(member ResolvedArtifact, entries []config.RegistryEntry) bool {

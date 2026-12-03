@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -116,22 +115,15 @@ func readDirectPlaceProfile(
 	err := withDirectSourceRoot(ctx, entry, evidence, func(root *fsboundary.Dir) error {
 		var err error
 		raw, _, err = root.ReadFile(profileRelativePath, targetprofile.MaxProfileBytes)
+		if err == nil && entry.V4Kind == config.V4SourceDirectory {
+			sourceID, err = targetprofile.DirectoryProfileSourceID(root.Path())
+		}
 		return err
 	})
 	if err != nil {
 		return targetprofile.Identity{}, nil, fmt.Errorf("target %s direct profile read: %w", targetID, err)
 	}
-	if entry.V4Kind == config.V4SourceDirectory {
-		root, err := fsboundary.OpenDir(entry.URL)
-		if err != nil {
-			return targetprofile.Identity{}, nil, err
-		}
-		sourceID, err = targetprofile.DirectoryProfileSourceID(root.Path())
-		closeErr := root.Close()
-		if err != nil || closeErr != nil {
-			return targetprofile.Identity{}, nil, errors.Join(err, closeErr)
-		}
-	} else {
+	if entry.V4Kind == config.V4SourceGit {
 		origin, err := gitidentity.CanonicalV1(entry.URL)
 		if err != nil {
 			return targetprofile.Identity{}, nil, err
@@ -176,29 +168,40 @@ func resolveDirectPlacePackages(
 					break
 				}
 			}
-			if identity == (targetprofile.Identity{}) {
+			if identity == (targetprofile.Identity{}) || resolver.DirectPlaceRequestExcluded(entry, request, cfg.Registries) {
 				continue
 			}
 			slog.Debug("resolving direct target package", "target", targetID, "kind", request.Kind, "name", request.Name, "source_kind", entry.V4Kind)
 			var loaded targetprofile.LoadedPackage
+			var sourceID string
 			err := withDirectSourceRoot(ctx, entry, evidence, func(root *fsboundary.Dir) error {
 				var err error
 				loaded, err = targetprofile.LoadPackage(
 					root, request.Kind, request.Name, profile, identity,
 					targetprofile.PackageLimits{FileCount: 64, FileBytes: 1 << 20, TotalBytes: 4 << 20},
 				)
+				if err == nil && entry.V4Kind == config.V4SourceDirectory {
+					sourceID = targetprofile.DirectoryPackageSourceID(root.Path())
+				}
 				return err
 			})
 			if err != nil {
 				return nil, fmt.Errorf("load direct place package %s/%s: %w", request.Kind, request.Name, err)
 			}
+			if loaded.RegistrationID != "" {
+				return nil, fmt.Errorf("target.place.direct-register-unsupported: %s/%s requires a hosted Marketplace source",
+					nameutil.FormatPlaceKindDisplay(request.Kind), request.Name)
+			}
 			requirements, err := targetprofile.ParsePackageRequirements(request.Kind, request.Name, loaded.Metadata.Requires)
 			if err != nil {
 				return nil, err
 			}
-			sourceID, err := directPlaceSourceID(entry)
-			if err != nil {
-				return nil, err
+			if entry.V4Kind == config.V4SourceGit {
+				origin, err := gitidentity.CanonicalV1(entry.URL)
+				if err != nil {
+					return nil, err
+				}
+				sourceID = fmt.Sprintf("git:%s@%s#%s", origin, entry.Ref, entry.Path)
 			}
 			resolved = append(resolved, marketplace.ResolvedPlacePackage{
 				Direct: &marketplace.DirectPlacePackage{
@@ -211,22 +214,6 @@ func resolveDirectPlacePackages(
 	}
 	slog.Debug("direct target package resolution complete", "packages", len(resolved))
 	return resolved, nil
-}
-
-func directPlaceSourceID(entry config.RegistryEntry) (string, error) {
-	if entry.V4Kind == config.V4SourceDirectory {
-		root, err := fsboundary.OpenDir(entry.URL)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = root.Close() }()
-		return targetprofile.DirectoryProfileSourceID(root.Path())
-	}
-	origin, err := gitidentity.CanonicalV1(entry.URL)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("git:%s@%s#%s", origin, entry.Ref, entry.Path), nil
 }
 
 func withDirectSourceRoot(
@@ -272,7 +259,7 @@ func withDirectSourceRoot(
 				return err
 			}
 			defer func() { _ = scoped.Close() }()
-			root = scoped
+			return consume(scoped)
 		}
 		return consume(root)
 	})

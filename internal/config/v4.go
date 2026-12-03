@@ -2568,6 +2568,9 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 					continue
 				}
 				kindName, resourceName := v4ExclusionKindName(exclusion)
+				if _, scoped := nameutil.ParsePlaceKindDisplay(kindName); scoped {
+					continue
+				}
 				if v4KindToIR(kindName) == ir.KindPlugin {
 					continue
 				}

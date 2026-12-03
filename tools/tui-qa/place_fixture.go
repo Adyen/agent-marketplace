@@ -130,6 +130,66 @@ kinds:
 		return err
 	}
 
+	reviewSource := filepath.Join(fixtureRoot, "review-source")
+	if err := os.MkdirAll(filepath.Join(reviewSource, "profiles"), 0o700); err != nil {
+		return err
+	}
+	brokenProfile := []byte(strings.ReplaceAll(
+		strings.ReplaceAll(string(pendingProfile), "pending-app", "broken-app"),
+		"Pending App", "Broken App",
+	))
+	reviewSourceRoot, err := filepath.EvalSymlinks(reviewSource)
+	if err != nil {
+		return err
+	}
+	brokenSourceID, err := targetprofile.DirectoryProfileSourceID(reviewSourceRoot)
+	if err != nil {
+		return err
+	}
+	brokenIdentity := targetprofile.Identity{
+		TargetID: "broken-app", SourceID: brokenSourceID,
+		RevisionDigest: hash(string(brokenProfile)),
+	}
+	brokenProfileParsed, err := targetprofile.Parse(brokenProfile, brokenIdentity)
+	if err != nil {
+		return err
+	}
+	brokenRoot := filepath.Join(home, "broken-app")
+	if err := os.MkdirAll(brokenRoot, 0o700); err != nil {
+		return err
+	}
+	brokenEnvironment := environment
+	brokenEnvironment.Override = nil
+	brokenBinding, err := targetprofile.ResolveApprovalBinding(brokenProfileParsed, brokenIdentity, brokenEnvironment)
+	if err != nil {
+		return err
+	}
+	if err := targetprofile.RecordApproval(brokenBinding); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(reviewSource, "profiles", "broken-app.yaml"), brokenProfile, 0o600); err != nil {
+		return err
+	}
+	reviewPackageRoot := filepath.Join(reviewSource, "packages", "herdr-app", "shortcuts", "review-shortcuts")
+	if err := os.MkdirAll(filepath.Join(reviewPackageRoot, "payload"), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(reviewPackageRoot, "agent-marketplace.yaml"), []byte(
+		`{target_id: herdr-app, kind: herdr-app/shortcuts, name: review-shortcuts, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+	), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(reviewPackageRoot, "payload", "keys.json"), []byte(
+		`{"global":{"review-shortcut":{"key":"alt+s"}}}`,
+	), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(targetRoot, "keys.json"), []byte(
+		`{"global":{"user":{"key":"alt+u"}}}`,
+	), 0o600); err != nil {
+		return err
+	}
+
 	packages := []packageFixture{
 		{"herdr-app/mod", "pane-switcher", "mods/pane-switcher/main.js", "export const pane = true\n", []string{"Enable pane-switcher in Herdr settings."}, nil, "pass"},
 		{"herdr-app/layout", "workspace-bundle", "layouts/workspace-bundle/layout.json", "{\"layout\":\"workspace\"}\n", nil, []string{"herdr-app/mod/link-opener"}, ""},

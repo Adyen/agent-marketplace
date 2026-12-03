@@ -147,7 +147,16 @@ func DirectoryProfileSourceID(root string) (string, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return "", fmt.Errorf("%s: invalid directory profile source", identityInvalidCode)
 	}
-	return "directory:" + encodeComponent(root), nil
+	id := DirectoryPackageSourceID(root)
+	if _, err := ParseSourceID(id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// DirectoryPackageSourceID encodes an opaque canonical opened root, not a profile ID.
+func DirectoryPackageSourceID(root string) string {
+	return "directory:" + encodeComponent(root)
 }
 
 func decodeComponent(raw string) (string, bool) {
