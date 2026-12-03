@@ -214,7 +214,7 @@ func TestPrepareLocatorBoundsNestedWorkAndCachesNestedRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	budget := &collectionPreparationBudget{shared: NewPreparationBudget(3)}
-	if err := resolver.verifyNestedCollectionManifests(context.Background(), client, cache, entry, rootManifest, map[string]bool{rootDigest: true}, map[string]hccartifact.CollectionManifest{}, budget, nil); err != nil {
+	if err := resolver.verifyNestedCollectionManifests(context.Background(), client, cache, entry, rootManifest, map[string]bool{rootDigest: true}, map[string]hccartifact.CollectionManifest{}, map[string]store.AssessedResourceRevision{}, budget, nil); err != nil {
 		t.Fatalf("verify nested collection: %v", err)
 	}
 	if budget.used != 1 {

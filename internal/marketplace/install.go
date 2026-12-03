@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 
@@ -32,9 +33,10 @@ type PreparedInstall struct {
 
 	// CollectionMembers contains the fully verified leaf plans for a virtual
 	// collection. The collection itself is never passed to materialization.
-	CollectionMembers  []*PreparedInstall
-	CollectionManifest hccartifact.CollectionManifest
-	PreparationWork    int
+	CollectionMembers         []*PreparedInstall
+	CollectionManifest        hccartifact.CollectionManifest
+	NestedCollectionRevisions []store.AssessedResourceRevision
+	PreparationWork           int
 }
 
 // InstallPreview is the stable, typed preview surface for a prepared install.
@@ -325,6 +327,139 @@ func (r *Resolver) PrepareLocator(ctx context.Context, entry config.MarketplaceE
 	return r.prepareLocator(ctx, entry, locator, targets, NewPreparationBudget(lockfile.MaxMarketplaceLockResources), nil)
 }
 
+var errInstallAuthorityChanged = errors.New("marketplace availability changed during install validation; preview again")
+
+func (r *Resolver) RevalidatePreparedInstall(ctx context.Context, plan *PreparedInstall) (func(context.Context) error, error) {
+	if plan == nil {
+		return nil, fmt.Errorf("marketplace install was not prepared")
+	}
+	entry, err := canonicalMarketplaceEntry(plan.Entry)
+	if err != nil {
+		return nil, err
+	}
+	client, err := r.clientForEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+
+	type selectedRevision struct {
+		pin      config.MarketplaceResourcePin
+		revision store.AssessedResourceRevision
+	}
+	selected := make([]selectedRevision, 0, len(plan.CollectionMembers)+len(plan.NestedCollectionRevisions)+1)
+	seen := make(map[store.ResourceCoordinate]store.RevisionDigest)
+	add := func(pin config.MarketplaceResourcePin, revision store.AssessedResourceRevision) error {
+		if prior, ok := seen[revision.Coordinate]; ok {
+			if prior != revision.ContentDigest {
+				return fmt.Errorf("prepared install contains conflicting revisions for %s", revision.Coordinate)
+			}
+			return nil
+		}
+		seen[revision.Coordinate] = revision.ContentDigest
+		selected = append(selected, selectedRevision{pin: pin, revision: revision})
+		return nil
+	}
+	if err := add(plan.Pin, plan.Revision); err != nil {
+		return nil, err
+	}
+	for _, nested := range plan.NestedCollectionRevisions {
+		pin := config.MarketplaceResourcePin{
+			RegistryID: string(nested.Coordinate.Registry), Kind: nested.Coordinate.Kind,
+			Name: nested.Coordinate.Name, Revision: string(nested.ContentDigest), Digest: string(nested.ContentDigest),
+			Acquisition: config.MarketplaceAcquisitionMirror,
+		}
+		if err := add(pin, nested); err != nil {
+			return nil, err
+		}
+	}
+	var addMembers func(*PreparedInstall) error
+	addMembers = func(current *PreparedInstall) error {
+		for _, member := range current.CollectionMembers {
+			if err := add(member.Pin, member.Revision); err != nil {
+				return err
+			}
+			if err := addMembers(member); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := addMembers(plan); err != nil {
+		return nil, err
+	}
+
+	check := func(ctx context.Context, item selectedRevision) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		pin := item.pin
+		digest := string(item.revision.ContentDigest)
+		live, err := client.GetResourceRevisionForRegistry(ctx, pin.RegistryID, pin.RegistryID, pin.Kind, pin.Name, digest)
+		if err != nil {
+			return "", fmt.Errorf("revalidate Marketplace resource %s: %w", item.revision.Coordinate, err)
+		}
+		if err := validateResourceRevision(entry, pin, live); err != nil {
+			return "", fmt.Errorf("invalid live Marketplace resource %s: %w", item.revision.Coordinate, err)
+		}
+		if err := enforceMarketplaceUse(live, nil); err != nil {
+			return "", fmt.Errorf("marketplace resource %s: %w", item.revision.Coordinate, err)
+		}
+		if store.ResourceEvidenceDigest(live.Assessment) != store.ResourceEvidenceDigest(item.revision.Assessment) {
+			return "", fmt.Errorf("marketplace evidence changed for %s; preview again", item.revision.Coordinate)
+		}
+		switch live.EffectiveAvailability {
+		case string(mpapi.AvailabilityAvailable), string(mpapi.AvailabilityOperatorExposed):
+		case string(mpapi.AvailabilityBlocked), string(mpapi.AvailabilityPolicyBlocked), string(mpapi.AvailabilityNoArtifact), string(mpapi.AvailabilityRevoked):
+			return "", fmt.Errorf("current Marketplace availability blocks %s: %s", item.revision.Coordinate, live.EffectiveAvailability)
+		default:
+			return "", fmt.Errorf("current Marketplace availability is missing or invalid for %s", item.revision.Coordinate)
+		}
+		if item.revision.RiskAccepted && !live.RiskAccepted && hasMarketplaceRiskWarning(live) {
+			return "", fmt.Errorf("marketplace risk acceptance changed for %s; preview again", item.revision.Coordinate)
+		}
+		return live.AvailabilityGeneration, nil
+	}
+
+	var generation string
+	for i, item := range selected {
+		current, err := check(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			generation = current
+		} else if current != generation {
+			return nil, errInstallAuthorityChanged
+		}
+	}
+	if generation == "" {
+		return nil, nil
+	}
+	// Recheck inside local commit locks without implying a distributed atomic commit.
+	return func(ctx context.Context) error {
+		current, err := check(ctx, selected[0])
+		if err != nil {
+			return err
+		}
+		if current != generation {
+			return errInstallAuthorityChanged
+		}
+		return nil
+	}, nil
+}
+
+func hasMarketplaceRiskWarning(revision store.AssessedResourceRevision) bool {
+	for _, finding := range revision.Assessment.Findings {
+		if revision.EffectiveAvailability == string(mpapi.AvailabilityOperatorExposed) && finding.Policy == "reject" {
+			continue
+		}
+		if finding.Policy == "allow" || finding.Policy == "warn" {
+			return true
+		}
+	}
+	return false
+}
+
 // PrepareLocatorWithResourceLimit is PrepareLocator with an upper bound on
 // collection traversal work and an optional per-invocation revocation policy.
 func (r *Resolver) PrepareLocatorWithResourceLimit(ctx context.Context, entry config.MarketplaceEntry, locator MarketplaceLocator, targets []hcc.Target, resourceLimit int, policies ...resolver.MarketplaceRevocationPolicy) (*PreparedInstall, error) {
@@ -533,7 +668,8 @@ func (r *Resolver) prepareLocator(ctx context.Context, entry config.MarketplaceE
 			return nil, fmt.Errorf("mark collection manifest verified: %w", err)
 		}
 		nestedManifests := make(map[string]hccartifact.CollectionManifest)
-		if err := r.verifyNestedCollectionManifests(ctx, client, cache, canonical, manifest, map[string]bool{string(revision.ContentDigest): true}, nestedManifests, budget, policy); err != nil {
+		nestedRevisions := make(map[string]store.AssessedResourceRevision)
+		if err := r.verifyNestedCollectionManifests(ctx, client, cache, canonical, manifest, map[string]bool{string(revision.ContentDigest): true}, nestedManifests, nestedRevisions, budget, policy); err != nil {
 			return nil, err
 		}
 		leaves, err := hccartifact.ValidateAndExpandCollectionManifestGraph(manifest, nestedManifests)
@@ -564,8 +700,22 @@ func (r *Resolver) prepareLocator(ctx context.Context, entry config.MarketplaceE
 			}
 			members = append(members, memberPlan)
 		}
+		nestedCollectionRevisions := make([]store.AssessedResourceRevision, 0, len(nestedRevisions))
+		for _, nested := range nestedRevisions {
+			nestedCollectionRevisions = append(nestedCollectionRevisions, nested)
+		}
+		sort.Slice(nestedCollectionRevisions, func(i, j int) bool {
+			a, b := nestedCollectionRevisions[i], nestedCollectionRevisions[j]
+			if a.Coordinate.Registry != b.Coordinate.Registry {
+				return a.Coordinate.Registry < b.Coordinate.Registry
+			}
+			if a.Coordinate.Name != b.Coordinate.Name {
+				return a.Coordinate.Name < b.Coordinate.Name
+			}
+			return a.ContentDigest < b.ContentDigest
+		})
 		slog.Info("marketplace collection install plan prepared", "url", canonical.URL, "instance_id", canonical.InstanceID, "registry_id", registry.ID, "name", locator.Name, "manifest_digest", revision.ContentDigest, "members", len(members))
-		return &PreparedInstall{Entry: canonical, Pin: pin, Revision: revision, CollectionManifest: manifest, CollectionMembers: members, PreparationWork: budget.used}, nil
+		return &PreparedInstall{Entry: canonical, Pin: pin, Revision: revision, CollectionManifest: manifest, CollectionMembers: members, NestedCollectionRevisions: nestedCollectionRevisions, PreparationWork: budget.used}, nil
 	}
 	resolved, artifact, err := r.resolvePinWithArtifactPolicy(ctx, client, cache, canonical, pin, targets, resolver.MarketplaceResolveModeRefresh, policy, r.AllowedRegistries)
 	if err != nil {
@@ -582,7 +732,7 @@ func (r *Resolver) prepareLocator(ctx context.Context, entry config.MarketplaceE
 	return &PreparedInstall{Entry: canonical, Pin: pin, Revision: revision, Resolved: resolved, Artifact: artifact, ArchiveDigest: archiveDigest, PreparationWork: 1}, nil
 }
 
-func (r *Resolver) verifyNestedCollectionManifests(ctx context.Context, client *Client, cache *Cache, entry config.MarketplaceEntry, manifest hccartifact.CollectionManifest, visiting map[string]bool, nestedManifests map[string]hccartifact.CollectionManifest, budget *collectionPreparationBudget, policy resolver.MarketplaceRevocationPolicy) error {
+func (r *Resolver) verifyNestedCollectionManifests(ctx context.Context, client *Client, cache *Cache, entry config.MarketplaceEntry, manifest hccartifact.CollectionManifest, visiting map[string]bool, nestedManifests map[string]hccartifact.CollectionManifest, nestedRevisions map[string]store.AssessedResourceRevision, budget *collectionPreparationBudget, policy resolver.MarketplaceRevocationPolicy) error {
 	for _, member := range manifest.Members {
 		if member.Kind != "collection" {
 			continue
@@ -620,6 +770,7 @@ func (r *Resolver) verifyNestedCollectionManifests(ctx context.Context, client *
 		if err := enforceMarketplaceUse(nestedRevision, policy); err != nil {
 			return fmt.Errorf("nested collection %q revision: %w", member.Name, err)
 		}
+		nestedRevisions[verifiedKey] = nestedRevision
 		if _, err := cache.WriteResourceRevision(entry.URL, string(nestedRegistry.ID), "collection", member.Name, member.Revision, nestedRevision); err != nil {
 			return fmt.Errorf("cache nested collection %q revision: %w", member.Name, err)
 		}
@@ -638,7 +789,7 @@ func (r *Resolver) verifyNestedCollectionManifests(ctx context.Context, client *
 		}
 		nestedManifests[member.Revision] = nested
 		visiting[member.Revision] = true
-		if err := r.verifyNestedCollectionManifests(ctx, client, cache, entry, nested, visiting, nestedManifests, budget, policy); err != nil {
+		if err := r.verifyNestedCollectionManifests(ctx, client, cache, entry, nested, visiting, nestedManifests, nestedRevisions, budget, policy); err != nil {
 			return err
 		}
 		delete(visiting, member.Revision)

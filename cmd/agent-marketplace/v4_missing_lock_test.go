@@ -2267,7 +2267,7 @@ func newV4MarketplaceServerWithResources(t testing.TB, instanceID string, resour
 		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/tools/skill/") || strings.HasPrefix(r.URL.Path, "/api/v1/resources/src/skill/"):
 			for name, resource := range resources {
 				if strings.HasSuffix(r.URL.Path, "/"+name) || strings.Contains(r.URL.Path, "/"+name+"/") {
-					_ = json.NewEncoder(w).Encode(resource.revision)
+					_ = writeMarketplaceRevision(w, resource.revision)
 					return
 				}
 			}

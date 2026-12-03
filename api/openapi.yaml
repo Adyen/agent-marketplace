@@ -219,6 +219,66 @@ paths:
                   next_before: { type: integer, format: int64 }
         default:
           $ref: '#/components/responses/AdminError'
+  /api/v1/admin/registries/{registry}/resources:
+    get:
+      operationId: listAdminResourceModeration
+      summary: Review current resources from one registered source
+      parameters:
+        - in: path
+          name: registry
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current source resources and moderation review data; no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminResourceModerationList'
+        default:
+          $ref: '#/components/responses/AdminError'
+  /api/v1/admin/registries/{registry}/resources/{kind}/{name}/moderation:
+    post:
+      operationId: moderateAdminResource
+      summary: Accept, reject, or lift rejection for one reviewed resource
+      parameters:
+        - in: path
+          name: registry
+          required: true
+          schema: { type: string }
+        - in: path
+          name: kind
+          required: true
+          schema: { type: string, enum: [skill, command, subagent, hook, mcpserver, collection] }
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminResourceModerationAction'
+      responses:
+        '200':
+          description: Updated resource review; no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminResourceReview'
+        '409':
+          description: stale_resource_review; reviewed evidence or moderation state changed, and no decision was written
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string, enum: [stale_resource_review] }
+                  message: { type: string }
+        default:
+          $ref: '#/components/responses/AdminError'
   /api/v1/admin/activity:
     get:
       operationId: getAdminActivity
@@ -1036,7 +1096,7 @@ components:
       schema: { type: string, format: uuid }
   responses:
     AdminError:
-      description: 'Stable error; no-store. 401 unauthenticated, 403 forbidden, 428 precondition_required, 409 revision_conflict or idempotency_conflict, 422 invalid_configuration. For invalid_configuration, message describes the rejection and fields keys registry draft paths (id, slug, origin, ref, acquisition, profile_id, license_override, roots[N].path, roots[N].source_harness, publisher.url, license) or license_policy to the problem with that value.'
+      description: 'Stable error; no-store. 401 unauthenticated, 403 forbidden, 428 precondition_required, 409 revision_conflict, idempotency_conflict, or stale_resource_review, 422 invalid_configuration. For invalid_configuration, message describes the rejection and fields keys registry draft paths (id, slug, origin, ref, acquisition, profile_id, license_override, roots[N].path, roots[N].source_harness, publisher.url, license) or license_policy to the problem with that value.'
       content:
         application/json:
           schema:
@@ -1158,6 +1218,40 @@ components:
         source_harnesses:
           type: array
           items: { type: string }
+    AdminResourceModerationList:
+      type: object
+      additionalProperties: false
+      required: [resources]
+      properties:
+        resources:
+          type: array
+          items: { $ref: '#/components/schemas/AdminResourceReview' }
+    AdminResourceReview:
+      type: object
+      additionalProperties: false
+      required: [registry_id, kind, name, status, content_digest, evidence_digest, review_token, assessment_decision, findings, advisory_reports]
+      properties:
+        registry_id: { type: string }
+        kind: { type: string, enum: [skill, command, subagent, hook, mcpserver, collection] }
+        name: { type: string }
+        status: { type: string, enum: [unreviewed, accepted, rejected] }
+        content_digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        evidence_digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        review_token: { type: string, minLength: 1, maxLength: 256 }
+        assessment_decision: { type: string, enum: [allow, warn, reject] }
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/AssessmentFinding' }
+        advisory_reports:
+          type: array
+          items: { $ref: '#/components/schemas/AdvisoryReport' }
+    AdminResourceModerationAction:
+      type: object
+      additionalProperties: false
+      required: [action, review_token]
+      properties:
+        action: { type: string, enum: [accept, reject, lift] }
+        review_token: { type: string, minLength: 1, maxLength: 256 }
     AdminInstance:
       type: object
       required: [name, version, management_mode, revision, worker_status]
@@ -1698,6 +1792,10 @@ components:
           required: [availability]
           properties:
             availability: { type: string, enum: [available, blocked, policy-blocked, operator-exposed, no-artifact, revoked] }
+            risk_accepted: { type: boolean }
+            generation:
+              type: string
+              description: Opaque authority generation for comparing live install checks; omitted by servers that do not support it.
 
     ResourceAssessment:
       type: object

@@ -104,6 +104,8 @@ When the command is not running in an interactive terminal, it prints the same s
 
 Some revisions cannot be accepted at all. If Marketplace policy rejected a finding, the summary starts with `Blocked:` instead of `Warning:`, the error says `--accept-risk cannot bypass policy rejection`, and no flag or answer installs it. A revoked revision is refused as well.
 
+If a Marketplace administrator accepted the exact content and security evidence you are installing, the CLI does not ask you to accept those findings again. Other unaccepted findings can still require consent. If an administrator rejected the resource, neither consent flag permits a new install, including through a collection.
+
 If the resource name clashes with an existing generated path, choose a different local name:
 
 ```bash

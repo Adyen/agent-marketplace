@@ -287,6 +287,14 @@ The admin panel has no delete action. Retiring a registry keeps its identity and
 
 ---
 
+### Moderate a resource
+
+Open the registry in **Registries**, then select **Resources** or **Findings**. Check the resource kind, name, Registry ID, and current assessment and advisory reports before acting.
+
+Choose **Accept security risks** to suppress the install consent warning for the reviewed content and evidence. The findings stay visible. If the content or findings change, review them again. Acceptance does not override policy blocks or revocation.
+
+Choose **Reject resource** to block new installs, including through collections, until you choose **Lift rejection**. This does not reject siblings or remove existing installs. Lifting restores normal policy checks. If the review is stale, select **Reload resources** and review the current evidence before retrying.
+
 ### Managing license and rejected-resource policies
 
 Open **Policies** and click **Edit policies** to change global license enforcement and the distribution of rejected resources.

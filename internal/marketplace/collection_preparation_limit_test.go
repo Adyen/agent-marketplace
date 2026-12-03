@@ -89,7 +89,7 @@ func TestVerifyNestedCollectionsFetchesSharedCollectionOnce(t *testing.T) {
 	cache := NewCache(t.TempDir())
 	resolver := &Resolver{HTTPClient: server.Client(), Cache: cache}
 	nested := map[string]hccartifact.CollectionManifest{}
-	if err := resolver.verifyNestedCollectionManifests(context.Background(), client, cache, config.MarketplaceEntry{URL: server.URL, InstanceID: "mp"}, root, map[string]bool{"root": true}, nested, &collectionPreparationBudget{}, nil); err != nil {
+	if err := resolver.verifyNestedCollectionManifests(context.Background(), client, cache, config.MarketplaceEntry{URL: server.URL, InstanceID: "mp"}, root, map[string]bool{"root": true}, nested, map[string]store.AssessedResourceRevision{}, &collectionPreparationBudget{}, nil); err != nil {
 		t.Fatalf("verify nested collections: %v", err)
 	}
 	if got := f.requests[inner].Load(); got != 2 {

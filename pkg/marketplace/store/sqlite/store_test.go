@@ -54,6 +54,10 @@ func TestMigrationsAreRerunnable(t *testing.T) {
 		if err != nil || n != 1 {
 			t.Fatalf("resource_revisions content_digest indexes = %d err %v, want 1 (existing preserved)", n, err)
 		}
+		err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='resource_moderation'").Scan(&n)
+		if err != nil || n != 1 {
+			t.Fatalf("resource_moderation table count = %d err %v, want 1", n, err)
+		}
 	}
 }
 
@@ -142,7 +146,7 @@ func TestAdvisoryReportsMigrationDefaultsExistingAssessments(t *testing.T) {
 	_, err = db.ExecContext(ctx, `
 ALTER TABLE resource_assessments DROP COLUMN advisory_reports;
 DELETE FROM marketplace_metadata_v2_migrations
-WHERE version = (SELECT MAX(version) FROM marketplace_metadata_v2_migrations);
+WHERE version = 10;
 `)
 	must(err)
 	must(db.Close())

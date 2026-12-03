@@ -170,9 +170,14 @@ func Install(ctx context.Context, opts InstallOptions) (result *InstallResult, r
 			return nil, err
 		}
 		if err := evaluateMarketplaceConsent(prepared.plan, opts.AcceptRisk); err != nil {
+			acceptable := evaluateMarketplaceConsent(prepared.plan, true) == nil
+			summary := marketplaceInstallSummary(prepared.plan)
+			if acceptable {
+				summary.Findings = marketplaceInstallWarnings(prepared.plan)
+			}
 			return nil, &MarketplaceConsentError{
-				Preview: prepared.preview, Prepared: prepared, Summary: marketplaceInstallSummary(prepared.plan),
-				Acceptable: evaluateMarketplaceConsent(prepared.plan, true) == nil, Err: err,
+				Preview: prepared.preview, Prepared: prepared, Summary: summary,
+				Acceptable: acceptable, Err: err,
 			}
 		}
 		return CommitPreparedMarketplaceInstall(ctx, prepared)

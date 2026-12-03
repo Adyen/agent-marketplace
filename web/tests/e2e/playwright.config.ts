@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 
 const mockPort = process.env.E2E_MOCK_PORT || '4311'
 const appPort = process.env.E2E_APP_PORT || '4321'
@@ -15,6 +16,9 @@ const sharedOriginURL = `http://127.0.0.1:${sharedOriginPort}`
 const siteURL = `http://127.0.0.1:${sitePort}`
 const rootAppURL = `http://127.0.0.1:${rootAppPort}`
 const publicSiteURL = `http://127.0.0.1:${publicSitePort}`
+const moderationProxyPort = process.env.E2E_RESOURCE_MODERATION_PROXY_PORT || execFileSync(process.execPath, ['-e', "const net=require('node:net');const server=net.createServer();server.listen(0,'127.0.0.1',()=>{console.log(server.address().port);server.close()})"], { encoding: 'utf8' }).trim()
+process.env.E2E_RESOURCE_MODERATION_PROXY_PORT = moderationProxyPort
+const moderationProxyURL = `http://127.0.0.1:${moderationProxyPort}`
 const chromiumExecutablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || process.env.AGENT_BROWSER_EXECUTABLE_PATH
 
 export default defineConfig({
@@ -82,6 +86,17 @@ export default defineConfig({
         E2E_SITE_ORIGIN: siteURL,
         E2E_ROOT_APP_ORIGIN: rootAppURL,
         E2E_API_ORIGIN: mockURL,
+      },
+    },
+    {
+      command: 'node resource-moderation-server.mjs',
+      url: `${moderationProxyURL}/__test/healthz`,
+      reuseExistingServer: false,
+      env: {
+        ...process.env,
+        E2E_RESOURCE_MODERATION_PROXY_PORT: moderationProxyPort,
+        E2E_ROOT_APP_ORIGIN: rootAppURL,
+        E2E_SITE_ORIGIN: siteURL,
       },
     },
   ],

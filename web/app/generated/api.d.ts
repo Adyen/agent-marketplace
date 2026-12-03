@@ -218,6 +218,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/registries/{registry}/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review current resources from one registered source */
+        get: operations["listAdminResourceModeration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/registries/{registry}/resources/{kind}/{name}/moderation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept, reject, or lift rejection for one reviewed resource */
+        post: operations["moderateAdminResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session": {
         parameters: {
             query?: never;
@@ -855,6 +889,29 @@ export interface components {
             slug: string;
             withdrawn: boolean;
         };
+        AdminResourceModerationAction: {
+            /** @enum {string} */
+            action: "accept" | "reject" | "lift";
+            review_token: string;
+        };
+        AdminResourceModerationList: {
+            resources: components["schemas"]["AdminResourceReview"][];
+        };
+        AdminResourceReview: {
+            advisory_reports: components["schemas"]["AdvisoryReport"][];
+            /** @enum {string} */
+            assessment_decision: "allow" | "warn" | "reject";
+            content_digest: string;
+            evidence_digest: string;
+            findings: components["schemas"]["AssessmentFinding"][];
+            /** @enum {string} */
+            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+            name: string;
+            registry_id: string;
+            review_token: string;
+            /** @enum {string} */
+            status: "unreviewed" | "accepted" | "rejected";
+        };
         AdminSession: {
             actor: components["schemas"]["AdminActor"];
             /**
@@ -1144,6 +1201,9 @@ export interface components {
             current_availability?: {
                 /** @enum {string} */
                 availability: "available" | "blocked" | "policy-blocked" | "operator-exposed" | "no-artifact" | "revoked";
+                /** @description Opaque authority generation for comparing live install checks; omitted by servers that do not support it. */
+                generation?: string;
+                risk_accepted?: boolean;
             } & {
                 [key: string]: unknown;
             };
@@ -1191,7 +1251,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Stable error; no-store. 401 unauthenticated, 403 forbidden, 428 precondition_required, 409 revision_conflict or idempotency_conflict, 422 invalid_configuration. For invalid_configuration, message describes the rejection and fields keys registry draft paths (id, slug, origin, ref, acquisition, profile_id, license_override, roots[N].path, roots[N].source_harness, publisher.url, license) or license_policy to the problem with that value. */
+        /** @description Stable error; no-store. 401 unauthenticated, 403 forbidden, 428 precondition_required, 409 revision_conflict, idempotency_conflict, or stale_resource_review, 422 invalid_configuration. For invalid_configuration, message describes the rejection and fields keys registry draft paths (id, slug, origin, ref, acquisition, profile_id, license_override, roots[N].path, roots[N].source_harness, publisher.url, license) or license_policy to the problem with that value. */
         AdminError: {
             headers: {
                 [name: string]: unknown;
@@ -1616,6 +1676,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminProfiles"];
+                };
+            };
+            default: components["responses"]["AdminError"];
+        };
+    };
+    listAdminResourceModeration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                registry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current source resources and moderation review data; no-store */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminResourceModerationList"];
+                };
+            };
+            default: components["responses"]["AdminError"];
+        };
+    };
+    moderateAdminResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                name: string;
+                registry: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminResourceModerationAction"];
+            };
+        };
+        responses: {
+            /** @description Updated resource review; no-store */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminResourceReview"];
+                };
+            };
+            /** @description stale_resource_review; reviewed evidence or moderation state changed, and no decision was written */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        code: "stale_resource_review";
+                        message: string;
+                    };
                 };
             };
             default: components["responses"]["AdminError"];

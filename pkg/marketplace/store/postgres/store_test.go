@@ -99,6 +99,10 @@ func TestMigrationsAreRerunnable(t *testing.T) {
 				t.Fatalf("index %s on %s: def=%q err=%v, want non-unique (marketplace_id, content_digest)", name, table, def, err)
 			}
 		}
+		var moderationTable bool
+		if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname=$1 AND tablename='resource_moderation')", schema).Scan(&moderationTable); err != nil || !moderationTable {
+			t.Fatalf("resource_moderation table exists = %t err %v, want true", moderationTable, err)
+		}
 	}
 	dropSchema(t, dsn, schema)
 }

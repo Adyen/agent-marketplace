@@ -50,7 +50,7 @@ func newCountingV4MarketplaceServer(t *testing.T, instanceID, resourceName strin
 		case r.URL.Path == "/api/v1/registries/tools" || r.URL.Path == "/api/v1/registries/src":
 			_ = json.NewEncoder(w).Encode(registry)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/tools/skill/"+resourceName) || strings.HasPrefix(r.URL.Path, "/api/v1/resources/src/skill/"+resourceName):
-			_ = json.NewEncoder(w).Encode(revision)
+			_ = writeMarketplaceRevision(w, revision)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/artifacts/"):
 			artifactDownloads.Add(1)
 			w.Header().Set("Content-Type", "application/vnd.agent-marketplace.artifact.v1.tar+gzip")
@@ -129,11 +129,11 @@ func newDriftableV4MarketplaceCollectionServer(t *testing.T, instanceID, collect
 		case r.URL.Path == "/api/v1/registries/tools" || r.URL.Path == "/api/v1/registries/src":
 			_ = json.NewEncoder(w).Encode(registry)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/tools/collection/"+collectionName) || strings.HasPrefix(r.URL.Path, "/api/v1/resources/src/collection/"+collectionName):
-			_ = json.NewEncoder(w).Encode(rootRevision)
+			_ = writeMarketplaceRevision(w, rootRevision)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/manifests/"):
 			_, _ = w.Write(manifestRaw)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/tools/skill/"+memberName) || strings.HasPrefix(r.URL.Path, "/api/v1/resources/src/skill/"+memberName):
-			_ = json.NewEncoder(w).Encode(current.revision)
+			_ = writeMarketplaceRevision(w, current.revision)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/artifacts/"):
 			w.Header().Set("Content-Type", "application/vnd.agent-marketplace.artifact.v1.tar+gzip")
 			_, _ = w.Write(current.raw)

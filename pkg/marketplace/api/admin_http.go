@@ -74,6 +74,9 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	route := strings.TrimPrefix(r.URL.Path, "/api/v1/admin/")
+	if s.handleAdminResourceModeration(w, r, route) {
+		return
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		s.handleAdminRead(w, r, service, view, route)
 		return
@@ -279,6 +282,8 @@ func writeAdminServiceError(w http.ResponseWriter, err error) {
 		writeAdminError(w, http.StatusConflict, "identity_conflict", "The registry identity or name is already reserved.")
 	case errors.Is(err, store.ErrManagedRevisionConflict):
 		writeAdminError(w, http.StatusConflict, "revision_conflict", "Configuration changed; reload and review your draft.")
+	case errors.Is(err, store.ErrStaleResourceReview):
+		writeAdminError(w, http.StatusConflict, "stale_resource_review", "Resource evidence or moderation changed; reload and review it again.")
 	case errors.Is(err, store.ErrManagedIdempotencyConflict):
 		writeAdminError(w, http.StatusConflict, "idempotency_conflict", "This idempotency key was used for a different change.")
 	case errors.Is(err, admin.ErrInvalidConfiguration), errors.Is(err, store.ErrManagedChangeInvalid):
@@ -292,6 +297,8 @@ func writeAdminServiceError(w http.ResponseWriter, err error) {
 		writeAdminErrorFields(w, http.StatusUnprocessableEntity, "invalid_configuration", message, fields)
 	case errors.Is(err, errAdminJSON):
 		writeAdminError(w, http.StatusBadRequest, "invalid_json", "A single bounded JSON proposal with supported fields is required.")
+	case errors.Is(err, store.ErrInvalidModeration):
+		writeAdminError(w, http.StatusUnprocessableEntity, "invalid_resource_moderation", "The resource moderation action is unsupported.")
 	case errors.Is(err, store.ErrNotFound):
 		writeAdminError(w, http.StatusNotFound, "not_found", "The requested administration record was not found.")
 	default:

@@ -123,6 +123,70 @@ func TestManagedAvailabilityMatrix(t *testing.T) {
 	}
 }
 
+// spec: marketplace-resource-moderation/accept-only-the-reviewed-risks
+// spec: marketplace-resource-moderation/reject-until-lifted
+func TestManagedAvailabilityResourceModeration(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		edit         func(*admin.Snapshot, *store.AssessedResourceRevision)
+		availability Availability
+		accepted     bool
+	}{
+		{
+			name: "accepted current evidence",
+			edit: func(_ *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				rev.Moderation = store.ResourceModeration{
+					AcceptedContentDigest:  rev.ContentDigest,
+					AcceptedEvidenceDigest: store.ResourceEvidenceDigest(rev.Assessment),
+				}
+			},
+			availability: AvailabilityAvailable, accepted: true,
+		},
+		{
+			name: "rejection precedes exposure",
+			edit: func(snapshot *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				snapshot.DistributionPolicy.RejectedResources = config.RejectedResourcesExpose
+				rev.Assessment.Decision = store.AssessmentDecisionReject
+				rev.Moderation.Rejected = true
+			},
+			availability: AvailabilityBlocked,
+		},
+		{
+			name: "revocation precedes rejection",
+			edit: func(snapshot *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				snapshot.Registries[0].Withdrawn = true
+				rev.Moderation.Rejected = true
+			},
+			availability: AvailabilityRevoked,
+		},
+		{
+			name: "policy block prevents risk acceptance",
+			edit: func(snapshot *admin.Snapshot, rev *store.AssessedResourceRevision) {
+				snapshot.LicensePolicy.Allowlist = []string{"Apache-2.0"}
+				rev.Moderation = store.ResourceModeration{
+					AcceptedContentDigest:  rev.ContentDigest,
+					AcceptedEvidenceDigest: store.ResourceEvidenceDigest(rev.Assessment),
+				}
+			},
+			availability: AvailabilityPolicyBlocked,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, meta, snapshot, rev := availabilityFixture(t)
+			tc.edit(&snapshot, &rev)
+			meta.change.Snapshot, _ = json.Marshal(snapshot)
+			view, err := server.loadAvailability(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			decision := server.evaluateAvailability(view, rev)
+			if decision.Availability != tc.availability || decision.RiskAccepted != tc.accepted {
+				t.Fatalf("decision = %+v, want availability=%s risk_accepted=%v", decision, tc.availability, tc.accepted)
+			}
+		})
+	}
+}
+
 // spec: marketplace-catalog-performance/unavailable-or-invalid-authority-rejects-public-requests
 func TestManagedAvailabilityRejectsCorruptSnapshots(t *testing.T) {
 	for _, mutate := range []func(*admin.Snapshot){
