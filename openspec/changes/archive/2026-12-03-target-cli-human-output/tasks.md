@@ -9,4 +9,4 @@
 
 - [x] 2.1 Update existing `target dry-run` tests to pass `--json` where asserting JSON structure, and add annotated tests for default human-readable output and indented `--json` output.
 - [x] 2.2 Register `target dry-run --json` in `docs_contract_test.go`.
-- [ ] 2.3 Update `site/docs/reference/cli.md` and `site/docs/tutorials/validate-your-first-target-package.md`, then run `make spec-check && make validate && make validate-e2e`.
+- [x] 2.3 Update `site/docs/reference/cli.md` and `site/docs/tutorials/validate-your-first-target-package.md`, then run `make spec-check && make validate && make validate-e2e`.
