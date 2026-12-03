@@ -27,7 +27,7 @@ Create a bare repository for the local HTTP server and a working clone for the p
 git init --bare registry.git
 git init -b main registry
 git -C registry remote add origin "$TUTORIAL_ROOT/registry.git"
-mkdir -p registry/packages/herdr-app/mod/hello/payload
+mkdir -p registry/packages/herdr-app/mod/hello/payload registry/skills/catalogue
 cat > registry/packages/herdr-app/mod/hello/agent-marketplace.yaml <<'EOF'
 target_id: herdr-app
 kind: herdr-app/mod
@@ -39,13 +39,21 @@ EOF
 cat > registry/packages/herdr-app/mod/hello/payload/guide.md <<'EOF'
 This mod was indexed by a local Marketplace.
 EOF
-git -C registry add packages
-git -C registry -c user.name='Tutorial operator' -c user.email='tutorial@example.invalid' commit -m 'Add the hello mod'
+cat > registry/skills/catalogue/SKILL.md <<'EOF'
+---
+name: catalogue
+description: Catalogued package
+license: MIT
+---
+Catalog entry.
+EOF
+git -C registry add packages skills
+git -C registry -c user.name='Tutorial operator' -c user.email='tutorial@example.invalid' commit -m 'Add the hello mod and a catalogued skill'
 git -C registry push -u origin main
 git --git-dir="$TUTORIAL_ROOT/registry.git" update-server-info
 ```
 
-Git prints a root-commit line for `Add the hello mod`. The package sidecar names the target, kind, package, and file mapping.
+Git prints a root-commit line for the commit. The package sidecar names the target, kind, package, and file mapping. The small `skills/catalogue/SKILL.md` gives the registry root a recognizable Claude layout; an ingestion root with no recognizable harness layout fails the reindex before package assessment starts.
 
 ## 2. Serve the scratch registry over HTTP
 
@@ -103,10 +111,10 @@ EOF
 Run a one-time reindex for the configured registry slug:
 
 ```bash
-agent-marketplace serve reindex target-packages --config marketplace.yaml
+agent-marketplace serve reindex target-packages --config marketplace.yaml --debug
 ```
 
-The log ends with a line like:
+The `--debug` flag mirrors the log to the terminal (by default it goes to the log file under `~/.agent-marketplace/logs/`). The output includes a line like:
 
 ```text
 time=... level=INFO msg="reindex complete" registries=1
