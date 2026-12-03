@@ -20,3 +20,7 @@ Marketplace operators currently must compute a profile's SHA-256 digest, percent
 
 - `pkg/marketplace/config/`, `pkg/marketplace/ingest/`
 - `site/docs/tutorials/serve-your-first-target-package.md`, `site/docs/reference/marketplace-operator-configuration.md`
+
+## Release note
+
+Marketplace operators can bind a target profile once per registry in `marketplace.yaml` instead of entering an exact profile identity for each package.
