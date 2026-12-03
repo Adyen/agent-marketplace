@@ -1,7 +1,7 @@
 # target-profile-inspection Specification
 
 ## Purpose
-TBD - created by archiving change target-profile-list-show. Update Purpose after archive.
+Read-only CLI listing and inspection of built-in and loaded target profiles: `agent-marketplace target list` and `agent-marketplace target show` let users discover which profiles are loaded and inspect a profile's roots, `allowed_bases`, kinds, aggregates, and checks without fetching registries or mutating state.
 
 ## Requirements
 

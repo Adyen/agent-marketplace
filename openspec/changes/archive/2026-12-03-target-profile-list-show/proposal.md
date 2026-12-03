@@ -21,3 +21,7 @@ Users currently have no CLI command to discover which built-in or configured tar
 - `cmd/agent-marketplace/target.go`, new `cmd/agent-marketplace/target_inspect.go` and tests
 - `internal/pipeline/` read-only profile listing/inspection helper
 - `cmd/agent-marketplace/docs_contract_test.go`, `site/docs/reference/cli.md`
+
+## Release note
+
+Added `agent-marketplace target list [--json]` and `agent-marketplace target show <target-id> [--json]`, read-only offline commands to list loaded target profiles and inspect a profile's roots, `allowed_bases`, kinds, aggregates, checks, and shipped names.
