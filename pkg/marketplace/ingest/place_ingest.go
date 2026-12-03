@@ -3,8 +3,11 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
@@ -17,6 +20,76 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"gopkg.in/yaml.v3"
 )
+
+func discoverTargetPlacePackages(checkout *fsboundary.Dir, registryID, targetID string) ([]config.HostPackageAssessmentProfile, error) {
+	targetDir, err := checkout.OpenPath(path.Join("packages", targetID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open packages/%s: %w", targetID, err)
+	}
+	defer func() { _ = targetDir.Close() }()
+
+	kinds, err := placeDirectoryEntries(targetDir)
+	if err != nil {
+		return nil, fmt.Errorf("read packages/%s: %w", targetID, err)
+	}
+	var selections []config.HostPackageAssessmentProfile
+	for _, kindEntry := range kinds {
+		if kindEntry.Type()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("packages/%s/%s is a symlink", targetID, kindEntry.Name())
+		}
+		if !kindEntry.IsDir() {
+			continue
+		}
+		if !nameutil.IsTargetIdentifier(kindEntry.Name()) {
+			return nil, fmt.Errorf("packages/%s/%s: invalid local kind identifier", targetID, kindEntry.Name())
+		}
+		kindDir, err := targetDir.OpenPath(kindEntry.Name())
+		if err != nil {
+			return nil, fmt.Errorf("open packages/%s/%s: %w", targetID, kindEntry.Name(), err)
+		}
+		packages, readErr := placeDirectoryEntries(kindDir)
+		closeErr := kindDir.Close()
+		if err := errors.Join(readErr, closeErr); err != nil {
+			return nil, fmt.Errorf("read packages/%s/%s: %w", targetID, kindEntry.Name(), err)
+		}
+		for _, packageEntry := range packages {
+			if packageEntry.Type()&fs.ModeSymlink != 0 {
+				return nil, fmt.Errorf("packages/%s/%s/%s is a symlink", targetID, kindEntry.Name(), packageEntry.Name())
+			}
+			if !packageEntry.IsDir() {
+				continue
+			}
+			selections = append(selections, config.HostPackageAssessmentProfile{
+				RegistryID: registryID,
+				Kind:       targetID + "/" + kindEntry.Name(),
+				Name:       packageEntry.Name(),
+			})
+		}
+	}
+	return selections, nil
+}
+
+func placeDirectoryEntries(directory *fsboundary.Dir) ([]fs.DirEntry, error) {
+	root, err := directory.NativeRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	entries, err := file.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
+}
 
 func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fsboundary.Dir, selection config.HostPackageAssessmentProfile, identity targetprofile.Identity, profileBytes []byte, policy analyze.Policy, limits config.Limits, license licensePolicy) (placeCheckoutResult, error) {
 	pkg, err := targetprofile.LoadPackage(
@@ -88,7 +161,8 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 	}
 	result = applyPolicyToResult(result, registry.ID, limits, license, registry.Acquisition)
 	return placeCheckoutResult{
-		result: result, sourcePath: sourcePath, inspectionBody: inspectionBody, requires: requires,
+		result: result, sourcePath: sourcePath, inspectionBody: inspectionBody,
+		profileIdentity: identity, profileBytes: profileBytes, requires: requires,
 	}, nil
 }
 
@@ -143,8 +217,6 @@ func buildPlaceCheckoutResult(ctx context.Context, cfg config.Config, registry s
 	if err != nil {
 		return placeCheckoutResult{}, err
 	}
-	place.profileIdentity = identity
-	place.profileBytes = profileBytes
 	return place, nil
 }
 
