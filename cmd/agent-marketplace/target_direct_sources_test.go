@@ -15,6 +15,7 @@ func TestTargetApproveUsesDirectPlacePackages(t *testing.T) {
 	for _, sourceKind := range []string{"directory", "git"} {
 		t.Run(sourceKind, func(t *testing.T) {
 			home := setupTelemetryHome(t)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 			root := filepath.Join(home, ".config", "herdr-app")
 			state := filepath.Join(home, ".local", "state", "agent-marketplace")
 			for _, dir := range []string{root, state} {
