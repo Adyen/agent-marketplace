@@ -161,7 +161,8 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 	}
 	result = applyPolicyToResult(result, registry.ID, limits, license, registry.Acquisition)
 	return placeCheckoutResult{
-		result: result, sourcePath: sourcePath, inspectionBody: inspectionBody, requires: requires,
+		result: result, sourcePath: sourcePath, inspectionBody: inspectionBody,
+		profileIdentity: identity, profileBytes: profileBytes, requires: requires,
 	}, nil
 }
 
@@ -216,8 +217,6 @@ func buildPlaceCheckoutResult(ctx context.Context, cfg config.Config, registry s
 	if err != nil {
 		return placeCheckoutResult{}, err
 	}
-	place.profileIdentity = identity
-	place.profileBytes = profileBytes
 	return place, nil
 }
 

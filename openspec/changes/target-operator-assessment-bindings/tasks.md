@@ -6,4 +6,4 @@
 ## 2. Tests and Docs
 
 - [x] 2.1 Add annotated config, ingest, and E2E tests covering built-in bindings, registry-path bindings, explicit-override precedence, and fail-closed errors.
-- [ ] 2.2 Update `site/docs/tutorials/serve-your-first-target-package.md` and `site/docs/reference/marketplace-operator-configuration.md`, then run `make spec-check && make validate && make validate-e2e`.
+- [x] 2.2 Update `site/docs/tutorials/serve-your-first-target-package.md` and `site/docs/reference/marketplace-operator-configuration.md`, then run `make spec-check && make validate && make validate-e2e`.

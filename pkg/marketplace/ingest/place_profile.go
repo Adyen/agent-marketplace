@@ -5,7 +5,6 @@ import (
 	"maps"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
@@ -64,25 +63,22 @@ type resolvedTargetProfileAssessment struct {
 
 func resolveTargetProfileAssessment(checkout *fsboundary.Dir, registry store.Registry, targetID, reference string) (resolvedTargetProfileAssessment, error) {
 	builtinID, builtin := strings.CutPrefix(reference, "builtin:")
-	var raw []byte
-	var identity targetprofile.Identity
-	var err error
 	if builtin {
-		raw, identity, err = targetprofile.BuiltinProfile(builtinID)
+		raw, identity, err := targetprofile.BuiltinProfile(builtinID)
 		if err != nil {
 			return resolvedTargetProfileAssessment{}, err
 		}
-	} else {
-		raw, _, err = checkout.ReadFile(reference, targetprofile.MaxProfileBytes)
-		if err != nil {
-			return resolvedTargetProfileAssessment{}, fmt.Errorf("marketplace.profile.unavailable: read profile path %q: %w", reference, err)
-		}
-		identity, err = targetprofile.GitProfileIdentity(
-			targetID, registry.Origins[len(registry.Origins)-1], registry.Ref, reference, raw,
-		)
-		if err != nil {
-			return resolvedTargetProfileAssessment{}, err
-		}
+		return resolvedTargetProfileAssessment{identity: identity, raw: raw}, nil
+	}
+	raw, _, err := checkout.ReadFile(reference, targetprofile.MaxProfileBytes)
+	if err != nil {
+		return resolvedTargetProfileAssessment{}, fmt.Errorf("marketplace.profile.unavailable: read profile path %q: %w", reference, err)
+	}
+	identity, err := targetprofile.GitProfileIdentity(
+		targetID, registry.Origins[len(registry.Origins)-1], registry.Ref, reference, raw,
+	)
+	if err != nil {
+		return resolvedTargetProfileAssessment{}, err
 	}
 	if _, err := targetprofile.Parse(raw, identity); err != nil {
 		return resolvedTargetProfileAssessment{}, fmt.Errorf("verify assessment profile: %w", err)
@@ -139,14 +135,8 @@ func PlaceCheckoutPaths(cfg config.Config, registry store.Registry) ([]string, e
 				return nil, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
 			}
 		}
-		scopes := []string{path.Join("packages", targetID)}
-		if profilePath != "" {
-			scopes = append(scopes, profilePath)
-		}
-		sort.Strings(scopes)
-		for _, exact := range scopes {
-			addPath(exact)
-		}
+		addPath(path.Join("packages", targetID))
+		addPath(profilePath)
 	}
 	for _, selection := range cfg.HostPackageAssessmentProfiles {
 		if selection.RegistryID != string(registry.ID) {

@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -49,20 +50,57 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"first", "second"} {
-		revision, err := meta.GetLatestResourceRevision(t.Context(), store.ResourceCoordinate{
-			Marketplace: store.MarketplaceID(cfg.Instance.ID),
-			Registry:    "profile-source-id",
-			Kind:        "herdr-app/mod",
-			Name:        name,
-		})
-		if err != nil {
-			t.Fatalf("published assessment for %s: %v", name, err)
+
+	captureLatest := func() [2]store.AssessedResourceRevision {
+		t.Helper()
+		var revisions [2]store.AssessedResourceRevision
+		for i, name := range []string{"first", "second"} {
+			revision, err := meta.GetLatestResourceRevision(t.Context(), store.ResourceCoordinate{
+				Marketplace: store.MarketplaceID(cfg.Instance.ID),
+				Registry:    "profile-source-id",
+				Kind:        "herdr-app/mod",
+				Name:        name,
+			})
+			if err != nil {
+				t.Fatalf("read latest assessment for %s: %v", name, err)
+			}
+			revisions[i] = revision
 		}
+		return revisions
+	}
+
+	published := captureLatest()
+	for i, name := range []string{"first", "second"} {
+		revision := published[i]
 		if revision.Assessment.HostPackageIdentity == nil ||
 			revision.Assessment.HostPackageIdentity.ProfileIdentity != expectedIdentity {
 			t.Fatalf("published %s profile identity = %#v, want exact built-in identity %#v",
 				name, revision.Assessment.HostPackageIdentity, expectedIdentity)
+		}
+	}
+
+	missingConfig := strings.Replace(configText, "herdr-app: builtin:herdr-app", "herdr-app: profiles/missing.yaml", 1)
+	if missingConfig == configText {
+		t.Fatal("could not change registry binding to missing profile")
+	}
+	if err := os.WriteFile(configPath, []byte(missingConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failedReindex := env.RunAM("serve", "reindex", "--config", configPath)
+	if failedReindex.ExitCode == 0 {
+		t.Fatalf("serve reindex with missing profile succeeded:\n%s", failedReindex.Combined)
+	}
+	for _, expected := range []string{"profile-source-id", "herdr-app", "marketplace.profile.unavailable"} {
+		if !strings.Contains(failedReindex.Combined, expected) {
+			t.Fatalf("failed reindex output %q does not contain %q", failedReindex.Combined, expected)
+		}
+	}
+
+	afterFailure := captureLatest()
+	for i, name := range []string{"first", "second"} {
+		if !reflect.DeepEqual(afterFailure[i].Assessment, published[i].Assessment) {
+			t.Fatalf("%s assessment changed after failed reindex: before %#v, after %#v",
+				name, published[i].Assessment, afterFailure[i].Assessment)
 		}
 	}
 }

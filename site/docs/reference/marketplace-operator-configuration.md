@@ -18,7 +18,7 @@ A `serve` process running the worker role (`--role worker` or `--role all`) with
 Changes that apply while the server runs:
 
 - Adding a registry: it is recorded, observed, and indexed once like any new registry.
-- Changing a registry's indexing inputs runs exactly one refresh of that registry under the new settings, even when the tracked commit is unchanged. These inputs are `origin`, `ref`, `roots`, `acquisition`, `license`, `ca_file`, credential references, `policy_overrides`, and the global `policy` and `acquisition_default` it inherits.
+- Changing a registry's indexing inputs runs exactly one refresh of that registry under the new settings, even when the tracked commit is unchanged. These inputs are `origin`, `ref`, `roots`, `acquisition`, `license`, `ca_file`, credential references, `policy_overrides`, `target_profile_assessments`, and the global `policy` and `acquisition_default` it inherits.
 - Changing only a registry's `slug`, `aliases`, or `publisher` updates its metadata without acquisition; prior slugs are kept as aliases.
 - Removing a registry unlists it. It is no longer observed or refreshed, and its indexed revisions, assessments, and blobs are preserved. Adding it back relists it.
 - `refresh.interval` takes effect at each registry's next scheduled observation; by itself it requests no refresh.
@@ -131,6 +131,7 @@ admin:
 | `installation_metrics` | mapping | no | disabled | Optional Prometheus-compatible metrics endpoint used to rank search results by reported installations. |
 | `management` | mapping | no | mode `file` | Where catalog settings live, allowed Git origins, and credential profiles. |
 | `admin` | mapping | no | disabled | Browser administration settings (native OIDC or trusted-proxy identity). |
+| `host_package_assessment_profiles` | list of mappings | no | empty | Exact per-package assessment profile overrides. |
 
 ## `instance`
 
@@ -211,6 +212,27 @@ The worker observes each registry's configured ref at a stable per-registry poin
 | `roots` | list | yes | none | One or more relative ingestion roots. |
 | `credentials` | mapping | no | empty | References to server-side credentials. Inline secret values are rejected. |
 | `policy_overrides` | mapping | no | empty | Policy values for this registry only. |
+| `target_profile_assessments` | map of target IDs to profile references | no | empty | Assesses Place packages in this registry against the exact referenced profiles. Requires `mirror` acquisition. |
+
+### `registries[].target_profile_assessments`
+
+This mapping assigns a profile to matching Place packages in one registry. Each value is either `builtin:<target-id>` matching the map key, or a profile YAML path relative to the registry.
+
+```yaml
+target_profile_assessments:
+  herdr-app: builtin:herdr-app
+```
+
+A registry-relative profile file can be selected instead:
+
+```yaml
+target_profile_assessments:
+  herdr-app: profiles/herdr-app.yaml
+```
+
+At reindex or refresh, the Marketplace validates the selected profile and binds its exact committed bytes and digest to package assessments under `packages/<target-id>/<local-kind>/<name>`. For example, `packages/herdr-app/mod/hello` is assessed as `herdr-app/mod/hello`. An explicit `host_package_assessment_profiles` entry takes precedence for its exact package coordinate. If packages for one target resolve to different profile identities, indexing fails with `marketplace.profile.selection-ambiguous`. An unavailable or invalid binding fails reindex without replacing the prior publication.
+
+See the [tutorial for serving your first target package](../tutorials/serve-your-first-target-package.md) for a working local example.
 
 ### `registries[].roots[]`
 

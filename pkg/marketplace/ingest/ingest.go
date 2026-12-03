@@ -590,12 +590,12 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		}
 	}
 
-	explicitCoordinates := make(map[string]struct{})
+	explicitCoordinates := make(map[[2]string]struct{})
 	for _, selection := range cfg.HostPackageAssessmentProfiles {
 		if selection.RegistryID != string(registry.ID) {
 			continue
 		}
-		explicitCoordinates[selection.Kind+"\x00"+selection.Name] = struct{}{}
+		explicitCoordinates[[2]string{selection.Kind, selection.Name}] = struct{}{}
 		targetID, _, _ := nameutil.SplitPlaceKind(selection.Kind)
 		place, err := buildPlaceCheckoutResult(ctx, cfg, registry, dir, selection, policy, limits, license)
 		if err != nil {
@@ -613,7 +613,7 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		}
 		profile := resolvedProfiles[targetID]
 		for _, selection := range selections {
-			if _, overridden := explicitCoordinates[selection.Kind+"\x00"+selection.Name]; overridden {
+			if _, overridden := explicitCoordinates[[2]string{selection.Kind, selection.Name}]; overridden {
 				continue
 			}
 			place, err := buildPlaceResult(ctx, registry, placeCheckout, selection, profile.identity, profile.raw, policy, limits, license)
@@ -621,8 +621,6 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				return rev, fmt.Errorf("registry %q target %q package %s/%s: %w",
 					registry.ID, targetID, selection.Kind, selection.Name, err)
 			}
-			place.profileIdentity = profile.identity
-			place.profileBytes = profile.raw
 			if err := appendAssessedPlace(place); err != nil {
 				return rev, err
 			}
