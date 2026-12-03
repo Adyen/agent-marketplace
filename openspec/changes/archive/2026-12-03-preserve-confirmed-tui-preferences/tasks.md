@@ -12,5 +12,5 @@
 - [x] Run focused/full TUI tests, scoped validation, all terminal journeys, and docs build.
 - [x] Validate the strict OpenSpec delta.
 - [x] Compare grouping/layout save benchmarks and review the intended diff.
-- [ ] Run full spec checks after archive.
-- [ ] Archive this change after verification.
+- [x] Run full spec checks after archive.
+- [x] Archive this change after verification.

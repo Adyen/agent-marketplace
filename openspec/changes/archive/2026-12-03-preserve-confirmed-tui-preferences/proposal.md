@@ -22,3 +22,7 @@ None.
 ## Impact
 
 TUI preference loading/saving, regression tests, one real-terminal journey, and the published TUI reference. No authored config, acquisition-lock, or harness-output changes.
+
+## Release note
+
+Changing TUI grouping or description layout no longer overwrites unreadable preferences or resets the other confirmed setting when repairing an invalid file. If saving fails, the change remains active for the session and a warning explains that it was not saved.
