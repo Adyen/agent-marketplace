@@ -32,6 +32,7 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
           items: [
             { text: 'Run a local Marketplace', link: `${docsPath}tutorials/run-a-local-marketplace` },
             { text: 'Add your first registry', link: `${docsPath}tutorials/add-your-first-marketplace-registry` },
+            { text: 'Serve your first target package', link: `${docsPath}tutorials/serve-your-first-target-package` },
             { text: 'Run a Marketplace on Kubernetes', link: `${docsPath}tutorials/run-a-marketplace-on-kubernetes` }
           ]
         }

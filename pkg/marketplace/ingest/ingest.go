@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/collection"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/redact"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 
@@ -537,35 +539,91 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		return nil
 	}
 	profilePins := make(map[string]targetprofile.Identity)
-	for _, selection := range cfg.HostPackageAssessmentProfiles {
-		if selection.RegistryID != string(registry.ID) {
-			continue
-		}
-		place, err := buildPlaceCheckoutResult(ctx, cfg, registry, dir, selection, policy, limits, license)
-		if err != nil {
-			return rev, fmt.Errorf("build place package %q: %w", selection.Name, err)
-		}
+	appendAssessedPlace := func(place placeCheckoutResult) error {
 		identity := place.profileIdentity
 		if previous, ok := profilePins[identity.TargetID]; ok && previous != identity {
-			return rev, fmt.Errorf("marketplace.profile.selection-ambiguous: target %q has multiple profile identities", identity.TargetID)
+			return fmt.Errorf("marketplace.profile.selection-ambiguous: registry %q target %q has multiple profile identities",
+				registry.ID, identity.TargetID)
 		}
 		if err := appendPlaceResult(place.result, place.sourcePath, place.inspectionBody, nil, place.requires); err != nil {
-			return rev, err
+			return err
 		}
 		if _, exists := profilePins[identity.TargetID]; exists {
-			continue
+			return nil
 		}
 		profilePins[identity.TargetID] = identity
 		source, err := targetprofile.ParseSourceID(identity.SourceID)
 		if err != nil {
-			return rev, err
+			return fmt.Errorf("registry %q target %q profile identity: %w", registry.ID, identity.TargetID, err)
 		}
 		profileResult := applyPolicyToResult(artifact.BuildResult{
 			Kind: nameutil.TargetProfileKind, Name: identity.TargetID,
 			ContentDigest: identity.RevisionDigest, License: registry.License,
 		}, registry.ID, limits, license, registry.Acquisition)
-		if err := appendPlaceResult(profileResult, source.Root, place.profileBytes, &identity, ""); err != nil {
+		return appendPlaceResult(profileResult, source.Root, place.profileBytes, &identity, "")
+	}
+
+	bindings := cfg.TargetProfileAssessmentsFor(string(registry.ID))
+	targetIDs := slices.Sorted(maps.Keys(bindings))
+	for _, targetID := range targetIDs {
+		if err := requirePlaceMirror(registry); err != nil {
+			return rev, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+		}
+		if _, err := validateTargetProfileAssessmentReference(registry, targetID, bindings[targetID]); err != nil {
 			return rev, err
+		}
+	}
+	resolvedProfiles := make(map[string]resolvedTargetProfileAssessment, len(targetIDs))
+	var placeCheckout *fsboundary.Dir
+	if len(targetIDs) > 0 {
+		placeCheckout, err = fsboundary.OpenDir(dir)
+		if err != nil {
+			return rev, fmt.Errorf("open registry checkout for target profile assessments: %w", err)
+		}
+		defer func() { _ = placeCheckout.Close() }()
+		for _, targetID := range targetIDs {
+			resolved, err := resolveTargetProfileAssessment(placeCheckout, registry, targetID, bindings[targetID])
+			if err != nil {
+				return rev, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+			}
+			resolvedProfiles[targetID] = resolved
+		}
+	}
+
+	explicitCoordinates := make(map[[2]string]struct{})
+	for _, selection := range cfg.HostPackageAssessmentProfiles {
+		if selection.RegistryID != string(registry.ID) {
+			continue
+		}
+		explicitCoordinates[[2]string{selection.Kind, selection.Name}] = struct{}{}
+		targetID, _, _ := nameutil.SplitPlaceKind(selection.Kind)
+		place, err := buildPlaceCheckoutResult(ctx, cfg, registry, dir, selection, policy, limits, license)
+		if err != nil {
+			return rev, fmt.Errorf("registry %q target %q package %s/%s: %w", registry.ID, targetID, selection.Kind, selection.Name, err)
+		}
+		if err := appendAssessedPlace(place); err != nil {
+			return rev, err
+		}
+	}
+
+	for _, targetID := range targetIDs {
+		selections, err := discoverTargetPlacePackages(placeCheckout, string(registry.ID), targetID)
+		if err != nil {
+			return rev, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+		}
+		profile := resolvedProfiles[targetID]
+		for _, selection := range selections {
+			if _, overridden := explicitCoordinates[[2]string{selection.Kind, selection.Name}]; overridden {
+				continue
+			}
+			place, err := buildPlaceResult(ctx, registry, placeCheckout, selection, profile.identity, profile.raw, policy, limits, license)
+			if err != nil {
+				return rev, fmt.Errorf("registry %q target %q package %s/%s: %w",
+					registry.ID, targetID, selection.Kind, selection.Name, err)
+			}
+			if err := appendAssessedPlace(place); err != nil {
+				return rev, err
+			}
 		}
 	}
 
