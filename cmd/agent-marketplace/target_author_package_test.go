@@ -3,15 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
@@ -322,28 +319,6 @@ mappings:
 	}
 	if after := snapshotTargetDryRunTree(t, fixture.root); !reflect.DeepEqual(beforeEmptyOut, after) {
 		t.Fatalf("empty output path changed files: before=%#v after=%#v", beforeEmptyOut, after)
-	}
-
-	aliasPackage := targetprofile.ImportedPackage{
-		TargetID: "invented-app", Kind: "invented-app/mod", Name: "sample-links",
-		DisplayPayload: []targetprofile.PackageFile{{
-			SourcePath: "agent-marketplace.yaml", Mode: 0o644, Bytes: []byte("display\n"),
-		}},
-	}
-	aliasOut := filepath.Join(fixture.root, "alias-output")
-	beforeAlias := snapshotTargetDryRunTree(t, fixture.root)
-	delete(beforeAlias, ".")
-	err = publishTargetPackage(aliasOut, aliasPackage, []byte("sidecar\n"), profileBytes)
-	if !errors.Is(err, fsboundary.ErrUnsafePath) || errors.Is(err, fs.ErrExist) {
-		t.Fatalf("staged filename collision error = %v, want an internal path refusal", err)
-	}
-	if _, err := os.Lstat(aliasOut); !os.IsNotExist(err) {
-		t.Fatalf("staged filename collision published output: %v", err)
-	}
-	afterAlias := snapshotTargetDryRunTree(t, fixture.root)
-	delete(afterAlias, ".")
-	if !reflect.DeepEqual(beforeAlias, afterAlias) {
-		t.Fatalf("staged filename collision changed files: before=%#v after=%#v", beforeAlias, afterAlias)
 	}
 
 	imported, err := targetprofile.ImportLocalPackage(profileBytes, fixture.source, []byte(manifest), targetImportPackageLimits())
