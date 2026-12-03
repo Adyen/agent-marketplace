@@ -95,7 +95,14 @@ func TestConfirmedPreferenceSavePreservesOtherSetting(t *testing.T) {
 					}
 					// Once reading recovers, an explicit change can save again.
 					m, cmd = changeConfirmedPreference(m, grouping)
-					wantView, wantLayout = m.viewSettings, m.descriptionLayout
+					wantView = viewSettings{GroupBy: axisKind, ThenBy: axisSource}
+					wantLayout = descriptionLayoutStacked
+					if grouping {
+						wantView = viewSettings{GroupBy: axisSource, ThenBy: axisNone}
+					}
+					if m.viewSettings != wantView || m.descriptionLayout != wantLayout {
+						t.Fatalf("recovered session = %+v, %s; want %+v, %s", m.viewSettings, m.descriptionLayout, wantView, wantLayout)
+					}
 				}
 				if cmd != nil {
 					t.Fatal("readable preferences should save")

@@ -32,7 +32,7 @@ journey.test("unreadable preferences stay untouched and malformed repairs keep c
   assert.deepEqual(saved(), { version: 1, view: { groupBy: "source", thenBy: "none" }, descriptionLayout: "stacked" });
   const original = fs.readFileSync(prefsPath);
   const unchanged = (): void => {
-    assert.equal(fs.statSync(prefsPath).mode & 0o777, 0, "save replaced the unreadable file");
+    assert.throws(() => fs.readFileSync(prefsPath), { code: "EACCES" }, "save replaced the unreadable file");
     fs.chmodSync(prefsPath, 0o600);
     assert.deepEqual(fs.readFileSync(prefsPath), original);
     assert.deepEqual(fs.readdirSync(path.dirname(prefsPath)).filter((name) => name.startsWith(".tui-")), []);
