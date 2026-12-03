@@ -45,6 +45,130 @@ metadata:
   manual_setup: [Bind the test key in Invented App settings.]
 `
 
+// spec: target-profile-import/default-dry-run-prints-human-readable-summary
+// spec: target-profile-import/refusal-returns-diagnostics-and-a-nonzero-exit
+// spec: target-profile-import/json-flag-prints-indented-versioned-report
+func TestTargetDryRunOutputModes(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	manifest := strings.Replace(
+		targetDryRunManifestYAML,
+		"manual_setup: [Bind the test key in Invented App settings.]",
+		"manual_setup:\n    - |\n      First line\n      Second setup.\n",
+		1,
+	)
+	valid := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), manifest)
+	stdout, stderr, err := executeTargetDryRunOutputMode(valid, true, false)
+	if err != nil {
+		t.Fatalf("default target dry-run failed: %v\nstderr:\n%s", err, stderr)
+	}
+	text := string(stdout)
+	for _, want := range []string{
+		"Status: VALID\n",
+		`Profile: "invented-app"`,
+		"Profile revision: ",
+		`Package: "invented-app"`,
+		`"mods/sample-links/main.js" -> "mods/sample-links/main.js"`,
+		"Fragments: none",
+		`"README.md" ("display")`,
+		`"notes/idea.md" ("not-selected")`,
+		`"invented-app/mod:sample-tabs" ("unmet")`,
+		`"pending": "First line\nSecond setup.\n"`,
+		"Destination check: CHECKED",
+		`"mods/sample-links/main.js" ("claim")`,
+		"Destination conflicts: none",
+		"Diagnostics: none",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("default output missing %q:\n%s", want, text)
+		}
+	}
+	revisionLine := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "Profile revision: ") {
+			revisionLine = strings.TrimPrefix(line, "Profile revision: ")
+			break
+		}
+	}
+	if len(revisionLine) != 73 || !strings.HasPrefix(revisionLine, `"sha256:`) || !strings.HasSuffix(revisionLine, `"`) {
+		t.Errorf("profile revision line = %q, want quoted sha256 revision", revisionLine)
+	}
+
+	stdout, stderr, err = executeTargetDryRunOutputMode(valid, true, true)
+	if err != nil {
+		t.Fatalf("JSON target dry-run failed: %v\nstderr:\n%s", err, stderr)
+	}
+	if !strings.HasPrefix(string(stdout), "{\n  \"schema_version\": 1,\n  \"status\": \"valid\",\n") {
+		t.Fatalf("JSON output is not two-space indented with the version and status first:\n%s", stdout)
+	}
+	var validReport targetDryRunReport
+	if err := json.Unmarshal(stdout, &validReport); err != nil {
+		t.Fatalf("decode JSON target dry-run report: %v\nstdout:\n%s", err, stdout)
+	}
+	if validReport.SchemaVersion != 1 || validReport.Status != "valid" {
+		t.Fatalf("valid JSON report = %#v", validReport)
+	}
+	assertTargetDryRunFixtureUnchanged(t, valid)
+
+	refused := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+	conflict := filepath.Join(refused.destination, "mods", "sample-links", "main.js")
+	if err := os.MkdirAll(filepath.Dir(conflict), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTargetDryRunFile(t, conflict, []byte("unowned content\n"), 0o644)
+	refreshTargetDryRunSnapshot(t, &refused)
+	stdout, _, err = executeTargetDryRunOutputMode(refused, true, false)
+	if err == nil {
+		t.Fatalf("default target dry-run accepted a destination conflict:\n%s", stdout)
+	}
+	text = string(stdout)
+	for _, want := range []string{
+		"Status: REFUSED\n",
+		"Destination check: REFUSED",
+		"Destination conflicts (1):",
+		"target.import.destination-conflict",
+		`"mods/sample-links/main.js"`,
+		`"unowned path is occupied"`,
+		"Diagnostics (1):",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refused default output missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Destination check: CHECKED") {
+		t.Fatalf("refused destination conflict was presented as checked:\n%s", text)
+	}
+
+	stdout, stderr, err = executeTargetDryRunOutputMode(refused, true, true)
+	if err == nil {
+		t.Fatalf("JSON target dry-run accepted a destination conflict:\n%s", stdout)
+	}
+	if !strings.HasPrefix(string(stdout), "{\n  \"schema_version\": 1,\n  \"status\": \"refused\",\n") {
+		t.Fatalf("refused JSON output is not two-space indented with the version and status first:\n%s", stdout)
+	}
+	var refusedReport targetDryRunReport
+	if err := json.Unmarshal(stdout, &refusedReport); err != nil {
+		t.Fatalf("decode refused JSON report: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	if refusedReport.SchemaVersion != 1 || refusedReport.Status != "refused" ||
+		refusedReport.DestinationCheck.Status != "checked" ||
+		len(refusedReport.Diagnostics) != 1 ||
+		refusedReport.Diagnostics[0].Code != "target.import.destination-conflict" ||
+		refusedReport.Diagnostics[0].Path != "mods/sample-links/main.js" {
+		t.Fatalf("refused JSON report = %#v", refusedReport)
+	}
+	assertTargetDryRunFixtureUnchanged(t, refused)
+
+	controlPath := newTargetDryRunFixture(t, []byte(targetApproveProfileYAML), targetDryRunManifestYAML)
+	controlPath.profile = filepath.Join(controlPath.root, "missing-\x1b-profile.yaml")
+	stdout, _, err = executeTargetDryRunOutputMode(controlPath, false, false)
+	if err == nil || !strings.Contains(string(stdout), `missing-\x1b-profile.yaml`) ||
+		strings.Contains(string(stdout), "\x1b") {
+		t.Fatalf("control character in diagnostic path was not escaped: err=%v output=%q", err, stdout)
+	}
+}
+
 // spec: target-profile-import/valid-local-inputs-produce-a-json-import-report
 // spec: target-profile-import/payload-mappings-preserve-bytes-and-list-source-exclusions
 // spec: target-profile-import/source-siblings-are-never-imported
@@ -700,6 +824,14 @@ func writeTargetDryRunFile(t *testing.T, path string, data []byte, mode os.FileM
 }
 
 func executeTargetDryRun(fixture targetDryRunFixture, withDestination bool) ([]byte, []byte, error) {
+	return executeTargetDryRunOutputMode(fixture, withDestination, true)
+}
+
+func executeTargetDryRunOutputMode(
+	fixture targetDryRunFixture,
+	withDestination bool,
+	jsonOutput bool,
+) ([]byte, []byte, error) {
 	args := []string{
 		"target", "dry-run",
 		"--profile", fixture.profile,
@@ -708,6 +840,9 @@ func executeTargetDryRun(fixture targetDryRunFixture, withDestination bool) ([]b
 	}
 	if withDestination {
 		args = append(args, "--destination", fixture.destination)
+	}
+	if jsonOutput {
+		args = append(args, "--json")
 	}
 	cmd := newRootCmd()
 	var stdout, stderr bytes.Buffer

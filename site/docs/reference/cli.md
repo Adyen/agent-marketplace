@@ -631,7 +631,7 @@ Manage local approval receipts for exact deployed target profiles.
 Validate a local `target-import/v1` manifest against its profile and source directory:
 
 ```text
-agent-marketplace target dry-run --profile <file|builtin:<target-id>> --source <directory> --import <file> [--destination <directory>]
+agent-marketplace target dry-run --profile <file|builtin:<target-id>> --source <directory> --import <file> [--destination <directory>] [--json]
 ```
 
 | Flag | Type | Required | Default | Description |
@@ -640,8 +640,9 @@ agent-marketplace target dry-run --profile <file|builtin:<target-id>> --source <
 | `--source` | string | yes | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
 | `--import` | string | yes | none | Path to the `agent-marketplace.io/target-import/v1` manifest. |
 | `--destination` | string | no | not requested | Existing local directory to check for conflicts and predicted ownership changes, even outside the profile's allowed bases. |
+| `--json` | boolean | no | false | Emit the versioned report as 2-space-indented JSON instead of the default human-readable summary. |
 
-The command always writes a versioned JSON report. It validates the manifest's `mappings` and `fragments` items against the profile: each fragment names a profile-declared aggregate and a `source_path`, and its JSON entries must fit that aggregate's declared container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone, with `mappings` empty or omitted. The report lists the validated `mappings`, `fragments`, display files, other unselected files, advisory prerequisites, and pending manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request approval, probe a host, or run package code.
+By default, the command prints a human-readable summary of status, profile, package, mappings, fragments, exclusions, requirements, manual setup, destination checks, and diagnostics. `--json` emits a 2-space-indented report with `schema_version: 1` and the existing fields. Both modes exit nonzero on refusal and include stable diagnostics. It validates the manifest's `mappings` and `fragments` items against the profile: each fragment names a profile-declared aggregate and a `source_path`, and its JSON entries must fit that aggregate's declared container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone, with `mappings` empty or omitted. The report lists the validated `mappings`, `fragments`, display files, other unselected files, advisory prerequisites, and pending manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request approval, probe a host, or run package code.
 
 ### `target approve`
 
@@ -649,7 +650,7 @@ The command always writes a versioned JSON report. It validates the manifest's `
 agent-marketplace target approve <target-id> [--json]
 ```
 
-Reads the selected profile from the local cache using its already-deployed acquisition lock, displays the full approval binding, and requires typing `yes` in a terminal. It writes one owner-private local receipt. Approval does not enable the target, install packages, execute host commands, or fetch profile data. `--yes` is rejected; `--json` writes the result to standard output and keeps the confirmation prompt on standard error.
+Reads the selected profile from the local cache using its already-deployed acquisition lock, displays the full approval binding, and requires typing `yes` in a terminal. It writes one owner-private local receipt. Approval does not enable the target, install packages, execute host commands, or fetch profile data. `--yes` is rejected; `--json` writes the indented result to standard output and keeps the confirmation prompt on standard error.
 
 The approval binding includes the future installation ID for that approved target root. It identifies the root and state location, not an installed package. For a `deliver: register` profile, the binding also binds the declared `inventory`, `register`, and `unregister` command argv to the approved canonical executable path and SHA-256 digest.
 

@@ -22,7 +22,8 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
         {
           text: 'Registry authors',
           items: [
-            { text: 'Create your first registry', link: `${docsPath}tutorials/create-your-first-registry` }
+            { text: 'Create your first registry', link: `${docsPath}tutorials/create-your-first-registry` },
+            { text: 'Validate your first target package', link: `${docsPath}tutorials/validate-your-first-target-package` }
           ]
         },
         {

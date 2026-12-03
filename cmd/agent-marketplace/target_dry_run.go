@@ -1,10 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
@@ -71,6 +72,7 @@ type targetDryRunDiagnostic struct {
 
 func newTargetDryRunCmd() *cobra.Command {
 	var profilePath, sourcePath, importPath, destinationPath string
+	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "dry-run",
 		Short: "Validate a local target package import without changing state",
@@ -97,7 +99,7 @@ func newTargetDryRunCmd() *cobra.Command {
 				report.Diagnostics = append(report.Diagnostics, targetDryRunDiagnostic{
 					Code: code, Path: path, Message: message,
 				})
-				return writeTargetDryRunReport(cmd, report, fmt.Errorf("%s", code))
+				return writeTargetDryRunReport(cmd, report, fmt.Errorf("%s", code), jsonOutput)
 			}
 			destinationRequested := cmd.Flags().Changed("destination")
 			if destinationRequested {
@@ -188,18 +190,19 @@ func newTargetDryRunCmd() *cobra.Command {
 				}
 				if len(preview.Conflicts) != 0 {
 					report.DestinationCheck.OwnershipChanges = []pipeline.PlaceImportOwnershipChange{}
-					return writeTargetDryRunReport(cmd, report, errors.New("target.import.destination-conflict"))
+					return writeTargetDryRunReport(cmd, report, errors.New("target.import.destination-conflict"), jsonOutput)
 				}
 				report.DestinationCheck.OwnershipChanges = preview.OwnershipChanges
 			}
 			report.Status = "valid"
-			return writeTargetDryRunReport(cmd, report, nil)
+			return writeTargetDryRunReport(cmd, report, nil, jsonOutput)
 		},
 	}
 	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile or builtin:<target-id>")
 	cmd.Flags().StringVar(&sourcePath, "source", "", "Path to the local source directory")
 	cmd.Flags().StringVar(&importPath, "import", "", "Path to the target-import/v1 manifest")
 	cmd.Flags().StringVar(&destinationPath, "destination", "", "Existing local directory to preview")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the report as JSON")
 	_ = cmd.MarkFlagRequired("profile")
 	_ = cmd.MarkFlagRequired("source")
 	_ = cmd.MarkFlagRequired("import")
@@ -214,11 +217,112 @@ func readTargetDryRunProfile(value string) ([]byte, error) {
 	return readTargetDryRunInput(value, targetprofile.MaxProfileBytes)
 }
 
-func writeTargetDryRunReport(cmd *cobra.Command, report targetDryRunReport, resultErr error) error {
-	if err := json.NewEncoder(cmd.OutOrStdout()).Encode(report); err != nil {
-		return fmt.Errorf("encode target dry-run report: %w", err)
+func writeTargetDryRunReport(cmd *cobra.Command, report targetDryRunReport, resultErr error, jsonOutput bool) error {
+	if jsonOutput {
+		if err := writeTargetJSON(cmd.OutOrStdout(), report); err != nil {
+			return fmt.Errorf("encode target dry-run report: %w", err)
+		}
+	} else {
+		if _, err := io.WriteString(cmd.OutOrStdout(), formatTargetDryRunReport(report)); err != nil {
+			return fmt.Errorf("write target dry-run report: %w", err)
+		}
 	}
 	return resultErr
+}
+
+func formatTargetDryRunReport(report targetDryRunReport) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "Status: %s\n", strings.ToUpper(report.Status))
+	fmt.Fprintf(&out, "Profile: %s\n", strconv.Quote(report.Profile.ID))
+	fmt.Fprintf(&out, "Profile revision: %s\n", strconv.Quote(report.Profile.Revision))
+	fmt.Fprintf(&out, "Package: %s (%s, %s)\n",
+		strconv.Quote(report.Package.TargetID),
+		strconv.Quote(report.Package.Kind),
+		strconv.Quote(report.Package.Name))
+
+	if len(report.Mappings) == 0 {
+		out.WriteString("Mappings: none\n")
+	} else {
+		fmt.Fprintf(&out, "Mappings (%d):\n", len(report.Mappings))
+		for _, mapping := range report.Mappings {
+			fmt.Fprintf(&out, "  %s -> %s\n",
+				strconv.Quote(mapping.SourcePath), strconv.Quote(mapping.DestinationPath))
+		}
+	}
+	if len(report.Fragments) == 0 {
+		out.WriteString("Fragments: none\n")
+	} else {
+		fmt.Fprintf(&out, "Fragments (%d):\n", len(report.Fragments))
+		for _, fragment := range report.Fragments {
+			fmt.Fprintf(&out, "  %s: %s\n",
+				strconv.Quote(fragment.Aggregate), strconv.Quote(fragment.SourcePath))
+		}
+	}
+	if len(report.ExcludedFiles) == 0 {
+		out.WriteString("Excluded files: none\n")
+	} else {
+		fmt.Fprintf(&out, "Excluded files (%d):\n", len(report.ExcludedFiles))
+		for _, file := range report.ExcludedFiles {
+			fmt.Fprintf(&out, "  %s (%s)\n",
+				strconv.Quote(file.SourcePath), strconv.Quote(file.Reason))
+		}
+	}
+	if len(report.Requirements) == 0 {
+		out.WriteString("Requirements: none\n")
+	} else {
+		fmt.Fprintf(&out, "Requirements (%d):\n", len(report.Requirements))
+		for _, requirement := range report.Requirements {
+			fmt.Fprintf(&out, "  %s (%s)\n",
+				strconv.Quote(requirement.Ref), strconv.Quote(requirement.Status))
+		}
+	}
+	if len(report.ManualSetup) == 0 {
+		out.WriteString("Manual setup: none\n")
+	} else {
+		fmt.Fprintf(&out, "Manual setup (%d):\n", len(report.ManualSetup))
+		for _, setup := range report.ManualSetup {
+			fmt.Fprintf(&out, "  %s: %s\n",
+				strconv.Quote(setup.Status), strconv.Quote(setup.Text))
+		}
+	}
+
+	destinationStatus := report.DestinationCheck.Status
+	if report.Status == "refused" && destinationStatus == "checked" && len(report.DestinationCheck.Conflicts) > 0 {
+		destinationStatus = "refused"
+	}
+	fmt.Fprintf(&out, "Destination check: %s\n", strings.ToUpper(strings.ReplaceAll(destinationStatus, "-", " ")))
+	if len(report.DestinationCheck.OwnershipChanges) == 0 {
+		out.WriteString("Destination claims: none\n")
+	} else {
+		fmt.Fprintf(&out, "Destination claims (%d):\n", len(report.DestinationCheck.OwnershipChanges))
+		for _, claim := range report.DestinationCheck.OwnershipChanges {
+			fmt.Fprintf(&out, "  %s (%s)\n",
+				strconv.Quote(claim.DestinationPath), strconv.Quote(claim.Action))
+		}
+	}
+	if len(report.DestinationCheck.Conflicts) == 0 {
+		out.WriteString("Destination conflicts: none\n")
+	} else {
+		fmt.Fprintf(&out, "Destination conflicts (%d):\n", len(report.DestinationCheck.Conflicts))
+		for _, conflict := range report.DestinationCheck.Conflicts {
+			fmt.Fprintf(&out, "  %s (%s): %s\n",
+				strconv.Quote(conflict.DestinationPath),
+				strconv.Quote(conflict.Code),
+				strconv.Quote(conflict.Reason))
+		}
+	}
+	if len(report.Diagnostics) == 0 {
+		out.WriteString("Diagnostics: none\n")
+	} else {
+		fmt.Fprintf(&out, "Diagnostics (%d):\n", len(report.Diagnostics))
+		for _, diagnostic := range report.Diagnostics {
+			fmt.Fprintf(&out, "  %s at %s: %s\n",
+				strconv.Quote(diagnostic.Code),
+				strconv.Quote(diagnostic.Path),
+				strconv.Quote(diagnostic.Message))
+		}
+	}
+	return out.String()
 }
 
 func readTargetDryRunInput(path string, limit int64) ([]byte, error) {
