@@ -2,7 +2,6 @@ package config
 
 import (
 	"maps"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -41,43 +40,6 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 			!strings.Contains(err.Error(), `target "`+tc.target+`"`) {
 			t.Fatalf("ParseConfig() error = %v, want registry and target diagnostic", err)
 		}
-	}
-}
-
-// spec: marketplace-runtime-configuration/a-same-commit-indexing-change-refreshes-once
-func TestTargetProfileAssessmentBindingsRefreshClassification(t *testing.T) {
-	absent, err := ParseConfig([]byte(validConfigYAML()))
-	if err != nil {
-		t.Fatalf("ParseConfig() without bindings: %v", err)
-	}
-	bound, err := ParseConfig(targetProfileAssessmentConfig("      herdr-app: builtin:herdr-app\n"))
-	if err != nil {
-		t.Fatalf("ParseConfig() with binding: %v", err)
-	}
-	empty, err := ParseConfig(targetProfileAssessmentConfig(""))
-	if err != nil {
-		t.Fatalf("ParseConfig() with empty bindings: %v", err)
-	}
-
-	for _, tc := range []struct {
-		name      string
-		running   Config
-		candidate Config
-		want      []string
-	}{
-		{name: "binding added", running: absent, candidate: bound, want: []string{"src-test"}},
-		{name: "binding removed", running: bound, candidate: absent, want: []string{"src-test"}},
-		{name: "empty equals absent", running: absent, candidate: empty},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := Classify(tc.running, tc.running, tc.candidate)
-			if err != nil {
-				t.Fatalf("Classify() error = %v", err)
-			}
-			if !slices.Equal(got.IndexingChanged, tc.want) {
-				t.Fatalf("IndexingChanged = %v, want %v", got.IndexingChanged, tc.want)
-			}
-		})
 	}
 }
 

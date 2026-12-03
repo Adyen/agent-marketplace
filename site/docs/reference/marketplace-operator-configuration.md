@@ -18,7 +18,7 @@ A `serve` process running the worker role (`--role worker` or `--role all`) with
 Changes that apply while the server runs:
 
 - Adding a registry: it is recorded, observed, and indexed once like any new registry.
-- Changing a registry's indexing inputs runs exactly one refresh of that registry under the new settings, even when the tracked commit is unchanged. These inputs are `origin`, `ref`, `roots`, `acquisition`, `license`, `ca_file`, credential references, `policy_overrides`, `target_profile_assessments`, and the global `policy` and `acquisition_default` it inherits.
+- Changing a registry's indexing inputs runs exactly one refresh of that registry under the new settings, even when the tracked commit is unchanged. These inputs are `origin`, `ref`, `roots`, `acquisition`, `license`, `ca_file`, credential references, `policy_overrides`, and the global `policy` and `acquisition_default` it inherits.
 - Changing only a registry's `slug`, `aliases`, or `publisher` updates its metadata without acquisition; prior slugs are kept as aliases.
 - Removing a registry unlists it. It is no longer observed or refreshed, and its indexed revisions, assessments, and blobs are preserved. Adding it back relists it.
 - `refresh.interval` takes effect at each registry's next scheduled observation; by itself it requests no refresh.
@@ -217,6 +217,8 @@ The worker observes each registry's configured ref at a stable per-registry poin
 ### `registries[].target_profile_assessments`
 
 This mapping assigns a profile to matching Place packages in one registry. Each value is either `builtin:<target-id>` matching the map key, or a profile YAML path relative to the registry.
+
+A binding-only edit does not request a refresh. Restart a running worker to load the new binding, then run `serve reindex` for that registry.
 
 ```yaml
 target_profile_assessments:

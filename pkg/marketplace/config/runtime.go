@@ -49,8 +49,6 @@ type indexingGenerationProjection struct {
 	Credentials         indexingCredentialProjection `json:"credentials"`
 	PolicyOverrides     map[string]any               `json:"policy_overrides"`
 	Policy              indexingPolicyProjection     `json:"policy"`
-
-	TargetProfileAssessments map[string]string `json:"target_profile_assessments,omitempty"`
 }
 
 // IndexingGeneration identifies the canonical input that can change one
@@ -103,8 +101,6 @@ func IndexingGeneration(cfg Config, registry Registry) (string, error) {
 		Credentials:         credentials,
 		PolicyOverrides:     overrides,
 		Policy:              policy,
-
-		TargetProfileAssessments: registry.TargetProfileAssessments,
 	})
 	if err != nil {
 		return "", fmt.Errorf("marshal indexing generation: %w", err)
