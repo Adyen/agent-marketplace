@@ -1,6 +1,8 @@
 package targetprofile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"path"
@@ -31,6 +33,24 @@ type Source struct {
 	Root       string
 	InstanceID string
 	RegistryID string
+}
+
+// GitProfileIdentity derives the exact identity for profile bytes stored in a registry checkout.
+func GitProfileIdentity(targetID, origin, ref, profilePath string, data []byte) (Identity, error) {
+	canonicalOrigin, err := gitidentity.CanonicalV1(origin)
+	if err != nil {
+		return Identity{}, fmt.Errorf("%s: invalid registry origin: %w", identityInvalidCode, err)
+	}
+	digest := sha256.Sum256(data)
+	identity := Identity{
+		TargetID:       targetID,
+		SourceID:       "git:" + encodeComponent(canonicalOrigin) + "@" + encodeComponent(ref) + "#" + encodeComponent(profilePath),
+		RevisionDigest: "sha256:" + hex.EncodeToString(digest[:]),
+	}
+	if err := identity.Validate(); err != nil {
+		return Identity{}, err
+	}
+	return identity, nil
 }
 
 func (id Identity) Validate() error {

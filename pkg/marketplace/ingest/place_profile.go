@@ -2,7 +2,11 @@ package ingest
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/gitidentity"
@@ -53,10 +57,97 @@ func requirePlaceMirror(registry store.Registry) error {
 	return nil
 }
 
+type resolvedTargetProfileAssessment struct {
+	identity targetprofile.Identity
+	raw      []byte
+}
+
+func resolveTargetProfileAssessment(checkout *fsboundary.Dir, registry store.Registry, targetID, reference string) (resolvedTargetProfileAssessment, error) {
+	builtinID, builtin := strings.CutPrefix(reference, "builtin:")
+	var raw []byte
+	var identity targetprofile.Identity
+	var err error
+	if builtin {
+		raw, identity, err = targetprofile.BuiltinProfile(builtinID)
+		if err != nil {
+			return resolvedTargetProfileAssessment{}, err
+		}
+	} else {
+		raw, _, err = checkout.ReadFile(reference, targetprofile.MaxProfileBytes)
+		if err != nil {
+			return resolvedTargetProfileAssessment{}, fmt.Errorf("marketplace.profile.unavailable: read profile path %q: %w", reference, err)
+		}
+		identity, err = targetprofile.GitProfileIdentity(
+			targetID, registry.Origins[len(registry.Origins)-1], registry.Ref, reference, raw,
+		)
+		if err != nil {
+			return resolvedTargetProfileAssessment{}, err
+		}
+	}
+	if _, err := targetprofile.Parse(raw, identity); err != nil {
+		return resolvedTargetProfileAssessment{}, fmt.Errorf("verify assessment profile: %w", err)
+	}
+	return resolvedTargetProfileAssessment{identity: identity, raw: raw}, nil
+}
+
+func validateTargetProfileAssessmentReference(registry store.Registry, targetID, reference string) (string, error) {
+	if !nameutil.IsTargetIdentifier(targetID) {
+		return "", fmt.Errorf("registry %q target %q: invalid target identifier", registry.ID, targetID)
+	}
+	if strings.TrimSpace(reference) == "" {
+		return "", fmt.Errorf("registry %q target %q: marketplace.profile.unavailable: empty profile reference", registry.ID, targetID)
+	}
+	builtinID, builtin := strings.CutPrefix(reference, "builtin:")
+	if builtin {
+		if builtinID != targetID {
+			return "", fmt.Errorf("registry %q target %q: marketplace.profile.unavailable: built-in profile target %q does not match binding", registry.ID, targetID, builtinID)
+		}
+		return "", nil
+	}
+	if err := acquire.ValidateExactPath(reference); err != nil {
+		return "", fmt.Errorf("registry %q target %q: marketplace.profile.unavailable: %w", registry.ID, targetID, err)
+	}
+	return reference, nil
+}
+
 // PlaceCheckoutPaths returns the exact profile and package paths required by configured place selections for registry.
 func PlaceCheckoutPaths(cfg config.Config, registry store.Registry) ([]string, error) {
 	var paths []string
 	seen := make(map[string]struct{})
+	addPath := func(exact string) {
+		if exact == "" {
+			return
+		}
+		if _, ok := seen[exact]; ok {
+			return
+		}
+		seen[exact] = struct{}{}
+		paths = append(paths, exact)
+	}
+	bindings := cfg.TargetProfileAssessmentsFor(string(registry.ID))
+	for _, targetID := range slices.Sorted(maps.Keys(bindings)) {
+		if err := requirePlaceMirror(registry); err != nil {
+			return nil, err
+		}
+		reference := bindings[targetID]
+		profilePath, err := validateTargetProfileAssessmentReference(registry, targetID, reference)
+		if err != nil {
+			return nil, err
+		}
+		if builtinID, builtin := strings.CutPrefix(reference, "builtin:"); builtin {
+			if _, _, err := targetprofile.BuiltinProfile(builtinID); err != nil {
+				return nil, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+			}
+		}
+		scopes := []string{path.Join("packages", targetID)}
+		if profilePath != "" {
+			scopes = append(scopes, profilePath)
+		}
+		sort.Strings(scopes)
+		for _, exact := range scopes {
+			addPath(exact)
+		}
+	}
 	for _, selection := range cfg.HostPackageAssessmentProfiles {
 		if selection.RegistryID != string(registry.ID) {
 			continue
@@ -97,14 +188,7 @@ func PlaceCheckoutPaths(cfg config.Config, registry store.Registry) ([]string, e
 		}
 		packagePath := path.Join("packages", targetID, localKind, selection.Name)
 		for _, exact := range []string{profilePath, packagePath} {
-			if exact == "" {
-				continue
-			}
-			if _, ok := seen[exact]; ok {
-				continue
-			}
-			seen[exact] = struct{}{}
-			paths = append(paths, exact)
+			addPath(exact)
 		}
 	}
 	return paths, nil

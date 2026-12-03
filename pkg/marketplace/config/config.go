@@ -449,18 +449,19 @@ type Limits struct {
 
 // Registry is an approved registry repository.
 type Registry struct {
-	ID              string         `yaml:"id"`
-	Slug            string         `yaml:"slug"`
-	Aliases         []string       `yaml:"aliases"`
-	Origin          string         `yaml:"origin"`
-	Ref             string         `yaml:"ref"`
-	CAFile          string         `yaml:"ca_file,omitempty"`
-	Acquisition     string         `yaml:"acquisition"`
-	Publisher       Publisher      `yaml:"publisher"`
-	License         string         `yaml:"license"`
-	Roots           []RegistryRoot `yaml:"roots"`
-	Credentials     Credentials    `yaml:"credentials"`
-	PolicyOverrides map[string]any `yaml:"policy_overrides"`
+	ID                       string            `yaml:"id"`
+	Slug                     string            `yaml:"slug"`
+	Aliases                  []string          `yaml:"aliases"`
+	Origin                   string            `yaml:"origin"`
+	Ref                      string            `yaml:"ref"`
+	CAFile                   string            `yaml:"ca_file,omitempty"`
+	Acquisition              string            `yaml:"acquisition"`
+	Publisher                Publisher         `yaml:"publisher"`
+	License                  string            `yaml:"license"`
+	Roots                    []RegistryRoot    `yaml:"roots"`
+	TargetProfileAssessments map[string]string `yaml:"target_profile_assessments,omitempty"`
+	Credentials              Credentials       `yaml:"credentials"`
+	PolicyOverrides          map[string]any    `yaml:"policy_overrides"`
 }
 
 // Publisher records publisher metadata for a registry.
@@ -931,6 +932,7 @@ func validateRegistry(idx int, src Registry, policy Policy) []error {
 	if src.License != "" && len(policy.LicenseAllowlist) > 0 && !slices.Contains(policy.LicenseAllowlist, src.License) {
 		errs = append(errs, fmt.Errorf("registries[%d].license %q is not in policy.license_allowlist", idx, src.License))
 	}
+	errs = append(errs, validateTargetProfileAssessments(src)...)
 	if value, exists := src.PolicyOverrides["rejected_resources"]; exists {
 		mode, ok := value.(string)
 		if !ok || !slices.Contains(validRejectedResources, mode) {
