@@ -23,6 +23,14 @@ A collection with known members is an expandable parent row (`▼`/`▶`) in eve
 
 ## Inspection
 
+`d` switches the resource summary between the right side and below the list. The stacked summary shows Kind, Name, and Status, with action hints beside the fields when space permits. It saves the layout in `$XDG_STATE_HOME/agent-marketplace/tui.json` and restores it on the next launch. The full detail view keeps all fields.
+
+Each confirmed grouping or layout change saves only that preference, preserving the other preference last saved by another TUI window.
+
+![Side-by-side resource summary using synthetic fixtures](../images/tui-description-layout/side-by-side.png)
+
+![Stacked resource summary using synthetic fixtures](../images/tui-description-layout/stacked.png)
+
 `enter` inspects a resource:
 
 - Local resources open a file browser.
@@ -85,6 +93,7 @@ When sync, update, or a Marketplace install changes owned hooks, diagnostics ope
 | Install from an unconfigured source | `i` |
 | Open the resource's scope dialog, or the section bulk-toggle dialog on a section header | `space` |
 | Open View settings (grouping) | `v` |
+| Switch the resource summary layout | `d` |
 | View resource details or cached files | `enter` |
 | Collapse / expand a section or a collection/plugin parent row | `h` / `l` or left / right |
 | Toggle the current fold / collapse all / expand all | `za` / `zM` / `zR` |

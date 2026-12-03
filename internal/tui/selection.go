@@ -13,6 +13,7 @@ type previewSelectionView struct {
 	x0, y0   int
 	w, h     int
 	lines    []string
+	hintGaps map[int][2]int // local row -> artificial space before a stacked hint
 }
 
 type previewSelectionMouseMsg struct {
@@ -95,6 +96,19 @@ func (m Model) previewSelectionSnapshot(frame string) previewSelectionView {
 	rows := strings.Split(frame, "\n")
 	for y := y0; y < y0+h && y < len(rows); y++ {
 		snap.lines = append(snap.lines, ansi.Cut(rows[y], x0, x0+w))
+	}
+	if m.pane == paneList && m.descriptionLayout == descriptionLayoutStacked {
+		snap.hintGaps = make(map[int][2]int)
+		for y, line := range snap.lines[:min(3, len(snap.lines))] {
+			plain := strings.TrimRight(ansi.Strip(line), " ")
+			for _, hint := range []string{"space - Toggle", "enter - Full View"} {
+				if strings.HasSuffix(plain, hint) {
+					left := strings.TrimSuffix(plain, hint)
+					start := ansi.StringWidth(strings.TrimRight(left, " "))
+					snap.hintGaps[y] = [2]int{start, ansi.StringWidth(left)}
+				}
+			}
+		}
 	}
 	return snap
 }
@@ -193,6 +207,12 @@ func (s previewSelectionView) extract(anchor, end selectionCell) string {
 			cells, _ := splitDisplayCells(s.lines[local])
 			for _, c := range cells {
 				if c.col+c.width-1 < lo-s.x0 || c.col > hi-s.x0 {
+					continue
+				}
+				if gap, ok := s.hintGaps[local]; ok && c.col >= gap[0] && c.col < gap[1] {
+					if c.col == gap[0] {
+						line.WriteByte(' ')
+					}
 					continue
 				}
 				line.WriteString(c.text)

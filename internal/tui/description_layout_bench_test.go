@@ -1,6 +1,9 @@
 package tui
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func stackedBenchmarkModel(b *testing.B) Model {
 	b.Helper()
@@ -41,7 +44,33 @@ func BenchmarkToggleDescriptionLayoutDiskIO(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		next, _ := m.toggleDescriptionLayout()
+		next, cmd := m.toggleDescriptionLayout()
+		if cmd != nil {
+			b.Fatal("preference save failed")
+		}
+		m = next.(Model)
+	}
+}
+
+// Includes preference disk I/O and rebuilding a populated list's height cache.
+func BenchmarkToggleDescriptionLayoutPopulatedDiskIO(b *testing.B) {
+	b.Setenv("XDG_STATE_HOME", b.TempDir())
+	defer benchDiscardLogs()()
+	m := NewModel("/repo", b.TempDir())
+	m.width, m.height = 80, 24
+	for i := 0; i < 1000; i++ {
+		m.rows = append(m.rows, mkRow(fmt.Sprintf("resource-%04d-with-a-long-name", i), withGlobal))
+	}
+	m.filteredRows = m.rows
+	m.recomputeView()
+	m.cursor = len(m.flatItems) - 1
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		next, cmd := m.toggleDescriptionLayout()
+		if cmd != nil {
+			b.Fatal("preference save failed")
+		}
 		m = next.(Model)
 	}
 }

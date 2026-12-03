@@ -87,7 +87,8 @@ func (m Model) handleViewSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.pane = paneList
 		m.viewModal = viewModalState{}
 		if sel != original {
-			if err := saveViewPreferences(m.homeDir, sel, m.descriptionLayout); err != nil {
+			_, layout, _ := loadViewPreferences(m.homeDir)
+			if err := saveViewPreferences(m.homeDir, sel, layout); err != nil {
 				return m, viewPreferencesNotSavedToast(err)
 			}
 		}
@@ -116,7 +117,8 @@ func (m Model) toggleDescriptionLayout() (tea.Model, tea.Cmd) {
 	m.pendingClick = pendingClick{}
 	m.clampListOffset()
 	slog.Info("tui description layout changed", "layout", m.descriptionLayout)
-	if err := saveViewPreferences(m.homeDir, m.viewSettings, m.descriptionLayout); err != nil {
+	settings, _, _ := loadViewPreferences(m.homeDir)
+	if err := saveViewPreferences(m.homeDir, settings, m.descriptionLayout); err != nil {
 		slog.Warn("tui description layout preference could not be saved", "error", err)
 		return m, viewPreferencesNotSavedToast(err)
 	}

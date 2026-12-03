@@ -6,9 +6,32 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
+
+// spec: tui-rendering/toggle-between-summary-layouts
+func TestStackedLayoutClampsUsingFullListWidth(t *testing.T) {
+	var rows []row
+	for _, suffix := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		rows = append(rows, mkRow(strings.Repeat("long-name-", 4)+suffix, withGlobal))
+	}
+	m := newViewModel(t, rows)
+	m.width, m.height = 80, 24
+	m.descriptionLayout = descriptionLayoutStacked
+	m.cursor = len(m.flatItems) - 1
+	m.clampListOffset()
+	if m.listOffset != 0 {
+		t.Fatalf("all nine full-width list rows fit, but clamping hid %d items", m.listOffset)
+	}
+	view := ansi.Strip(m.viewContent())
+	for _, name := range []string{rows[0].Artifact.Name, rows[7].Artifact.Name} {
+		if !strings.Contains(view, name) {
+			t.Fatalf("stacked list lost fitting row %q:\n%s", name, view)
+		}
+	}
+}
 
 func detailLine(screen, text string) int {
 	for i, line := range strings.Split(ansi.Strip(screen), "\n") {
@@ -17,6 +40,23 @@ func detailLine(screen, text string) int {
 		}
 	}
 	return -1
+}
+
+// spec: tui-rendering/stacked-summary-lists-only-kind-name-and-status
+func TestStackedSummaryDescriptionAtMinimumSize(t *testing.T) {
+	m := newViewModel(t, []row{mkRow("layout-demo", withGlobal)})
+	m.width, m.height = 50, 12
+	m.descriptionLayout = descriptionLayoutStacked
+	m.rows[0].Artifact.Description = "Compact description"
+	m.filteredRows = m.rows
+	m.recomputeView()
+	m.cursor = len(m.flatItems) - 1
+	view := ansi.Strip(m.viewContent())
+	for _, want := range []string{"Kind:", "Name:", "Status:", "Compact description", "Full View"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("minimum-size stacked summary lost %q:\n%s", want, view)
+		}
+	}
 }
 
 // spec: tui-rendering/toggle-between-summary-layouts
@@ -109,6 +149,9 @@ func TestDescriptionLayoutToggleMovesSummaryAndPersists(t *testing.T) {
 	if restarted.descriptionLayout != descriptionLayoutStacked {
 		t.Fatalf("grouping save reset the layout to %q", restarted.descriptionLayout)
 	}
+	if restarted.viewSettings.GroupBy != axisSource {
+		t.Fatalf("grouping save did not persist Source: %+v", restarted.viewSettings)
+	}
 
 	next, _ = m.Update(keyPress('d'))
 	m = next.(Model)
@@ -120,6 +163,106 @@ func TestDescriptionLayoutToggleMovesSummaryAndPersists(t *testing.T) {
 	}
 	if strings.Contains(ansi.Strip(m.viewContent()), strings.Repeat("─", 20)) {
 		t.Fatalf("side-by-side layout should not draw the stacked separator:\n%s", ansi.Strip(m.viewContent()))
+	}
+}
+
+// spec: tui-rendering/toggle-between-summary-layouts
+func TestIndependentModelsSaveOnlyConfirmedPreference(t *testing.T) {
+	first := newViewModel(t, []row{mkRow("layout-demo", withGlobal)})
+	second := NewModel("/repo", first.homeDir)
+	first.pane, second.pane = paneList, paneList
+	next, _ := first.Update(keyPress('v'))
+	next, _ = next.Update(keyNamed("right"))
+	next, _ = next.Update(keyNamed("enter"))
+	first = next.(Model)
+	next, cmd := second.Update(keyPress('d'))
+	if cmd != nil {
+		t.Fatal("layout save failed")
+	}
+	second = next.(Model)
+	restarted := NewModel("/repo", first.homeDir)
+	if restarted.viewSettings.GroupBy != axisSource || restarted.descriptionLayout != descriptionLayoutStacked {
+		t.Fatalf("layout save overwrote grouping: %+v, %s", restarted.viewSettings, restarted.descriptionLayout)
+	}
+	next, _ = first.Update(keyPress('v'))
+	next, _ = next.Update(keyNamed("right"))
+	_, cmd = next.Update(keyNamed("enter"))
+	if cmd != nil {
+		t.Fatal("grouping save failed")
+	}
+	restarted = NewModel("/repo", second.homeDir)
+	if restarted.viewSettings.GroupBy != axisKind || restarted.descriptionLayout != descriptionLayoutStacked {
+		t.Fatalf("grouping save overwrote layout: %+v, %s", restarted.viewSettings, restarted.descriptionLayout)
+	}
+	// A layout action invoked while grouping is previewed must not accept it.
+	next, _ = restarted.Update(keyPress('v'))
+	next, _ = next.Update(keyNamed("right"))
+	preview := next.(Model)
+	_, cmd = preview.toggleDescriptionLayout()
+	if cmd != nil {
+		t.Fatal("preview layout save failed")
+	}
+	restarted = NewModel("/repo", second.homeDir)
+	if restarted.viewSettings.GroupBy != axisKind {
+		t.Fatalf("layout save accepted grouping preview: %+v", restarted.viewSettings)
+	}
+}
+
+// spec: tui-rendering/stacked-summary-lists-only-kind-name-and-status
+func TestNarrowStackedLongNameKeepsHintVisible(t *testing.T) {
+	m := newViewModel(t, []row{mkRow("zz-release-long-fixture-skill", withGlobal)})
+	m.width, m.height = 50, 12
+	m.descriptionLayout = descriptionLayoutStacked
+	m.cursor = len(m.flatItems) - 1
+	m.rows[0].Artifact.Description = "Compact description"
+	m.filteredRows = m.rows
+	m.recomputeView()
+	view := ansi.Strip(m.viewContent())
+	for _, want := range []string{"Name:", "Status:", "Compact description", "enter = full view"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q:\n%s", want, view)
+		}
+	}
+}
+
+// spec: tui-mouse-navigation/terminal-gestures-deliver-only-the-selected-text
+func TestStackedSelectionOmitsHintGutter(t *testing.T) {
+	m := newViewModel(t, []row{mkRow("layout-demo", withGlobal)})
+	m.width, m.height = 80, 24
+	m.descriptionLayout = descriptionLayoutStacked
+	m.cursor = len(m.flatItems) - 1
+	snap := m.previewSelectionSnapshot(m.viewContent())
+	got := snap.extract(selectionCell{snap.x0, snap.y0}, selectionCell{snap.x0 + snap.w - 1, snap.y0 + 2})
+	want := "Kind:   skill\nName:   layout-demo space - Toggle\nStatus: enabled enter - Full View"
+	if got != want {
+		t.Fatalf("copied text = %q, want %q", got, want)
+	}
+}
+
+// spec: tui-rendering/live-notifications-do-not-cover-detail-pane-content
+func TestStackedNotificationsPreserveFittingDescription(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {120, 34}} {
+		m := newViewModel(t, []row{mkRow("notification-detail", withGlobal)})
+		m.width, m.height = size[0], size[1]
+		m.descriptionLayout = descriptionLayoutStacked
+		m.cursor = len(m.flatItems) - 1
+		// Seven wrapped description rows fill the 80x24 summary exactly.
+		m.rows[0].Artifact.Description = strings.Repeat("description ", 37) + "FINAL-DESCRIPTION"
+		m.filteredRows = m.rows
+		m.recomputeView()
+		if !strings.Contains(ansi.Strip(m.viewContent()), "FINAL-DESCRIPTION") {
+			t.Fatal("fixture description did not fit")
+		}
+		for _, note := range []string{"alpha-note", "beta-note", "gamma-note"} {
+			next, _ := m.Update(toastMsg{text: note, duration: time.Minute})
+			m = next.(Model)
+			view := ansi.Strip(m.viewContent())
+			for _, want := range []string{note, "FINAL-DESCRIPTION", "quit"} {
+				if !strings.Contains(view, want) {
+					t.Fatalf("%v missing %q:\n%s", size, want, view)
+				}
+			}
+		}
 	}
 }
 

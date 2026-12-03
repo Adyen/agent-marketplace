@@ -67,15 +67,18 @@ func (m Model) clickTargetsNavigation(ev tea.Mouse) bool {
 	if m.belowMinimumTerminal() || m.palette.open || m.filterActive {
 		return false
 	}
-	listWidth := m.resourceListWidth()
-	if ev.X < 0 || ev.X >= listWidth {
-		return false
-	}
 	switch m.pane {
 	case paneList:
+		if ev.X < 0 || ev.X >= m.resourceListWidth() {
+			return false
+		}
 		top, height, ok := m.resourceListRows()
 		return ok && ev.Y >= top && ev.Y < top+height
 	case paneDetail:
+		treeWidth, _ := paneWidths(m.width)
+		if ev.X < 0 || ev.X >= treeWidth {
+			return false
+		}
 		return m.bundle != nil && ev.Y >= 1 && ev.Y < max(1, m.height-1)
 	}
 	return false

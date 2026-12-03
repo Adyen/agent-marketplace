@@ -2215,8 +2215,25 @@ func (m Model) mainPaneHeights(available int) (listHeight, separatorHeight, deta
 	if available >= 3 {
 		separatorHeight = 1
 	}
-	listHeight = (available - separatorHeight + 1) / 2
-	return listHeight, separatorHeight, available - separatorHeight - listHeight
+	// Notices take rows from the list first, rather than clipping a summary
+	// that fit before they arrived. Give narrow fallback hints enough room too.
+	unobstructed := m.height - 2
+	if m.searchRowVisible() {
+		unobstructed--
+	}
+	detailHeight = max(0, (unobstructed-1)/2)
+	if r, ok := m.selectedRow(); ok {
+		// Measure identity rows without rendering a second styled summary on
+		// every navigation event. Reserve a description row and fallback hint.
+		fields := "Kind:   " + r.KindLabel() +
+			"\nName:   " + sanitizeTerminalData(r.Artifact.Name, terminalSingleLine) +
+			"\nStatus: " + sanitizeTerminalData(r.StatusText(), terminalSingleLine)
+		fieldHeight := strings.Count(ansi.Wrap(fields, max(1, m.descriptionWidth()-1), ""), "\n") + 1
+		detailHeight = max(detailHeight, fieldHeight+3)
+	}
+	detailHeight = min(detailHeight, max(0, available-separatorHeight-1))
+	listHeight = available - separatorHeight - detailHeight
+	return listHeight, separatorHeight, detailHeight
 }
 
 func (m Model) resourceListWidth() int {
@@ -2388,7 +2405,7 @@ func (m *Model) clampListOffset() {
 		m.listOffset = m.cursor
 	}
 
-	listWidth, _ := paneWidths(m.width)
+	listWidth := m.resourceListWidth()
 	visibleHeight := m.listVisibleHeight()
 	heights := m.listHeightOffsets(listWidth)
 	// When every row fits, show the whole list. Keeping a reload anchor's

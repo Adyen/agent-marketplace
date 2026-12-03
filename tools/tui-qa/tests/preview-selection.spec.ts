@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, before } from "node:test";
 
 import {
@@ -14,6 +16,7 @@ import {
 } from "./helpers.js";
 
 const journey = defineFixture("preview-selection", ["tui"], 80, 24, { overflowStatus: true });
+const navigationJourney = defineFixture("stacked-layout-navigation", ["tui"], 80, 24, { overflowStatus: true, overflowCount: 7 });
 
 // The previous frame keeps the summary visible, so wait for its row to move.
 const waitForSummaryRow = async (terminal: TestTerminal, accept: (row: number) => boolean, want: string): Promise<void> => {
@@ -27,6 +30,8 @@ const waitForSummaryRow = async (terminal: TestTerminal, accept: (row: number) =
 };
 before(journey.setup);
 after(journey.cleanup);
+before(navigationJourney.setup);
+after(navigationJourney.cleanup);
 
 // spec: tui-mouse-navigation/terminal-gestures-deliver-only-the-selected-text
 // spec: tui-mouse-navigation/gestures-outside-selectable-text-do-not-copy
@@ -60,7 +65,19 @@ journey.test("right-pane drag highlights, copies on release, and leaves wheel an
     const status = await findTextRun(terminal, /Status:/);
     assert.equal(toggleHint.y, summary.y, "space hint should sit beside the Name row");
     assert.equal(fullViewHint.y, status.y, "enter hint should sit beside the Status row");
+    assert.equal(toggleHint.x + toggleHint.width, fullViewHint.x + fullViewHint.width, "stacked hints must share a right edge");
     assert.ok(fullViewHint.x > summary.x + summary.width, "enter hint should sit to the right of the fields");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(journey.current().stateDir, "tui.json"), "utf8")).descriptionLayout, "stacked");
+  });
+
+  const stackedRun = await findTextRun(terminal, /Name:\s+skill-00/);
+  const stackedStatus = await findTextRun(terminal, /Status:\s+enabled/);
+  const stackedHint = await findTextRun(terminal, /enter - Full View/);
+  const stackedCopied = "Name:   skill-00 space - Toggle\nStatus: enabled enter - Full View";
+  await step("stacked drag copies fields and hints without the layout gutter", () =>
+    terminal.write(drag(stackedRun.x, stackedRun.y, stackedHint.x + stackedHint.width - 1, stackedStatus.y)), async () => {
+    await waitForInverse(terminal, /Name:\s+skill-00/, 1);
+    await terminal.waitClipboard(stackedCopied);
   });
 
   await step("switch the resource summary back beside the list", () => terminal.write("d"), async () => {
@@ -98,5 +115,25 @@ journey.test("right-pane drag highlights, copies on release, and leaves wheel an
   await step("quit without further input", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
   });
-  assert.deepEqual(await clipboardWrites(terminal), [copied]);
+  assert.deepEqual(await clipboardWrites(terminal), [stackedCopied, copied]);
+});
+
+// spec: tui-rendering/toggle-between-summary-layouts
+navigationJourney.test("stacked navigation keeps every fitting resource visible", async (terminal) => {
+  await locate(terminal, "~ in sync").unique().expect();
+  await step("select the last resource", () => terminal.write("G"), async () => {
+    await locate(terminal, /Name:\s+alpha-skill/).unique().expect();
+  });
+  await step("stack the fully fitting list", () => terminal.write("d"), async () => {
+    await locate(terminal, "enter - Full View").expect();
+    const summary = await findTextRun(terminal, /Name:\s+alpha-skill/);
+    assert.ok(summary.y >= 12, `stacked summary should be in the lower half, got row ${summary.y}`);
+    await locate(terminal, /fixture\/beta-skill/).expect();
+    await locate(terminal, /fixture\/skill-00/).expect();
+    await locate(terminal, /fixture\/skill-06/).expect();
+    await locate(terminal, /fixture\/alpha-skill/).expect();
+  });
+  await step("quit", () => terminal.write("q"), async () => {
+    assert.equal((await waitForExit(terminal)).exitCode, 0);
+  });
 });

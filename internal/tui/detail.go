@@ -294,7 +294,7 @@ func renderDetail(m Model) string {
 		if toggleable {
 			hints = "space - Toggle\nenter - Full View"
 		}
-		hintColumn := styleDim.Render(hints)
+		hintColumn := styleDim.Align(lipgloss.Right).Width(lipgloss.Width(hints)).Render(hints)
 		if gap := contentWidth - lipgloss.Width(table) - lipgloss.Width(hintColumn); gap >= 2 {
 			table = lipgloss.JoinHorizontal(lipgloss.Bottom, table, strings.Repeat(" ", gap), hintColumn)
 			hintBesideFields = true
@@ -304,19 +304,25 @@ func renderDetail(m Model) string {
 	b.WriteString("\n")
 
 	if r.Artifact.Description != "" {
-		b.WriteString("\n")
+		if !compact {
+			b.WriteString("\n")
+		}
 		// Word-wrap the description
 		writeLine(value(safe(r.Artifact.Description)))
 	}
 	if collection, ok := r.Artifact.Resource.(*ir.Collection); ok {
 		if summary := collectionDetailSummary(collection); summary != "" {
-			b.WriteString("\n")
+			if !compact {
+				b.WriteString("\n")
+			}
 			writeLine(summary)
 		}
 	}
 
 	if r.IsMalformed {
-		b.WriteString("\n")
+		if !compact {
+			b.WriteString("\n")
+		}
 		writeLine(styleGlyphBroken.Render("Error: ") + value(safe(r.MalformedMsg)))
 	}
 
