@@ -333,6 +333,9 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("confirmed approval: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
+	if !strings.HasPrefix(stdout, "{\n  \"status\": \"approved\",\n  \"binding\": {\n") {
+		t.Fatalf("approval JSON is not two-space indented:\n%s", stdout)
+	}
 	var result targetApprovalResult
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("decode approval stdout %q: %v", stdout, err)

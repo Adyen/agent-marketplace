@@ -17,13 +17,14 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
           items: [
             { text: 'Install your first skill', link: `${docsPath}tutorials/install-your-first-skill` },
             { text: 'Install your first Marketplace skill', link: `${docsPath}tutorials/install-your-first-marketplace-skill` },
-            { text: 'Validate your first target package', link: `${docsPath}tutorials/validate-your-first-target-package` }
+            { text: 'Deploy your first target package', link: `${docsPath}tutorials/deploy-your-first-target-package` }
           ]
         },
         {
           text: 'Registry authors',
           items: [
-            { text: 'Create your first registry', link: `${docsPath}tutorials/create-your-first-registry` }
+            { text: 'Create your first registry', link: `${docsPath}tutorials/create-your-first-registry` },
+            { text: 'Validate your first target package', link: `${docsPath}tutorials/validate-your-first-target-package` }
           ]
         },
         {

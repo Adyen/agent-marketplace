@@ -155,7 +155,7 @@ logging: {level: debug, file: %q}
 		t.Helper()
 		args := []string{
 			"target", "dry-run", "--profile", profilePath,
-			"--source", source, "--import", manifestPath,
+			"--source", source, "--import", manifestPath, "--json",
 		}
 		if withDestination {
 			args = append(args, "--destination", destination)
