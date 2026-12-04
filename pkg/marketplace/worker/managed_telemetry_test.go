@@ -14,6 +14,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/job"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 )
@@ -24,12 +25,7 @@ func TestManagedRefreshRecordsWorkerTelemetry(t *testing.T) {
 	ctx := context.Background()
 	deps, _ := managedFixture(t)
 	deps.Metrics = NewMetrics()
-	repo, cleanup := createTestRepo(t)
-	defer cleanup()
-	commit, err := testCommit(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, commit := newManagedTelemetryRepo(t)
 
 	refresh := func(scope string, clone managedCloneFunc) error {
 		t.Helper()
@@ -124,12 +120,7 @@ func TestManagedRefreshRecordsMetricsForRegistryEnqueuedByAnotherWorker(t *testi
 	enqueuer.Metrics = nil
 	worker := enqueuer
 	worker.Metrics = NewMetrics()
-	repo, cleanup := createTestRepo(t)
-	defer cleanup()
-	commit, err := testCommit(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, commit := newManagedTelemetryRepo(t)
 
 	refresh := func(scope string, clone managedCloneFunc) error {
 		t.Helper()
@@ -174,12 +165,7 @@ func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 	ctx := context.Background()
 	deps, service := managedFixture(t)
 	deps.Metrics = NewMetrics()
-	repo, cleanup := createTestRepo(t)
-	defer cleanup()
-	commit, err := testCommit(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo, commit := newManagedTelemetryRepo(t)
 	if err := scheduleManaged(ctx, deps, "cleanup"); err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +216,337 @@ func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 		}
 	}
 	assertWorkerMetricsHaveSafeLabels(t, deps.Metrics, secret)
+}
+
+// spec: marketplace-worker-telemetry/database-managed-refresh-records-outcome-duration-and-index-timestamp
+// spec: marketplace-worker-telemetry/removed-or-deactivated-managed-registry-drops-per-registry-series
+func TestManagedTelemetryPublicationReadFailure(t *testing.T) {
+	for _, operation := range []string{"schedule", "reconcile"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := context.Background()
+			deps, _ := managedFixture(t)
+			deps.Metrics = NewMetrics()
+			id := store.RegistryID("src-test")
+			inactiveID := store.RegistryID("inactive")
+			indexedAt := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC)
+			deps.Metrics.TrackRegistry(id)
+			deps.Metrics.RecordSuccessfulIndex(id, indexedAt)
+			deps.Metrics.RecordRefreshOutcome(id, "failed")
+			deps.Metrics.RecordRefreshOutcome(id, "failed")
+			deps.Metrics.TrackRegistry(inactiveID)
+
+			var parent store.Job
+			if operation == "reconcile" {
+				var err error
+				parent, err = deps.MetadataStore.LeaseJob(ctx, "managed-reconcile", "worker", time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			base := deps.MetadataStore.(*sqlite.Store)
+			deps.MetadataStore = &managedPublicationReader{Store: base, err: errors.New("publication read failed")}
+
+			switch operation {
+			case "schedule":
+				if err := scheduleManaged(ctx, deps, "publication-read-failure"); err != nil {
+					t.Fatalf("scheduleManaged: %v", err)
+				}
+			case "reconcile":
+				if err := processManagedReconcile(ctx, deps, parent, "worker"); err != nil {
+					t.Fatalf("processManagedReconcile: %v", err)
+				}
+			}
+
+			child, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "child", time.Minute)
+			if err != nil {
+				t.Fatalf("lease managed refresh after %s: %v", operation, err)
+			}
+			var payload managedRefreshPayload
+			if err := json.Unmarshal(child.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload.RegistryID != id {
+				t.Fatalf("managed refresh registry ID = %q, want %q", payload.RegistryID, id)
+			}
+			if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", map[string]string{"registry": string(id)}); got != unixSeconds(indexedAt) {
+				t.Fatalf("index timestamp after publication read failure = %v, want %v", got, unixSeconds(indexedAt))
+			}
+			if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", map[string]string{"registry": string(id)}); got != 2 {
+				t.Fatalf("failure streak after publication read failure = %v, want 2", got)
+			}
+			assertNoWorkerRegistrySeries(t, deps.Metrics, string(inactiveID))
+		})
+	}
+}
+
+// spec: marketplace-worker-telemetry/database-managed-refresh-records-outcome-duration-and-index-timestamp
+func TestManagedTelemetryIgnoresStalePublicationSample(t *testing.T) {
+	previous := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	actual := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC)
+	newer := time.Date(2025, 2, 3, 4, 5, 6, 0, time.UTC)
+	for _, tc := range []struct {
+		name              string
+		observed          time.Time
+		readErr           error
+		concurrentSuccess bool
+		want              int64
+	}{
+		{name: "older publication cannot replace concurrent success", observed: actual, concurrentSuccess: true, want: newer.Unix()},
+		{name: "missing publication cannot reset concurrent success", readErr: store.ErrNotFound, concurrentSuccess: true, want: newer.Unix()},
+		{name: "authoritative publication", observed: actual, want: actual.Unix()},
+		{name: "missing publication resets timestamp", readErr: store.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			deps, _ := managedFixture(t)
+			deps.Metrics = NewMetrics()
+			id := store.RegistryID("src-test")
+			deps.Metrics.TrackRegistry(id)
+			deps.Metrics.RecordSuccessfulIndex(id, previous)
+			publicationReader := &managedPublicationReader{
+				Store:       deps.MetadataStore.(*sqlite.Store),
+				publication: store.RegistryPublication{Occurrence: store.RegistryOccurrence{OccurredAt: tc.observed}},
+				err:         tc.readErr,
+			}
+			if tc.concurrentSuccess {
+				publicationReader.beforeRead = func() {
+					deps.Metrics.RecordSuccessfulIndex(id, newer)
+				}
+			}
+			deps.MetadataStore = publicationReader
+
+			if err := scheduleManaged(ctx, deps, "stale-publication-sample"); err != nil {
+				t.Fatalf("scheduleManaged: %v", err)
+			}
+			if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", map[string]string{"registry": string(id)}); got != float64(tc.want) {
+				t.Fatalf("index timestamp after %s = %v, want %v", tc.name, got, tc.want)
+			}
+			if _, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute); err != nil {
+				t.Fatalf("lease scheduled refresh after stale sample: %v", err)
+			}
+		})
+	}
+}
+
+// spec: marketplace-worker-telemetry/database-managed-refresh-records-outcome-duration-and-index-timestamp
+func TestManagedPreflightReadFailureRecordsTrackedRegistry(t *testing.T) {
+	for _, tracked := range []bool{true, false} {
+		name := "untracked"
+		if tracked {
+			name = "tracked"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			deps, _ := managedFixture(t)
+			deps.Metrics = NewMetrics()
+			if err := scheduleManaged(ctx, deps, "preflight-read-failure"); err != nil {
+				t.Fatal(err)
+			}
+			j, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := store.RegistryID("src-test")
+			indexedAt := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC)
+			if tracked {
+				deps.Metrics.RecordSuccessfulIndex(id, indexedAt)
+			} else {
+				deps.Metrics.RemoveRegistry(string(id))
+			}
+			managedConfigErr := errors.New("managed configuration read failed")
+			deps.MetadataStore = &managedConfigurationReader{
+				Store: deps.MetadataStore.(*sqlite.Store),
+				err:   managedConfigErr,
+			}
+			cloneCalled := false
+			err = processManagedRefresh(ctx, deps, j, "worker", func(context.Context, string, string, acquire.Credentials, acquire.Limits, time.Duration, ...string) (*acquire.Result, error) {
+				cloneCalled = true
+				return nil, nil
+			})
+			if !errors.Is(err, managedConfigErr) {
+				t.Fatalf("processManagedRefresh error = %v, want managed configuration read failure", err)
+			}
+			if cloneCalled {
+				t.Fatal("clone called after managed preflight failed")
+			}
+			if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": "reconciliation", "outcome": "failed"}); got != 1 {
+				t.Fatalf("failed managed refresh aggregate = %v, want 1", got)
+			}
+			if tracked {
+				if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", map[string]string{"registry": string(id)}); got != 1 {
+					t.Fatalf("tracked registry failure streak = %v, want 1", got)
+				}
+				if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", map[string]string{"registry": string(id)}); got != unixSeconds(indexedAt) {
+					t.Fatalf("tracked registry index timestamp = %v, want %v", got, unixSeconds(indexedAt))
+				}
+			} else {
+				assertNoWorkerRegistrySeries(t, deps.Metrics, string(id))
+			}
+			failed, err := deps.MetadataStore.GetJob(ctx, j.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failed.Status != store.JobStatusFailed {
+				t.Fatalf("managed refresh job status = %q, want failed", failed.Status)
+			}
+		})
+	}
+}
+
+// spec: marketplace-worker-telemetry/per-registry-consecutive-refresh-failures-alert-identifies-the-failing-registry
+func TestStaticObservationReadFailureRecordsConfiguredRegistry(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		registryID string
+		configured bool
+		remove     bool
+	}{
+		{name: "configured", registryID: "src-test", configured: true},
+		{name: "unknown", registryID: "unconfigured"},
+		{name: "removed during read", registryID: "src-test", configured: true, remove: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newObservationFixture(t, 1)
+			f.deps.Metrics = NewMetrics()
+			if err := initializeObservationState(f.ctx, f.deps, f.cfg); err != nil {
+				t.Fatal(err)
+			}
+			id := store.RegistryID(test.registryID)
+			if test.configured {
+				assertNoWorkerMetricSeries(t, f.deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", string(id))
+			}
+			payload, err := json.Marshal(refreshPayload{
+				RegistryID: test.registryID, Generation: "generation", Trigger: "source-change",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			queued := store.Job{
+				ID:   "observation-read-failure-" + store.JobID(test.registryID),
+				Kind: "refresh", Payload: payload, MaxAttempts: 1,
+				IdempotencyKey: "observation-read-failure-" + test.registryID,
+			}
+			if err := f.deps.MetadataStore.EnqueueJob(f.ctx, queued); err != nil {
+				t.Fatal(err)
+			}
+			j, err := f.deps.MetadataStore.LeaseJobByID(f.ctx, queued.ID, "static-worker", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readErr := errors.New("observation read failed")
+			f.deps.MetadataStore = &observationFailureReader{
+				MetadataStore: f.deps.MetadataStore,
+				err:           readErr,
+				beforeRead: func(readID store.RegistryID) {
+					if readID != id {
+						t.Fatalf("observation read ID = %q, want %q", readID, id)
+					}
+					if test.remove {
+						f.deps.Metrics.RemoveRegistry(string(id))
+					}
+				},
+			}
+			if err := processRefreshJob(f.ctx, f.deps, j, "static-worker"); !errors.Is(err, readErr) {
+				t.Fatalf("processRefreshJob error = %v, want observation read failure", err)
+			}
+			if got := workerMetricValue(t, f.deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": "source-change", "outcome": "failed"}); got != 1 {
+				t.Fatalf("failed static refresh aggregate = %v, want 1", got)
+			}
+			failed, err := f.deps.MetadataStore.GetJob(f.ctx, j.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failed.Status != store.JobStatusFailed {
+				t.Fatalf("static refresh job status = %q, want failed", failed.Status)
+			}
+			if test.configured && !test.remove {
+				if got := workerMetricValue(t, f.deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", map[string]string{"registry": string(id)}); got != 1 {
+					t.Fatalf("configured registry failure streak = %v, want 1", got)
+				}
+				assertNoWorkerMetricSeries(t, f.deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", string(id))
+			} else {
+				assertNoWorkerRegistrySeries(t, f.deps.Metrics, string(id))
+			}
+		})
+	}
+}
+
+type managedPublicationReader struct {
+	*sqlite.Store
+	publication store.RegistryPublication
+	err         error
+	beforeRead  func()
+}
+
+func (s *managedPublicationReader) CurrentRegistryPublication(ctx context.Context, id store.RegistryID) (store.RegistryPublication, error) {
+	if s.beforeRead != nil {
+		s.beforeRead()
+	}
+	if s.err != nil {
+		return store.RegistryPublication{}, s.err
+	}
+	return s.publication, nil
+}
+
+type managedConfigurationReader struct {
+	*sqlite.Store
+	err error
+}
+
+func (s *managedConfigurationReader) CurrentManagedConfiguration(context.Context, store.MarketplaceID) (store.ManagedChange, error) {
+	return store.ManagedChange{}, s.err
+}
+
+type observationFailureReader struct {
+	store.MetadataStore
+	err        error
+	beforeRead func(store.RegistryID)
+}
+
+func (s *observationFailureReader) GetRegistryObservation(ctx context.Context, id store.RegistryID) (store.RegistryObservation, error) {
+	if s.beforeRead != nil {
+		s.beforeRead(id)
+	}
+	return store.RegistryObservation{}, s.err
+}
+
+func assertNoWorkerRegistrySeries(t *testing.T, metrics *Metrics, id string) {
+	t.Helper()
+	for _, family := range collectWorkerMetrics(t, metrics) {
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "registry" && label.GetValue() == id {
+					t.Fatalf("%s unexpectedly has a series for registry %q", family.GetName(), id)
+				}
+			}
+		}
+	}
+}
+
+func assertNoWorkerMetricSeries(t *testing.T, metrics *Metrics, name, id string) {
+	t.Helper()
+	for _, family := range collectWorkerMetrics(t, metrics) {
+		if family.GetName() != name {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			if workerMetricHasLabels(metric, map[string]string{"registry": id}) {
+				t.Fatalf("%s unexpectedly has a series for registry %q", family.GetName(), id)
+			}
+		}
+	}
+}
+
+func newManagedTelemetryRepo(t *testing.T) (string, string) {
+	t.Helper()
+	isolateWorkerGit(t)
+	repo, cleanup := createTestRepo(t)
+	t.Cleanup(cleanup)
+	commit, err := testCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, commit
 }
 
 // spec: marketplace-worker-telemetry/per-registry-consecutive-refresh-failures-alert-identifies-the-failing-registry

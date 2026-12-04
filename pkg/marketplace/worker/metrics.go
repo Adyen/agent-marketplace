@@ -32,7 +32,13 @@ type Metrics struct {
 	consecutiveProbeFailures   *prometheus.GaugeVec
 	consecutiveRefreshFailures *prometheus.GaugeVec
 	registryMu                 sync.Mutex
-	trackedRegistries          map[string]struct{}
+	trackedRegistries          map[string]time.Time
+}
+
+type managedIndexSample struct {
+	previous  time.Time
+	indexedAt time.Time
+	readOK    bool
 }
 
 func NewMetrics() *Metrics {
@@ -81,7 +87,7 @@ func NewMetrics() *Metrics {
 			Name: "agent_marketplace_registry_consecutive_refresh_failures",
 			Help: "Consecutive registry refresh failures.",
 		}, []string{"registry"}),
-		trackedRegistries: make(map[string]struct{}),
+		trackedRegistries: make(map[string]time.Time),
 	}
 	for _, outcome := range observationOutcomes {
 		metrics.sourceObservations.WithLabelValues(outcome)
@@ -145,19 +151,32 @@ func (m *Metrics) RecordSuccessfulIndex(id store.RegistryID, indexedAt time.Time
 	if _, tracked := m.trackedRegistries[string(id)]; !tracked {
 		return
 	}
-	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
+	m.setRegistryIndexLocked(string(id), indexedAt)
+}
+
+func (m *Metrics) registryIndexAt(id store.RegistryID) time.Time {
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	return m.trackedRegistries[string(id)]
 }
 
 func (m *Metrics) TrackRegistry(id store.RegistryID) {
+	m.trackRegistry(id, true)
+}
+
+func (m *Metrics) trackRegistry(id store.RegistryID, initializeIndex bool) {
 	if m == nil {
 		return
 	}
 	m.registryMu.Lock()
 	defer m.registryMu.Unlock()
 	m.ensureRegistryLocked(string(id))
+	if initializeIndex {
+		m.lastSuccessfulIndex.WithLabelValues(string(id))
+	}
 }
 
-func (m *Metrics) SyncRegistries(active map[store.RegistryID]time.Time) {
+func (m *Metrics) syncManagedRegistries(active map[store.RegistryID]managedIndexSample) {
 	if m == nil {
 		return
 	}
@@ -168,9 +187,14 @@ func (m *Metrics) SyncRegistries(active map[store.RegistryID]time.Time) {
 			m.removeRegistryLocked(id)
 		}
 	}
-	for id, indexedAt := range active {
+	for id, sample := range active {
 		m.ensureRegistryLocked(string(id))
-		m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
+		current := m.trackedRegistries[string(id)]
+		if sample.readOK && (current.Equal(sample.previous) || sample.indexedAt.After(current)) {
+			m.setRegistryIndexLocked(string(id), sample.indexedAt)
+		} else {
+			m.lastSuccessfulIndex.WithLabelValues(string(id))
+		}
 	}
 }
 
@@ -246,9 +270,13 @@ func (m *Metrics) ensureRegistryLocked(id string) {
 	if _, exists := m.trackedRegistries[id]; exists {
 		return
 	}
-	m.trackedRegistries[id] = struct{}{}
-	m.lastSuccessfulIndex.WithLabelValues(id).Set(0)
+	m.trackedRegistries[id] = time.Time{}
 	m.consecutiveRefreshFailures.WithLabelValues(id).Set(0)
+}
+
+func (m *Metrics) setRegistryIndexLocked(id string, indexedAt time.Time) {
+	m.trackedRegistries[id] = indexedAt
+	m.lastSuccessfulIndex.WithLabelValues(id).Set(unixSeconds(indexedAt))
 }
 
 func (m *Metrics) removeRegistryLocked(id string) {

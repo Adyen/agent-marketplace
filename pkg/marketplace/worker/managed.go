@@ -107,22 +107,27 @@ func syncManagedMetrics(ctx context.Context, deps Deps, view admin.View) error {
 	if !ok {
 		return store.ErrTopology
 	}
-	active := make(map[store.RegistryID]time.Time)
+	active := make(map[store.RegistryID]managedIndexSample)
 	for _, registry := range view.Snapshot.Registries {
 		if !registry.Active() {
 			continue
 		}
+		sample := managedIndexSample{previous: deps.Metrics.registryIndexAt(registry.ID)}
 		publication, err := publications.CurrentRegistryPublication(ctx, registry.ID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("load managed registry publication %q: %w", registry.ID, err)
+		switch {
+		case err == nil:
+			sample.indexedAt = publication.Occurrence.OccurredAt
+			sample.readOK = true
+		case errors.Is(err, store.ErrNotFound):
+			sample.readOK = true
+		default:
+			if ctx.Err() == nil {
+				slog.WarnContext(ctx, "managed registry publication timestamp unavailable", "registry", registry.ID)
+			}
 		}
-		if err == nil {
-			active[registry.ID] = publication.Occurrence.OccurredAt
-		} else {
-			active[registry.ID] = time.Time{}
-		}
+		active[registry.ID] = sample
 	}
-	deps.Metrics.SyncRegistries(active)
+	deps.Metrics.syncManagedRegistries(active)
 	return nil
 }
 
@@ -219,7 +224,8 @@ func managedPreflight(ctx context.Context, deps Deps, j store.Job, worker string
 	}
 	view, err := managedView(ctx, deps)
 	if err != nil {
-		return view, admin.Registry{}, err
+		// The payload ID is for tracked metrics only; no registry was verified.
+		return view, admin.Registry{ID: p.RegistryID}, err
 	}
 	if p.PolicyRevision != view.Snapshot.PolicyRevision {
 		return view, admin.Registry{}, ErrManagedSuperseded
