@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   openResourceAction: [row: Row]
   openInspection: [row: Row]
+  selectRow: [rowId: string]
 }>()
 
 type ButtonRef = { $el: HTMLElement } | HTMLElement | null
@@ -119,6 +120,42 @@ defineExpose({
               </UButton>
             </div>
           </div>
+          <section v-if="selected.requires.length > 0" aria-label="Requires" class="gui-inspector__section">
+            <h3 class="gui-caps">Requires</h3>
+            <ul class="gui-inspector__prerequisite-list">
+              <li v-for="(requirement, index) in selected.requires" :key="`${requirement.kind}/${requirement.name}/${index}`">
+                <div class="gui-inspector__prerequisite">
+                  <span>{{ kindName(requirement.kind) }}</span>
+                  <button
+                    v-if="requirement.rowId"
+                    type="button"
+                    class="gui-inspector__prerequisite-link mono"
+                    @click="emit('selectRow', requirement.rowId)"
+                  >{{ requirement.name }}</button>
+                  <span v-else class="gui-inspector__prerequisite-name mono">{{ requirement.name }}</span>
+                  <span class="gui-tag gui-inspector__prerequisite-status">{{ requirement.state }}</span>
+                </div>
+                <p v-if="requirement.hint" class="gui-inspector__prerequisite-hint">{{ requirement.hint }}</p>
+              </li>
+            </ul>
+          </section>
+          <section v-if="selected.requiredBy.length > 0" aria-label="Required by" class="gui-inspector__section">
+            <h3 class="gui-caps">Required by</h3>
+            <ul class="gui-inspector__prerequisite-list">
+              <li v-for="(dependent, index) in selected.requiredBy" :key="`${dependent.kind}/${dependent.name}/${index}`">
+                <div class="gui-inspector__prerequisite">
+                  <span>{{ kindName(dependent.kind) }}</span>
+                  <button
+                    v-if="dependent.rowId"
+                    type="button"
+                    class="gui-inspector__prerequisite-link mono"
+                    @click="emit('selectRow', dependent.rowId)"
+                  >{{ dependent.name }}</button>
+                  <span v-else class="gui-inspector__prerequisite-name mono">{{ dependent.name }}</span>
+                </div>
+              </li>
+            </ul>
+          </section>
         </template>
         <div v-else class="gui-inspector__empty">
           <GuiIcon name="file" />

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
@@ -117,9 +118,14 @@ func TestRemoveHookRefusalPreservesConfiguration(t *testing.T) {
 }
 
 // spec: resource-removal/missing-hook-evidence-prevents-removal-with-active-native-hooks
+// spec: resource-removal/enabled-removal-of-a-requires-held-marketplace-prerequisite
 func TestRemoveMarketplaceHookRefusalPreservesPins(t *testing.T) {
-	for _, collection := range []bool{false, true} {
-		t.Run(fmt.Sprintf("collection=%v", collection), func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		collection   bool
+		requiresHeld bool
+	}{{name: "direct"}, {name: "collection", collection: true}, {name: "requires-held", requiresHeld: true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			home := isolateConsumerPipeline(t)
 			t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 			fake := newLayerMarketplaceServer(t)
@@ -144,7 +150,10 @@ func TestRemoveMarketplaceHookRefusalPreservesPins(t *testing.T) {
 				}),
 			}
 			kind, name := "hook", "guard"
-			if collection {
+			if tc.requiresHeld {
+				setSkillWithRequires(t, fake, registry, "parent", []any{"hook:guard"})
+				kind, name = "skill", "parent"
+			} else if tc.collection {
 				fake.addCollection(t, registry, "team", []hccartifact.CollectionMemberEntry{{
 					RegistryID: string(registry.ID), Kind: "hook", Name: "guard", Revision: artifact.Manifest.ContentDigest,
 				}})
@@ -154,9 +163,43 @@ func TestRemoveMarketplaceHookRefusalPreservesPins(t *testing.T) {
 			repo := t.TempDir()
 			t.Chdir(repo)
 			configPath := config.ProjectConfigPath(repo)
-			writeFile(t, configPath, "apiVersion: agent-marketplace/v4\nharnesses: [claude]\n")
+			configText := "apiVersion: agent-marketplace/v4\nharnesses: [claude]\n"
+			if tc.requiresHeld {
+				configText += "requires: {expand: true}\n"
+			}
+			writeFile(t, configPath, configText)
 			if _, err := mutateRollbackMarketplace(configPath, config.MarketplaceEntry{URL: fake.URL, InstanceID: fake.instanceID}, pins, nil); err != nil {
 				t.Fatal(err)
+			}
+			if tc.requiresHeld {
+				lockPath := filepath.Join(repo, ".agents", "lock.yaml")
+				doc := layerMarketplaceLockDoc(t, lockPath)
+				parent := marketplaceLockResource(doc, "skill", "parent")
+				if parent == nil {
+					t.Fatalf("held fixture lock missing parent: %#v", doc)
+				}
+				held := *parent
+				hookPin := layerPreparePins(t, fake, "hook", "guard")[0]
+				held.RegistryName = hookPin.RegistrySlug
+				held.RegistryID = hookPin.RegistryID
+				held.Kind = hookPin.Kind
+				held.Name = hookPin.Name
+				held.Revision = hookPin.Revision
+				held.ContentDigest = lockfile.Digest(hookPin.Digest)
+				held.ArchiveDigest = lockfile.Digest(archiveDigest)
+				held.Acquisition = hookPin.Acquisition
+				held.RegistryCommit = hookPin.RegistryCommit
+				held.RegistryManifestDigest = lockfile.Digest(hookPin.RegistryManifestDigest)
+				held.SourcePath = hookPin.LockSourcePath
+				held.SelectedBy = []lockfile.MarketplaceSelectionLock{{
+					RegistryID: parent.RegistryID, Kind: "skill", Name: "parent", Revision: parent.ContentDigest,
+				}}
+				doc.Marketplaces[0].Resources = append(doc.Marketplaces[0].Resources, held)
+				encoded, err := lockfile.Encode(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, lockPath, string(encoded))
 			}
 			result := Sync(context.Background(), ResolveOptions{Workspace: mustWorkspace(t, repo)})
 			if len(result.Errors) != 0 {
@@ -178,7 +221,9 @@ func TestRemoveMarketplaceHookRefusalPreservesPins(t *testing.T) {
 				t.Fatal(err)
 			}
 			resourceKind := ir.KindHook
-			if collection {
+			if tc.requiresHeld {
+				name = "guard"
+			} else if tc.collection {
 				resourceKind = ir.KindCollection
 			}
 			opts := RemoveOptions{

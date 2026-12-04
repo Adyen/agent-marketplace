@@ -377,3 +377,60 @@ describe('search result installation counts', () => {
     expect(() => search(Number.MAX_SAFE_INTEGER + 1)).toThrow(ApiValidationError)
   })
 })
+
+describe('resource revision prerequisites', () => {
+  const digest = 'sha256:' + 'a'.repeat(64)
+  const requires = [
+    { kind: 'skill', name: 'lint', resolved: { registry: 'team-tools', kind: 'skill', name: 'lint' } },
+    { kind: 'command', name: 'fmt', registry: 'upstream/tools', path: 'commands/fmt' },
+    { kind: 'subagent', name: 'helper' },
+  ]
+  const requiredBy = [{ registry: 'team-tools', kind: 'collection', name: 'bundle' }]
+
+  // spec: marketplace-web-ui/requires-entries-carry-one-badge-each
+  it('carries requires entries with every optional field through normalization', () => {
+    expect(normalizeResourceRevision(revisionPayload(digest, { requires })).requires).toEqual(requires)
+  })
+
+  // spec: marketplace-web-ui/required-by-shows-dependents-none-or-unknown
+  it('carries required_by relations through normalization', () => {
+    expect(normalizeResourceRevision(revisionPayload(digest, { requires: [], required_by: requiredBy })).required_by).toEqual(requiredBy)
+  })
+
+  // spec: marketplace-web-ui/absent-prerequisite-data-shows-no-sections
+  it('keeps absent fields absent and empty arrays empty', () => {
+    const absent = normalizeResourceRevision(revisionPayload(digest))
+    expect(absent.requires).toBeUndefined()
+    expect(absent.required_by).toBeUndefined()
+    const empty = normalizeResourceRevision(revisionPayload(digest, { requires: [], required_by: [] }))
+    expect(empty.requires).toEqual([])
+    expect(empty.required_by).toEqual([])
+  })
+
+  it.each([
+    ['an unsupported requirement kind', { requires: [{ kind: 'collection', name: 'bundle' }] }, /requires\[0\]\.kind is unsupported/],
+    ['a requirement without a name', { requires: [{ kind: 'skill' }] }, /requires\[0\]\.name/],
+    ['a non-array requires value', { requires: 'lint' }, /requires must be an array/],
+    ['a non-array required_by value', { required_by: 'lint' }, /required_by must be an array/],
+    ['a resolved relation without a registry', { requires: [{ kind: 'skill', name: 'lint', resolved: { kind: 'skill', name: 'lint' } }] }, /requires\[0\]\.resolved\.registry/],
+    ['a dependent without a kind', { required_by: [{ registry: 'team-tools', name: 'bundle' }] }, /required_by\[0\]\.kind/],
+  ])('rejects %s', (_label, overrides, error) => {
+    expect(() => normalizeResourceRevision(revisionPayload(digest, overrides))).toThrow(error)
+  })
+
+  it('normalizes complete prerequisite and dependent lists beyond the former client cap', () => {
+    const requirements = Array.from({ length: 257 }, (_, index) => ({ kind: 'skill', name: `required-${index}` }))
+    const requiredBy = Array.from({ length: 257 }, (_, index) => ({ registry: `registry-${index}`, kind: 'skill', name: `dependent-${index}` }))
+    const normalized256 = normalizeResourceRevision(revisionPayload(digest, { requires: requirements.slice(0, 256), required_by: requiredBy.slice(0, 256) }))
+    expect(normalized256.requires).toHaveLength(256)
+    expect(normalized256.required_by).toHaveLength(256)
+    const normalized = normalizeResourceRevision(revisionPayload(digest, { requires: requirements, required_by: requiredBy }))
+    expect(normalized.requires).toHaveLength(257)
+    expect(normalized.required_by).toHaveLength(257)
+
+    const malformedRequirement = [...requirements, { kind: 'collection', name: 'unsupported' }]
+    const malformedDependent = [...requiredBy, { registry: 'registry-last', kind: 'unsupported', name: 'invalid' }]
+    expect(() => normalizeResourceRevision(revisionPayload(digest, { requires: malformedRequirement }))).toThrow(/requires\[257\]\.kind is unsupported/)
+    expect(() => normalizeResourceRevision(revisionPayload(digest, { required_by: malformedDependent }))).toThrow(/required_by\[257\]\.kind is unsupported/)
+  })
+})
