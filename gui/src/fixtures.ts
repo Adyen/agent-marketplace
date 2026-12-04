@@ -54,6 +54,10 @@ export function row(name: string, overrides: Partial<Row> = {}): Row {
     inspectable: false,
     installedFiles: false,
     resourceAction: 'none',
+    implied: false,
+    hasUnmetPrerequisites: false,
+    requires: [],
+    requiredBy: [],
     ...overrides,
   }
 }

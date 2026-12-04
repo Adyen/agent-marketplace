@@ -139,6 +139,7 @@ type snapshotLoadedMsg struct {
 	driftAssessment        driftAssessment
 	catalogs               map[string][]catalog.Entry
 	resolved               []resolver.ResolvedArtifact
+	impliedPreview         []resolver.ResolvedArtifact
 	mergedCfg              *config.Config
 	provisionalCfg         *config.Config
 	provisionalRows        []row
@@ -170,6 +171,7 @@ func snapshotMsgFromCore(s session.Snapshot, stages <-chan snapshotLoadedMsg) sn
 		driftAssessment:      s.DriftAssessment,
 		catalogs:             s.Catalogs,
 		resolved:             s.Resolved,
+		impliedPreview:       s.ImpliedPreview,
 		mergedCfg:            s.MergedCfg,
 		provisionalCfg:       s.ProvisionalCfg,
 		provisionalRows:      s.ProvisionalRows,
@@ -281,6 +283,7 @@ func snapshotCoreFromMsg(m snapshotLoadedMsg) session.Snapshot {
 		DriftAssessment:      m.driftAssessment,
 		Catalogs:             m.catalogs,
 		Resolved:             m.resolved,
+		ImpliedPreview:       m.impliedPreview,
 		MergedCfg:            m.mergedCfg,
 		ProvisionalCfg:       m.provisionalCfg,
 		ProvisionalRows:      m.provisionalRows,

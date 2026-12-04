@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // newSpinnerTestModel returns a minimal Model with the spinner initialised,
@@ -102,33 +103,33 @@ func TestFooterNoSpinnerWhenIdle(t *testing.T) {
 	}
 }
 
-func TestFooterKeepsToastWithinNarrowTerminal(t *testing.T) {
+func TestFooterControlsFitNarrowTerminal(t *testing.T) {
 	m := newSpinnerTestModel()
 	m.width = 12
-	m.toast = "a long error toast"
-	m.toastExp = time.Now().Add(time.Minute)
 
 	footer := renderFooter(m)
 	if got := lipgloss.Width(footer); got > m.width {
 		t.Fatalf("footer width = %d, want <= %d: %q", got, m.width, footer)
 	}
-	if lipgloss.Width(footer) != m.width {
-		t.Fatalf("narrow footer width = %d, want exactly %d: %q", lipgloss.Width(footer), m.width, footer)
+	if !strings.Contains(ansi.Strip(footer), "q quit") {
+		t.Fatalf("narrow footer lost its quit control: %q", footer)
 	}
 }
 
-func TestFooterRightAlignsToastWhenContentFits(t *testing.T) {
+func TestNotificationStripKeepsToastOutOfFooter(t *testing.T) {
 	m := newSpinnerTestModel()
-	m.width = 80
-	m.toast = "saved"
-	m.toastExp = time.Now().Add(time.Minute)
+	m.width, m.height = 80, 24
+	next, _ := m.Update(toastMsg{text: "saved", duration: time.Minute})
+	m = next.(Model)
 
-	footer := renderFooter(m)
-	toast := styleToast.Render(m.toast)
-	if !strings.HasSuffix(footer, toast) {
-		t.Fatalf("footer should end with toast %q, got %q", toast, footer)
+	view := strings.Split(ansi.Strip(m.viewContent()), "\n")
+	if len(view) != m.height || !strings.Contains(view[1], "saved") {
+		t.Fatalf("notification did not get its own strip row:\n%s", strings.Join(view, "\n"))
 	}
-	if got := lipgloss.Width(footer); got > m.width {
+	if strings.Contains(view[len(view)-1], "saved") || !strings.Contains(view[len(view)-1], "quit") {
+		t.Fatalf("notification was duplicated into the footer or footer controls were lost:\n%s", strings.Join(view, "\n"))
+	}
+	if got := lipgloss.Width(view[len(view)-1]); got > m.width {
 		t.Fatalf("footer width = %d, want <= %d", got, m.width)
 	}
 }

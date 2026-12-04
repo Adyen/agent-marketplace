@@ -184,6 +184,8 @@ journey.test("startup progressively browses the complete Marketplace catalog wit
 });
 
 // spec: tui-startup/search-during-loading-and-clear-restore-complete-browsing
+// spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
+// spec: tui-feedback/truncation-remains-non-error-and-bounded-at-minimum-width
 searchJourney.test("search and clear preserve browse inventory while a later page is held", async (terminal) => {
   const fixture = searchJourney.current();
   await step("startup reports progress before the first browse page", () => {}, async () => {
@@ -204,20 +206,37 @@ searchJourney.test("search and clear preserve browse inventory while a later pag
   await step("type a query that exceeds the per-endpoint search limit", () => terminal.write("browse-resource"), async () => {
     await locate(terminal, "browse-resource").expect();
   });
-  await step("the limited search and browse loading feedback remain visible", () => terminal.write("\r"), async () => {
+  await step("the search guidance and browse loading feedback remain visible", () => terminal.write("\r"), async () => {
     await locate(terminal, "50 matches · esc clear").expect();
     await locate(terminal, /Marketplace: 1 loading/).unique().expect();
     await locate(terminal, "browse-resource-00").expect();
   });
-  await step("a wider footer keeps both search and browse progress visible", () => terminal.resize(120, 24), async () => {
+  await step("a wider footer keeps explicit search guidance and browse progress visible", () => terminal.resize(120, 24), async () => {
     await locate(terminal, /Marketplace: 1 loading/).unique().expect();
-    await locate(terminal, /Marketplace: 1 limited/).unique().expect();
+    await locate(terminal, "Marketplace search: showing 50 of 61 matches — refine search").unique().expect();
+  });
+  await step("inspect the truncated search endpoint", () => terminal.write("e"), async () => {
+    await locate(terminal, "Marketplace search truncated (1)").unique().expect();
+    await locate(terminal, "market: showing 50 of 61 matches").unique().expect();
+    await locate(terminal, "Refine your search query to narrow results.").unique().expect();
+  });
+  await step("dismiss diagnostics and retain search guidance", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Marketplace search truncated").expect({ not: true });
+    await locate(terminal, "Marketplace search: showing 50 of 61 matches — refine search").unique().expect();
+  });
+  await step("the minimum-width footer keeps its floor and compact search hint", () => terminal.resize(50, 12), async () => {
+    await locate(terminal, /: (commands|cmds) · \? help · q quit/).unique().expect();
+    await locate(terminal, "50/61 refine").unique().expect();
+  });
+  await step("widen before continuing browse assertions", () => terminal.resize(120, 24), async () => {
+    await locate(terminal, "Marketplace search: showing 50 of 61 matches — refine search").unique().expect();
+    await locate(terminal, "50 matches · esc clear").unique().expect();
   });
   fixture.marketplaceReleaseBrowsePages?.();
   await step("the held page arrives without replacing the query", () => {}, async () => {
     await locate(terminal, /Marketplace: 1 loading/).unique().expect({ not: true });
     await locate(terminal, "61 matches · esc clear").expect();
-    await locate(terminal, /Marketplace: 1 limited/).unique().expect();
+    await locate(terminal, "Marketplace search: showing 50 of 61 matches — refine search").unique().expect();
   });
   await step("clear search and restore the complete browse list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "61 matches · esc clear").expect({ not: true });

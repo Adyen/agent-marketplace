@@ -211,7 +211,15 @@ func (p *PreparedMarketplaceInstall) Preview() string {
 }
 
 func (p *PreparedMarketplaceInstall) RequiresRiskAcceptance() bool {
-	return p != nil && p.plan != nil && len(marketplaceInstallSummary(p.plan).Findings) > 0
+	return p.RiskFindingCount() > 0
+}
+
+// RiskFindingCount returns the number of findings that require acceptance.
+func (p *PreparedMarketplaceInstall) RiskFindingCount() int {
+	if p == nil || p.plan == nil {
+		return 0
+	}
+	return len(marketplaceInstallSummary(p.plan).Findings)
 }
 
 // PrepareMarketplaceInstall resolves and verifies an exact Marketplace install
@@ -396,11 +404,13 @@ func CommitPreparedMarketplaceInstall(ctx context.Context, prepared *PreparedMar
 		return nil, err
 	}
 	identities := marketplaceInstallIdentities(prepared.plan)
+	var syncRes ResolveResult
 	var synced SyncResult
 	_, err = MutateMarketplaceLayer(ctx, prepared.options.RepoRoot, prepared.options.LocalConfigDir, prepared.configPath, installScopeSource(prepared.options.Scope), func(m *MarketplaceLayerMutation) error {
 		return m.IncludePins(commitEntry, pins)
 	}, func() ([]error, error) {
 		syncOpts := append(silentSyncOptsForInstall(prepared.options), withMarketplaceInstall(prepared.plan, installScopeSource(prepared.options.Scope)), withMarketplaceMode(marketplaceInstallResolveMode(prepared.plan, ec.Merged)))
+		syncOpts = append(syncOpts, withSyncResultCapture(&syncRes))
 		var syncErr error
 		synced, syncErr = syncAfterInstall(ctx, prepared.options, identities, syncOpts...)
 		return synced.Warnings, syncErr
@@ -412,11 +422,13 @@ func CommitPreparedMarketplaceInstall(ctx context.Context, prepared *PreparedMar
 	for _, identity := range identities {
 		installed = append(installed, identity.name)
 	}
+	alsoSelected, preview := relatedRequirementArtifacts(syncRes, identities)
 	return &InstallResult{
 		Report:    synced.Report,
 		Installed: installed, IsCollection: len(prepared.plan.CollectionMembers) > 0,
 		CollectionLabel: prepared.plan.Pin.Name, MarketplacePreview: prepared.preview,
 		MarketplaceSummary: marketplaceInstallSummary(prepared.plan), RequirementWarnings: synced.Warnings,
+		AlsoSelected: alsoSelected, ImpliedPreview: preview,
 	}, err
 }
 

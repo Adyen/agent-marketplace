@@ -76,7 +76,9 @@ func commitDiscoveryInstall(ctx context.Context, operation operationID, options 
 func (m Model) startDiscoveryInstall(r row, s scope) (tea.Model, tea.Cmd) {
 	options, err := discoveryInstallOptions(m.repoRoot, r, s)
 	if err != nil {
-		return m, func() tea.Msg { return toastMsg{text: err.Error(), duration: 3 * time.Second} }
+		return m, func() tea.Msg {
+			return toastMsg{text: err.Error(), historyText: "Marketplace install could not start", duration: 3 * time.Second}
+		}
 	}
 	options.DependencyReconcile = m.dependencyLifecycle.InstallReconcile
 	operation, ok := m.beginOperation(operationMutation)
@@ -110,9 +112,13 @@ func (m *Model) finishMarketplaceInstallReload(generation requestGeneration, err
 		if m.marketplaceInstallIsSource {
 			message = "Source install reload failed: " + err.Error()
 		}
+		history := "Marketplace install reload failed"
+		if m.marketplaceInstallIsSource {
+			history = "Source install reload failed"
+		}
 		m.marketplaceInstallIsSource = false
 		m.finishMutationReview()
-		m.pushToast(message, 5*time.Second)
+		m.pushToastWithHistory(message, history, 5*time.Second)
 		return toastExpiryCmd(5 * time.Second)
 	}
 	m.recordOperationSuccess(operationMutation)
@@ -130,8 +136,8 @@ func (m *Model) finishMarketplaceInstallReload(generation requestGeneration, err
 }
 
 func (m *Model) resizeMarketplaceConsentViewport(reset bool) {
-	m.marketplaceConsentViewport.SetWidth(max(1, m.width))
-	m.marketplaceConsentViewport.SetHeight(max(1, m.height-3))
+	m.marketplaceConsentViewport.SetWidth(modalInnerWidth(*m))
+	m.marketplaceConsentViewport.SetHeight(max(1, m.height-modalFrameRows-2))
 	m.marketplaceConsentViewport.SetContent(ansi.Hardwrap(m.marketplaceInstallPreview, m.marketplaceConsentViewport.Width(), true))
 	if reset {
 		m.marketplaceConsentViewport.GotoTop()
@@ -140,6 +146,7 @@ func (m *Model) resizeMarketplaceConsentViewport(reset bool) {
 
 func (m *Model) setMarketplaceConsentPreview(preview string) {
 	m.marketplaceInstallPreview = sanitizeTerminalData(preview, terminalMarkdownBody)
+	m.marketplaceConsentFindingCount = m.marketplacePreparedInstall.RiskFindingCount()
 	m.resizeMarketplaceConsentViewport(true)
 }
 
@@ -150,12 +157,24 @@ func (m *Model) clearMarketplaceConsent() {
 	m.marketplaceInstallIsSource = false
 	m.marketplacePreparedInstall = nil
 	m.marketplaceInstallPreview = ""
+	m.marketplaceConsentFindingCount = 0
 	m.marketplaceConsentViewport.SetContent("")
 	m.marketplaceConsentViewport.GotoTop()
 }
 
 func renderMarketplaceConsent(m Model) string {
-	return styleConfirmTitle.Render("Verified Marketplace install") + "\nInstall this exact verified revision?\n" + m.marketplaceConsentViewport.View()
+	t := m.currentTheme()
+	finding := "security findings"
+	if m.marketplaceConsentFindingCount == 1 {
+		finding = "security finding"
+	}
+	title := warnBoldStyle(t).Render(fmt.Sprintf("%d %s", m.marketplaceConsentFindingCount, finding))
+	return modalFrame(m, t.warn, title, []string{
+		"Review before installing this revision.",
+		m.marketplaceConsentViewport.View(),
+	}, []footerHint{
+		{"[Y]", "Install"}, {"[N]", "Cancel"}, {"Esc", "back"}, {"↑↓", ""}, {"Ctrl+C", "quit"},
+	})
 }
 
 func (m Model) handleMarketplaceConsentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -494,6 +513,21 @@ func marketplaceEndpointIdentity(endpoint config.MarketplaceEntry) string {
 		url = normalized
 	}
 	return url + "\x00" + endpoint.InstanceID
+}
+
+func marketplaceSearchTruncated(outcome marketplace.DiscoveryOutcome) bool {
+	return outcome.Truncated && outcome.Err == nil && len(outcome.Items) < outcome.Total
+}
+
+func (m Model) marketplaceSearchTruncationCounts() (count, shown, total int) {
+	for _, outcome := range m.discoveryOutcomes {
+		if marketplaceSearchTruncated(outcome) {
+			count++
+			shown += len(outcome.Items)
+			total += outcome.Total
+		}
+	}
+	return count, shown, total
 }
 
 func (m *Model) setProvisionalRows(rows []row) {

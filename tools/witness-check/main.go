@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -33,7 +35,33 @@ type event struct {
 
 func main() {
 	require := flag.String("require", "", "comma-separated top-level tests that must pass, instead of the CLI guard's witnesses")
+	windows := flag.Bool("windows-contribution", false, "run the native Windows contribution witnesses")
 	flag.Parse()
+	if *windows {
+		requireSet := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "require" {
+				requireSet = true
+			}
+		})
+		if requireSet {
+			fmt.Fprintln(os.Stderr, "witness-check: -windows-contribution cannot be combined with -require")
+			os.Exit(1)
+		}
+		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+			fmt.Fprintln(os.Stderr, "witness-check: native Windows amd64 is required")
+			os.Exit(1)
+		}
+		fmt.Printf("witness-check: %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		err := runWindowsPackages(windowsPackages, os.Stdout, func(pkg string) *exec.Cmd {
+			return exec.Command("go", "test", "-json", "-count=1", "-run=.", "-skip=^$", pkg)
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "witness-check:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	var required []string
 	for _, name := range strings.Split(*require, ",") {
 		if name = strings.TrimSpace(name); name != "" {
@@ -47,6 +75,13 @@ func main() {
 }
 
 func check(in io.Reader, out io.Writer, required []string) error {
+	return checkPackage(in, out, required, "")
+}
+
+func checkPackage(in io.Reader, out io.Writer, required []string, scope string) error {
+	if scope != "" && len(required) == 0 {
+		return fmt.Errorf("no required tests declared for %s", scope)
+	}
 	results := make(map[string]string)
 	buffered := make(map[string][]string)
 	// A package that started but never reported a result was killed or its
@@ -57,6 +92,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 	skipReasons := make(map[string]string)
 	witnesses := slices.Clone(required)
 	var failedPackages []string
+	childProblems := make(map[string]string)
+	var scopeStarted, scopePassed bool
+	var malformed bool
 	events := 0
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
@@ -64,6 +102,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 		var e event
 		if line := scanner.Bytes(); len(line) == 0 || line[0] != '{' || json.Unmarshal(line, &e) != nil || e.Action == "" {
 			_, _ = fmt.Fprintf(out, "%s\n", line)
+			if scope != "" && len(line) > 0 && line[0] == '{' {
+				malformed = true
+			}
 			continue
 		}
 		events++
@@ -77,6 +118,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 			}
 		case e.Action == "start" && e.Test == "":
 			unfinished[e.Package] = true
+			if e.Package == scope {
+				scopeStarted = true
+			}
 		case e.Action == "output":
 			buffered[key] = append(buffered[key], e.Output)
 			if required == nil && e.Package == guardPackage && e.Test == guardTest {
@@ -86,6 +130,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 			}
 		case (e.Action == "pass" || e.Action == "skip") && e.Test == "":
 			delete(unfinished, e.Package)
+			if e.Package == scope {
+				scopePassed = e.Action == "pass"
+			}
 		case e.Action == "fail" && e.Test == "":
 			delete(unfinished, e.Package)
 			failedPackages = append(failedPackages, e.Package)
@@ -93,7 +140,13 @@ func check(in io.Reader, out io.Writer, required []string) error {
 			if e.Action == "fail" {
 				_, _ = io.WriteString(out, strings.Join(buffered[key], ""))
 			}
-			if (required != nil || e.Package == guardPackage) && !strings.Contains(e.Test, "/") {
+			if scope != "" && e.Package == scope && strings.Contains(e.Test, "/") && (e.Action == "skip" || e.Action == "fail") {
+				parent, _, _ := strings.Cut(e.Test, "/")
+				if slices.Contains(required, parent) {
+					childProblems[e.Test] = e.Action
+				}
+			}
+			if (scope == "" || e.Package == scope) && (required != nil || e.Package == guardPackage) && !strings.Contains(e.Test, "/") {
 				results[e.Test] = e.Action
 				if e.Action == "skip" {
 					skipReasons[e.Test] = strings.TrimSpace(strings.Join(buffered[key], ""))
@@ -108,6 +161,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 	if events == 0 {
 		return fmt.Errorf("no go test -json events; run tests with -json")
 	}
+	if malformed {
+		return fmt.Errorf("malformed go test -json event in %s", scope)
+	}
 	if len(failedPackages) > 0 {
 		return fmt.Errorf("test packages failed: %s", strings.Join(failedPackages, ", "))
 	}
@@ -118,6 +174,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 		}
 		slices.Sort(packages)
 		return fmt.Errorf("test packages started but never reported a result: %s", strings.Join(packages, ", "))
+	}
+	if scope != "" && (!scopeStarted || !scopePassed) {
+		return fmt.Errorf("package %s did not start and pass", scope)
 	}
 	if required == nil {
 		if got := results[guardTest]; got != "pass" {
@@ -130,6 +189,9 @@ func check(in io.Reader, out io.Writer, required []string) error {
 	slices.Sort(witnesses)
 	witnesses = slices.Compact(witnesses)
 	var problems []string
+	for name, action := range childProblems {
+		problems = append(problems, name+": "+action)
+	}
 	for _, name := range witnesses {
 		if got := results[name]; got != "pass" {
 			problem := name + ": " + stateLabel(got)
@@ -140,6 +202,7 @@ func check(in io.Reader, out io.Writer, required []string) error {
 		}
 	}
 	if len(problems) > 0 {
+		slices.Sort(problems)
 		return fmt.Errorf("behavior witnesses without a passing run:\n  %s", strings.Join(problems, "\n  "))
 	}
 	label := "behavior witnesses"

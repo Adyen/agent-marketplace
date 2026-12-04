@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -14,8 +13,7 @@ type previewSelectionView struct {
 	x0, y0   int
 	w, h     int
 	lines    []string
-	maskX    int
-	maskY1   int
+	hintGaps map[int][2]int // local row -> artificial space before a stacked hint
 }
 
 type previewSelectionMouseMsg struct {
@@ -38,19 +36,26 @@ func (m Model) previewSelectionRegion() (x0, y0, w, h int, ok bool) {
 	if m.belowMinimumTerminal() || m.palette.open {
 		return 0, 0, 0, 0, false
 	}
-	listWidth, rightWidth := paneWidths(m.width)
 	switch m.pane {
 	case paneList:
-		layout := screenLayoutFor(m.height, m.searchRowVisible())
-		if !layout.header || layout.mainHeight <= 0 || rightWidth < 2 {
+		layout := m.screenLayout()
+		if !layout.header || layout.mainHeight <= 0 {
 			return 0, 0, 0, 0, false
 		}
-		y0 := 1
-		if layout.search {
-			y0++
+		if m.descriptionLayout == descriptionLayoutStacked {
+			listHeight, separatorHeight, detailHeight := m.mainPaneHeights(layout.mainHeight)
+			if detailHeight <= 0 || m.width < 2 {
+				return 0, 0, 0, 0, false
+			}
+			return 1, layout.listTop() + listHeight + separatorHeight, m.width - 1, detailHeight, true
 		}
-		return listWidth + 1, y0, rightWidth - 1, layout.mainHeight, true
+		listWidth, rightWidth := paneWidths(m.width)
+		if rightWidth < 2 {
+			return 0, 0, 0, 0, false
+		}
+		return listWidth + 1, layout.listTop(), rightWidth - 1, layout.mainHeight, true
 	case paneDetail:
+		listWidth, rightWidth := paneWidths(m.width)
 		return listWidth, 0, rightWidth - 1, max(1, m.height-1), true
 	case paneErrors:
 		return 0, 0, m.width, m.height - 1, true
@@ -64,11 +69,13 @@ func (m Model) previewSelectionIdentity() string {
 	}
 	switch m.pane {
 	case paneList:
+		x0, y0, w, h, _ := m.previewSelectionRegion()
 		key := ""
 		if r, ok := m.selectedRow(); ok {
 			key = rowKey(r)
 		}
-		return "list\x00" + strconv.Itoa(m.width) + "\x00" + strconv.Itoa(m.height) + "\x00" + key
+		return "list\x00" + strconv.Itoa(m.width) + "\x00" + strconv.Itoa(m.height) + "\x00" +
+			strconv.Itoa(x0) + "\x00" + strconv.Itoa(y0) + "\x00" + strconv.Itoa(w) + "\x00" + strconv.Itoa(h) + "\x00" + key
 	case paneDetail:
 		return "detail\x00" + strconv.Itoa(m.width) + "\x00" + strconv.Itoa(m.height) + "\x00" +
 			m.detailKey + "\x00" + m.detailSelectedPath + "\x00" + strconv.Itoa(m.detailViewport.YOffset())
@@ -80,9 +87,9 @@ func (m Model) previewSelectionIdentity() string {
 }
 
 func (m Model) previewSelectionSnapshot(frame string) previewSelectionView {
-	snap := previewSelectionView{identity: m.previewSelectionIdentity(), maskX: -1}
+	snap := previewSelectionView{identity: m.previewSelectionIdentity()}
 	if snap.identity == "" {
-		return previewSelectionView{maskX: -1}
+		return previewSelectionView{}
 	}
 	x0, y0, w, h, _ := m.previewSelectionRegion()
 	snap.x0, snap.y0, snap.w, snap.h = x0, y0, w, h
@@ -90,20 +97,24 @@ func (m Model) previewSelectionSnapshot(frame string) previewSelectionView {
 	for y := y0; y < y0+h && y < len(rows); y++ {
 		snap.lines = append(snap.lines, ansi.Cut(rows[y], x0, x0+w))
 	}
-	if toasts := m.layeredToasts(); len(toasts) > 0 && m.pane == paneList {
-		stack := toastStackLayer(toasts)
-		snap.maskX = max(0, m.width-lipgloss.Width(stack))
-		snap.maskY1 = 1 + lipgloss.Height(stack)
+	if m.pane == paneList && m.descriptionLayout == descriptionLayoutStacked {
+		snap.hintGaps = make(map[int][2]int)
+		for y, line := range snap.lines[:min(3, len(snap.lines))] {
+			plain := strings.TrimRight(ansi.Strip(line), " ")
+			for _, hint := range []string{"space - Toggle", "enter - Full View"} {
+				if strings.HasSuffix(plain, hint) {
+					left := strings.TrimSuffix(plain, hint)
+					start := ansi.StringWidth(strings.TrimRight(left, " "))
+					snap.hintGaps[y] = [2]int{start, ansi.StringWidth(left)}
+				}
+			}
+		}
 	}
 	return snap
 }
 
 func (s previewSelectionView) contains(x, y int) bool {
 	return s.identity != "" && x >= s.x0 && x < s.x0+s.w && y >= s.y0 && y < s.y0+s.h
-}
-
-func (s previewSelectionView) masked(x, y int) bool {
-	return s.maskX >= 0 && x >= s.maskX && y >= 1 && y < s.maskY1
 }
 
 func (s previewSelectionView) onErrorsText(x, y int) bool {
@@ -124,8 +135,7 @@ func (s previewSelectionView) clamp(x, y int) selectionCell {
 
 func (s previewSelectionView) equivalent(o previewSelectionView) bool {
 	if s.identity != o.identity || s.x0 != o.x0 || s.y0 != o.y0 ||
-		s.w != o.w || s.h != o.h || s.maskX != o.maskX || s.maskY1 != o.maskY1 ||
-		len(s.lines) != len(o.lines) {
+		s.w != o.w || s.h != o.h || len(s.lines) != len(o.lines) {
 		return false
 	}
 	for i := range s.lines {
@@ -196,8 +206,13 @@ func (s previewSelectionView) extract(anchor, end selectionCell) string {
 			lo, hi := cols(y)
 			cells, _ := splitDisplayCells(s.lines[local])
 			for _, c := range cells {
-				gx := s.x0 + c.col
-				if c.col+c.width-1 < lo-s.x0 || c.col > hi-s.x0 || s.masked(gx, y) {
+				if c.col+c.width-1 < lo-s.x0 || c.col > hi-s.x0 {
+					continue
+				}
+				if gap, ok := s.hintGaps[local]; ok && c.col >= gap[0] && c.col < gap[1] {
+					if c.col == gap[0] {
+						line.WriteByte(' ')
+					}
 					continue
 				}
 				line.WriteString(c.text)
@@ -234,7 +249,7 @@ func (m Model) applyPreviewSelection(content string) string {
 		cells, tail := splitDisplayCells(lines[y])
 		var b strings.Builder
 		for _, c := range cells {
-			if c.col+c.width-1 < lo || c.col > hi || snap.masked(c.col, y) {
+			if c.col+c.width-1 < lo || c.col > hi {
 				b.WriteString(c.raw)
 				continue
 			}
@@ -256,7 +271,7 @@ func (m *Model) invalidateStaleSelection() {
 
 func (m Model) handlePreviewSelection(msg previewSelectionMouseMsg) (tea.Model, tea.Cmd) {
 	snap := msg.snap
-	if next, cmd, handled := m.routeNavigationClick(msg.msg, snap); handled {
+	if next, cmd, handled := m.routeNavigationClick(msg.msg); handled {
 		return next, cmd
 	}
 	if snap.identity == "" || snap.identity != m.previewSelectionIdentity() {
@@ -274,7 +289,7 @@ func (m Model) handlePreviewSelection(msg previewSelectionMouseMsg) (tea.Model, 
 		if !m.previewSel.copied {
 			m.previewSel = previewSelection{}
 		}
-		if ev.Mod != 0 || !snap.contains(ev.X, ev.Y) || snap.masked(ev.X, ev.Y) {
+		if ev.Mod != 0 || !snap.contains(ev.X, ev.Y) {
 			return m, nil
 		}
 		if m.pane == paneErrors && !snap.onErrorsText(ev.X, ev.Y) {

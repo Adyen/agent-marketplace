@@ -26,6 +26,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
@@ -70,6 +71,71 @@ func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
 		case <-deadline:
 			t.Fatal("snapshot reload did not issue Marketplace search")
 		}
+	}
+}
+
+// spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
+func TestTruncatedMarketplaceSearchDiagnostics(t *testing.T) {
+	m := newTestModel()
+	m.width, m.height = 120, 24
+	m.loading = false
+	m.driftAssessment = driftReady
+	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{
+		{
+			Endpoint:  config.MarketplaceEntry{URL: "https://first.example", Alias: "first"},
+			Items:     make([]mpapi.ResourceListItem, 50),
+			Total:     142,
+			Truncated: true,
+		},
+		{
+			Endpoint:  config.MarketplaceEntry{URL: "https://second.example", Alias: "second"},
+			Items:     make([]mpapi.ResourceListItem, 8),
+			Total:     17,
+			Truncated: true,
+		},
+		{
+			Endpoint: config.MarketplaceEntry{URL: "https://complete.example", Alias: "complete"},
+			Items:    make([]mpapi.ResourceListItem, 4),
+			Total:    4,
+		},
+	}
+	m.browseOutcomes = []marketplace.DiscoveryOutcome{{
+		Endpoint:  config.MarketplaceEntry{URL: "https://browse.example", Alias: "browse-only"},
+		Items:     make([]mpapi.ResourceListItem, 50),
+		Total:     100,
+		Truncated: true,
+	}}
+	m.rebuildDiscoveryErrors()
+	assertFooterFits(t, renderFooter(m), m.width, "e errors")
+
+	if !m.actionEligible(actionDiagnostics) {
+		t.Fatal("the palette hid diagnostics for truncated Marketplace search")
+	}
+	updated, _ := m.Update(keyPress('e'))
+	m = updated.(Model)
+	if m.pane != paneErrors {
+		t.Fatalf("e did not open diagnostics for truncated Marketplace search: pane=%v", m.pane)
+	}
+	output := ansi.Strip(m.View().Content)
+	for _, want := range []string{
+		"Marketplace search truncated (2)",
+		"first: showing 50 of 142 matches",
+		"second: showing 8 of 17 matches",
+		"Refine your search query to narrow results.",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("diagnostics omitted %q: %q", want, output)
+		}
+	}
+	for _, absent := range []string{"browse-only", "complete"} {
+		if strings.Contains(output, absent) {
+			t.Fatalf("diagnostics included non-search truncation %q: %q", absent, output)
+		}
+	}
+	if len(m.errs) != 0 || len(m.warnings) != 0 || len(m.marketplaceDiscoveryErrors()) != 0 ||
+		m.driftAssessment != driftReady || !m.driftReport.InSync() {
+		t.Fatalf("truncation changed error or drift state: errors=%v warnings=%v marketplace errors=%v assessment=%v drift=%+v",
+			m.errs, m.warnings, m.marketplaceDiscoveryErrors(), m.driftAssessment, m.driftReport)
 	}
 }
 
@@ -736,6 +802,7 @@ func TestHostileMarketplaceDiscoveryRenderingUsesTerminalSanitizer(t *testing.T)
 	}
 }
 
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
 func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 	m := newTestModel()
 	m.width, m.height = 50, 12
@@ -763,11 +830,12 @@ func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 
 	initial := m.View().Content
 	assertTerminalBounds(t, initial, 50, 12)
-	if strings.Contains(initial, "security:") || strings.Contains(initial, "provenance:") {
+	plainInitial := ansi.Strip(initial)
+	if strings.Contains(plainInitial, "security:") || strings.Contains(plainInitial, "provenance:") {
 		t.Fatalf("long preview did not start at the top:\n%s", initial)
 	}
-	for _, required := range []string{"Verified Marketplace install", "Install this exact verified revision?", "↑/↓/page", "y install", "n/esc cancel", "^C quit"} {
-		if !strings.Contains(initial, required) {
+	for _, required := range []string{"0 security findings", "Review before installing this revision.", "↑↓", "[Y] Install", "[N] Cancel"} {
+		if !strings.Contains(plainInitial, required) {
 			t.Fatalf("initial consent omitted %q:\n%s", required, initial)
 		}
 	}
@@ -792,9 +860,10 @@ func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 		m = updated.(Model)
 	}
 	scrolled := m.View().Content
+	plainScrolled := ansi.Strip(scrolled)
 	assertTerminalBounds(t, scrolled, 50, 12)
-	for _, required := range []string{"security:", "provenance:", "y install", "n/esc cancel"} {
-		if !strings.Contains(scrolled, required) {
+	for _, required := range []string{"security:", "provenance:", "Review before installing this revision.", "[Y] Install", "[N] Cancel"} {
+		if !strings.Contains(plainScrolled, required) {
 			t.Fatalf("scrolled consent omitted %q:\n%s", required, scrolled)
 		}
 	}

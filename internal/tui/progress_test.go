@@ -9,11 +9,13 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/session"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // phaseObservingLoaders lets a real pipeline.Resolve emit configure+resolve
@@ -364,6 +366,232 @@ func TestToastQueueBoundedAndExpires(t *testing.T) {
 	m = next.(Model)
 	if m.toast != "" || len(m.toastQueue) != 0 {
 		t.Fatalf("expired toasts survived: current %q queued %d", m.toast, len(m.toastQueue))
+	}
+}
+
+// spec: tui-feedback/sync-reports-change-counts-and-records-them-in-the-activity-log-modal
+func TestSyncActivityLog(t *testing.T) {
+	m := beginSyncOperation(t)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 50, Height: 12})
+	m = next.(Model)
+	for i := range 14 {
+		next, _ = m.Update(toastMsg{text: fmt.Sprintf("notice-%02d", i), duration: time.Minute})
+		m = next.(Model)
+	}
+
+	target := hcc.Target("claude")
+	outsideHome := t.TempDir()
+	report := &materialize.Report{
+		PerTarget: map[hcc.Target]materialize.TargetReport{
+			target: {Target: target, Written: []string{".claude/skills/alpha/SKILL.md"}, Removed: []string{".claude/skills/legacy/SKILL.md"}},
+		},
+		PerRoot: []materialize.TargetReport{{
+			Target:       target,
+			MachineScope: true,
+			OutDir:       outsideHome,
+			Written:      []string{".claude/skills/alpha/SKILL.md"},
+			Removed:      []string{".claude/skills/legacy/SKILL.md"},
+		}},
+	}
+	warning := errors.New("warning https://user:secret@example.test/path?token=private")
+	next, cmd := m.Update(syncDoneMsg{report: report, warnings: []error{warning}})
+	m = next.(Model)
+	if strings.Contains(m.toast, "Sync complete") {
+		t.Fatalf("pipeline completion reported success before the authoritative snapshot: %q", m.toast)
+	}
+	reload := m.requests.Active(requestSnapshot)
+	if reload == 0 || cmd == nil {
+		t.Fatal("sync completion did not wait for an authoritative snapshot")
+	}
+
+	next, _ = m.Update(healthyAuthoritativeSnapshot(reload))
+	m = next.(Model)
+	wantSummary := "Sync complete: 1 installed, 1 removed, 1 warnings"
+	if m.toast != wantSummary {
+		t.Fatalf("authoritative sync summary = %q, want %q", m.toast, wantSummary)
+	}
+	for i := range m.toastQueue {
+		if m.toastQueue[i].text == wantSummary {
+			m.toastQueue[i].exp = time.Now().Add(-time.Second)
+		}
+	}
+	next, _ = m.Update(toastExpiredMsg{})
+	m = next.(Model)
+	if strings.Contains(ansi.Strip(m.viewContent()), wantSummary) {
+		t.Fatal("expired notification remained in the live strip")
+	}
+
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	if !strings.Contains(ansi.Strip(m.viewContent()), "Activity / Sync Log") {
+		t.Fatalf("N did not open the Activity / Sync Log:\n%s", m.viewContent())
+	}
+	for range 24 {
+		next, _ = m.Update(keyNamed("down"))
+		m = next.(Model)
+	}
+	view := ansi.Strip(m.viewContent())
+	normalized := strings.Join(strings.Fields(view), " ")
+	for _, want := range []string{"Sync complete:", "1 installed", "removed, 1 warnings", ".claude/skills/alpha/", ".claude/skills/legacy/", "SKILL.md", "esc"} {
+		if !strings.Contains(normalized, want) {
+			t.Fatalf("scrolled Activity / Sync Log is missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Count(normalized, "Sync complete:") != 1 || strings.Contains(normalized, "Sync outcome") || strings.Contains(normalized, "Sync failed") {
+		t.Fatalf("Activity / Sync Log duplicated or mislabeled its authoritative summary:\n%s", view)
+	}
+	if strings.Contains(view, outsideHome) || !strings.Contains(normalized, "claude (user) +") {
+		t.Fatalf("Activity / Sync Log should keep target-relative paths and scope:\n%s", view)
+	}
+	if strings.Contains(view, "secret") || strings.Contains(view, "private") {
+		t.Fatalf("Activity / Sync Log retained warning details:\n%s", view)
+	}
+
+	next, _ = m.Update(keyNamed("esc"))
+	m = next.(Model)
+	if strings.Contains(ansi.Strip(m.viewContent()), "Activity / Sync Log") {
+		t.Fatal("esc did not close the Activity / Sync Log")
+	}
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	if strings.Contains(ansi.Strip(m.viewContent()), "Activity / Sync Log") {
+		t.Fatal("N did not close the Activity / Sync Log")
+	}
+}
+
+func TestSyncActivityLogRetainsFailedReportOutputs(t *testing.T) {
+	m := beginSyncOperation(t)
+	target := hcc.Target("claude")
+	report := &materialize.Report{
+		PerRoot: []materialize.TargetReport{{
+			Target:  target,
+			Written: []string{".claude/skills/partial/SKILL.md"},
+			Removed: []string{".claude/skills/old/SKILL.md"},
+		}},
+	}
+	next, _ := m.Update(syncDoneMsg{err: errors.Join(
+		errors.New("materialization failed token=private"),
+		fmt.Errorf("second phase: %w", errors.New("another failure")),
+	), report: report})
+	m = next.(Model)
+	reload := m.requests.Active(requestSnapshot)
+	next, _ = m.Update(healthyAuthoritativeSnapshot(reload))
+	m = next.(Model)
+	if strings.Contains(m.toast, "Sync complete") {
+		t.Fatalf("failed sync claimed success: %q", m.toast)
+	}
+
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	view := ansi.Strip(m.viewContent())
+	for _, want := range []string{"Sync failed: 1 installed, 1 removed, 0 warnings, 2 errors", ".claude/skills/partial/SKILL.md", ".claude/skills/old/SKILL.md"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("failed Activity / Sync Log missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Count(view, "Sync failed") != 1 || strings.Contains(view, "Sync outcome") {
+		t.Fatalf("failed Activity / Sync Log duplicated or mislabeled its authoritative summary:\n%s", view)
+	}
+	if strings.Contains(view, "private") {
+		t.Fatalf("Activity / Sync Log retained a free-form sync error:\n%s", view)
+	}
+}
+
+func TestSyncActivityLogRetainsReportWhenReloadFails(t *testing.T) {
+	m := beginSyncOperation(t)
+	target := hcc.Target("claude")
+	report := &materialize.Report{
+		PerRoot: []materialize.TargetReport{{
+			Target:  target,
+			Written: []string{".claude/skills/reload/SKILL.md"},
+		}},
+	}
+	next, _ := m.Update(syncDoneMsg{report: report})
+	m = next.(Model)
+	reload := m.requests.Active(requestSnapshot)
+	next, _ = m.Update(snapshotLoadedMsg{generation: reload})
+	m = next.(Model)
+	if strings.Contains(m.toast, "Sync complete") {
+		t.Fatalf("failed authoritative reload claimed success: %q", m.toast)
+	}
+
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	view := strings.Join(strings.Fields(ansi.Strip(m.viewContent())), " ")
+	for _, want := range []string{"Sync reload failed:", "1 installed", ".claude/skills/reload/"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("reload-failed Activity / Sync Log missing %q:\n%s", want, m.viewContent())
+		}
+	}
+}
+
+func TestActivityLogHistoryRemainsBounded(t *testing.T) {
+	m := progressTestModel(t)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	for i := range 120 {
+		next, _ = m.Update(toastMsg{text: fmt.Sprintf("history-%03d", i), duration: time.Minute})
+		m = next.(Model)
+	}
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	next, _ = m.Update(keyPress('g'))
+	m = next.(Model)
+	view := ansi.Strip(m.viewContent())
+	if strings.Contains(view, "history-000") {
+		t.Fatalf("bounded Activity / Sync Log retained its oldest entry:\n%s", view)
+	}
+	next, _ = m.Update(keyPress('G'))
+	m = next.(Model)
+	if view := ansi.Strip(m.viewContent()); !strings.Contains(view, "history-119") {
+		t.Fatalf("Activity / Sync Log did not retain its newest entry:\n%s", view)
+	}
+}
+
+func TestActivityLogScrollsWithMouseWheel(t *testing.T) {
+	m := progressTestModel(t)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	for i := range 24 {
+		next, _ := m.Update(toastMsg{text: fmt.Sprintf("wheel-history-%02d", i), duration: time.Minute})
+		m = next.(Model)
+	}
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	if view := ansi.Strip(m.viewContent()); !strings.Contains(view, "wheel-history-00") {
+		t.Fatalf("Activity / Sync Log did not show its oldest entry on opening:\n%s", view)
+	}
+	next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	m = next.(Model)
+	if view := ansi.Strip(m.viewContent()); strings.Contains(view, "wheel-history-00") || !strings.Contains(view, "esc") {
+		t.Fatalf("mouse wheel did not scroll history while keeping the close control:\n%s", view)
+	}
+}
+
+func TestActivityLogReflowsBeforeEndAfterResize(t *testing.T) {
+	m := progressTestModel(t)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	for i := range 20 {
+		next, _ = m.Update(toastMsg{
+			text:     fmt.Sprintf("history-%02d .claude/skills/archive/resource-%02d/SKILL.md", i, i),
+			duration: time.Minute,
+		})
+		m = next.(Model)
+	}
+	next, _ = m.Update(keyPress('N'))
+	m = next.(Model)
+	next, _ = m.Update(toastMsg{text: "latest changed path .claude/skills/current/SKILL.md", duration: time.Minute})
+	m = next.(Model)
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 50, Height: 12})
+	m = next.(Model)
+	next, _ = m.Update(keyPress('G'))
+	m = next.(Model)
+	view := strings.Join(strings.Fields(ansi.Strip(m.viewContent())), " ")
+	if !strings.Contains(view, "latest changed path") || !strings.Contains(view, ".claude/skills/current/SKILL.md") {
+		t.Fatalf("End after resize did not show the latest Activity / Sync Log entry:\n%q", view)
 	}
 }
 

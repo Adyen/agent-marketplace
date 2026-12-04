@@ -127,6 +127,8 @@ function problemReason(row: Row): { text: string; tone: 'danger' | 'warning' } |
             <span class="workspace__kind" :class="{ 'gui-visually-hidden': hideKind }">{{ kindName(row.kind) }}</span>
             <span class="workspace__name-cell">
               <span class="workspace__name"><template v-for="(part, index) in nameParts(row)" :key="index"><mark v-if="part.matched" class="workspace__name-match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+              <span v-if="row.implied" class="gui-tag workspace__prerequisite">Req</span>
+              <span v-if="row.hasUnmetPrerequisites" class="gui-tag workspace__prerequisite workspace__prerequisite--warning">Unmet req</span>
               <span v-if="problemReason(row)" class="gui-tag workspace__reason" :class="`workspace__reason--${problemReason(row)?.tone}`">{{ problemReason(row)?.text }}</span>
               <span v-if="scopeIsTag(row.scope)" class="workspace__scope workspace__scope--tag">{{ scopeTagLabel[row.scope] }}</span>
               <span v-else class="workspace__scope gui-visually-hidden">{{ row.scope }}</span>

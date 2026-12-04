@@ -24,6 +24,7 @@ Fixes #<!-- issue number, or remove this line -->
 - [ ] `make spec-check` passes (needed when behavior or specs change)
 - [ ] `make validate-e2e` passes (needed when sync, install, or harness output changes)
 - [ ] `make tui-qa` passes (needed when the terminal UI changes)
+- [ ] If claiming Windows behavior, extended the [native contribution witnesses](https://github.com/Adyen/agent-marketplace/blob/main/docs/windows-contributors.md) and recorded native and Unix evidence
 
 ## Specs and documentation
 

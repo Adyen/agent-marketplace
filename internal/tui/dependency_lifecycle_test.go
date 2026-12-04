@@ -242,7 +242,7 @@ func TestDependencyLifecycleWarningsSurfaceWithoutFailure(t *testing.T) {
 			t.Fatalf("warnings %v missing %v", model.warnings, want)
 		}
 	}
-	if model.toast != "Sync complete with 2 warning(s)" {
+	if model.toast != "Sync complete: 0 installed, 0 removed, 2 warnings" {
 		t.Fatalf("warning sync toast = %q; want completion after reload", model.toast)
 	}
 

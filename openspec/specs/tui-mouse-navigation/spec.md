@@ -102,11 +102,11 @@ Resource-list presentation pacing SHALL preserve the complete input outcome thro
 
 ### Requirement: Right-hand text selection coexists with mouse scrolling
 
-The TUI SHALL highlight unmodified left-button drags within the right-hand details or file-preview pane and copy the selected displayed text on release through the terminal clipboard protocol. It SHALL preserve complete Unicode characters and exclude styling, terminal control sequences, neighboring panes, and layout padding from copied text. A click without a drag SHALL NOT copy. Selection SHALL NOT begin in the resource list, bundle tree, footer, or an overlay other than the errors body. Existing wheel routing and frame pacing SHALL remain unchanged. Scrolling, resize, resource or file changes, and replacement preview content SHALL clear stale selection. Out-of-pane drags that began inside a selectable pane SHALL be clipped to that pane. Escape SHALL clear selection before its normal action; Ctrl+C SHALL retain hard-exit behavior.
+The TUI SHALL highlight unmodified left-button drags within the resource summary (beside or below the list) or right-hand file-preview pane and copy the selected displayed text on release through the terminal clipboard protocol. It SHALL preserve complete Unicode characters and exclude styling, terminal control sequences, neighboring panes, and layout padding from copied text. A click without a drag SHALL NOT copy. Selection SHALL NOT begin in the resource list, bundle tree, footer, or an overlay other than the errors body. Existing wheel routing and frame pacing SHALL remain unchanged. Scrolling, resize, resource or file changes, and replacement preview content SHALL clear stale selection. Out-of-pane drags that began inside a selectable pane SHALL be clipped to that pane. Escape SHALL clear selection before its normal action; Ctrl+C SHALL retain hard-exit behavior.
 
 #### Scenario: Forward and backward drags copy displayed Unicode text
 
-- **WHEN** the user drags forward or backward across one or multiple displayed lines in the right-hand details or file-preview pane
+- **WHEN** the user drags forward or backward across one or multiple displayed lines in the resource summary (beside or below the list) or right-hand file-preview pane
 - **THEN** the selected text MUST be visibly highlighted and copied on release with complete Unicode characters, without styling or terminal controls
 
 #### Scenario: Gestures outside selectable text do not copy
@@ -116,7 +116,7 @@ The TUI SHALL highlight unmodified left-button drags within the right-hand detai
 
 #### Scenario: Scrolling clears selection without changing navigation
 
-- **WHEN** a vertical wheel event arrives while right-hand text is selected
+- **WHEN** a vertical wheel event arrives while summary or file-preview text is selected
 - **THEN** selection MUST clear and the existing pointer-targeted one-entry or one-line navigation MUST occur with resource-list frame pacing unchanged
 
 #### Scenario: Selection remains safe across view changes and exits
@@ -126,7 +126,7 @@ The TUI SHALL highlight unmodified left-button drags within the right-hand detai
 
 #### Scenario: Terminal gestures deliver only the selected text
 
-- **WHEN** the running TUI receives wheel navigation followed by an encoded right-pane drag and release
+- **WHEN** the running TUI receives wheel navigation followed by an encoded summary drag and release in either layout
 - **THEN** its terminal output MUST show the selected text highlight and emit a clipboard write containing exactly the selected displayed text
 - **AND** ignored gestures MUST emit no clipboard write
 
@@ -175,12 +175,12 @@ The TUI SHALL highlight unmodified left-button drags that start within the displ
 
 ### Requirement: Left clicks navigate the resource list and bundle tree
 
-The TUI SHALL treat an unmodified left-button press and release in the same cell over the resource list, or over the tree of the split bundle browser, as a navigation click. A navigation click on an unselected resource row SHALL select it; on the already-selected resource it SHALL open that resource's details as Enter does; on a section header it SHALL select that header and fold or unfold it. A navigation click on a bundle-tree file SHALL select it and request its preview unless that file is already previewed, and on a directory SHALL select it and expand or collapse it. A press that moves to another cell, or is followed by a key or wheel event, before release, a click with a modifier or another button, and a click over the header, search row, footer, an empty list row, the right-hand pane, an overlay, a dialog, or the command palette, while a search is being typed, or below the minimum terminal size SHALL NOT perform a TUI action. A navigation click SHALL clear any right-hand text selection and SHALL NOT write to the clipboard. Wheel routing, frame pacing, and right-hand text selection SHALL remain unchanged.
+The TUI SHALL treat an unmodified left-button press and release in the same cell over the resource list, or over the tree of the split bundle browser, as a navigation click. A navigation click on an unselected resource row SHALL select it; on the already-selected resource it SHALL open that resource's details as Enter does; on a section header it SHALL select that header and fold or unfold it. A navigation click on a bundle-tree file SHALL select it and request its preview unless that file is already previewed, and on a directory SHALL select it and expand or collapse it. A press that moves to another cell, or is followed by a key or wheel event, before release, a click with a modifier or another button, and a click over the header, search row, footer, an empty list row, the resource summary, an overlay, a dialog, or the command palette, while a search is being typed, or below the minimum terminal size SHALL NOT perform a TUI action. A navigation click SHALL clear any summary or file-preview text selection and SHALL NOT write to the clipboard. Wheel routing, frame pacing, and summary and file-preview text selection SHALL remain unchanged.
 
 #### Scenario: Clicking a resource row selects it
 
-- **WHEN** the user clicks an unselected resource row, including a row that wraps or follows a scrolled list offset
-- **THEN** that row MUST become the selected entry and the right-hand pane MUST show its details
+- **WHEN** the user clicks an unselected resource row, including a row that wraps, follows a scrolled list offset, or lies beyond the old side-by-side list boundary in stacked layout
+- **THEN** that row MUST become the selected entry and the summary MUST show its details in the active layout
 - **AND** the TUI MUST NOT write to the clipboard
 
 #### Scenario: Clicking the selected resource opens its details
@@ -201,7 +201,7 @@ The TUI SHALL treat an unmodified left-button press and release in the same cell
 
 #### Scenario: Clicks that do not target a navigable row are ignored
 
-- **WHEN** a press moves to another cell, or a key or wheel event arrives, before release, a click uses a modifier or a non-left button, or a click lands on the header, search row, footer, an empty list row, the right-hand pane, an overlay, a dialog, or the command palette, or arrives while a search is being typed or below the minimum terminal size
+- **WHEN** a press moves to another cell, or a key or wheel event arrives, before release, a click uses a modifier or a non-left button, or a click lands on the header, search row, footer, an empty list row, the resource summary, an overlay, a dialog, or the command palette, or arrives while a search is being typed or below the minimum terminal size
 - **THEN** the selection, fold state, and active view MUST remain unchanged and the TUI MUST NOT write to the clipboard
 
 #### Scenario: Terminal clicks navigate the running TUI

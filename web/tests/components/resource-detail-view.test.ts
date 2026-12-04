@@ -634,4 +634,281 @@ describe('ResourceDetailView', () => {
     expect(panel.text()).not.toContain('SkillSpector')
     expect(panel.text()).not.toContain('No SkillSpector report for this revision')
   })
+
+  // spec: marketplace-web-ui/requires-entries-carry-one-badge-each
+  it('lists prerequisites in response order with resolved, external, and unresolved badges', () => {
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: {
+          ...resource,
+          requires: [
+            { kind: 'skill', name: 'lint', resolved: { kind: 'skill', name: 'lint', registry: 'team-tools' } },
+            { kind: 'command', name: 'fmt', registry: 'upstream/tools' },
+            { kind: 'subagent', name: 'helper' },
+          ],
+          required_by: [],
+        },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+
+    const section = wrapper.get('[data-testid="requires-section"]')
+    expect(section.get('h2').text()).toBe('Requires')
+    const entries = section.findAll('li')
+    expect(section.find('button').exists()).toBe(false)
+    expect(entries).toHaveLength(3)
+    expect(entries[0]!.text()).toContain('lint')
+    expect(entries[0]!.text()).toContain('Skill')
+    expect(entries[0]!.get('a').attributes('href')).toBe('/r/team-tools/skill/lint')
+    expect(entries[1]!.text()).toContain('fmt')
+    expect(entries[1]!.find('a').exists()).toBe(false)
+    expect(entries[2]!.text()).toContain('helper')
+    expect(entries[2]!.find('a').exists()).toBe(false)
+    expect(entries.map(entry => {
+      const badges = entry.findAll('[data-testid="requirement-badge"]')
+      expect(badges).toHaveLength(1)
+      return badges[0]!.text()
+    })).toEqual(['resolved', 'external', 'unresolved'])
+  })
+
+  // spec: marketplace-web-ui/requires-entries-carry-one-badge-each
+  it('keeps exact duplicate requirements and updates their order on rerender', async () => {
+    const duplicate = { kind: 'skill' as const, name: 'shared', resolved: { registry: 'team-tools', kind: 'skill' as const, name: 'shared' } }
+    const other = { kind: 'command' as const, name: 'formatter', resolved: { registry: 'team-tools', kind: 'command' as const, name: 'formatter' } }
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [duplicate, duplicate, other], required_by: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    const links = () => wrapper.get('[data-testid="requires-section"]').findAll('li').map(entry => ({
+      name: entry.get('a').text(),
+      href: entry.get('a').attributes('href'),
+    }))
+    expect(links()).toEqual([
+      { name: 'shared', href: '/r/team-tools/skill/shared' },
+      { name: 'shared', href: '/r/team-tools/skill/shared' },
+      { name: 'formatter', href: '/r/team-tools/command/formatter' },
+    ])
+
+    await wrapper.setProps({ resource: { ...resource, requires: [other, duplicate, duplicate], required_by: [] } })
+    expect(links()).toEqual([
+      { name: 'formatter', href: '/r/team-tools/command/formatter' },
+      { name: 'shared', href: '/r/team-tools/skill/shared' },
+      { name: 'shared', href: '/r/team-tools/skill/shared' },
+    ])
+  })
+
+  // spec: marketplace-web-ui/long-relationship-lists-remain-complete-and-reachable
+  it('pages long requires and dependent lists independently without changing the install command', async () => {
+    const requires = Array.from({ length: 257 }, (_, index) => {
+      const name = `required-${String(index).padStart(3, '0')}`
+      return { kind: 'skill' as const, name, resolved: { registry: 'team-tools', kind: 'skill' as const, name } }
+    })
+    const requiredBy = Array.from({ length: 257 }, (_, index) => ({
+      registry: 'team-tools',
+      kind: 'skill' as const,
+      name: `dependent-${String(index).padStart(3, '0')}`,
+    }))
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires, required_by: requiredBy },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    const requiresSection = wrapper.get('[data-testid="requires-section"]')
+    const dependentSection = wrapper.get('[data-testid="required-by-section"]')
+    expect(requiresSection.findAll('li')).toHaveLength(256)
+    expect(dependentSection.findAll('li')).toHaveLength(256)
+    expect(requiresSection.text()).toContain('Showing 1-256 of 257')
+    expect(dependentSection.text()).toContain('Showing 1-256 of 257')
+    expect(requiresSection.find('a[href="/r/team-tools/skill/required-000"]').exists()).toBe(true)
+    expect(requiresSection.find('a[href="/r/team-tools/skill/required-256"]').exists()).toBe(false)
+    expect(dependentSection.find('a[href="/r/team-tools/skill/dependent-000"]').exists()).toBe(true)
+    expect(dependentSection.find('a[href="/r/team-tools/skill/dependent-256"]').exists()).toBe(false)
+    expect(requiresSection.get('button[aria-label="Previous prerequisites"]').element.disabled).toBe(true)
+    expect(requiresSection.get('button[aria-label="Next prerequisites"]').element.disabled).toBe(false)
+    expect(dependentSection.get('button[aria-label="Previous dependents"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="requires-note"]').text()).toContain('Requires 257 resources.')
+    expect(wrapper.get('code').text()).toBe(`agent-marketplace install "https://market.example/r/team-tools/skill/review/revisions/${encodeURIComponent(digest)}"`)
+
+    await requiresSection.get('button[aria-label="Next prerequisites"]').trigger('click')
+    expect(requiresSection.findAll('li')).toHaveLength(1)
+    expect(requiresSection.text()).toContain('Showing 257-257 of 257')
+    expect(requiresSection.find('a[href="/r/team-tools/skill/required-256"]').exists()).toBe(true)
+    expect(requiresSection.get('button[aria-label="Previous prerequisites"]').element.disabled).toBe(false)
+    expect(requiresSection.get('button[aria-label="Next prerequisites"]').element.disabled).toBe(true)
+    expect(dependentSection.findAll('li')).toHaveLength(256)
+    expect(dependentSection.text()).toContain('Showing 1-256 of 257')
+
+    await dependentSection.get('button[aria-label="Next dependents"]').trigger('click')
+    expect(dependentSection.findAll('li')).toHaveLength(1)
+    expect(dependentSection.text()).toContain('Showing 257-257 of 257')
+    expect(dependentSection.find('a[href="/r/team-tools/skill/dependent-256"]').exists()).toBe(true)
+    expect(dependentSection.get('button[aria-label="Next dependents"]').element.disabled).toBe(true)
+    expect(requiresSection.findAll('li')).toHaveLength(1)
+  })
+
+  it('states that an indexed resource declares no requirements', () => {
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [], required_by: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+
+    const section = wrapper.get('[data-testid="requires-section"]')
+    expect(section.findAll('li')).toHaveLength(0)
+    expect(section.text()).toContain('no requirements')
+  })
+
+  // spec: marketplace-web-ui/hint-text-renders-as-plain-text
+  it('renders registry and path hints as literal text without markup or links', () => {
+    const registryHint = 'evil<img src=x onerror=alert(1)>'
+    const pathHint = 'skills/<a href="https://evil.invalid">x</a>'
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: {
+          ...resource,
+          requires: [{ kind: 'skill', name: 'lint', registry: registryHint, path: pathHint }],
+          required_by: [],
+        },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+
+    const section = wrapper.get('[data-testid="requires-section"]')
+    expect(section.text()).toContain(registryHint)
+    expect(section.text()).toContain(pathHint)
+    expect(section.find('img').exists()).toBe(false)
+    expect(section.find('a').exists()).toBe(false)
+    expect(section.html()).not.toContain('<img')
+    expect(section.html()).toContain('&lt;a href=')
+  })
+
+  // spec: marketplace-web-ui/required-by-shows-dependents-none-or-unknown
+  it('links each dependent, shows none for an empty set, and explains unknown dependents', () => {
+    const withDependents = mount(ResourceDetailView, {
+      props: {
+        resource: {
+          ...resource,
+          requires: [],
+          required_by: [
+            { kind: 'skill', name: 'lint', registry: 'team-tools' },
+            { kind: 'collection', name: 'bundle', registry: 'other-registry' },
+          ],
+        },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    const requiredBy = withDependents.get('[data-testid="required-by-section"]')
+    expect(requiredBy.get('h2').text()).toBe('Required by')
+    expect(requiredBy.find('button').exists()).toBe(false)
+    expect(requiredBy.get('a[href="/r/team-tools/skill/lint"]').text()).toContain('lint')
+    expect(requiredBy.get('a[href="/r/other-registry/collection/bundle"]').text()).toContain('bundle')
+
+    const empty = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [], required_by: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    const emptySection = empty.get('[data-testid="required-by-section"]')
+    expect(emptySection.findAll('li')).toHaveLength(0)
+    expect(emptySection.text().toLowerCase()).toContain('none')
+
+    const unknown = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    const unknownSection = unknown.get('[data-testid="required-by-section"]')
+    expect(unknownSection.findAll('li')).toHaveLength(0)
+    expect(unknownSection.text().toLowerCase()).toContain('unknown')
+    expect(unknownSection.text().toLowerCase()).toContain('not yet indexed')
+  })
+
+  // spec: marketplace-web-ui/absent-prerequisite-data-shows-no-sections
+  it('shows neither prerequisite section when the response carries no requires field', () => {
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, required_by: [{ kind: 'skill', name: 'lint', registry: 'team-tools' }] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+
+    expect(wrapper.find('[data-testid="requires-section"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="required-by-section"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Requires')
+    expect(wrapper.text()).not.toContain('Required by')
+  })
+
+  // spec: marketplace-web-ui/installable-resource-with-prerequisites-shows-the-note
+  it('adds a prerequisite note to the install panel and keeps the copied command unchanged', () => {
+    const single = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [{ kind: 'skill', name: 'lint' }], required_by: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    expect(single.get('[data-testid="requires-note"]').text()).toContain('Requires 1 resource.')
+    expect(single.get('[data-testid="requires-note"]').text()).toContain('requires.expand')
+
+    const several = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [{ kind: 'skill', name: 'lint' }, { kind: 'command', name: 'fmt' }], required_by: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    const note = several.get('[data-testid="requires-note"]')
+    expect(note.text()).toContain('Requires 2 resources.')
+    expect(note.text()).toContain('agent-marketplace selects them automatically when')
+    expect(note.text()).toContain('is enabled.')
+    expect(several.get('code').text()).toBe(`agent-marketplace install "https://market.example/r/team-tools/skill/review/revisions/${encodeURIComponent(digest)}"`)
+  })
+
+  // spec: marketplace-web-ui/no-note-without-prerequisites-or-installation
+  it('shows no prerequisite note without declared requirements or when installation is unavailable', () => {
+    const none = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [], required_by: [] },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    expect(none.find('[data-testid="requires-note"]').exists()).toBe(false)
+
+    const unindexed = mount(ResourceDetailView, {
+      props: {
+        resource,
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    expect(unindexed.find('[data-testid="requires-note"]').exists()).toBe(false)
+
+    const unavailable = mount(ResourceDetailView, {
+      props: {
+        resource: { ...resource, requires: [{ kind: 'skill', name: 'lint' }], revocation },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+    expect(unavailable.find('[data-testid="requires-note"]').exists()).toBe(false)
+    const notice = unavailable.get('[data-testid="unavailable-notice"]')
+    expect(notice.text()).toContain('Not available')
+    expect(notice.text()).toContain('This revision has been revoked and can no longer be installed.')
+  })
 })

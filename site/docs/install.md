@@ -2,7 +2,7 @@
 
 The [quick start](./quick-start.md) installs `agent-marketplace` with the install script. This page covers other ways to install it.
 
-`agent-marketplace` is one program file with no other runtime dependencies. It runs on macOS and Linux, on Intel (`amd64`) and ARM (`arm64`) processors. There is no Windows build.
+`agent-marketplace` is one program file with no other runtime dependencies. Official downloads support macOS and Linux, on Intel (`amd64`) and ARM (`arm64`) processors; no Windows CLI or GUI download is published. Native Windows source testing covers only a limited contributor slice, not a supported build; see the [Windows contributor guide](https://github.com/Adyen/agent-marketplace/blob/main/docs/windows-contributors.md).
 
 Pick a method below, then [check that it works](#verify). You also need [Git](./glossary.md#git) to install resources from Git registries. Run `git --version` to check.
 
@@ -97,7 +97,15 @@ With Go 1.27.4 or newer, you can install the newest code from the main branch:
 go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@latest
 ```
 
-This builds the latest commit on `main`, which may be newer than the latest release. Go can't select `v4.x.x` release tags for this module, so `@latest` never means a release. To install a release, build it from source (next section).
+This builds the latest commit on `main`, which may be newer than the latest release. Go can't select release tags for this module, so `@latest` never means a release. To install a release, either pin its commit with `go install` (below) or build it from source (next section).
+
+To pin a specific release with `go install`, pass the commit of the release tag instead. For example, `v5.1.1` is commit `216362b4ef53`:
+
+```bash
+go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@216362b4ef53
+```
+
+A build installed this way reports the pseudo-version (`v0.0.0-20261109125335-216362b4ef53`), not the release tag.
 
 Go puts the program in `$(go env GOBIN)` if set, otherwise `$(go env GOPATH)/bin` (usually `~/go/bin`). Add that folder to your `PATH` if it isn't there, as in option B. If Go reports a `404` or an authentication error during download, run `export GOPRIVATE="${GOPRIVATE:+$GOPRIVATE,}github.com/Adyen/agent-marketplace"` and try again. Go then downloads directly from GitHub with your Git credentials.
 
