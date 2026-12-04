@@ -14,4 +14,4 @@
 ## 3. Docs & validation
 
 - [x] 3.1 Update `site/docs/reference/marketplace-health-and-metrics.md`, `site/docs/how-to/operator/reindex-and-monitor.md`, and `deploy/helm/agent-marketplace/README.md` with the new metric, alert, and database-managed behavior.
-- [ ] 3.2 Run `make validate`, `deploy/helm/agent-marketplace/tests/prometheusrule/run.sh`, `make spec-check`, and archive `managed-worker-telemetry-alerts` before final merge.
+- [x] 3.2 Run `make validate`, `deploy/helm/agent-marketplace/tests/prometheusrule/run.sh`, `make spec-check`, and archive `managed-worker-telemetry-alerts` before final merge.
