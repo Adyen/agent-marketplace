@@ -33,6 +33,21 @@ journey.test("registry text with terminal control bytes renders as visible escap
     await locate(terminal, "(local)/evil").expect({ not: true });
     await locate(terminal, "q quit").unique().expect();
   });
+  await step("widen the malformed summary", () => terminal.resize(80, 24), async () => {
+    await locate(terminal, /Name:\s+evil\\x1B\[2Jname/).expect();
+  });
+  await step("stacked malformed summary retains its sanitized error", () => terminal.write("d"), async () => {
+    await locate(terminal, /─{20,}/).expect();
+    await locate(terminal, "Error:").expect();
+    await assertScreenHas("controlcharactersarenot");
+    await locate(terminal, /Name:\s+evil\\x1B\[2Jname/).expect();
+  });
+  await step("restore the malformed sidebar", () => terminal.write("d"), async () => {
+    await locate(terminal, "enter = full view").expect();
+  });
+  await step("restore minimum size", () => terminal.resize(50, 12), async () => {
+    await locate(terminal, /Name:\s+evil\\x1B\[2Jname/).expect();
+  });
   await step("select the Malformed header", () => terminal.write("k"), async () => {
     await locate(terminal, /Name:\s+evil/).expect({ not: true });
   });

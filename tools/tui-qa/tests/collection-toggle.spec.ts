@@ -34,6 +34,15 @@ journey.test("enabling a collection lists it as installed and installs its membe
     await locate(terminal, /Kind:\s+collection/).unique().expect();
     await locate(terminal, /Name:\s+starter/).unique().expect();
   });
+  await step("stack the collection summary", () => terminal.write("d"), async () => {
+    await locate(terminal, "enter - Full View").expect();
+    await locate(terminal, "Contains (1):").expect();
+    await locate(terminal, "skill: alpha-skill").expect();
+    assert.doesNotMatch(await terminal.text(), /Source:|Registry:|Targets:/);
+  });
+  await step("restore the collection sidebar", () => terminal.write("d"), async () => {
+    await locate(terminal, "enter = full view").expect();
+  });
   await step("open its toggle modal", () => terminal.write(" "), async () => {
     await locate(terminal, /\[p\]\s+toggle project/).unique().expect();
   });

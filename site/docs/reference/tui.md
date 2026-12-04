@@ -23,6 +23,16 @@ A collection with known members is an expandable parent row (`▼`/`▶`) in eve
 
 ## Inspection
 
+`d` switches the resource summary between the right side and below the list. The stacked summary shows Kind, Name, and Status, with action hints beside the fields when space permits. It saves the layout in `$XDG_STATE_HOME/agent-marketplace/tui.json` and restores it on the next launch. The full detail view keeps all fields.
+
+Each confirmed grouping or layout change reads the preferences again before saving. When the file is valid and readable, it preserves the other preference last saved by another TUI window. An explicit change can repair a missing or invalid file using the other confirmed setting from this session, never an unconfirmed grouping preview. An unreadable file is left untouched.
+
+If preferences cannot be read or saved, a `view preferences not saved` warning appears. The change remains active for this session only. Restart reads the existing file again, restoring the last successfully saved preferences when valid or using the startup fallback described above.
+
+![Side-by-side resource summary using synthetic fixtures](../images/tui-description-layout/side-by-side.png)
+
+![Stacked resource summary using synthetic fixtures](../images/tui-description-layout/stacked.png)
+
 `enter` inspects a resource:
 
 - Local resources open a file browser.
@@ -47,6 +57,9 @@ A selection change is saved to config as soon as you accept it, and stays saved 
 ## Sync state
 
 `s` syncs pending changes into the harness folders. The **Pending sync** group and the diagnostics view (`e`) show that run's materialization errors and warnings. Each error shows the same next-step guidance the CLI prints on its `hint:` line when the error's code has any, falling back to the view's own recovery copy otherwise.
+
+When a resource declares [prerequisites](../glossary.md#prerequisite) under `metadata.requires`, its detail view shows a **Requires** section marking each valid entry `met`, `implied`, `preview`, `excluded`, or `unmet`, and a **Required by** section listing the selected resources that depend on it. A resource pulled in by [requirement expansion](./resource-prerequisites.md#requirement-expansion) carries a `req` badge after its name; a resource whose own prerequisite is unmet carries a `⚠` marker. Toggling a resource on notes each prerequisite that came along in the footer (`also selected …`, or `would also select …` when expansion is disabled). With expansion enabled, toggling off an implied resource, or a resource another selection still requires, removes any direct selection, writes the effective exclusion into the layer that selected its requiring resource, and shows each dependent's unmet warning in the footer and the diagnostics view (`e`). With expansion disabled, toggling off writes no exclusion solely because of a prerequisite.
+
 
 ## Hosted Marketplace discovery
 
@@ -85,6 +98,7 @@ When sync, update, or a Marketplace install changes owned hooks, diagnostics ope
 | Install from an unconfigured source | `i` |
 | Open the resource's scope dialog, or the section bulk-toggle dialog on a section header | `space` |
 | Open View settings (grouping) | `v` |
+| Switch the resource summary layout | `d` |
 | View resource details or cached files | `enter` |
 | Collapse / expand a section or a collection/plugin parent row | `h` / `l` or left / right |
 | Toggle the current fold / collapse all / expand all | `za` / `zM` / `zR` |
@@ -100,7 +114,7 @@ When sync, update, or a Marketplace install changes owned hooks, diagnostics ope
 
 In the file browser, `j` / `k` and the arrow keys move, `h` / left folds a directory, `l` / right expands it, `enter` toggles it, and `esc` or `q` returns to the list.
 
-The command palette (`ctrl+k` or `:`) is a fuzzy-filtered list of resource-list actions with their keys: search, clear search (while a filter is applied), details, toggle, reload, sync, update, harnesses, config editor, view settings, Activity / Sync Log, help, diagnostics, fold commands, and quit. It opens only over the resource list at a supported size, and not while a search, dialog, or overlay is open or a `z` fold prefix is pending. Typed characters filter the labels (`q` and other letters are filter text here). `up` / `down` move, `enter` runs the action, `esc` closes, and `ctrl+c` still exits. Disallowed actions are hidden, eligibility is checked again on confirm, and each action has the same guards and confirmations as its key.
+The command palette (`ctrl+k` or `:`) is a fuzzy-filtered list of resource-list actions with their keys: search, clear search (while a filter is applied), details, toggle, reload, sync, update, harnesses, config editor, view settings, **Toggle description layout**, Activity / Sync Log, help, diagnostics, fold commands, and quit. It opens only over the resource list at a supported size, and not while a search, dialog, or overlay is open or a `z` fold prefix is pending. Typed characters filter the labels (`q` and other letters are filter text here). `up` / `down` move, `enter` runs the action, `esc` closes, and `ctrl+c` still exits. Disallowed actions are hidden, eligibility is checked again on confirm, and each action has the same guards and confirmations as its key.
 
 ## Dialogs
 

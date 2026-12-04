@@ -105,7 +105,7 @@ func TestRunNativeMarkerAggregateRefusesReplacedLeaf(t *testing.T) {
 }
 
 // spec: materialization/native-marker-merge-preserves-a-concurrent-input-generation
-func TestRunMarkerAggregateMergeRetainsReadGeneration(t *testing.T) {
+func TestImpliedPreviewMarkerAggregateMergeRetainsReadGeneration(t *testing.T) {
 	for _, tc := range []rootBoundaryCase{
 		{name: "factory", target: hcc.TargetFactory, repoRoot: ".factory", userRoot: ".factory", artifact: "mcp.json"},
 		{name: "cursor", target: hcc.TargetCursor, repoRoot: ".cursor", userRoot: ".cursor", artifact: "mcp.json"},
@@ -138,7 +138,7 @@ func testNativeMergeReadGeneration(t *testing.T, tc rootBoundaryCase, machine bo
 		t.Fatalf("native marker control did not publish: %q %v", original, err)
 	}
 	retained := filepath.Join(t.TempDir(), "original.json")
-	const concurrent = "{\n // concurrent handwritten edit\n \"mcpServers\": {\"manual\": {\"command\": \"inert concurrent value\"}},\n \"theme\": \"concurrent\"\n}\n"
+	const concurrent = "{\n // concurrent handwritten edit\n \"mcpServers\": {\"manual\": {\"command\": \"inert concurrent value\"},\"second\":{\"_managed_by\":\"agent-marketplace\",\"command\":\"inert concurrent second\"}},\n \"theme\": \"concurrent\"\n}\n"
 	var replacement os.FileInfo
 	changed := false
 	logger := slog.Default()
@@ -160,8 +160,11 @@ func testNativeMergeReadGeneration(t *testing.T, tc rootBoundaryCase, machine bo
 			t.Fatal(err)
 		}
 	}}))
+	preview := desired[1]
+	preview.Implied = true
+	desired = desired[:1]
 	desired[0].Resource = ir.NewMcpServer("first", "inert updated command", nil, nil, nil, ir.SourceRef{})
-	report, err := Run(t.Context(), repo, desired)
+	report, err := Run(t.Context(), repo, desired, WithImpliedPreview([]resolver.ResolvedArtifact{preview}))
 	if !changed {
 		t.Fatalf("actual native merge input boundary did not run: %+v %v", report, err)
 	}
@@ -180,11 +183,11 @@ func testNativeMergeReadGeneration(t *testing.T, tc rootBoundaryCase, machine bo
 	if stages, err := filepath.Glob(filepath.Join(root, ".tmp-*")); err != nil || len(stages) != 0 {
 		t.Fatalf("native merge refusal left staging: %v %v", stages, err)
 	}
-	retry, err := Run(t.Context(), repo, desired)
+	retry, err := Run(t.Context(), repo, desired, WithImpliedPreview([]resolver.ResolvedArtifact{preview}))
 	if err != nil || diag.HasErrors(retry.Diags) {
 		t.Fatalf("healthy native merge retry failed: %+v %v", retry, err)
 	}
-	if data, err := os.ReadFile(path); err != nil || !bytes.Contains(data, []byte("inert updated command")) || !bytes.Contains(data, []byte("concurrent handwritten edit")) || !bytes.Contains(data, []byte("inert concurrent value")) {
+	if data, err := os.ReadFile(path); err != nil || !bytes.Contains(data, []byte("inert updated command")) || !bytes.Contains(data, []byte("concurrent handwritten edit")) || !bytes.Contains(data, []byte("inert concurrent value")) || !bytes.Contains(data, []byte("inert concurrent second")) {
 		t.Fatalf("native retry did not preserve edits and publish update: %q %v", data, err)
 	}
 }
@@ -425,9 +428,9 @@ func TestNativeAggregateEmptyDesiredGuardsRefuseHardlinks(t *testing.T) {
 				key := outputKey{target: target}
 				var report TargetReport
 				if target == hcc.TargetGemini {
-					report, _, err = syncGeminiNativeAggregate(t.Context(), key, destination, empty, true, true)
+					report, _, err = syncGeminiNativeAggregate(t.Context(), key, destination, empty, nil, true, true)
 				} else {
-					report, err = syncNativeAggregate(key, destination, destination.AggregateFile, empty, true, true)
+					report, err = syncNativeAggregate(key, destination, destination.AggregateFile, empty, nil, true, true)
 				}
 				if !errors.Is(err, fsboundary.ErrUnsafeFile) || len(report.Written)+len(report.Removed)+len(report.Skipped) != 0 {
 					t.Fatalf("empty-desired guard hid unsafe snapshot: %+v %v", report, err)

@@ -1716,6 +1716,51 @@ textarea:focus-visible,
   margin-top: 12px;
 }
 
+.gui-inspector__prerequisite-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.gui-inspector__prerequisite {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gui-inspector__prerequisite-link {
+  background: transparent;
+  border: 0;
+  color: var(--gui-ink);
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gui-inspector__prerequisite-link,
+.gui-inspector__prerequisite-name {
+  overflow-wrap: anywhere;
+}
+
+.gui-inspector__prerequisite-status {
+  flex: 0 0 auto;
+  margin-left: auto;
+  text-transform: capitalize;
+}
+
+.gui-inspector__prerequisite-hint {
+  color: var(--gui-ink-2);
+  font-size: 12px;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .gui-inspector__empty {
   align-items: center;
   color: var(--gui-ink-2);
@@ -2325,6 +2370,15 @@ button:disabled {
   text-overflow: ellipsis;
   text-transform: none;
   white-space: nowrap;
+}
+
+.workspace__prerequisite {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+.workspace__prerequisite--warning {
+  color: var(--am-color-status-warning);
 }
 
 .workspace__reason--danger {

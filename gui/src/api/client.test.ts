@@ -37,6 +37,10 @@ function snapshotEvent(sequence: number, generation: number, stage = 'final', op
           inspectable: false,
           installedFiles: false,
           resourceAction: 'none',
+          implied: false,
+          hasUnmetPrerequisites: false,
+          requires: [],
+          requiredBy: [],
         },
       ],
       groups: [

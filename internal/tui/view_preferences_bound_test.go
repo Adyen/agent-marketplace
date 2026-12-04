@@ -19,7 +19,7 @@ func TestViewPreferencesUseEstablishedReadBound(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, warning := loadViewPreferences(home)
+	got, _, warning := loadViewPreferences(home)
 	if warning != "" || got.GroupBy != groupingAxis("source") || got.ThenBy != groupingAxis("kind") {
 		t.Fatalf("valid preferences at established bound: got=%+v warning=%q", got, warning)
 	}
@@ -27,7 +27,7 @@ func TestViewPreferencesUseEstablishedReadBound(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, warning = loadViewPreferences(home)
+	got, _, warning = loadViewPreferences(home)
 	if warning == "" || got.GroupBy != groupingAxis("status") || got.ThenBy != groupingAxis("none") {
 		t.Fatalf("oversized preferences must warn and fall back: got=%+v warning=%q", got, warning)
 	}

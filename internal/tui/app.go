@@ -101,8 +101,9 @@ func NewModel(repoRoot, homeDir string, options ...Option) Model {
 	for _, option := range options {
 		option(&m)
 	}
-	settings, prefsWarning := loadViewPreferences(homeDir)
+	settings, descriptionLayout, prefsWarning := loadViewPreferences(homeDir)
 	m.viewSettings = settings
+	m.descriptionLayout = descriptionLayout
 	m.viewPrefsWarning = prefsWarning
 	if !testSkipInitModal && shouldShowInitModal(homeDir) {
 		slog.Info("init modal opened", "home_dir", homeDir)
@@ -175,16 +176,24 @@ func (m *Model) applySnapshotStatus(msg snapshotLoadedMsg) tea.Cmd {
 	m.pendingToggleOperation = 0
 	m.pendingToggleReload = 0
 	slog.Info("tui toggle authoritative reload completed", "generation", msg.generation, "healthy", !m.rowsStale)
+	m.pendingPrerequisiteToasts = append(m.pendingPrerequisiteToasts, prerequisiteToggleNotes(m.pendingToggle, msg, m.pendingTogglePreexisting)...)
+	m.pendingToggle = nil
+	m.pendingTogglePreexisting = nil
 	if !m.rowsStale {
 		m.recordOperationSuccess(operationMutation)
 		m.finishMutationReview()
-		return nil
+		return m.showPendingPrerequisiteToasts()
 	}
 	msg.driftAssessment = m.driftAssessment
 	failure := snapshotAcceptanceError(msg)
 	m.recordOperationFailure(operationMutation, diagnosticMutation, failure)
 	m.finishMutationReview()
-	return m.enqueueToast(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
+	errorCmd := m.enqueueToast(fmt.Sprintf("error: %v", failure), "Configuration change failed", 5*time.Second)
+	noteCmd := m.showPendingPrerequisiteToasts()
+	if noteCmd == nil {
+		return errorCmd
+	}
+	return tea.Batch(errorCmd, noteCmd)
 }
 
 func (m *Model) dismissInvalidConfigMutationPane() bool {
@@ -375,6 +384,7 @@ func (m *Model) applySnapshotData(msg snapshotLoadedMsg) {
 	m.driftReport = msg.driftReport
 	m.mergedCfg = msg.mergedCfg
 	m.resolved = msg.resolved
+	m.impliedPreview = msg.impliedPreview
 	m.localExcludes = msg.localExcludes
 	m.globalHarnesses = msg.globalHarnesses
 	m.projectHarnesses = msg.projectHarnesses
@@ -485,9 +495,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resizeInstallSourceForm()
 		m.clampListOffset()
 		m.refreshHarnessFormsForSize()
-		layout := m.screenLayout()
-		listWidth, detailWidth := paneWidths(m.width)
-		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height, "list_width", listWidth, "detail_width", detailWidth, "visible_height", layout.mainHeight)
+		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height,
+			"list_width", m.resourceListWidth(), "detail_width", m.descriptionWidth(), "visible_height", m.listVisibleHeight())
 		m.previewSel = previewSelection{}
 		if !m.belowMinimumTerminal() && m.pane == paneDetail && previewWidthFor(msg.Width) != m.detailRenderWidth {
 			if rerender := m.rerenderDetailAtWidth(msg.Width); rerender != nil {
@@ -774,6 +783,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recordOperationFailure(operationMutation, diagnosticMutation, msg.err)
 			m.finishMutationReview()
 			m.pendingExcludeAction = nil
+			m.pendingToggle = nil
+			m.pendingTogglePreexisting = nil
 			m.pushToastWithHistory(fmt.Sprintf("error: %v", msg.err), "Configuration change failed", 5*time.Second)
 			slog.Error("config write failed", "resource", msg.skillName, "enabled", msg.enabled, "err", msg.err)
 			action := "remove"
@@ -1078,7 +1089,7 @@ func (m *Model) moveCursorByRows(direction, step int) {
 		return
 	}
 	m.cursor = min(max(0, m.cursor), len(m.flatItems)-1)
-	listWidth, _ := paneWidths(m.width)
+	listWidth := m.resourceListWidth()
 	heights := m.listHeightOffsets(listWidth)
 	target := heights[m.cursor] + direction*max(1, step)
 	if target <= 0 {
@@ -1314,6 +1325,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.View):
 		return m.dispatchAction(actionViewSettings)
 
+	case key.Matches(msg, m.keys.ToggleLayout):
+		return m.dispatchAction(actionToggleDescriptionLayout)
+
 	case key.Matches(msg, m.keys.Enter):
 		return m.dispatchAction(actionDetail)
 
@@ -1451,6 +1465,9 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 	case actionViewSettings:
 		m.openViewSettingsModal()
 		return m, nil
+
+	case actionToggleDescriptionLayout:
+		return m.toggleDescriptionLayout()
 
 	case actionToggleSection:
 		if m.loading || m.syncing {
@@ -2101,21 +2118,38 @@ func (m Model) renderBaseScreen() string {
 		parts = append(parts, renderNotificationStrip(m, toasts))
 	}
 	if layout.mainHeight > 0 {
-		listWidth, detailWidth := paneWidths(m.width)
+		listWidth := m.resourceListWidth()
+		detailWidth := m.descriptionWidth()
+		listHeight, separatorHeight, detailHeight := m.mainPaneHeights(layout.mainHeight)
 		listBox := lipgloss.NewStyle().
 			Width(listWidth).
-			Height(layout.mainHeight).
-			MaxHeight(layout.mainHeight).
-			Render(renderList(m, layout.mainHeight))
+			Height(listHeight).
+			MaxHeight(listHeight).
+			Render(renderList(m, listHeight))
 
-		detailBox := lipgloss.NewStyle().
-			Width(detailWidth).
-			Height(layout.mainHeight).
-			MaxHeight(layout.mainHeight).
-			PaddingLeft(1).
-			Render(renderDetail(m))
-
-		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, listBox, detailBox))
+		if m.descriptionLayout == descriptionLayoutStacked {
+			parts = append(parts, listBox)
+			if separatorHeight > 0 {
+				parts = append(parts, styleDim.Render(strings.Repeat("─", max(0, m.width))))
+			}
+			if detailHeight > 0 {
+				detailBox := lipgloss.NewStyle().
+					Width(detailWidth).
+					Height(detailHeight).
+					MaxHeight(detailHeight).
+					PaddingLeft(1).
+					Render(renderDetail(m))
+				parts = append(parts, detailBox)
+			}
+		} else {
+			detailBox := lipgloss.NewStyle().
+				Width(detailWidth).
+				Height(layout.mainHeight).
+				MaxHeight(layout.mainHeight).
+				PaddingLeft(1).
+				Render(renderDetail(m))
+			parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, listBox, detailBox))
+		}
 	}
 	if layout.footer {
 		parts = append(parts, renderFooter(m))
@@ -2181,6 +2215,52 @@ func screenLayoutFor(height int, searchRow bool, notificationRows int) screenLay
 
 func (m Model) screenLayout() screenLayout {
 	return screenLayoutFor(m.height, m.searchRowVisible(), len(m.visibleToasts()))
+}
+
+// mainPaneHeights splits the main area into list, separator, and summary
+// rows. Side-by-side panes share every row, so it reports no separator.
+func (m Model) mainPaneHeights(available int) (listHeight, separatorHeight, detailHeight int) {
+	if m.descriptionLayout != descriptionLayoutStacked {
+		return available, 0, available
+	}
+	if available >= 3 {
+		separatorHeight = 1
+	}
+	// Notices take rows from the list first, rather than clipping a summary
+	// that fit before they arrived. Give narrow fallback hints enough room too.
+	unobstructed := m.height - 2
+	if m.searchRowVisible() {
+		unobstructed--
+	}
+	detailHeight = max(0, (unobstructed-1)/2)
+	if r, ok := m.selectedRow(); ok {
+		// Measure identity rows without rendering a second styled summary on
+		// every navigation event. Reserve a description row and fallback hint.
+		fields := "Kind:   " + r.KindLabel() +
+			"\nName:   " + sanitizeTerminalData(r.Artifact.Name, terminalSingleLine) +
+			"\nStatus: " + sanitizeTerminalData(r.StatusText(), terminalSingleLine)
+		fieldHeight := strings.Count(ansi.Wrap(fields, max(1, m.descriptionWidth()-1), ""), "\n") + 1
+		detailHeight = max(detailHeight, fieldHeight+3)
+	}
+	detailHeight = min(detailHeight, max(0, available-separatorHeight-1))
+	listHeight = available - separatorHeight - detailHeight
+	return listHeight, separatorHeight, detailHeight
+}
+
+func (m Model) resourceListWidth() int {
+	if m.descriptionLayout == descriptionLayoutStacked {
+		return max(0, m.width)
+	}
+	listWidth, _ := paneWidths(m.width)
+	return listWidth
+}
+
+func (m Model) descriptionWidth() int {
+	if m.descriptionLayout == descriptionLayoutStacked {
+		return max(0, m.width)
+	}
+	_, detailWidth := paneWidths(m.width)
+	return detailWidth
 }
 
 func (layout screenLayout) listTop() int {
@@ -2336,7 +2416,7 @@ func (m *Model) clampListOffset() {
 		m.listOffset = m.cursor
 	}
 
-	listWidth, _ := paneWidths(m.width)
+	listWidth := m.resourceListWidth()
 	visibleHeight := m.listVisibleHeight()
 	heights := m.listHeightOffsets(listWidth)
 	// When every row fits, show the whole list. Keeping a reload anchor's
@@ -2382,7 +2462,8 @@ func (m *Model) listHeightOffsets(width int) []int {
 // listVisibleHeight computes how many rows fit in the left pane,
 // mirroring the same calculation used in View().
 func (m Model) listVisibleHeight() int {
-	return max(1, m.screenLayout().mainHeight)
+	listHeight, _, _ := m.mainPaneHeights(m.screenLayout().mainHeight)
+	return max(1, listHeight)
 }
 
 func Run(ctx context.Context, repoRoot, homeDir string, options ...Option) error {

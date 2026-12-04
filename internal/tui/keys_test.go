@@ -66,6 +66,7 @@ func TestKeyMapActionBindingsMatch(t *testing.T) {
 		{"r matches Reload", keyPress('r'), k.Reload, true},
 		{"s matches Sync", keyPress('s'), k.Sync, true},
 		{"u matches Update", keyPress('u'), k.Update, true},
+		{"d matches ToggleLayout", keyPress('d'), k.ToggleLayout, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

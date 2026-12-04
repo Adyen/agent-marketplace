@@ -12,7 +12,7 @@ import {
   waitForExit
 } from "./helpers.js";
 
-const journey = defineFixture("click-navigation", ["tui"], 80, 24, { overflowStatus: true });
+const journey = defineFixture("click-navigation", ["tui"], 80, 24, { overflowStatus: true, overflowSupportingFiles: true });
 before(journey.setup);
 after(journey.cleanup);
 
@@ -44,14 +44,37 @@ journey.test("list clicks select and open resources while list drags stay inert"
     assert.equal(await terminal.getClipboard(), "");
   });
 
-  await step("a click on the selected row opens its detail view", () => terminal.write(click(target.x, target.y)), async () => {
+  await step("stack the selected resource summary", () => terminal.write("d"), async () => {
+    await locate(terminal, /enter - Full View/).expect();
+  });
+  const stackedTarget = await findTextRun(terminal, /fixture\/skill-03\b/);
+  await step("a click beyond the old list boundary opens its detail view", () => terminal.write(click(60, stackedTarget.y)), async () => {
     await locate(terminal, "pgup/pgdn preview").expect();
     await locate(terminal, "skill-03/").expect();
     assert.equal(await terminal.getClipboard(), "");
   });
 
+  const notes = await findTextRun(terminal, /notes\.md/);
+  const selectedTreeEntry = (name: RegExp) => locate(terminal, name).getByStyle({ foreground: "15", background: "8" });
+  await selectedTreeEntry(/SKILL\.md/).expect();
+  await step("a preview-side click does not select the tree entry on that row", () => terminal.write(click(60, notes.y)), async () => {
+    await terminal.waitIdle();
+    await selectedTreeEntry(/SKILL\.md/).expect();
+    await locate(terminal, /description: Status overflow fixture/).expect();
+    assert.doesNotMatch(await terminal.text(), /Supporting notes preview/);
+  });
+  await step("click the supporting file in the tree", () => terminal.write(click(notes.x, notes.y)), async () => {
+    await locate(terminal, "Supporting notes preview").expect();
+  });
+
   await step("return to the list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, /Name:\s+skill-03/).unique().expect();
+  });
+
+  await step("stacked summary stays readable at the minimum size", () => terminal.resize(50, 12), async () => {
+    await locate(terminal, /Name:\s+skill-03/).unique().expect();
+    await locate(terminal, "Status overflow fixture").expect();
+    await locate(terminal, "enter - Full View").expect();
   });
 
   await step("quit without further input", () => terminal.write("q"), async () => {

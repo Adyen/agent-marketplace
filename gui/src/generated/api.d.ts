@@ -722,6 +722,23 @@ export interface components {
             id: number;
             kind: components["schemas"]["OperationKind"];
         };
+        PrerequisiteEntry: {
+            /** @description Sanitized, credential-redacted provider hint. */
+            hint?: string;
+            kind: string;
+            name: string;
+            /** @description Opaque identity of the matching target in the current snapshot, when present. */
+            rowId?: string;
+            state: components["schemas"]["PrerequisiteState"];
+        };
+        PrerequisiteRef: {
+            kind: string;
+            name: string;
+            /** @description Opaque identity of the matching dependent in the current snapshot, when present. */
+            rowId?: string;
+        };
+        /** @enum {string} */
+        PrerequisiteState: "met" | "implied" | "preview" | "excluded" | "unmet";
         ProgressEvent: components["schemas"]["EventBase"] & {
             payload: {
                 phase: string;
@@ -923,8 +940,12 @@ export interface components {
             harnesses: string[];
             /** @description Whether the row carries a registry-level harness narrowing that differs from its layer default. */
             harnessOverride: boolean;
+            /** @description Whether any declared prerequisite is unmet or excluded. */
+            hasUnmetPrerequisites: boolean;
             /** @description Stable opaque resource identity. Local rows include source registry identity and scope; Marketplace discovery rows include normalized endpoint URL, verified instance and registry identity, kind, name, exact revision, and content digest. */
             id: string;
+            /** @description Whether this row is an expansion-selected implied Resource. */
+            implied: boolean;
             /** @description Whether this exact uninstalled Marketplace skill has a current verified revision eligible for read-only inspection. */
             inspectable: boolean;
             /** @description Whether this installed Marketplace skill or directory/Git skill with a captured source root has the read-only installed-files capability. Local source availability is checked when opened; Marketplace capability remains visible if its cached content is unavailable. */
@@ -935,6 +956,8 @@ export interface components {
             pendingVerification: boolean;
             registry: string;
             required: boolean;
+            requiredBy: components["schemas"]["PrerequisiteRef"][];
+            requires: components["schemas"]["PrerequisiteEntry"][];
             /** @description Server-derived user-only Marketplace action; none in other session modes or for ineligible rows. */
             resourceAction: components["schemas"]["ResourceAction"];
             /** @enum {string} */
