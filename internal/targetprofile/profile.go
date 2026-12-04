@@ -47,80 +47,80 @@ func IsCanonicalHostCoreVersion(version string) bool {
 
 type (
 	Profile struct {
-		APIVersion string               `yaml:"apiVersion"`
-		ID         string               `yaml:"id"`
-		Label      string               `yaml:"label"`
-		Platforms  []string             `yaml:"platforms"`
-		Roots      Roots                `yaml:"roots"`
-		Host       Host                 `yaml:"host"`
-		Checks     map[string]Check     `yaml:"checks"`
-		Aggregates map[string]Aggregate `yaml:"aggregates"`
-		Kinds      map[string]Kind      `yaml:"kinds"`
+		APIVersion string               `yaml:"apiVersion" json:"apiVersion"`
+		ID         string               `yaml:"id" json:"id"`
+		Label      string               `yaml:"label" json:"label"`
+		Platforms  []string             `yaml:"platforms" json:"platforms"`
+		Roots      Roots                `yaml:"roots" json:"roots"`
+		Host       Host                 `yaml:"host" json:"host"`
+		Checks     map[string]Check     `yaml:"checks" json:"checks"`
+		Aggregates map[string]Aggregate `yaml:"aggregates" json:"aggregates"`
+		Kinds      map[string]Kind      `yaml:"kinds" json:"kinds"`
 	}
 	Roots struct {
-		User UserRoot `yaml:"user"`
+		User UserRoot `yaml:"user" json:"user"`
 	}
 	UserRoot struct {
-		Override     string                 `yaml:"override"`
-		Default      map[string]RootDefault `yaml:"default"`
-		AllowedBases []string               `yaml:"allowed_bases"`
+		Override     string                 `yaml:"override" json:"override"`
+		Default      map[string]RootDefault `yaml:"default" json:"default"`
+		AllowedBases []string               `yaml:"allowed_bases" json:"allowed_bases"`
 	}
 	RootDefault struct {
-		Base string `yaml:"base"`
-		Path string `yaml:"path"`
+		Base string `yaml:"base" json:"base"`
+		Path string `yaml:"path" json:"path"`
 	}
 	Host struct {
-		Executable   string              `yaml:"executable"`
-		VersionProbe *VersionProbe       `yaml:"version_probe"`
-		Verified     []VerifiedRange     `yaml:"verified"`
-		Shipped      map[string][]string `yaml:"shipped"`
+		Executable   string              `yaml:"executable" json:"executable"`
+		VersionProbe *VersionProbe       `yaml:"version_probe" json:"version_probe"`
+		Verified     []VerifiedRange     `yaml:"verified" json:"verified"`
+		Shipped      map[string][]string `yaml:"shipped" json:"shipped"`
 	}
 	VersionProbe struct {
-		Argv    []string `yaml:"argv"`
-		Pattern string   `yaml:"pattern"`
+		Argv    []string `yaml:"argv" json:"argv"`
+		Pattern string   `yaml:"pattern" json:"pattern"`
 	}
 	VerifiedRange struct {
-		Range    string `yaml:"range"`
-		Date     string `yaml:"date"`
-		Evidence string `yaml:"evidence"`
+		Range    string `yaml:"range" json:"range"`
+		Date     string `yaml:"date" json:"date"`
+		Evidence string `yaml:"evidence" json:"evidence"`
 	}
 	Check struct {
-		Scope   string       `yaml:"scope"`
-		Argv    []string     `yaml:"argv"`
-		Subject CheckSubject `yaml:"subject"`
+		Scope   string       `yaml:"scope" json:"scope"`
+		Argv    []string     `yaml:"argv" json:"argv"`
+		Subject CheckSubject `yaml:"subject" json:"subject"`
 	}
 	CheckSubject struct {
-		Under     string `yaml:"under"`
-		Component string `yaml:"component"`
+		Under     string `yaml:"under" json:"under"`
+		Component string `yaml:"component" json:"component"`
 	}
 	Kind struct {
-		Deliver      string          `yaml:"deliver"`
-		Into         []string        `yaml:"into"`
-		SupportFiles []string        `yaml:"support_files"`
-		Aggregates   []string        `yaml:"aggregates"`
-		Verify       string          `yaml:"verify"`
-		Identity     *IdentitySource `yaml:"identity,omitempty"`
-		Register     []string        `yaml:"register,omitempty"`
-		Unregister   []string        `yaml:"unregister,omitempty"`
-		Inventory    Inventory       `yaml:"inventory,omitempty"`
+		Deliver      string          `yaml:"deliver" json:"deliver"`
+		Into         []string        `yaml:"into" json:"into"`
+		SupportFiles []string        `yaml:"support_files" json:"support_files"`
+		Aggregates   []string        `yaml:"aggregates" json:"aggregates"`
+		Verify       string          `yaml:"verify" json:"verify"`
+		Identity     *IdentitySource `yaml:"identity,omitempty" json:"identity,omitempty"`
+		Register     []string        `yaml:"register,omitempty" json:"register,omitempty"`
+		Unregister   []string        `yaml:"unregister,omitempty" json:"unregister,omitempty"`
+		Inventory    Inventory       `yaml:"inventory,omitempty" json:"inventory,omitempty"`
 	}
 	IdentitySource struct {
-		File   string `yaml:"file"`
-		Format string `yaml:"format"`
-		Field  string `yaml:"field"`
+		File   string `yaml:"file" json:"file"`
+		Format string `yaml:"format" json:"format"`
+		Field  string `yaml:"field" json:"field"`
 	}
 	Inventory struct {
-		Command []string `yaml:"command"`
-		Items   string   `yaml:"items"`
-		ID      string   `yaml:"id"`
-		Path    string   `yaml:"path"`
+		Command []string `yaml:"command" json:"command"`
+		Items   string   `yaml:"items" json:"items"`
+		ID      string   `yaml:"id" json:"id"`
+		Path    string   `yaml:"path" json:"path"`
 	}
 	Aggregate struct {
-		File       string   `yaml:"file"`
-		Format     string   `yaml:"format"`
-		Fragment   string   `yaml:"fragment"`
-		Containers []string `yaml:"containers"`
-		OnEdit     string   `yaml:"on_edit"`
+		File       string   `yaml:"file" json:"file"`
+		Format     string   `yaml:"format" json:"format"`
+		Fragment   string   `yaml:"fragment" json:"fragment"`
+		Containers []string `yaml:"containers" json:"containers"`
+		OnEdit     string   `yaml:"on_edit" json:"on_edit"`
 	}
 )
 

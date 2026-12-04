@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 )
 
 const herdrAppProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
@@ -37,12 +38,26 @@ kinds:
   shortcuts: {deliver: place, aggregates: [keys]}
 `
 
+var builtinProfileLookup = map[string]string{
+	"herdr-app": herdrAppProfileYAML,
+}
+
+func BuiltinProfileIDs() []string {
+	ids := make([]string, 0, len(builtinProfileLookup))
+	for id := range builtinProfileLookup {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 // BuiltinProfile returns the exact bytes and identity of a shipped target profile.
 func BuiltinProfile(targetID string) ([]byte, Identity, error) {
-	if targetID != "herdr-app" {
+	profileYAML, ok := builtinProfileLookup[targetID]
+	if !ok {
 		return nil, Identity{}, fmt.Errorf("marketplace.profile.unavailable: no built-in profile for target %s", targetID)
 	}
-	raw := []byte(herdrAppProfileYAML)
+	raw := []byte(profileYAML)
 	digest := sha256.Sum256(raw)
 	identity := Identity{
 		TargetID: targetID, SourceID: "builtin:agent-marketplace",

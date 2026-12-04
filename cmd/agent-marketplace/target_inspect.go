@@ -1,0 +1,115 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
+	"github.com/Adyen/agent-marketplace/internal/pipeline"
+)
+
+func skipTargetInspectionStartup(*cobra.Command, []string) error {
+	return nil
+}
+
+func newTargetListCmd() *cobra.Command {
+	var jsonOutput bool
+	cmd := &cobra.Command{
+		Use:               "list",
+		Short:             "List available target profiles",
+		Args:              cobra.NoArgs,
+		PersistentPreRunE: skipTargetInspectionStartup,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ws, err := discoverSyncWorkspace()
+			if err != nil {
+				return err
+			}
+			profiles, err := pipeline.InspectPlaceProfiles(cmd.Context(), ws, "")
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return writeTargetJSON(cmd.OutOrStdout(), profiles)
+			}
+			return writeTargetProfileTable(cmd, profiles)
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print target profiles as JSON")
+	return cmd
+}
+
+func newTargetShowCmd() *cobra.Command {
+	var jsonOutput bool
+	cmd := &cobra.Command{
+		Use:               "show <target-id>",
+		Short:             "Show a target profile definition",
+		Args:              cobra.ExactArgs(1),
+		PersistentPreRunE: skipTargetInspectionStartup,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[0] == "" {
+				return errors.New("target.profile.not-found: no matching target profile was found for an empty target ID")
+			}
+			ws, err := discoverSyncWorkspace()
+			if err != nil {
+				return err
+			}
+			profiles, err := pipeline.InspectPlaceProfiles(cmd.Context(), ws, args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return writeTargetJSON(cmd.OutOrStdout(), profiles[0])
+			}
+			return writeTargetProfileDetails(cmd, profiles[0])
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the target profile as JSON")
+	return cmd
+}
+
+func writeTargetProfileTable(cmd *cobra.Command, profiles []pipeline.PlaceProfileInspection) error {
+	writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+	if _, err := fmt.Fprintln(writer, "TARGET\tSOURCE\tREVISION\tSTATUS"); err != nil {
+		return err
+	}
+	for _, profile := range profiles {
+		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n",
+			terminalSafeText(profile.TargetID), terminalSafeText(profile.SourceID),
+			terminalSafeText(profile.RevisionDigest), terminalSafeText(targetProfileStatus(profile))); err != nil {
+			return err
+		}
+	}
+	return writer.Flush()
+}
+
+func targetProfileStatus(profile pipeline.PlaceProfileInspection) string {
+	if profile.Enabled {
+		return "enabled, " + profile.Approval
+	}
+	return profile.Approval
+}
+
+func writeTargetProfileDetails(cmd *cobra.Command, inspection pipeline.PlaceProfileInspection) error {
+	profile, err := yaml.Marshal(inspection.Profile)
+	if err != nil {
+		return fmt.Errorf("encode target profile: %w", err)
+	}
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(),
+		"Target: %s\nSource: %s\nRevision: %s\nStatus: %s\n",
+		terminalSafeText(inspection.TargetID), terminalSafeText(inspection.SourceID),
+		terminalSafeText(inspection.RevisionDigest), terminalSafeText(targetProfileStatus(inspection))); err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimSuffix(string(profile), "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = terminalSafeText(line)
+	}
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), strings.Join(lines, "\n")); err != nil {
+		return err
+	}
+	return nil
+}
