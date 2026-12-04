@@ -2,6 +2,7 @@ package worker
 
 import (
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -19,16 +20,19 @@ var (
 )
 
 type Metrics struct {
-	sourceObservations        *prometheus.CounterVec
-	sourceObservationDuration prometheus.Histogram
-	registryRefreshes         *prometheus.CounterVec
-	registryRefreshDuration   *prometheus.HistogramVec
-	hostBudgetDelays          *prometheus.CounterVec
-	configCandidates          *prometheus.CounterVec
-	configRestartRequired     prometheus.Gauge
-	lastSuccessfulObservation *prometheus.GaugeVec
-	lastSuccessfulIndex       *prometheus.GaugeVec
-	consecutiveProbeFailures  *prometheus.GaugeVec
+	sourceObservations         *prometheus.CounterVec
+	sourceObservationDuration  prometheus.Histogram
+	registryRefreshes          *prometheus.CounterVec
+	registryRefreshDuration    *prometheus.HistogramVec
+	hostBudgetDelays           *prometheus.CounterVec
+	configCandidates           *prometheus.CounterVec
+	configRestartRequired      prometheus.Gauge
+	lastSuccessfulObservation  *prometheus.GaugeVec
+	lastSuccessfulIndex        *prometheus.GaugeVec
+	consecutiveProbeFailures   *prometheus.GaugeVec
+	consecutiveRefreshFailures *prometheus.GaugeVec
+	registryMu                 sync.Mutex
+	trackedRegistries          map[string]struct{}
 }
 
 func NewMetrics() *Metrics {
@@ -73,6 +77,11 @@ func NewMetrics() *Metrics {
 			Name: "agent_marketplace_registry_consecutive_probe_failures",
 			Help: "Consecutive source probe failures.",
 		}, []string{"registry"}),
+		consecutiveRefreshFailures: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "agent_marketplace_registry_consecutive_refresh_failures",
+			Help: "Consecutive registry refresh failures.",
+		}, []string{"registry"}),
+		trackedRegistries: make(map[string]struct{}),
 	}
 	for _, outcome := range observationOutcomes {
 		metrics.sourceObservations.WithLabelValues(outcome)
@@ -107,6 +116,7 @@ func (m *Metrics) Collectors() []prometheus.Collector {
 		m.lastSuccessfulObservation,
 		m.lastSuccessfulIndex,
 		m.consecutiveProbeFailures,
+		m.consecutiveRefreshFailures,
 	}
 }
 
@@ -114,11 +124,11 @@ func (m *Metrics) RecordObservation(id store.RegistryID, outcome string, duratio
 	if m == nil {
 		return
 	}
+	m.TrackRegistry(id, lastIndexedAt)
 	if slices.Contains(observationOutcomes, outcome) {
 		m.sourceObservations.WithLabelValues(outcome).Inc()
 	}
 	m.sourceObservationDuration.Observe(duration.Seconds())
-	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(lastIndexedAt))
 	if outcome != "failed" && !lastObservedAt.IsZero() {
 		m.lastSuccessfulObservation.WithLabelValues(string(id)).Set(unixSeconds(lastObservedAt))
 	}
@@ -126,10 +136,64 @@ func (m *Metrics) RecordObservation(id store.RegistryID, outcome string, duratio
 }
 
 func (m *Metrics) RecordSuccessfulIndex(id store.RegistryID, indexedAt time.Time) {
-	if m == nil || indexedAt.IsZero() {
+	if m == nil || id == "" || indexedAt.IsZero() {
+		return
+	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	if _, tracked := m.trackedRegistries[string(id)]; !tracked {
 		return
 	}
 	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
+}
+
+func (m *Metrics) TrackRegistry(id store.RegistryID, indexedAt time.Time) {
+	if m == nil {
+		return
+	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.ensureRegistryLocked(string(id))
+	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
+}
+
+func (m *Metrics) SyncRegistries(active map[store.RegistryID]time.Time) {
+	if m == nil {
+		return
+	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	for id := range m.trackedRegistries {
+		if _, exists := active[store.RegistryID(id)]; !exists {
+			m.removeRegistryLocked(id)
+		}
+	}
+	for id, indexedAt := range active {
+		m.ensureRegistryLocked(string(id))
+		m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
+	}
+}
+
+func (m *Metrics) RecordRefreshOutcome(id store.RegistryID, outcome string) {
+	if m == nil || id == "" {
+		return
+	}
+	switch outcome {
+	case "succeeded", "failed":
+	default:
+		return
+	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	if _, tracked := m.trackedRegistries[string(id)]; !tracked {
+		return
+	}
+	gauge := m.consecutiveRefreshFailures.WithLabelValues(string(id))
+	if outcome == "succeeded" {
+		gauge.Set(0)
+	} else {
+		gauge.Inc()
+	}
 }
 
 func (m *Metrics) RecordRefresh(trigger, outcome string, duration time.Duration) {
@@ -173,9 +237,26 @@ func (m *Metrics) RemoveRegistry(id string) {
 	if m == nil {
 		return
 	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.removeRegistryLocked(id)
+}
+
+func (m *Metrics) ensureRegistryLocked(id string) {
+	if _, exists := m.trackedRegistries[id]; exists {
+		return
+	}
+	m.trackedRegistries[id] = struct{}{}
+	m.lastSuccessfulIndex.WithLabelValues(id).Set(0)
+	m.consecutiveRefreshFailures.WithLabelValues(id).Set(0)
+}
+
+func (m *Metrics) removeRegistryLocked(id string) {
 	m.lastSuccessfulObservation.DeleteLabelValues(id)
 	m.lastSuccessfulIndex.DeleteLabelValues(id)
 	m.consecutiveProbeFailures.DeleteLabelValues(id)
+	m.consecutiveRefreshFailures.DeleteLabelValues(id)
+	delete(m.trackedRegistries, id)
 }
 
 var _ config.RuntimeReporter = (*Metrics)(nil)

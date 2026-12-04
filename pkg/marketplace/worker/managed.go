@@ -85,6 +85,9 @@ func scheduleManaged(ctx context.Context, deps Deps, scope string) error {
 	if err != nil {
 		return err
 	}
+	if err := syncManagedMetrics(ctx, deps, view); err != nil {
+		return err
+	}
 	for _, r := range view.Snapshot.Registries {
 		if !r.Active() {
 			continue
@@ -93,6 +96,33 @@ func scheduleManaged(ctx context.Context, deps Deps, scope string) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func syncManagedMetrics(ctx context.Context, deps Deps, view admin.View) error {
+	if deps.Metrics == nil {
+		return nil
+	}
+	publications, ok := deps.MetadataStore.(store.PublicationStore)
+	if !ok {
+		return store.ErrTopology
+	}
+	active := make(map[store.RegistryID]time.Time)
+	for _, registry := range view.Snapshot.Registries {
+		if !registry.Active() {
+			continue
+		}
+		publication, err := publications.CurrentRegistryPublication(ctx, registry.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("load managed registry publication %q: %w", registry.ID, err)
+		}
+		if err == nil {
+			active[registry.ID] = publication.Occurrence.OccurredAt
+		} else {
+			active[registry.ID] = time.Time{}
+		}
+	}
+	deps.Metrics.SyncRegistries(active)
 	return nil
 }
 
@@ -112,7 +142,14 @@ func processManagedReconcile(ctx context.Context, deps Deps, j store.Job, worker
 	if json.Unmarshal(j.Payload, &p) != nil || p.Marketplace != store.MarketplaceID(deps.Config.Instance.ID) || p.Revision < 1 {
 		return finishManaged(ctx, deps, j, worker, store.ErrManagedStateCorrupt)
 	}
-	err := deps.MetadataStore.WithTx(ctx, func(ctx context.Context, tx store.MetadataStore) error {
+	view, err := managedView(ctx, deps)
+	if err != nil {
+		return finishManaged(ctx, deps, j, worker, err)
+	}
+	if err := syncManagedMetrics(ctx, deps, view); err != nil {
+		return finishManaged(ctx, deps, j, worker, err)
+	}
+	err = deps.MetadataStore.WithTx(ctx, func(ctx context.Context, tx store.MetadataStore) error {
 		local := deps
 		local.MetadataStore = tx
 		if err := managedLease(ctx, tx, j, worker); err != nil {
@@ -281,13 +318,26 @@ func managedInputs(deps Deps, view admin.View, r admin.Registry) (config.Config,
 
 type managedCloneFunc func(context.Context, string, string, acquire.Credentials, acquire.Limits, time.Duration, ...string) (*acquire.Result, error)
 
-func processManagedRefresh(ctx context.Context, deps Deps, j store.Job, worker string, clone managedCloneFunc) error {
+func processManagedRefresh(ctx context.Context, deps Deps, j store.Job, worker string, clone managedCloneFunc) (result error) {
+	started := time.Now()
 	var p managedRefreshPayload
 	if json.Unmarshal(j.Payload, &p) != nil {
 		return finishManaged(ctx, deps, j, worker, store.ErrManagedStateCorrupt)
 	}
+	var metricRegistryID store.RegistryID
+	if deps.Metrics != nil {
+		defer func() {
+			outcome := "succeeded"
+			if result != nil {
+				outcome = outcomeFor(result)
+			}
+			deps.Metrics.RecordRefresh(managedRefreshTrigger(p.Operation), outcome, time.Since(started))
+			deps.Metrics.RecordRefreshOutcome(metricRegistryID, outcome)
+		}()
+	}
 	fence := store.ManagedFence{Marketplace: p.Marketplace, RegistryGeneration: p.RegistryGeneration, PolicyRevision: p.PolicyRevision, JobID: j.ID, WorkerID: worker, Attempt: j.Attempt}
 	view, r, err := managedPreflight(ctx, deps, j, worker, p)
+	metricRegistryID = r.ID
 	if err != nil {
 		return recordManagedFailure(ctx, deps, j, worker, fence, p, err)
 	}
@@ -310,9 +360,27 @@ func processManagedRefresh(ctx context.Context, deps Deps, j store.Job, worker s
 	}
 	err = refreshManaged(ctx, deps, j, worker, p, view, r, fence, clone)
 	if err == nil {
+		if deps.Metrics != nil {
+			indexedAt := time.Now().UTC()
+			if current, currentErr := publications.CurrentRegistryPublication(ctx, r.ID); currentErr == nil && !current.Occurrence.OccurredAt.IsZero() {
+				indexedAt = current.Occurrence.OccurredAt
+			}
+			deps.Metrics.RecordSuccessfulIndex(r.ID, indexedAt)
+		}
 		return nil
 	}
 	return recordManagedFailure(ctx, deps, j, worker, fence, p, err)
+}
+
+func managedRefreshTrigger(operation string) string {
+	switch operation {
+	case "scheduled":
+		return "reconciliation"
+	case "reconcile":
+		return "config-change"
+	default:
+		return "unknown"
+	}
 }
 
 func managedFailure(cause error, operation string) store.ManagedRefreshFailure {

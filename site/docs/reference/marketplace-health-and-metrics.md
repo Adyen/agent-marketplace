@@ -60,8 +60,9 @@ The endpoint serves the Prometheus text format and, when the scraper asks for it
 | `agent_marketplace_config_candidates_total` | counter | `outcome` | Runtime configuration candidates: `applied`, `rejected`, or `apply_failed`. |
 | `agent_marketplace_config_restart_required` | gauge | none | `1` while startup-owned configuration differs from the running process; otherwise `0`. |
 | `agent_marketplace_registry_last_successful_observation_timestamp_seconds` | gauge | `registry` | Unix timestamp of each registry's last successful observation. |
-| `agent_marketplace_registry_last_successful_index_timestamp_seconds` | gauge | `registry` | Unix timestamp of each registry's last successful index. The series exists once the worker records an observation of the registry, so a `0` value means the registry has been observed since this process started but has not yet indexed successfully. |
+| `agent_marketplace_registry_last_successful_index_timestamp_seconds` | gauge | `registry` | Unix timestamp of each registry's last successful index. A series appears on the first static-mode observation or when database-managed registry metrics are synchronized. A `0` value means the registry has not yet indexed successfully. |
 | `agent_marketplace_registry_consecutive_probe_failures` | gauge | `registry` | Consecutive failed source probes for each registry. |
+| `agent_marketplace_registry_consecutive_refresh_failures` | gauge | `registry` | Consecutive failed refreshes for each registry. A successful refresh resets the value; superseded refreshes leave it unchanged. |
 
 Label values:
 
@@ -70,7 +71,7 @@ Label values:
 - `route`: the registered route pattern that matched, for example `/api/v1/search` or `/api/v1/resources/`. Requests that match no route use `unmatched`. Raw request paths never become label values.
 - `code`: the response status code, for example `200` or `404`.
 - `phase`: `authority`, `availability`, `catalog_read`, `catalog_availability`, or `catalog_response`.
-- Worker counter labels use only the fixed values listed above. The `registry` label is only the operator-configured registry ID. Worker metrics never label or expose origins, hosts, commits, generations, error text, job IDs, or credential values. Removed registry IDs are deleted from the three per-registry gauges.
+- Worker counter labels use only the fixed values listed above. The `registry` label is only the operator-configured registry ID. Worker metrics never label or expose origins, hosts, commits, generations, error text, job IDs, or credential values. Removed registry IDs are deleted from the per-registry gauges.
 
 The two public stack histograms observe only public listener requests and carry no `listener` label. A phase sample is recorded only when that phase actually ran: `authority` runs on every public route except `/healthz`, `availability` only in `database` management mode on non-admin routes, and the `catalog_*` phases only on the catalog route, with `catalog_availability` skipped when a matching conditional request short-circuits the page read. Phase values are independent observations, not slices of a shared budget; they do not sum to the full stack duration.
 
@@ -78,7 +79,7 @@ The endpoint also exposes the standard Go runtime (`go_*`) and process (`process
 
 The three `listener`-labeled series observe requests inside the configuration authority and availability middleware. Public requests that fail the configuration authority check, or the availability check in `database` management mode, receive a `503` before they reach the instrumented router, so they still do not appear in those series. `agent_marketplace_public_request_duration_seconds` wraps those checks, so its `code` label records the early `503` responses and its `route` label carries the registered pattern or `unmatched`.
 
-An increasing `unchanged` observation counter with a stable nonzero last-index timestamp is healthy. Rising host-budget delays indicate admission pressure, not source failure. A recent successful observation with an old successful-index timestamp can indicate a failed or delayed refresh. Configuration rejection and restart-required drift are separate conditions. Each terminal refresh logs one `refresh finished` record with its registry, trigger, outcome, and duration; source failures remain observation outcomes and superseded refreshes are not failures.
+An increasing `unchanged` observation counter with a stable nonzero last-index timestamp is healthy. Database-managed workers also record refresh outcomes, durations, and the last successful index timestamp; source-observation counters do not advance in that mode. Rising host-budget delays indicate admission pressure, not source failure. A recent successful observation with an old successful-index timestamp can indicate a failed or delayed refresh. Configuration rejection and restart-required drift are separate conditions. Each terminal refresh logs one `refresh finished` record with its registry, trigger, outcome, and duration; source failures remain observation outcomes and superseded refreshes are not failures.
 
 Worker-only processes serve only `/metrics` on their operations listener; `/readyz` returns `404`, and the public listener is not opened. All-role processes include each worker series once on their existing operations `/metrics`. With multiple workers, aggregate per-registry timestamps using `max by (registry)`. The Helm chart can generate opt-in Prometheus Operator alerts for the worker series; see [Alert on metrics](../how-to/operator/reindex-and-monitor.md#alert-on-metrics).
 

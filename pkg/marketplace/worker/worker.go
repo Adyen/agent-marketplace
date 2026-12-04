@@ -657,6 +657,7 @@ func workerLoop(ctx context.Context, deps Deps, workerIndex int) {
 func processRefreshJob(ctx context.Context, deps Deps, j job.Job, workerID string) error {
 	started := time.Now()
 	registryID := "unknown"
+	var metricRegistryID store.RegistryID
 	trigger := "unknown"
 	outcome := ""
 	var indexedAt time.Time
@@ -675,6 +676,7 @@ func processRefreshJob(ctx context.Context, deps Deps, j job.Job, workerID strin
 		duration := time.Since(started)
 		if deps.Metrics != nil {
 			deps.Metrics.RecordRefresh(trigger, outcome, duration)
+			deps.Metrics.RecordRefreshOutcome(metricRegistryID, outcome)
 			if outcome == "succeeded" {
 				deps.Metrics.RecordSuccessfulIndex(store.RegistryID(registryID), indexedAt)
 			}
@@ -701,6 +703,12 @@ func processRefreshJob(ctx context.Context, deps Deps, j job.Job, workerID strin
 			return fmt.Errorf("load desired generation for registry %q: %w", payload.RegistryID, err)
 		}
 		src, configured := registryByID(deps.Config, payload.RegistryID)
+		if configured {
+			metricRegistryID = store.RegistryID(payload.RegistryID)
+			if deps.Metrics != nil {
+				deps.Metrics.TrackRegistry(metricRegistryID, observation.LastSuccessfulIndexAt)
+			}
+		}
 		if payload.Generation == "" && configured {
 			payload.Generation, err = config.IndexingGeneration(deps.Config, src)
 			if err != nil {

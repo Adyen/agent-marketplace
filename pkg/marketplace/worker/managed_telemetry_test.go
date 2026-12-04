@@ -1,0 +1,364 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/job"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+)
+
+// spec: marketplace-worker-telemetry/database-managed-refresh-records-outcome-duration-and-index-timestamp
+// spec: marketplace-worker-telemetry/worker-metrics-contain-no-credentials-or-unbounded-values
+func TestManagedRefreshRecordsWorkerTelemetry(t *testing.T) {
+	ctx := context.Background()
+	deps, _ := managedFixture(t)
+	deps.Metrics = NewMetrics()
+	repo, cleanup := createTestRepo(t)
+	defer cleanup()
+	commit, err := testCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refresh := func(scope string, clone managedCloneFunc) error {
+		t.Helper()
+		if err := scheduleManaged(ctx, deps, scope); err != nil {
+			return err
+		}
+		j, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute)
+		if err != nil {
+			return err
+		}
+		return processManagedRefresh(ctx, deps, j, "worker", clone)
+	}
+	if err := refresh("telemetry-success", fakeClone(repo, commit, nil)); err != nil {
+		t.Fatalf("successful refresh: %v", err)
+	}
+
+	registry := "src-test"
+	indexLabels := map[string]string{"registry": registry}
+	index := workerMetric(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", indexLabels)
+	if got := index.GetGauge().GetValue(); got == 0 {
+		t.Fatal("successful managed refresh did not record its index timestamp")
+	}
+	indexedAt := index.GetGauge().GetValue()
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", indexLabels); got != 0 {
+		t.Fatalf("consecutive refresh failures after success = %v, want 0", got)
+	}
+
+	secret := "credential-hunter2"
+	for failure := 1; failure <= 2; failure++ {
+		err := refresh(fmt.Sprintf("telemetry-failure-%d", failure), fakeClone(repo, commit, errors.New(secret)))
+		if err == nil {
+			t.Fatal("failed managed refresh returned nil")
+		}
+		if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", indexLabels); got != float64(failure) {
+			t.Fatalf("consecutive refresh failures = %v after failure %d, want %d", got, failure, failure)
+		}
+		index = workerMetric(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", indexLabels)
+		if got := index.GetGauge().GetValue(); got != indexedAt {
+			t.Fatalf("failed managed refresh advanced last successful index from %v to %v", indexedAt, got)
+		}
+	}
+
+	for _, trigger := range []struct {
+		scope     string
+		operation string
+		label     string
+	}{
+		{scope: "telemetry-reconcile", operation: "reconcile", label: "config-change"},
+		{scope: "telemetry-other", operation: "manual-reindex", label: "unknown"},
+	} {
+		view, err := managedView(ctx, deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry := view.Snapshot.Registries[0]
+		jobID, err := enqueueManaged(ctx, deps, view, registry, "", view.Revision, trigger.scope, trigger.operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := deps.MetadataStore.LeaseJobByID(ctx, jobID, "worker", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = processManagedRefresh(ctx, deps, j, "worker", fakeClone(repo, commit, errors.New(secret)))
+		if err == nil {
+			t.Fatal("failed managed refresh returned nil")
+		}
+		if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": trigger.label, "outcome": "failed"}); got != 1 {
+			t.Fatalf("failed refresh count for trigger %q = %v, want 1", trigger.label, got)
+		}
+	}
+
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": "reconciliation", "outcome": "succeeded"}); got != 1 {
+		t.Fatalf("successful refresh count = %v, want 1", got)
+	}
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": "reconciliation", "outcome": "failed"}); got != 2 {
+		t.Fatalf("scheduled failed refresh count = %v, want 2", got)
+	}
+	if got := workerMetricSampleCount(t, deps.Metrics, "agent_marketplace_registry_refresh_duration_seconds", map[string]string{"outcome": "succeeded"}); got != 1 {
+		t.Fatalf("successful refresh duration samples = %d, want 1", got)
+	}
+	if got := workerMetricSampleCount(t, deps.Metrics, "agent_marketplace_registry_refresh_duration_seconds", map[string]string{"outcome": "failed"}); got != 4 {
+		t.Fatalf("failed refresh duration samples = %d, want 4", got)
+	}
+	assertWorkerMetricsHaveSafeLabels(t, deps.Metrics, secret)
+}
+
+// spec: marketplace-worker-telemetry/removed-or-deactivated-managed-registry-drops-per-registry-series
+func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
+	ctx := context.Background()
+	deps, service := managedFixture(t)
+	deps.Metrics = NewMetrics()
+	repo, cleanup := createTestRepo(t)
+	defer cleanup()
+	commit, err := testCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduleManaged(ctx, deps, "cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	j, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processManagedRefresh(ctx, deps, j, "worker", fakeClone(repo, commit, errors.New("failed"))); err == nil {
+		t.Fatal("failed managed refresh returned nil")
+	}
+	if err := scheduleManaged(ctx, deps, "stale-before-pause"); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "stale-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Apply(ctx, "test-mp", admin.Mutation{
+		Action: "pause", RegistryID: "src-test", ExpectedRevision: 1,
+		Actor:  store.ManagedActor{Issuer: "test", Subject: "operator"},
+		Reason: "pause", RequestID: "pause", IdempotencyKey: "pause",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduleManaged(ctx, deps, "after-pause"); err != nil {
+		t.Fatal(err)
+	}
+	err = processManagedRefresh(ctx, deps, stale, "stale-worker", func(context.Context, string, string, acquire.Credentials, acquire.Limits, time.Duration, ...string) (*acquire.Result, error) {
+		t.Fatal("deactivated registry was acquired")
+		return nil, nil
+	})
+	if !errors.Is(err, ErrManagedSuperseded) {
+		t.Fatalf("deactivated registry refresh = %v, want superseded", err)
+	}
+
+	for _, family := range collectWorkerMetrics(t, deps.Metrics) {
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "registry" && label.GetValue() == "src-test" {
+					t.Fatalf("%s still has a series for deactivated registry %q", family.GetName(), label.GetValue())
+				}
+			}
+		}
+	}
+}
+
+// spec: marketplace-worker-telemetry/per-registry-consecutive-refresh-failures-alert-identifies-the-failing-registry
+func TestStaticRefreshFailuresAccumulateUntilSuccess(t *testing.T) {
+	f := newObservationFixture(t, 1)
+	f.deps.Metrics = NewMetrics()
+	if err := initializeObservationState(f.ctx, f.deps, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	observer := newObserver(f.deps, f.cfg, func() time.Time { return now })
+	if err := observer.runCycle(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	observation, err := f.meta.GetRegistryObservation(f.ctx, store.RegistryID(f.cfg.Registries[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID := observation.ActiveRefreshJobID
+	if jobID == "" {
+		t.Fatal("initial observation did not request a refresh")
+	}
+	initial, err := f.meta.LeaseJobByID(f.ctx, jobID, "static-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processRefreshJob(f.ctx, f.deps, initial, "static-worker"); err != nil {
+		t.Fatalf("initial refresh: %v", err)
+	}
+
+	id := store.RegistryID(f.cfg.Registries[0].ID)
+	gaugeLabels := map[string]string{"registry": string(id)}
+	if got := workerMetricValue(t, f.deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", gaugeLabels); got != 0 {
+		t.Fatalf("consecutive failures after initial success = %v, want 0", got)
+	}
+	commit := advanceBareBranch(t, f, "main", "static refresh failure")
+	generation, err := config.IndexingGeneration(f.cfg, f.cfg.Registries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(refreshPayload{
+		RegistryID: string(id), Commit: commit, Generation: generation, Trigger: "source-change",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queueRefresh := func(id string) store.JobID {
+		t.Helper()
+		j := job.Job{
+			ID: store.JobID(id), Kind: "refresh", Payload: payload,
+			MaxAttempts: 1, IdempotencyKey: id,
+		}
+		if err := f.meta.EnqueueJob(f.ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		return j.ID
+	}
+	f.deps.Clone = func(context.Context, string, string, acquire.Credentials, acquire.Limits, time.Duration, ...string) (*acquire.Result, error) {
+		return nil, errors.New("acquisition failure")
+	}
+
+	for failure := 1; failure <= 2; failure++ {
+		jobID = queueRefresh(fmt.Sprintf("static-consecutive-refresh-%d", failure))
+		j, err := f.meta.LeaseJobByID(f.ctx, jobID, "static-worker", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := processRefreshJob(f.ctx, f.deps, j, "static-worker"); err == nil {
+			t.Fatal("failed static refresh returned nil")
+		}
+		if got := workerMetricValue(t, f.deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", gaugeLabels); got != float64(failure) {
+			t.Fatalf("consecutive failures after failure %d = %v, want %d", failure, got, failure)
+		}
+	}
+
+	f.deps.Clone = nil
+	jobID = queueRefresh("static-success-after-failures")
+	j, err := f.meta.LeaseJobByID(f.ctx, jobID, "static-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processRefreshJob(f.ctx, f.deps, j, "static-worker"); err != nil {
+		t.Fatalf("successful retry: %v", err)
+	}
+	if got := workerMetricValue(t, f.deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", gaugeLabels); got != 0 {
+		t.Fatalf("consecutive failures after successful retry = %v, want 0", got)
+	}
+}
+
+func collectWorkerMetrics(t *testing.T, metrics *Metrics) []*dto.MetricFamily {
+	t.Helper()
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(metrics.Collectors()...)
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return families
+}
+
+func workerMetric(t *testing.T, metrics *Metrics, name string, labels map[string]string) *dto.Metric {
+	t.Helper()
+	for _, family := range collectWorkerMetrics(t, metrics) {
+		if family.GetName() != name {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			if workerMetricHasLabels(metric, labels) {
+				return metric
+			}
+		}
+	}
+	t.Fatalf("metric %s with labels %v was not collected", name, labels)
+	return nil
+}
+
+func workerMetricHasLabels(metric *dto.Metric, want map[string]string) bool {
+	for key, value := range want {
+		found := false
+		for _, label := range metric.GetLabel() {
+			if label.GetName() == key && label.GetValue() == value {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func workerMetricValue(t *testing.T, metrics *Metrics, name string, labels map[string]string) float64 {
+	t.Helper()
+	metric := workerMetric(t, metrics, name, labels)
+	if gauge := metric.GetGauge(); gauge != nil {
+		return gauge.GetValue()
+	}
+	if counter := metric.GetCounter(); counter != nil {
+		return counter.GetValue()
+	}
+	t.Fatalf("metric %s is neither a gauge nor a counter", name)
+	return 0
+}
+
+func workerMetricSampleCount(t *testing.T, metrics *Metrics, name string, labels map[string]string) uint64 {
+	t.Helper()
+	metric := workerMetric(t, metrics, name, labels)
+	if histogram := metric.GetHistogram(); histogram != nil {
+		return histogram.GetSampleCount()
+	}
+	t.Fatalf("metric %s is not a histogram", name)
+	return 0
+}
+
+func assertWorkerMetricsHaveSafeLabels(t *testing.T, metrics *Metrics, secret string) {
+	t.Helper()
+	families := collectWorkerMetrics(t, metrics)
+	if strings.Contains(fmt.Sprint(families), secret) {
+		t.Fatal("worker metrics contain the refresh error")
+	}
+	for _, family := range families {
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				switch label.GetName() {
+				case "registry":
+					if label.GetValue() != "src-test" {
+						t.Fatalf("%s has unexpected registry label %q", family.GetName(), label.GetValue())
+					}
+				case "trigger":
+					if label.GetValue() != "reconciliation" && label.GetValue() != "config-change" && label.GetValue() != "source-change" && label.GetValue() != "manual" && label.GetValue() != "unknown" {
+						t.Fatalf("%s has unexpected trigger label %q", family.GetName(), label.GetValue())
+					}
+				case "outcome":
+					if label.GetValue() != "succeeded" && label.GetValue() != "failed" && label.GetValue() != "superseded" &&
+						label.GetValue() != "changed" && label.GetValue() != "unchanged" &&
+						label.GetValue() != "applied" && label.GetValue() != "rejected" && label.GetValue() != "apply_failed" {
+						t.Fatalf("%s has unexpected outcome label %q", family.GetName(), label.GetValue())
+					}
+				case "operation":
+					if label.GetValue() != "observation" && label.GetValue() != "refresh" {
+						t.Fatalf("%s has unexpected operation label %q", family.GetName(), label.GetValue())
+					}
+				default:
+					t.Fatalf("%s has unexpected worker label %s=%q", family.GetName(), label.GetName(), label.GetValue())
+				}
+			}
+		}
+	}
+}

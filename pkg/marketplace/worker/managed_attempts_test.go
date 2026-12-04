@@ -21,9 +21,11 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
+// spec: marketplace-worker-telemetry/database-managed-superseded-refresh-does-not-increment-refresh-failures
 func TestManagedPreflightRecordsSupersededWithoutStarted(t *testing.T) {
 	ctx := context.Background()
 	deps, service := managedFixture(t)
+	deps.Metrics = NewMetrics()
 	attempts := deps.MetadataStore.(store.ManagedRefreshAttemptStore)
 	if err := scheduleManaged(ctx, deps, "prior"); err != nil {
 		t.Fatal(err)
@@ -66,6 +68,15 @@ func TestManagedPreflightRecordsSupersededWithoutStarted(t *testing.T) {
 	after, err := attempts.GetManagedRegistryRefreshState(ctx, "test-mp", "src-test")
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("obsolete attempt changed aggregate: %+v %+v %v", before, after, err)
+	}
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": "reconciliation", "outcome": "failed"}); got != 1 {
+		t.Fatalf("failed refresh count after supersession = %v, want 1", got)
+	}
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_refreshes_total", map[string]string{"trigger": "reconciliation", "outcome": "superseded"}); got != 1 {
+		t.Fatalf("superseded refresh count = %v, want 1", got)
+	}
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", map[string]string{"registry": "src-test"}); got != 1 {
+		t.Fatalf("consecutive refresh failures after supersession = %v, want 1", got)
 	}
 	terminal, err := attempts.GetManagedRefreshJob(ctx, "test-mp", j.ID)
 	if err != nil || !terminal.Terminal {
