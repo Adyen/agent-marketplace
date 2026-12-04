@@ -133,6 +133,11 @@ When supplied, `--destination` SHALL name an existing local directory, including
 - **WHEN** an author runs `agent-marketplace target dry-run --profile builtin:herdr-app --package <curated-dir>`
 - **THEN** the command MUST validate `agent-marketplace.yaml` and `payload/` against the profile, report mappings, fragments, and optional destination preview, and leave all files unchanged
 
+#### Scenario: Curated dry-run refuses malformed package requirements
+
+- **WHEN** `target dry-run --package` reads an otherwise valid curated package whose `metadata.requires` contains an entry that does not conform to the author import requirement syntax
+- **THEN** it MUST refuse with `target.import.package-invalid`, identify `metadata.requires`, and leave all files unchanged
+
 #### Scenario: Target pack writes a curated registry package from a validated import
 
 - **WHEN** an author runs `agent-marketplace target pack --profile builtin:herdr-app --source <dir> --import <file> --out <registry-dir>` with valid inputs

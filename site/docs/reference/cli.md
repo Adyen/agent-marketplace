@@ -651,7 +651,7 @@ Use exactly one input form: `--source` with `--import`, or `--package`. By defau
 agent-marketplace target pack --profile <file|builtin:<target-id>> --source <directory> --import <file> --out <registry-directory>
 ```
 
-Use `--profile` to select the target profile, `--source` for package files, `--import` for the mapping manifest, and `--out` for the registry directory. The command validates inputs before writing `packages/<target>/<kind>/<name>/agent-marketplace.yaml` and byte-identical `payload/` files. It preserves declared display files, metadata, and supported modes. Existing package directories, including empty directories, are never overwritten, and failures leave `--out` unchanged. The command does not execute package code or installers.
+Use `--profile` to select the target profile, `--source` for package files, `--import` for the mapping manifest, and `--out` for the registry directory. The command validates inputs before writing `packages/<target>/<kind>/<name>/agent-marketplace.yaml` and byte-identical `payload/` files. It preserves declared display files, metadata, and supported modes. An invalid import or an existing package directory, even an empty one, causes the command to refuse without changing `--out`. If the final directory sync or the write to standard output fails after publication, the package may already exist at the destination. The command does not execute package code or installers.
 
 ### `target approve`
 

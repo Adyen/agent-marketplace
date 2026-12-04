@@ -432,38 +432,8 @@ func inspectImportYAML(node *yaml.Node) error {
 }
 
 func validateImportMetadata(metadata PackageMetadata) error {
-	for i := range metadata.Requires {
-		node := &metadata.Requires[i]
-		switch node.Kind {
-		case yaml.ScalarNode:
-			if node.Tag != "!!str" {
-				return importFailure("target.import.manifest-invalid", "manifest.metadata.requires", errors.New("requirement must be a string or mapping"))
-			}
-			kind, name, ok := strings.Cut(node.Value, ":")
-			if !ok || strings.Count(node.Value, ":") != 1 {
-				return importFailure("target.import.manifest-invalid", "manifest.metadata.requires", errors.New("requirement must use kind:name"))
-			}
-			if err := validateImportRequirement(kind, name); err != nil {
-				return err
-			}
-		case yaml.MappingNode:
-			values := make(map[string]string, len(node.Content)/2)
-			for j := 0; j+1 < len(node.Content); j += 2 {
-				key := node.Content[j].Value
-				if key != "kind" && key != "name" && key != "registry" && key != "path" {
-					return importFailure("target.import.manifest-invalid", "manifest.metadata.requires", fmt.Errorf("unknown requirement field %q", key))
-				}
-				if !isYAMLStringScalar(node.Content[j+1]) {
-					return importFailure("target.import.manifest-invalid", "manifest.metadata.requires."+key, errors.New("requirement field must be a string"))
-				}
-				values[key] = node.Content[j+1].Value
-			}
-			if err := validateImportRequirement(values["kind"], values["name"]); err != nil {
-				return err
-			}
-		default:
-			return importFailure("target.import.manifest-invalid", "manifest.metadata.requires", errors.New("requirement must be a string or mapping"))
-		}
+	if field, err := validatePackageRequirements(metadata.Requires); err != nil {
+		return importFailure("target.import.manifest-invalid", "manifest."+field, err)
 	}
 	if err := ValidateManualSetup(metadata.ManualSetup); err != nil {
 		return importFailure("target.import.manifest-invalid", "manifest.metadata.manual_setup", err)
@@ -471,9 +441,47 @@ func validateImportMetadata(metadata PackageMetadata) error {
 	return nil
 }
 
-func validateImportRequirement(kind, name string) error {
+func validatePackageRequirements(requires []yaml.Node) (string, error) {
+	const field = "metadata.requires"
+	for i := range requires {
+		node := &requires[i]
+		switch node.Kind {
+		case yaml.ScalarNode:
+			if node.Tag != "!!str" {
+				return field, errors.New("requirement must be a string or mapping")
+			}
+			kind, name, ok := strings.Cut(node.Value, ":")
+			if !ok || strings.Count(node.Value, ":") != 1 {
+				return field, errors.New("requirement must use kind:name")
+			}
+			if err := validatePackageRequirement(kind, name); err != nil {
+				return field, err
+			}
+		case yaml.MappingNode:
+			values := make(map[string]string, len(node.Content)/2)
+			for j := 0; j+1 < len(node.Content); j += 2 {
+				key := node.Content[j].Value
+				if key != "kind" && key != "name" && key != "registry" && key != "path" {
+					return field, fmt.Errorf("unknown requirement field %q", key)
+				}
+				if !isYAMLStringScalar(node.Content[j+1]) {
+					return field + "." + key, errors.New("requirement field must be a string")
+				}
+				values[key] = node.Content[j+1].Value
+			}
+			if err := validatePackageRequirement(values["kind"], values["name"]); err != nil {
+				return field, err
+			}
+		default:
+			return field, errors.New("requirement must be a string or mapping")
+		}
+	}
+	return "", nil
+}
+
+func validatePackageRequirement(kind, name string) error {
 	if _, _, ok := nameutil.SplitPlaceKind(kind); !ok || !nameutil.IsPlacePackageName(name) {
-		return importFailure("target.import.manifest-invalid", "manifest.metadata.requires", errors.New("requirement must name a target-scoped package"))
+		return errors.New("requirement must name a target-scoped package")
 	}
 	return nil
 }

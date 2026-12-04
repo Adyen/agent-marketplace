@@ -34,6 +34,10 @@ func TestTargetDryRunCuratedPackage(t *testing.T) {
 	}
 	mainBytes := []byte("export const value = 7;\n")
 	fragmentBytes := []byte(`{"global":{"sample":{"key":"alt+x"}}}`)
+	const validRequirements = `  requires:
+    - "invented-app/mod:sample-tabs"
+    - {kind: invented-app/mod, name: sample-menu, registry: community, path: mods/sample-menu}
+`
 	sidecar := `target_id: invented-app
 kind: invented-app/mod
 name: sample-links
@@ -45,8 +49,7 @@ fragments:
     source_path: keys.json
 display_files: [README.md]
 metadata:
-  requires: ["invented-app/mod:sample-tabs"]
-  manual_setup: ["Bind the sample key."]
+` + validRequirements + `  manual_setup: ["Bind the sample key."]
 `
 	writeTargetDryRunFile(t, filepath.Join(packageDir, "agent-marketplace.yaml"), []byte(sidecar), 0o644)
 	writeTargetDryRunFile(t, filepath.Join(payloadDir, "main.js"), mainBytes, 0o644)
@@ -75,7 +78,8 @@ metadata:
 		report.Mappings[0].DestinationPath != "mods/sample-links/main.js" ||
 		len(report.Fragments) != 1 || report.Fragments[0].Aggregate != "keys" ||
 		report.Fragments[0].SourcePath != "keys.json" ||
-		len(report.Requirements) != 1 || report.Requirements[0].Ref != "invented-app/mod:sample-tabs" ||
+		len(report.Requirements) != 2 || report.Requirements[0].Ref != "invented-app/mod:sample-tabs" ||
+		report.Requirements[1].Ref != `invented-app/mod:sample-menu [registry="community", path="mods/sample-menu"]` ||
 		len(report.ManualSetup) != 1 || report.ManualSetup[0].Text != "Bind the sample key." ||
 		len(report.ExcludedFiles) != 1 || report.ExcludedFiles[0].SourcePath != "README.md" ||
 		report.ExcludedFiles[0].Reason != "display" ||
@@ -131,6 +135,18 @@ metadata:
 			t.Fatalf("empty package refusal = %#v, %v\nstdout:\n%s\nstderr:\n%s", report, err, stdout, stderr)
 		}
 	}
+
+	// spec: target-profile-import/curated-dry-run-refuses-malformed-package-requirements
+	t.Run("malformed requirement", func(t *testing.T) {
+		writeTargetDryRunFile(t, filepath.Join(packageDir, "agent-marketplace.yaml"), []byte(strings.Replace(sidecar, validRequirements, "  requires: [123]\n", 1)), 0o644)
+		refreshTargetDryRunSnapshot(t, &fixture)
+		stdout, stderr, err := executeTargetAuthorCommand("target", "dry-run", "--profile", fixture.profile, "--package", packageDir, "--json")
+		var report targetDryRunReport
+		if err == nil || json.Unmarshal(stdout, &report) != nil || report.Status != "refused" || len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != "target.import.package-invalid" || !strings.Contains(report.Diagnostics[0].Message, "metadata.requires") {
+			t.Fatalf("invalid requirement report = %#v, %v\nstdout:\n%s\nstderr:\n%s", report, err, stdout, stderr)
+		}
+		assertTargetDryRunFixtureUnchanged(t, fixture)
+	})
 }
 
 // spec: target-profile-import/target-pack-writes-a-curated-registry-package-from-a-validated-import

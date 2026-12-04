@@ -192,6 +192,9 @@ func LoadPackageDirectory(pkg *fsboundary.Dir, profileBytes []byte, profileIdent
 	if slices.Contains(profile.Host.Shipped[localKind], sidecar.Name) {
 		return LoadedPackage{}, fmt.Errorf("marketplace.package.shipped-name: package %q is shipped by target %s", sidecar.Name, targetID)
 	}
+	if field, err := validatePackageRequirements(sidecar.Metadata.Requires); err != nil {
+		return LoadedPackage{}, fmt.Errorf("%s: invalid %s: %w", packageSidecarInvalidCode, field, err)
+	}
 	return validateLoadedPackage(pkg, sidecar, targetID, sidecar.Kind, sidecar.Name, profileIdentity, profile, limits)
 }
 
