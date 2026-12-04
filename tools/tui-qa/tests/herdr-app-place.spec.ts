@@ -293,7 +293,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "missing-place-warning").unique().expect();
   });
   await step("open both inspection warnings", () => terminal.write("e"), async () => {
-    await locate(terminal, "missing-place-warning").unique().expect();
+    await locate(terminal, /skill "missing-place-warning" was selected but not found/).unique().expect();
     await locate(terminal, "target.place.ownership-unavailable: target herdr-app:").unique().expect();
     assert.deepEqual(fs.readFileSync(repositoryLockPath), repositoryLock);
     assert.deepEqual(fs.readFileSync(userLockPath), userLock);
@@ -312,6 +312,8 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   const reviewSource = path.join(fixture.root, "review-source");
   const reviewKeysPath = path.join(fixture.env.HERDR_APP_HOME!, "keys.json");
   const reviewKeys = fs.readFileSync(reviewKeysPath);
+  const reviewReloadMarkerPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "review-reload", "main.js");
+  const reviewReloadMarker = fs.readFileSync(reviewReloadMarkerPath);
   const reviewConfig = (locators: string[], addBrokenTarget: boolean) => {
     let updated = restoredUserConfig;
     if (addBrokenTarget) {
@@ -329,9 +331,45 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     );
     return updated;
   };
-  fs.writeFileSync(userConfigPath, reviewConfig(["herdr-app.shortcuts/review-shortcuts"], false));
+  fs.writeFileSync(userConfigPath, reviewConfig([
+    "herdr-app.mod/review-reload",
+    "herdr-app.shortcuts/review-shortcuts",
+  ], false));
   await step("reload aggregate-only direct package", () => terminal.write("r"), async () => {
-    await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+  });
+  await step("open direct reload marker search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter direct reload marker", () => terminal.write("review-reload"), async () => {
+    await locate(terminal, "/ review-reload").unique().expect();
+  });
+  await step("confirm direct reload marker collision", () => terminal.write("\r"), async () => {
+    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /herdr-app\/mod review-reload/).unique().expect();
+    await locate(terminal, /unowned\s+collision/).expect();
+    assert.deepEqual(fs.readFileSync(reviewReloadMarkerPath), reviewReloadMarker);
+  });
+  await step("clear direct reload marker search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "/ review-reload").expect({ not: true });
+  });
+  await step("open review package search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter review packages", () => terminal.write("review"), async () => {
+    await locate(terminal, "/ review").unique().expect();
+  });
+  await step("confirm aggregate package is not a whole-file collision", () => terminal.write("\r"), async () => {
+    await locate(terminal, /enter apply/).expect({ not: true });
+    await locate(terminal, /herdr-app\/mod review-reload/).unique().expect();
+    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, /herdr-app\/shortcuts/).expect({ not: true });
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
+  });
+  await step("clear review package search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "/ review").expect({ not: true });
   });
   await step("open aggregate package search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
@@ -339,7 +377,8 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("filter aggregate package", () => terminal.write("review-shortcuts"), async () => {
     await locate(terminal, "/ review-shortcuts").unique().expect();
   });
-  await step("confirm aggregate document is not a whole-file collision", () => terminal.write("\r"), async () => {
+  await step("confirm aggregate search has no collision", () => terminal.write("\r"), async () => {
+    await locate(terminal, /enter apply/).expect({ not: true });
     await locate(terminal, /\/ review-shortcuts\s+0 matches\b/).unique().expect();
     await locate(terminal, /unowned\s+collision/).expect({ not: true });
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);

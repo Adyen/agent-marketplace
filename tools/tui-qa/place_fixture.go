@@ -184,6 +184,23 @@ kinds:
 	), 0o644); err != nil {
 		return err
 	}
+	reviewReloadPackageRoot := filepath.Join(reviewSource, "packages", "herdr-app", "mod", "review-reload")
+	if err := os.MkdirAll(filepath.Join(reviewReloadPackageRoot, "payload"), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(reviewReloadPackageRoot, "agent-marketplace.yaml"), []byte(
+		`{target_id: herdr-app, kind: herdr-app/mod, name: review-reload, files: [{source_path: main.js, destination_path: mods/review-reload/main.js}]}`,
+	), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(reviewReloadPackageRoot, "payload", "main.js"), []byte(
+		"export const review = true\n",
+	), 0o644); err != nil {
+		return err
+	}
+	if err := writePlaceFile(targetRoot, "mods/review-reload/main.js", []byte("unmanaged reload marker\n")); err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(targetRoot, "keys.json"), []byte(
 		`{"global":{"user":{"key":"alt+u"}}}`,
 	), 0o600); err != nil {

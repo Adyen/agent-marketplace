@@ -12,7 +12,7 @@ You need:
 - the Herdr App target directory. Create `~/.config/herdr-app` on macOS. On Linux, create `$XDG_CONFIG_HOME/herdr-app` when `XDG_CONFIG_HOME` is absolute, or `~/.config/herdr-app` otherwise.
 
 The example uses the built-in `herdr-app` profile. A package for another target also needs that target's profile file and must select `target-profile/<target-id>`.
-If you set `HERDR_APP_HOME`, create that directory instead and keep the variable set for the remaining steps. The directory must be an existing canonical path below your home or XDG config directory.
+If the macOS default goes through a symlink, such as a symlinked `~/.config`, approval refuses it with `target.approval.root-alias`. Set `HERDR_APP_HOME` to the absolute, canonical path of the existing target directory instead. That path must be strictly below your canonical home or XDG config directory. If it is outside both, it cannot be approved. Keep `HERDR_APP_HOME` set for the remaining steps if you use it.
 
 ## 1. Create a package source
 
