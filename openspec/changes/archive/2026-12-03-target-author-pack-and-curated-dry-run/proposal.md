@@ -21,3 +21,7 @@ Mod authors currently must write a `target-import/v1` manifest (`mappings:`) for
 - `cmd/agent-marketplace/target_dry_run.go`, new `cmd/agent-marketplace/target_pack.go`, `cmd/agent-marketplace/target.go`
 - `internal/targetprofile/`
 - `cmd/agent-marketplace/docs_contract_test.go`, `site/docs/tutorials/validate-your-first-target-package.md`, `site/docs/reference/cli.md`
+
+## Release note
+
+Target package authors can use `target pack` to create a curated package from a validated import, then check it directly with `target dry-run --package`.
