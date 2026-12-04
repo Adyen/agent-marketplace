@@ -71,11 +71,11 @@ type targetDryRunDiagnostic struct {
 }
 
 func newTargetDryRunCmd() *cobra.Command {
-	var profilePath, sourcePath, importPath, destinationPath string
+	var profilePath, sourcePath, importPath, packagePath, destinationPath string
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "dry-run",
-		Short: "Validate a local target package import without changing state",
+		Short: "Validate a local target package without changing state",
 		Args:  cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error {
 			return nil
@@ -109,35 +109,79 @@ func newTargetDryRunCmd() *cobra.Command {
 			if err != nil {
 				return refuse("target.import.profile-invalid", profilePath, err.Error())
 			}
-			manifestBytes, err := readTargetDryRunInput(importPath, 1<<20)
-			if err != nil {
-				return refuse("target.import.manifest-invalid", importPath, err.Error())
-			}
-			sourceRoot := sourcePath
-			if sourceRoot != "" {
-				sourceRoot, err = filepath.Abs(sourceRoot)
+			limits := targetImportPackageLimits()
+			var imported targetprofile.ImportedPackage
+			if cmd.Flags().Changed("package") {
+				if cmd.Flags().Changed("source") || cmd.Flags().Changed("import") {
+					return refuse("target.import.mode-conflict", packagePath, "--package cannot be combined with --source or --import")
+				}
+				if packagePath == "" {
+					return refuse("target.import.package-invalid", packagePath, "a curated package directory is required")
+				}
+				identity, err := targetprofile.IdentityForProfile(profileBytes)
 				if err != nil {
-					return refuse("target.import.source-invalid", sourcePath, err.Error())
+					return refuse("target.import.profile-invalid", profilePath, err.Error())
 				}
-			}
-			imported, err := targetprofile.ImportLocalPackage(profileBytes, sourceRoot, manifestBytes, targetprofile.PackageLimits{
-				FileCount: 1024, FileBytes: 2 << 20, TotalBytes: 100 << 20,
-			})
-			if err != nil {
-				var importErr *targetprofile.ImportError
-				if errors.As(err, &importErr) {
-					path := importErr.Path
-					if !importErr.LiteralPath {
-						switch {
-						case path == "profile":
-							path = profilePath
-						case path == "manifest" || strings.HasPrefix(path, "manifest."):
-							path = importPath
-						}
+				packageRoot, err := filepath.Abs(packagePath)
+				if err != nil {
+					return refuse("target.import.package-invalid", packagePath, err.Error())
+				}
+				pkg, err := fsboundary.OpenDir(packageRoot)
+				if err != nil {
+					return refuse("target.import.package-invalid", packagePath, err.Error())
+				}
+				loaded, loadErr := targetprofile.LoadPackageDirectory(pkg, profileBytes, identity, limits)
+				closeErr := pkg.Close()
+				if loadErr != nil {
+					return refuse("target.import.package-invalid", packagePath, loadErr.Error())
+				}
+				if closeErr != nil {
+					return refuse("target.import.package-invalid", packagePath, closeErr.Error())
+				}
+				excluded := make([]targetprofile.ImportExcludedFile, 0, len(loaded.DisplayFiles))
+				for _, display := range loaded.DisplayFiles {
+					excluded = append(excluded, targetprofile.ImportExcludedFile{
+						SourcePath: display, Reason: "display",
+					})
+				}
+				imported = targetprofile.ImportedPackage{
+					Identity: loaded.Binding.ProfileIdentity, Profile: loaded.Profile,
+					TargetID: loaded.TargetID, Kind: loaded.Kind, Name: loaded.Name,
+					Files: loaded.Files, Metadata: loaded.Metadata,
+					ExcludedFiles: excluded, Binding: loaded.Binding,
+				}
+			} else {
+				if !cmd.Flags().Changed("source") || !cmd.Flags().Changed("import") {
+					return fmt.Errorf("required flags: --source and --import, or --package")
+				}
+				manifestBytes, err := readTargetDryRunInput(importPath, 1<<20)
+				if err != nil {
+					return refuse("target.import.manifest-invalid", importPath, err.Error())
+				}
+				sourceRoot := sourcePath
+				if sourceRoot != "" {
+					sourceRoot, err = filepath.Abs(sourceRoot)
+					if err != nil {
+						return refuse("target.import.source-invalid", sourcePath, err.Error())
 					}
-					return refuse(importErr.Code, path, importErr.Error())
 				}
-				return refuse("target.import.refused", sourcePath, err.Error())
+				imported, err = targetprofile.ImportLocalPackage(profileBytes, sourceRoot, manifestBytes, limits)
+				if err != nil {
+					var importErr *targetprofile.ImportError
+					if errors.As(err, &importErr) {
+						path := importErr.Path
+						if !importErr.LiteralPath {
+							switch {
+							case path == "profile":
+								path = profilePath
+							case path == "manifest" || strings.HasPrefix(path, "manifest."):
+								path = importPath
+							}
+						}
+						return refuse(importErr.Code, path, importErr.Error())
+					}
+					return refuse("target.import.refused", sourcePath, err.Error())
+				}
 			}
 			report.Profile = targetDryRunProfile{
 				ID: imported.Profile.ID, Revision: imported.Identity.RevisionDigest,
@@ -201,11 +245,10 @@ func newTargetDryRunCmd() *cobra.Command {
 	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile or builtin:<target-id>")
 	cmd.Flags().StringVar(&sourcePath, "source", "", "Path to the local source directory")
 	cmd.Flags().StringVar(&importPath, "import", "", "Path to the target-import/v1 manifest")
+	cmd.Flags().StringVar(&packagePath, "package", "", "Path to a curated target package directory")
 	cmd.Flags().StringVar(&destinationPath, "destination", "", "Existing local directory to preview")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the report as JSON")
 	_ = cmd.MarkFlagRequired("profile")
-	_ = cmd.MarkFlagRequired("source")
-	_ = cmd.MarkFlagRequired("import")
 	return cmd
 }
 
@@ -215,6 +258,10 @@ func readTargetDryRunProfile(value string) ([]byte, error) {
 		return raw, err
 	}
 	return readTargetDryRunInput(value, targetprofile.MaxProfileBytes)
+}
+
+func targetImportPackageLimits() targetprofile.PackageLimits {
+	return targetprofile.PackageLimits{FileCount: 1024, FileBytes: 2 << 20, TotalBytes: 100 << 20}
 }
 
 func writeTargetDryRunReport(cmd *cobra.Command, report targetDryRunReport, resultErr error, jsonOutput bool) error {

@@ -658,21 +658,30 @@ A bare ID prefers its configured profile and otherwise selects a built-in; use `
 
 ### `target dry-run`
 
-Validate a local `target-import/v1` manifest against its profile and source directory:
+Validate either a local `target-import/v1` manifest or a curated package directory against its profile:
 
 ```text
-agent-marketplace target dry-run --profile <file|builtin:<target-id>> --source <directory> --import <file> [--destination <directory>] [--json]
+agent-marketplace target dry-run --profile <file|builtin:<target-id>> (--source <directory> --import <file> | --package <curated-directory>) [--destination <directory>] [--json]
 ```
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
 | `--profile` | string | yes | none | Path to the local target profile, or `builtin:<target-id>` for a built-in profile such as `builtin:herdr-app`. |
-| `--source` | string | yes | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
-| `--import` | string | yes | none | Path to the `agent-marketplace.io/target-import/v1` manifest. |
+| `--source` | string | import mode | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
+| `--import` | string | import mode | none | Path to the `agent-marketplace.io/target-import/v1` manifest. |
+| `--package` | string | curated mode | none | Curated package directory containing `agent-marketplace.yaml` and `payload/`; mutually exclusive with `--source` and `--import`. |
 | `--destination` | string | no | not requested | Existing local directory to check for conflicts and predicted ownership changes, even outside the profile's allowed bases. |
 | `--json` | boolean | no | false | Emit the versioned report as 2-space-indented JSON instead of the default human-readable summary. |
 
-By default, the command prints a human-readable summary of status, profile, package, mappings, fragments, exclusions, requirements, manual setup, destination checks, and diagnostics. `--json` emits a 2-space-indented report with `schema_version: 1` and the existing fields. Both modes exit nonzero on refusal and include stable diagnostics. It validates the manifest's `mappings` and `fragments` items against the profile: each fragment names a profile-declared aggregate and a `source_path`, and its JSON entries must fit that aggregate's declared container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone, with `mappings` empty or omitted. The report lists the validated `mappings`, `fragments`, display files, other unselected files, advisory prerequisites, and pending manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request approval, probe a host, or run package code.
+Use exactly one input form: `--source` with `--import`, or `--package`. By default, the command prints a human-readable summary of status, profile, package, mappings, fragments, exclusions, requirements, manual setup, destination checks, and diagnostics. `--json` emits a 2-space-indented report with `schema_version: 1` and the existing fields. Both modes exit nonzero on refusal and include stable diagnostics. It validates mappings and aggregate fragments against the profile; fragment JSON entries must fit the aggregate's declared container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone. Curated mode reads the package's `agent-marketplace.yaml` and `payload/` directly and reports its mappings, fragments, requirements, and manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request approval, probe a host, or run package code.
+
+### `target pack`
+
+```text
+agent-marketplace target pack --profile <file|builtin:<target-id>> --source <directory> --import <file> --out <registry-directory>
+```
+
+Use `--profile` to select the target profile, `--source` for package files, `--import` for the mapping manifest, and `--out` for the registry directory. The command validates inputs before writing `packages/<target>/<kind>/<name>/agent-marketplace.yaml` and byte-identical `payload/` files. It preserves declared display files, metadata, and supported modes. An invalid import or an existing package directory, even an empty one, causes the command to refuse without changing `--out`. If the final directory sync or the write to standard output fails after publication, the package may already exist at the destination. The command does not execute package code or installers.
 
 ### `target approve`
 

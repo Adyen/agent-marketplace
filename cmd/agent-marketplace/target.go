@@ -53,6 +53,7 @@ func newTargetCmd() *cobra.Command {
 		newTargetVerifyCmd(),
 		newTargetRetireCmd(),
 		newTargetDryRunCmd(),
+		newTargetPackCmd(),
 	)
 	return cmd
 }

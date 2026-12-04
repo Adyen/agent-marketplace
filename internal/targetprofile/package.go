@@ -53,8 +53,13 @@ type PackageMetadata struct {
 type LoadedPackage struct {
 	Binding        Binding
 	Files          []PackageFile
+	DisplayFiles   []string
 	Metadata       PackageMetadata
 	RegistrationID string
+	Profile        Profile
+	TargetID       string
+	Kind           string
+	Name           string
 }
 
 type packageSidecar struct {
@@ -73,6 +78,52 @@ type packageSidecar struct {
 type packageFileMapping struct {
 	SourcePath      string `yaml:"source_path"`
 	DestinationPath string `yaml:"destination_path"`
+}
+
+// EncodePackageSidecar emits the curated YAML representation of an imported package.
+func EncodePackageSidecar(pkg ImportedPackage) ([]byte, error) {
+	if err := validatePackageDisplayFiles(pkg.DisplayFiles); err != nil {
+		return nil, err
+	}
+	metadata := pkg.Metadata
+	if metadata.Requires == nil {
+		metadata.Requires = []yaml.Node{}
+	}
+	if metadata.ManualSetup == nil {
+		metadata.ManualSetup = []string{}
+	}
+	sidecar := packageSidecar{
+		TargetID: pkg.TargetID, Kind: pkg.Kind, Name: pkg.Name,
+		Files:         make([]packageFileMapping, 0, len(pkg.Files)),
+		Fragments:     make([]ImportFragment, 0, len(pkg.Files)),
+		DisplayFiles:  append([]string{}, pkg.DisplayFiles...),
+		ContentDigest: &pkg.Binding.PackageContentDigest,
+		MappingDigest: &pkg.Binding.DeliveryMappingDigest,
+		Metadata:      metadata,
+		Provenance:    map[string]yaml.Node{},
+	}
+	for _, file := range pkg.Files {
+		if file.Aggregate != "" {
+			sidecar.Fragments = append(sidecar.Fragments, ImportFragment{
+				Aggregate: file.Aggregate, SourcePath: file.SourcePath,
+			})
+			continue
+		}
+		sidecar.Files = append(sidecar.Files, packageFileMapping{
+			SourcePath: file.SourcePath, DestinationPath: file.DestinationPath,
+		})
+	}
+	raw, err := yaml.Marshal(sidecar)
+	if err != nil {
+		return nil, fmt.Errorf("%s: encode sidecar: %w", packageSidecarInvalidCode, err)
+	}
+	if int64(len(raw)) > packageSidecarLimit {
+		return nil, fmt.Errorf("%s: encoded sidecar exceeds byte limit", packageLimitsExceededCode)
+	}
+	if _, err := decodePackageSidecar(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 type fragmentPayloadError struct {
@@ -111,14 +162,63 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 		return LoadedPackage{}, fmt.Errorf("%s: open exact package: %w", packageInvalidCode, err)
 	}
 	defer func() { _ = pkg.Close() }()
-	raw, _, err := pkg.ReadFile("agent-marketplace.yaml", min(limits.FileBytes, packageSidecarLimit))
-	if err != nil {
-		return LoadedPackage{}, packageReadError(packageSidecarInvalidCode, err)
-	}
-	sidecar, err := decodePackageSidecar(raw)
+	sidecar, err := readPackageSidecar(pkg, limits)
 	if err != nil {
 		return LoadedPackage{}, err
 	}
+	return validateLoadedPackage(pkg, sidecar, targetID, kind, name, profileIdentity, profile, limits)
+}
+
+// LoadPackageDirectory validates a captured curated package directory against one profile.
+func LoadPackageDirectory(pkg *fsboundary.Dir, profileBytes []byte, profileIdentity Identity, limits PackageLimits) (LoadedPackage, error) {
+	if pkg == nil || limits.FileCount <= 0 || limits.FileBytes <= 0 || limits.TotalBytes <= 0 {
+		return LoadedPackage{}, fmt.Errorf("%s: package directory and positive limits are required", packageInvalidCode)
+	}
+	profile, err := Parse(profileBytes, profileIdentity)
+	if err != nil {
+		return LoadedPackage{}, err
+	}
+	sidecar, err := readPackageSidecar(pkg, limits)
+	if err != nil {
+		return LoadedPackage{}, err
+	}
+	targetID, localKind, scoped := nameutil.SplitPlaceKind(sidecar.Kind)
+	if !scoped || targetID != profileIdentity.TargetID || sidecar.TargetID != targetID {
+		return LoadedPackage{}, fmt.Errorf("%s: sidecar identity does not match profile", packageSidecarInvalidCode)
+	}
+	if !nameutil.IsPlacePackageName(sidecar.Name) {
+		return LoadedPackage{}, fmt.Errorf("%s: invalid package name", packageNameInvalidCode)
+	}
+	if slices.Contains(profile.Host.Shipped[localKind], sidecar.Name) {
+		return LoadedPackage{}, fmt.Errorf("marketplace.package.shipped-name: package %q is shipped by target %s", sidecar.Name, targetID)
+	}
+	if field, err := validatePackageRequirements(sidecar.Metadata.Requires); err != nil {
+		return LoadedPackage{}, fmt.Errorf("%s: invalid %s: %w", packageSidecarInvalidCode, field, err)
+	}
+	return validateLoadedPackage(pkg, sidecar, targetID, sidecar.Kind, sidecar.Name, profileIdentity, profile, limits)
+}
+
+func readPackageSidecar(pkg *fsboundary.Dir, limits PackageLimits) (packageSidecar, error) {
+	raw, _, err := pkg.ReadFile("agent-marketplace.yaml", min(limits.FileBytes, packageSidecarLimit))
+	if err != nil {
+		return packageSidecar{}, packageReadError(packageSidecarInvalidCode, err)
+	}
+	sidecar, err := decodePackageSidecar(raw)
+	if err != nil {
+		return packageSidecar{}, err
+	}
+	return sidecar, nil
+}
+
+func validateLoadedPackage(
+	pkg *fsboundary.Dir,
+	sidecar packageSidecar,
+	targetID, kind, name string,
+	profileIdentity Identity,
+	profile Profile,
+	limits PackageLimits,
+) (LoadedPackage, error) {
+	_, localKind, _ := nameutil.SplitPlaceKind(kind)
 	if err := ValidateManualSetup(sidecar.Metadata.ManualSetup); err != nil {
 		return LoadedPackage{}, fmt.Errorf("%s: invalid metadata.manual_setup: %w", packageSidecarInvalidCode, err)
 	}
@@ -215,7 +315,9 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 		return strings.Compare(a.SourcePath, b.SourcePath)
 	})
 	return LoadedPackage{
-		Binding: binding, Files: files, Metadata: sidecar.Metadata, RegistrationID: registrationID,
+		Binding: binding, Files: files, DisplayFiles: append([]string(nil), sidecar.DisplayFiles...),
+		Metadata: sidecar.Metadata, RegistrationID: registrationID,
+		Profile: profile, TargetID: targetID, Kind: kind, Name: name,
 	}, nil
 }
 
