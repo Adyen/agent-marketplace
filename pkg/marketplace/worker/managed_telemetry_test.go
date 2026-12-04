@@ -138,6 +138,11 @@ func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 	if err := processManagedRefresh(ctx, deps, j, "worker", fakeClone(repo, commit, errors.New("failed"))); err == nil {
 		t.Fatal("failed managed refresh returned nil")
 	}
+	labels := map[string]string{"registry": "src-test"}
+	if got := workerMetricValue(t, deps.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", labels); got != 1 {
+		t.Fatalf("consecutive refresh failures = %v, want 1 before deactivation", got)
+	}
+	workerMetric(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", labels)
 	if err := scheduleManaged(ctx, deps, "stale-before-pause"); err != nil {
 		t.Fatal(err)
 	}

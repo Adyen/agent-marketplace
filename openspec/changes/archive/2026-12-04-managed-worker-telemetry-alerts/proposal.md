@@ -17,3 +17,7 @@ Production runs Agent Marketplace in `management.mode: database` (`pkg/marketpla
 - **Helm chart:** `deploy/helm/agent-marketplace/values.yaml`, `deploy/helm/agent-marketplace/templates/prometheusrule.yaml`, `deploy/helm/agent-marketplace/tests/prometheusrule/rules_test.yaml`, `deploy/helm/agent-marketplace/README.md`.
 - **Docs:** `site/docs/reference/marketplace-health-and-metrics.md`, `site/docs/how-to/operator/reindex-and-monitor.md`.
 - **Non-goals:** Enabling `prometheusRule.enabled` in external GitOps/ArgoCD deployment repos, fixing upstream registry content failures, or adding Alertmanager routing/Grafana dashboards.
+
+## Release note
+
+Database-managed workers now publish refresh and index metrics, including consecutive failures by registry. The Helm chart adds `AgentMarketplaceRegistryRefreshFailing` and avoids `AgentMarketplaceWorkerObservationsStalled` alerts while database-managed refreshes advance.

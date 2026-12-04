@@ -334,8 +334,8 @@ jobs:
             --set prometheusRule.enabled=true > "$package_dir/alerts-all.yaml"
           all_rule_doc="$(extract_doc PrometheusRule agent-marketplace-api "$package_dir/alerts-all.yaml")"
           require "all-mode selector scopes worker metrics" "$all_rule_doc" 'namespace="marketplace",service=~"agent-marketplace-api|agent-marketplace-worker"'
-          if [[ "$(grep -cE '^[[:space:]]+- alert: AgentMarketplace' <<<"$all_rule_doc")" -ne 10 ]]; then
-            echo "assertion failed: enabled all-mode PrometheusRule must contain ten worker alerts" >&2
+          if [[ "$(grep -cE '^[[:space:]]+- alert: AgentMarketplace' <<<"$all_rule_doc")" -ne 11 ]]; then
+            echo "assertion failed: enabled all-mode PrometheusRule must contain eleven worker alerts" >&2
             exit 1
           fi
           reject "empty runbook base omits runbook annotations" "$all_rule_doc" "runbook_url:"
@@ -376,7 +376,7 @@ jobs:
           require "refresh failure window is configurable" "$configured_rule_doc" 'outcome="failed" }[2h]'
           require "alert duration is configurable" "$configured_rule_doc" 'for: "11m"'
           require "alert severity is configurable" "$configured_rule_doc" 'severity: "emergency"'
-          if [[ "$(grep -c 'team: marketplace-alerts' <<<"$configured_rule_doc")" -ne 9 ]]; then
+          if [[ "$(grep -c 'team: marketplace-alerts' <<<"$configured_rule_doc")" -ne 10 ]]; then
             echo "assertion failed: ruleLabels must be added to every enabled alert" >&2
             exit 1
           fi
@@ -389,6 +389,7 @@ jobs:
             AgentMarketplaceRegistryIndexStale \
             AgentMarketplaceRegistryNeverIndexed \
             AgentMarketplaceRefreshFailures \
+            AgentMarketplaceRegistryRefreshFailing \
             AgentMarketplaceConfigCandidateRejected \
             AgentMarketplaceConfigRestartRequired \
             AgentMarketplaceHostBudgetDelaysSustained
