@@ -207,9 +207,20 @@ tests:
   - interval: 1m
     input_series:
       - series: 'agent_marketplace_registry_consecutive_refresh_failures{namespace="marketplace-system",service="agent-marketplace-api",registry="registry-f"}'
-        values: '0 1 2 2 2 2 2 1 1 1 1'
+        values: '0 2 2 2 2 2 2 2 2 2 2 0 0 0 0'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 9m
+        alertname: AgentMarketplaceRegistryRefreshFailing
+        exp_alerts:
+          - exp_labels:
+              namespace: marketplace-system
+              release: agent-marketplace
+              severity: warning
+              registry: registry-f
+            exp_annotations:
+              summary: Marketplace registry refreshes are repeatedly failing
+              description: Registry registry-f has repeated refresh failures; the last published index remains available while refreshes fail.
+      - eval_time: 14m
         alertname: AgentMarketplaceRegistryRefreshFailing
         exp_alerts: []
   - interval: 1m
