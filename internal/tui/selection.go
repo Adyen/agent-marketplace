@@ -13,6 +13,7 @@ type previewSelectionView struct {
 	x0, y0   int
 	w, h     int
 	lines    []string
+	hintGaps map[int][2]int // local row -> artificial space before a stacked hint
 }
 
 type previewSelectionMouseMsg struct {
@@ -35,15 +36,26 @@ func (m Model) previewSelectionRegion() (x0, y0, w, h int, ok bool) {
 	if m.belowMinimumTerminal() || m.palette.open {
 		return 0, 0, 0, 0, false
 	}
-	listWidth, rightWidth := paneWidths(m.width)
 	switch m.pane {
 	case paneList:
 		layout := m.screenLayout()
-		if !layout.header || layout.mainHeight <= 0 || rightWidth < 2 {
+		if !layout.header || layout.mainHeight <= 0 {
+			return 0, 0, 0, 0, false
+		}
+		if m.descriptionLayout == descriptionLayoutStacked {
+			listHeight, separatorHeight, detailHeight := m.mainPaneHeights(layout.mainHeight)
+			if detailHeight <= 0 || m.width < 2 {
+				return 0, 0, 0, 0, false
+			}
+			return 1, layout.listTop() + listHeight + separatorHeight, m.width - 1, detailHeight, true
+		}
+		listWidth, rightWidth := paneWidths(m.width)
+		if rightWidth < 2 {
 			return 0, 0, 0, 0, false
 		}
 		return listWidth + 1, layout.listTop(), rightWidth - 1, layout.mainHeight, true
 	case paneDetail:
+		listWidth, rightWidth := paneWidths(m.width)
 		return listWidth, 0, rightWidth - 1, max(1, m.height-1), true
 	case paneErrors:
 		return 0, 0, m.width, m.height - 1, true
@@ -84,6 +96,19 @@ func (m Model) previewSelectionSnapshot(frame string) previewSelectionView {
 	rows := strings.Split(frame, "\n")
 	for y := y0; y < y0+h && y < len(rows); y++ {
 		snap.lines = append(snap.lines, ansi.Cut(rows[y], x0, x0+w))
+	}
+	if m.pane == paneList && m.descriptionLayout == descriptionLayoutStacked {
+		snap.hintGaps = make(map[int][2]int)
+		for y, line := range snap.lines[:min(3, len(snap.lines))] {
+			plain := strings.TrimRight(ansi.Strip(line), " ")
+			for _, hint := range []string{"space - Toggle", "enter - Full View"} {
+				if strings.HasSuffix(plain, hint) {
+					left := strings.TrimSuffix(plain, hint)
+					start := ansi.StringWidth(strings.TrimRight(left, " "))
+					snap.hintGaps[y] = [2]int{start, ansi.StringWidth(left)}
+				}
+			}
+		}
 	}
 	return snap
 }
@@ -182,6 +207,12 @@ func (s previewSelectionView) extract(anchor, end selectionCell) string {
 			cells, _ := splitDisplayCells(s.lines[local])
 			for _, c := range cells {
 				if c.col+c.width-1 < lo-s.x0 || c.col > hi-s.x0 {
+					continue
+				}
+				if gap, ok := s.hintGaps[local]; ok && c.col >= gap[0] && c.col < gap[1] {
+					if c.col == gap[0] {
+						line.WriteByte(' ')
+					}
 					continue
 				}
 				line.WriteString(c.text)

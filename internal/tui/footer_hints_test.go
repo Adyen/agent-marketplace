@@ -58,7 +58,7 @@ func assertFooterHintStyle(t *testing.T, footer, key, desc string, colored bool)
 
 // spec: tui-feedback/primary-and-floor-footer-hints-share-key-emphasis
 func TestFooterShortcutKeyEmphasis(t *testing.T) {
-	m := footerFixture(160)
+	m := footerFixture(200)
 	hints := [][2]string{
 		{"/", "search"},
 		{"space", "toggle"},
@@ -66,6 +66,7 @@ func TestFooterShortcutKeyEmphasis(t *testing.T) {
 		{"H", "harnesses"},
 		{"E", "config"},
 		{"v", "view"},
+		{"d", "layout"},
 		{"i", "install from source"},
 		{":", "commands"},
 		{"?", "help"},
@@ -141,8 +142,8 @@ func TestFooterShowsActionHintsWhenWide(t *testing.T) {
 }
 
 func TestFooterShowsInstallSourceHintWhenWide(t *testing.T) {
-	m := footerFixture(160)
-	assertFooterFits(t, renderFooter(m), 160, "i install from source")
+	m := footerFixture(200)
+	assertFooterFits(t, renderFooter(m), 200, "i install from source")
 }
 
 // spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
