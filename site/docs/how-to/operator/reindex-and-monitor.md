@@ -113,7 +113,7 @@ No source-observation series is being scraped from either the API or worker Serv
 
 Neither source-observation counters nor refresh counters have increased within the configured window, even though an index timestamp exists. Database-managed refreshes suppress this alert while they continue to advance.
 
-**First response:** Inspect `source observation` and `refresh finished` logs and compare the observation, refresh, and index counters. Check whether the worker is waiting on upstream access or host-budget admission; use `serve reindex` when an immediate refresh is needed.
+**First response:** Inspect `source observation` and `managed refresh attempt failed` logs and compare the observation, refresh, and index counters. Check whether the worker is waiting on upstream access or host-budget admission; use `serve reindex` when an immediate refresh is needed.
 
 ### AgentMarketplaceRegistryProbeFailing {#agentmarketplaceregistryprobefailing}
 
