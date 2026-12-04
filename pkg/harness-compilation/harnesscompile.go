@@ -811,7 +811,7 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 		if err := validateArtifactPath(path, outDir); err != nil {
 			return nil, fmt.Errorf("harnesscompile.Materialize: invalid retained artifact path: %w", err)
 		}
-		artifactPaths[path] = struct{}{}
+		artifactPaths[filepath.ToSlash(filepath.Clean(path))] = struct{}{}
 	}
 
 	report = &WriteReport{OutDir: outDir, Partial: partial, SkippedResources: r.Skipped}

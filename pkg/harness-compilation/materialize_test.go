@@ -130,13 +130,16 @@ func TestMaterialize_CleanResultPrunesAndReportsClean(t *testing.T) {
 // spec: materialization/preview-retention-does-not-suppress-unrelated-pruning
 func TestMaterializeRetainedArtifactPathsArePruneOnly(t *testing.T) {
 	outDir := t.TempDir()
-	for path, value := range map[string]string{"retained.txt": "preview", "stale.txt": "stale"} {
+	if err := os.Mkdir(filepath.Join(outDir, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, value := range map[string]string{"retained.txt": "preview", "nested/preview.txt": "nested preview", "stale.txt": "stale"} {
 		if err := os.WriteFile(filepath.Join(outDir, path), []byte(value), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	result := &Result{Artifacts: []Artifact{{Path: "selected.txt", Bytes: []byte("selected")}}}
-	report, err := Materialize(result, outDir, WithWriteMode(WriteModeSync), WithPruneStale(true), WithRetainedArtifactPaths([]string{"retained.txt", "missing-preview.txt"}))
+	report, err := Materialize(result, outDir, WithWriteMode(WriteModeSync), WithPruneStale(true), WithRetainedArtifactPaths([]string{"retained.txt", "missing-preview.txt", "nested/./preview.txt"}))
 	if err != nil {
 		t.Fatalf("Materialize: %v", err)
 	}
@@ -148,6 +151,9 @@ func TestMaterializeRetainedArtifactPathsArePruneOnly(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(outDir, "retained.txt")); err != nil || string(data) != "preview" {
 		t.Fatalf("retained preview path changed: %q err=%v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(outDir, "nested", "preview.txt")); err != nil || string(data) != "nested preview" {
+		t.Fatalf("nested retained preview changed: %q err=%v", data, err)
 	}
 	if _, err := os.Lstat(filepath.Join(outDir, "missing-preview.txt")); !os.IsNotExist(err) {
 		t.Fatalf("retained absent path was created: %v", err)
