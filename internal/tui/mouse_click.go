@@ -67,15 +67,18 @@ func (m Model) clickTargetsNavigation(ev tea.Mouse) bool {
 	if m.belowMinimumTerminal() || m.palette.open || m.filterActive {
 		return false
 	}
-	listWidth, _ := paneWidths(m.width)
-	if ev.X < 0 || ev.X >= listWidth {
-		return false
-	}
 	switch m.pane {
 	case paneList:
+		if ev.X < 0 || ev.X >= m.resourceListWidth() {
+			return false
+		}
 		top, height, ok := m.resourceListRows()
 		return ok && ev.Y >= top && ev.Y < top+height
 	case paneDetail:
+		treeWidth, _ := paneWidths(m.width)
+		if ev.X < 0 || ev.X >= treeWidth {
+			return false
+		}
 		return m.bundle != nil && ev.Y >= 1 && ev.Y < max(1, m.height-1)
 	}
 	return false
@@ -85,11 +88,12 @@ func (m Model) clickTargetsNavigation(ev tea.Mouse) bool {
 // list, mirroring renderBaseScreen.
 func (m Model) resourceListRows() (top, height int, ok bool) {
 	layout := m.screenLayout()
-	if !layout.header || layout.mainHeight <= 0 {
+	listHeight, _, _ := m.mainPaneHeights(layout.mainHeight)
+	if !layout.header || listHeight <= 0 {
 		return 0, 0, false
 	}
 	top = layout.listTop()
-	return top, layout.mainHeight, true
+	return top, listHeight, true
 }
 
 func (m Model) clickResourceList(y int) (tea.Model, tea.Cmd) {
@@ -97,7 +101,7 @@ func (m Model) clickResourceList(y int) (tea.Model, tea.Cmd) {
 	if !ok || len(m.flatItems) == 0 {
 		return m, nil
 	}
-	listWidth, _ := paneWidths(m.width)
+	listWidth := m.resourceListWidth()
 	heights := m.listHeightOffsets(listWidth)
 	start := min(max(0, m.listOffset), len(m.flatItems)-1)
 	target := heights[start] + (y - top)

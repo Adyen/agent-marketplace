@@ -1,6 +1,7 @@
 package lockfile
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
@@ -124,6 +125,7 @@ marketplaces:
 
 // spec: acquisition-lock-codec/v2-marketplace-lock-emits-stable-golden-bytes
 // spec: acquisition-lock-codec/emitted-bytes-decode-to-the-normalized-document
+// spec: acquisition-lock-codec/collection-only-lock-re-encodes-byte-identically
 func TestV2MarketplaceGolden(t *testing.T) {
 	got, err := Encode(v2GoldenDocument())
 	if err != nil {
@@ -135,6 +137,13 @@ func TestV2MarketplaceGolden(t *testing.T) {
 	decoded, err := Decode([]byte(v2GoldenBytes))
 	if err != nil {
 		t.Fatal(err)
+	}
+	reencoded, err := Encode(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(reencoded, []byte(v2GoldenBytes)) {
+		t.Fatalf("historical collection lock changed on re-encode:\n%s", reencoded)
 	}
 	want, err := Normalize(v2GoldenDocument())
 	if err != nil {

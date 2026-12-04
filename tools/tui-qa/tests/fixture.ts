@@ -17,6 +17,8 @@ export interface FixtureOptions {
   directorySource?: boolean;
   pluginSource?: boolean;
   overflowStatus?: boolean;
+  overflowCount?: number;
+  overflowSupportingFiles?: boolean;
   neutralConfiguredSkill?: boolean;
   // Installs a v4 organization layer at <root>/etc/agent-marketplace that
   // declares one exact Marketplace skill:
@@ -211,9 +213,12 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
     } else if (options.collection) {
       write(path.join(source, "skills", "collections", "starter", "COLLECTION.yaml"), "name: starter\nversion: 1.0.0\nresources:\n  - name: alpha-skill\n    kind: skill\n");
     }
-    const overflowSkills = options.overflowStatus ? Array.from({ length: 30 }, (_, index) => `skill-${String(index).padStart(2, "0")}`) : [];
+    const overflowSkills = options.overflowStatus ? Array.from({ length: options.overflowCount ?? 30 }, (_, index) => `skill-${String(index).padStart(2, "0")}`) : [];
     for (const name of overflowSkills) {
       write(path.join(source, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: Status overflow fixture\n---\n\n# ${name}\n`);
+      if (options.overflowSupportingFiles) {
+        write(path.join(source, "skills", name, "notes.md"), "Supporting notes preview\n");
+      }
     }
     // A separate "helpers" source path keeps kind text out of the row's source label.
     if (options.neutralConfiguredSkill) {

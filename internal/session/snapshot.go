@@ -42,6 +42,7 @@ type Snapshot struct {
 	DriftAssessment      DriftAssessment
 	Catalogs             map[string][]catalog.Entry
 	Resolved             []resolver.ResolvedArtifact
+	ImpliedPreview       []resolver.ResolvedArtifact
 	MergedCfg            *config.Config
 	ProvisionalCfg       *config.Config
 	ProvisionalRows      []Row
@@ -176,6 +177,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 		base := Snapshot{
 			Catalogs:             EntriesFromCatalogs(resolvedResult.CatalogLoad.Catalogs),
 			Resolved:             resolvedResult.Resolved,
+			ImpliedPreview:       resolvedResult.ImpliedPreview,
 			MergedCfg:            resolvedResult.LoadedCfg,
 			InventoryResult:      &resolvedResult,
 			MaterializationModes: resolvedResult.MaterializationModes,
@@ -256,6 +258,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			// materialization dry run: rows are navigable and config-only toggles are
 			// eligible while drift stays explicitly pending.
 			inventoryRows = BuildRows(resolved.LoadedCfg, resolved.CatalogLoad.Catalogs, resolved.DisplayArtifacts(), resolved.LocalCfg, materialize.DriftReport{}, harnessDefaultsBySource(resolved.GlobalCfg, resolved.RepoCfg))
+			AnnotatePrerequisiteRows(inventoryRows, resolved.Resolved, resolved.ImpliedPreview, resolved.ResolveErrors, resolved.MergedCfg != nil && resolved.MergedCfg.RequiresExpansionEnabled())
 			inventoryRows = AppendUnavailableSelectionRows(inventoryRows, recoveryCfg, resolved.LocalCfg, resolved.ResolveErrors, resolved.CatalogLoad.Catalogs)
 			unavailable = RowsHaveUnavailable(inventoryRows)
 			inventory := makeBase(result)

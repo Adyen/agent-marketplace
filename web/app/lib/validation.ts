@@ -1,5 +1,5 @@
 import { RESOURCE_KINDS } from '~/types/marketplace'
-import type { Capabilities, InspectionFile, InspectionManifest, Marketplace, ResourceKind, ResourceListItem, ResourceRevision, SearchResult, Registry, RegistryOccurrence, RegistrySummary, WellKnown } from '~/types/marketplace'
+import type { Capabilities, InspectionFile, InspectionManifest, Marketplace, ResourceKind, ResourceListItem, ResourceRelation, ResourceRequirement, ResourceRevision, SearchResult, Registry, RegistryOccurrence, RegistrySummary, WellKnown } from '~/types/marketplace'
 
 const MAX_STRING_LENGTH = 4096
 const MAX_ARRAY_LENGTH = 100
@@ -96,7 +96,7 @@ export function normalizeRegistry(input: unknown): Registry {
     ...(aliases === undefined ? {} : { aliases }),
     origins: requiredStringArray(object.origins, 'origins'),
     ref: requiredString(object.ref, 'ref'),
-    roots: requiredArray(object.roots, 'roots').map((root, index) => normalizeRegistryRoot(root, `roots[${index}]`)),
+    roots: requiredNonEmptyArray(object.roots, 'roots').map((root, index) => normalizeRegistryRoot(root, `roots[${index}]`)),
     acquisition,
     ...(publisher === undefined ? {} : { publisher }),
     ...(object.license === undefined ? {} : { license: boundedString(object.license, 'license') }),
@@ -118,7 +118,7 @@ export function normalizeRegistryOccurrence(input: unknown, label = 'registry oc
   return {
     registry_id: requiredString(object.registry_id, `${label}.registry_id`),
     ref: requiredString(object.ref, `${label}.ref`),
-    roots: requiredArray(object.roots, `${label}.roots`).map((root, index) => normalizeRegistryRoot(root, `${label}.roots[${index}]`)),
+    roots: requiredNonEmptyArray(object.roots, `${label}.roots`).map((root, index) => normalizeRegistryRoot(root, `${label}.roots[${index}]`)),
     commit: requiredCommit(object.commit, `${label}.commit`),
     registry_revision_manifest_digest: requiredDigest(object.registry_revision_manifest_digest, `${label}.registry_revision_manifest_digest`),
     acquisition: requiredAcquisition(object.acquisition, `${label}.acquisition`),
@@ -292,6 +292,8 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
   const revocationObject = object.revocation === undefined ? undefined : asObject(object.revocation, 'revocation')
   const revocationKind = revocationObject === undefined ? undefined : requiredString(revocationObject.kind, 'revocation.kind')
   if (revocationKind !== undefined && !['registry', 'coordinate', 'revision'].includes(revocationKind)) throw new ApiValidationError('revocation.kind is unsupported')
+  const requires = object.requires === undefined ? undefined : requiredArray(object.requires, 'requires').map((value, index) => normalizeResourceRequirement(value, `requires[${index}]`))
+  const requiredBy = object.required_by === undefined ? undefined : requiredArray(object.required_by, 'required_by').map((value, index) => normalizeResourceRelation(value, `required_by[${index}]`))
   return {
     coordinate,
     content_digest: digest,
@@ -301,6 +303,8 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
     assessment,
     occurrence,
     ...(source === undefined ? {} : { source }),
+    ...(requires === undefined ? {} : { requires }),
+    ...(requiredBy === undefined ? {} : { required_by: requiredBy }),
     ...(currentAvailability === undefined ? {} : { current_availability: { availability: currentAvailability } }),
     ...(revocationObject === undefined ? {} : { revocation: {
       kind: revocationKind as NonNullable<ResourceRevision['revocation']>['kind'],
@@ -308,6 +312,34 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
       reason: requiredString(revocationObject.reason, 'revocation.reason'),
       applied_at: dateTimeString(revocationObject.applied_at, 'revocation.applied_at'),
     } }),
+  }
+}
+
+// ResourceRequirement.kind excludes collection; ResourceRelation.kind admits
+// every resource kind.
+const REQUIREMENT_KINDS = RESOURCE_KINDS.filter(kind => kind !== 'collection')
+
+function normalizeResourceRelation(input: unknown, label: string): ResourceRelation {
+  const object = asObject(input, label)
+  const kind = requiredString(object.kind, `${label}.kind`)
+  if (!isResourceKind(kind)) throw new ApiValidationError(`${label}.kind is unsupported`)
+  return {
+    registry: requiredString(object.registry, `${label}.registry`),
+    kind,
+    name: requiredString(object.name, `${label}.name`),
+  }
+}
+
+function normalizeResourceRequirement(input: unknown, label: string): ResourceRequirement {
+  const object = asObject(input, label)
+  const kind = requiredString(object.kind, `${label}.kind`)
+  if (!(REQUIREMENT_KINDS as readonly string[]).includes(kind)) throw new ApiValidationError(`${label}.kind is unsupported`)
+  return {
+    kind: kind as ResourceRequirement['kind'],
+    name: requiredString(object.name, `${label}.name`),
+    ...(object.registry === undefined ? {} : { registry: boundedString(object.registry, `${label}.registry`) }),
+    ...(object.path === undefined ? {} : { path: boundedString(object.path, `${label}.path`) }),
+    ...(object.resolved === undefined ? {} : { resolved: normalizeResourceRelation(object.resolved, `${label}.resolved`) }),
   }
 }
 
@@ -514,6 +546,11 @@ function requiredStringArray(value: unknown, label: string): string[] {
 }
 
 function requiredArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) throw new ApiValidationError(`${label} must be an array`)
+  return value
+}
+
+function requiredNonEmptyArray(value: unknown, label: string): unknown[] {
   const values = boundedArray(value, label)
   if (values.length === 0) throw new ApiValidationError(`${label} must not be empty`)
   return values

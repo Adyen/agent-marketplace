@@ -6,11 +6,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/cache"
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/internal/harness"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 )
 
@@ -79,6 +83,146 @@ func TestArtifactLinkCheckComparesCacheContent(t *testing.T) {
 				assertFileUnchanged(t, cached, before, mode, mtime)
 			}
 		})
+	}
+}
+
+// spec: materialization/preview-retention-does-not-suppress-unrelated-pruning
+func TestArtifactLinkSyncKeepsPreviewWhenSupportIsDesired(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		t.Run(map[bool]string{true: "dry", false: "live"}[dryRun], func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			outDir, cacheDir := t.TempDir(), filepath.Join(cache.CacheDir(), "preview-link-check")
+			targets := make(map[string]string)
+			for _, name := range []string{"keep", "stale"} {
+				rel := filepath.ToSlash(filepath.Join("skills", name))
+				target := filepath.Join(cacheDir, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(target, []byte(name), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				link := filepath.Join(outDir, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, link); err != nil {
+					t.Fatal(err)
+				}
+				targets[rel] = target
+			}
+			desired := map[string]bool{"skills/keep": true}
+			report, _, err := syncArtifactLinks(outDir, nil, cacheDir, dryRun, true, nil, portableSyncContext{
+				desired: desired, supportDesired: map[string]string{"skills/support": filepath.Join(cacheDir, "skills", "support")},
+			})
+			if err != nil {
+				t.Fatalf("syncArtifactLinks: %v", err)
+			}
+			if !slices.Contains(report.Removed, "skills/stale") || slices.Contains(report.Removed, "skills/keep") {
+				t.Fatalf("removed paths = %v, want stale only", report.Removed)
+			}
+			keepLink := filepath.Join(outDir, "skills", "keep")
+			if target, err := os.Readlink(keepLink); err != nil || target != targets["skills/keep"] {
+				t.Fatalf("preview link changed: target=%q err=%v", target, err)
+			}
+			if data, err := os.ReadFile(targets["skills/keep"]); err != nil || string(data) != "keep" {
+				t.Fatalf("preview referent changed: %q err=%v", data, err)
+			}
+			_, staleErr := os.Lstat(filepath.Join(outDir, "skills", "stale"))
+			if dryRun && staleErr != nil {
+				t.Fatalf("dry run removed stale link: %v", staleErr)
+			}
+			if !dryRun && !os.IsNotExist(staleErr) {
+				t.Fatalf("live prune retained stale link: %v", staleErr)
+			}
+		})
+	}
+}
+
+// spec: materialization/preview-retention-does-not-suppress-unrelated-pruning
+func TestArtifactLinkPlanRetainsPreviewAndPrunesStaleCache(t *testing.T) {
+	repo := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	key := outputKey{target: hcc.TargetDevin}
+	destinations, err := harness.ResolveDestinations(key.target, false, repo)
+	if err != nil || len(destinations) != 1 {
+		t.Fatalf("destinations = %+v, err=%v", destinations, err)
+	}
+	outDir := destinations[0].Root
+	boundary := &destinationBoundary{repoRoot: repo, roots: []string{outDir}}
+	makeArtifact := func(name, content string) artifact.Artifact {
+		return artifact.Artifact{Path: filepath.ToSlash(filepath.Join("agents", name+".md")), Bytes: []byte(content), Mode: 0o644}
+	}
+	run := func(selected, preview []artifact.Artifact) *Report {
+		var previewResult *compilePhaseResult
+		if len(preview) > 0 {
+			previewResult = &compilePhaseResult{byTarget: map[outputKey]*targetWork{
+				key: {artifacts: preview},
+			}}
+		}
+		report := &Report{PerTarget: make(map[hcc.Target]TargetReport)}
+		return executeTargetPlans(
+			report, key, outDir, destinations, selected, nil, nil, nil,
+			false, config.MaterializationModeSymlink, repo, nil,
+			nativeHookSupportPublication{}, nil, nil, nil, boundary,
+			geminiAggregateCoalescence{}, previewResult,
+		)
+	}
+	selected, keep, stale, missing := makeArtifact("selected", "selected bytes"), makeArtifact("keep", "keep bytes"), makeArtifact("stale", "stale bytes"), makeArtifact("missing", "missing bytes")
+	seed := run([]artifact.Artifact{selected, keep, stale}, nil)
+	if seed == nil || hasErrorDiagnostics(seed.Diags) {
+		t.Fatalf("shared-plan seed = %+v", seed)
+	}
+	keepLink := filepath.Join(outDir, "agents", "keep.md")
+	staleLink := filepath.Join(outDir, "agents", "stale.md")
+	missingLink := filepath.Join(outDir, "agents", "missing.md")
+	keepTarget, err := os.Readlink(keepLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingTarget := filepath.Join(filepath.Dir(keepTarget), "missing.md")
+	staleTarget, err := os.Readlink(staleLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepInfo, err := os.Lstat(keepLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(keepTarget) != filepath.Dir(staleTarget) {
+		t.Fatalf("seed artifacts do not share a cache: keep=%q stale=%q", keepTarget, staleTarget)
+	}
+	if data, err := os.ReadFile(keepLink); err != nil || string(data) != "keep bytes" {
+		t.Fatalf("seed keep output = %q, err=%v", data, err)
+	}
+
+	report := run([]artifact.Artifact{selected}, []artifact.Artifact{keep, missing})
+	if report == nil || hasErrorDiagnostics(report.Diags) {
+		t.Fatalf("preview plan = %+v", report)
+	}
+	if target, err := os.Readlink(keepLink); err != nil || target != keepTarget {
+		t.Fatalf("preview link changed: target=%q err=%v", target, err)
+	}
+	if after, err := os.Lstat(keepLink); err != nil || !os.SameFile(keepInfo, after) {
+		t.Fatalf("preview link identity changed: %v", err)
+	}
+	if data, err := os.ReadFile(keepLink); err != nil || string(data) != "keep bytes" {
+		t.Fatalf("preview output bytes = %q, err=%v", data, err)
+	}
+	if _, err := os.Lstat(staleLink); !os.IsNotExist(err) {
+		t.Fatalf("stale output survived: %v", err)
+	}
+	if _, err := os.Lstat(staleTarget); !os.IsNotExist(err) {
+		t.Fatalf("stale shared-cache artifact survived: %v", err)
+	}
+	if _, err := os.Lstat(missingLink); !os.IsNotExist(err) {
+		t.Fatalf("missing preview was materialized: %v", err)
+	}
+	if _, err := os.Lstat(missingTarget); !os.IsNotExist(err) {
+		t.Fatalf("missing preview cache artifact was created: %v", err)
 	}
 }
 
