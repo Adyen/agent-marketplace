@@ -14,10 +14,36 @@ type packageWitnesses struct {
 	tests []string
 }
 
-var windowsPackages = []packageWitnesses{{
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc",
-	[]string{"TestJSONReadersRetainAcceptedDepthAndNativeBytes", "TestJSONReadersRetainNestedDiagnosticPaths"},
-}}
+var windowsPackages = []packageWitnesses{
+	{
+		"github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc",
+		[]string{"TestJSONReadersRetainAcceptedDepthAndNativeBytes", "TestJSONReadersRetainNestedDiagnosticPaths"},
+	},
+	{
+		"github.com/Adyen/agent-marketplace/internal/fsboundary",
+		[]string{
+			"TestDirectoryCreationsCleansUpWhenReopeningFails",
+			"TestDirectoryCreationsRemoveOnlyOwnedEmptyDirectories",
+			"TestSourceFSStatRegularFile",
+			"TestSourceFSStatRejectsSizeChangeAfterOpen",
+			"TestWindowsCreateTempRefusesSpecialPatterns",
+			"TestWindowsOperationsStayBoundToTheCapturedDirectory",
+			"TestWindowsPublishPreservesLateArrival",
+			"TestWindowsPublishReadOnlyStagedFile",
+			"TestWindowsPublishRefusesStagedFileReplacement",
+			"TestWindowsPublishReplacesAndCreatesDestinations",
+			"TestWindowsRefusesHardLinkedLeaf",
+			"TestWindowsRefusesLinks",
+			"TestWindowsRefusesSpecialNames",
+			"TestWindowsRenameAndUnlinkRefuseHardLinks",
+			"TestWindowsRenameRefusesJunctions",
+		},
+	},
+	{
+		"github.com/Adyen/agent-marketplace/internal/harness/internal/destinationpath",
+		[]string{"TestWindowsMachineHarnessRootJunctionIsRefused"},
+	},
+}
 
 func runWindowsPackages(packages []packageWitnesses, out io.Writer, command func(string) *exec.Cmd) error {
 	if len(packages) == 0 {

@@ -1,0 +1,12 @@
+# Keep these text files LF in every working copy. Shell scripts and Makefiles run
+# under POSIX shells (a CRLF checkout breaks `set -o pipefail`), and golden
+# fixtures compare exact bytes with generated output.
+*.sh text eol=lf
+Makefile text eol=lf
+**/testdata/** text eol=lf
+# Embedded assets are compiled into the binary byte for byte (go:embed keeps
+# CRLF, unlike Go source), so their working copies must stay LF.
+**/adapter.js text eol=lf
+**/schemas/*.json text eol=lf
+**/formats/*.yaml text eol=lf
+**/catalogs/*.yaml text eol=lf
