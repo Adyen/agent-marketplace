@@ -192,6 +192,41 @@ func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
 	}
 }
 
+func TestRenderDetailShowsPluginMemberMCPDescription(t *testing.T) {
+	const description = "Searches internal plugin documentation."
+	memberServer := ir.NewMcpServerWithOptions(
+		"docs-mcp", "npx", []string{"-y", "@org/docs-mcp"}, nil, nil, ir.SourceRef{File: ".mcp.json"},
+		ir.WithMcpDescription(description),
+	)
+	plugin := &ir.Plugin{
+		Members: []ir.PluginMember{{Resource: memberServer}},
+	}
+	parent := mkRow("docs-plugin", withKind(ir.KindPlugin))
+	children := pluginMemberRows(parent, plugin)
+	if len(children) != 1 {
+		t.Fatalf("pluginMemberRows returned %d rows, want 1", len(children))
+	}
+	if children[0].Artifact.Description != "" {
+		t.Fatalf("expected plugin member row Artifact.Description to be empty, got %q", children[0].Artifact.Description)
+	}
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{name: "selected resource", out: ansi.Strip(renderDetail(modelWithSelectedRow(t, children[0])))},
+		{name: "Marketplace metadata", out: ansi.Strip(renderMarketplaceDetailContent(newTheme(true), children[0]))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(tc.out, description) {
+				t.Fatalf("%s did not render plugin member MCP description:\n%s", tc.name, tc.out)
+			}
+			if strings.Contains(tc.out, "Command:") {
+				t.Fatalf("%s fell back to Command summary despite authored description:\n%s", tc.name, tc.out)
+			}
+		})
+	}
+}
+
 // spec: tui-navigation/expanding-a-collection-shows-its-mcp-servers-and-skills
 func TestRenderDetailListsCollectionMembersAndIncludedCollections(t *testing.T) {
 	out := ansi.Strip(renderDetail(modelWithSelectedRow(t, collectionTestRow())))

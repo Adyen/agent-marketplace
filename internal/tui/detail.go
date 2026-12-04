@@ -366,7 +366,13 @@ func detailSummary(r row) string {
 		return r.Artifact.Description
 	}
 	server, ok := r.Artifact.Resource.(*ir.McpServer)
-	if !ok || server == nil || server.Description != "" || (server.URL == "") == (server.Command == "") {
+	if !ok || server == nil {
+		return ""
+	}
+	if server.Description != "" {
+		return server.Description
+	}
+	if (server.URL == "") == (server.Command == "") {
 		return ""
 	}
 	if server.URL != "" {
