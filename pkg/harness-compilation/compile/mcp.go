@@ -6,7 +6,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
-var mcpConnectionFields = []string{"command", "args", "env", "url", "transport", "headers", "oauthClientId", "oauthClientSecret", "oauthResource"}
+var mcpConnectionFields = []string{"description", "command", "args", "env", "url", "transport", "headers", "oauthClientId", "oauthClientSecret", "oauthResource"}
 
 // McpServerEntry builds the canonical MCP server entry map and the set of
 // reserved field names used for ExtraKeys: every modeled connection field,

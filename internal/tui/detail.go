@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -323,12 +325,12 @@ func renderDetail(m Model) string {
 		b.WriteString("\n")
 	}
 
-	if r.Artifact.Description != "" {
+	if summary := detailSummary(r); summary != "" {
 		if !compact {
 			b.WriteString("\n")
 		}
 		// Word-wrap the description
-		writeLine(value(safe(r.Artifact.Description)))
+		writeLine(value(safe(summary)))
 	}
 	if collection, ok := r.Artifact.Resource.(*ir.Collection); ok {
 		if summary := collectionDetailSummary(collection); summary != "" {
@@ -357,6 +359,50 @@ func renderDetail(m Model) string {
 	b.WriteString(styleDim.Render(hint))
 
 	return b.String()
+}
+
+func detailSummary(r row) string {
+	if r.Artifact.Description != "" {
+		return r.Artifact.Description
+	}
+	server, ok := r.Artifact.Resource.(*ir.McpServer)
+	if !ok || server == nil {
+		return ""
+	}
+	if server.Description != "" {
+		return server.Description
+	}
+	if (server.URL == "") == (server.Command == "") {
+		return ""
+	}
+	if server.URL != "" {
+		endpoint, ok := sanitizedMCPEndpoint(server.URL)
+		if !ok {
+			return ""
+		}
+		return "Remote MCP server: " + endpoint
+	}
+	command := filepath.Base(server.Command)
+	if strings.IndexFunc(server.Command, unicode.IsSpace) >= 0 || strings.HasPrefix(command, "-") || strings.Contains(server.Command, "=") {
+		return ""
+	}
+	if command == "." || command == string(filepath.Separator) {
+		return ""
+	}
+	return "Command: " + command
+}
+
+func sanitizedMCPEndpoint(raw string) (string, bool) {
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Opaque != "" || endpoint.Hostname() == "" || (!strings.EqualFold(endpoint.Scheme, "http") && !strings.EqualFold(endpoint.Scheme, "https")) {
+		return "", false
+	}
+	endpoint.User = nil
+	endpoint.RawQuery = ""
+	endpoint.ForceQuery = false
+	endpoint.Fragment = ""
+	endpoint.RawFragment = ""
+	return endpoint.String(), true
 }
 
 func renderDetailFull(m Model) string {
@@ -673,8 +719,8 @@ func renderMarketplaceDetailContent(t theme, r row) string {
 	}
 	b.WriteString(keyValueTable(t, fields))
 	b.WriteString("\n")
-	if r.Artifact.Description != "" {
-		b.WriteString("\n" + value(safe(r.Artifact.Description)) + "\n")
+	if summary := detailSummary(r); summary != "" {
+		b.WriteString("\n" + value(safe(summary)) + "\n")
 	}
 	if collection, ok := r.Artifact.Resource.(*ir.Collection); ok {
 		if summary := collectionDetailSummary(collection); summary != "" {
