@@ -142,6 +142,9 @@ func populateStructFromMap(raw map[string]any, v any) (map[string]any, error) {
 			continue
 		}
 		if mcp, ok := v.(*ir.McpServer); ok && key == "description" {
+			if matchedKey != "description" {
+				continue
+			}
 			if _, ok := val.(string); !ok {
 				continue
 			}

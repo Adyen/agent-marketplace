@@ -96,7 +96,7 @@ JSON-based MCP server definitions under `mcpServers` accept an optional `descrip
 - **Unsupported source layouts:** Codex (`.codex/config.toml`) and OpenCode (`opencode.json`, `opencode.jsonc`) reject unknown MCP keys, including `description`.
 - **Empty and non-string values:** An empty string or non-string value (such as `null` or an object) produces no display description.
 - **Hosted Marketplace normalization:** Hosted Marketplace ingestion collapses control characters and whitespace runs to single spaces and truncates descriptions at 1,024 bytes on a UTF-8 rune boundary with `...`.
-- **TUI fallback:** When `description` is absent or empty, the TUI detail pane displays a sanitized remote endpoint URL (without credentials, query, or fragment) or the stdio executable name (without arguments or environment values). Hosted Marketplace listings stay blank.
+- **TUI fallback:** When `description` is absent or empty, the TUI detail pane displays a sanitized remote endpoint URL (without credentials, query, or fragment) or the stdio executable name (without arguments or environment values) when it can derive one safely; otherwise it leaves the summary blank. Hosted Marketplace listings stay blank.
 
 ## Non-skill resources
 

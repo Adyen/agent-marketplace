@@ -759,8 +759,8 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	e.Description, e.DescriptionSet = "", false
-	if k.Description != nil {
-		if err := json.Unmarshal(*k.Description, &e.Description); err == nil {
+	if rawDescription, ok := raw["description"]; ok && strings.TrimSpace(string(rawDescription)) != "null" {
+		if err := json.Unmarshal(rawDescription, &e.Description); err == nil {
 			e.DescriptionSet = true
 		}
 	}
@@ -772,7 +772,7 @@ func (e *mcpServerEntry) UnmarshalJSON(data []byte) error {
 			if !strings.EqualFold(key, knownKey) {
 				continue
 			}
-			if knownKey == "description" && !e.DescriptionSet {
+			if knownKey == "description" && (!e.DescriptionSet || key != "description") {
 				break
 			}
 			if knownKey == "disabled" {

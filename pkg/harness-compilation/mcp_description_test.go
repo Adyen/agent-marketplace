@@ -17,27 +17,30 @@ var mcpDescriptionTargets = []Target{TargetClaude, TargetFactory, TargetCursor, 
 func TestMCPLegacyDescriptionCanonicalRoundTrip(t *testing.T) {
 	tests := []struct {
 		name        string
+		key         string
 		rawJSON     string
 		legacyValue any
 		display     string
 		gemini      bool
 	}{
-		{"null", `null`, nil, "", false},
-		{"Gemini null", `null`, nil, "", true},
-		{"legacy object", `{"label":"old"}`, map[string]any{"label": "old"}, "", false},
-		{"Gemini reference", `"Uses $DOCS_ROOT"`, "Uses ${DOCS_ROOT}", "Uses ${DOCS_ROOT}", true},
-		{"shared reference", `"Uses $DOCS_ROOT"`, "Uses $DOCS_ROOT", "Uses $DOCS_ROOT", false},
+		{"null", "description", `null`, nil, "", false},
+		{"Gemini null", "description", `null`, nil, "", true},
+		{"legacy object", "description", `{"label":"old"}`, map[string]any{"label": "old"}, "", false},
+		{"capitalized alias", "Description", `"Docs"`, "Docs", "", false},
+		{"Gemini capitalized alias", "Description", `"Docs"`, "Docs", "", true},
+		{"Gemini reference", "description", `"Uses $DOCS_ROOT"`, "Uses ${DOCS_ROOT}", "Uses ${DOCS_ROOT}", true},
+		{"shared reference", "description", `"Uses $DOCS_ROOT"`, "Uses $DOCS_ROOT", "Uses $DOCS_ROOT", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			legacy := ir.NewMcpServer("server", "node", nil, nil, map[string]any{"description": tc.legacyValue}, ir.SourceRef{File: "mcp.json"})
+			legacy := ir.NewMcpServer("server", "node", nil, nil, map[string]any{tc.key: tc.legacyValue}, ir.SourceRef{File: "mcp.json"})
 			legacyArtifact, err := hccartifact.FromIR(legacy)
 			if err != nil {
 				t.Fatalf("FromIR legacy description: %v", err)
 			}
 
 			t.Run("source", func(t *testing.T) {
-				source := fstest.MapFS{"mcp.json": {Data: []byte(`{"mcpServers":{"server":{"command":"node","description":` + tc.rawJSON + `}}}`)}}
+				source := fstest.MapFS{"mcp.json": {Data: []byte(`{"mcpServers":{"server":{"command":"node","` + tc.key + `":` + tc.rawJSON + `}}}`)}}
 				var servers []*ir.McpServer
 				if tc.gemini {
 					servers, _, err = gemini.LoadMcpServers(source, "mcp.json")

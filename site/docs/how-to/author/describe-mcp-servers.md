@@ -71,7 +71,7 @@ A hosted Marketplace shows the updated description after it indexes the new comm
 ## Boundaries
 
 - **Native harness files stay unchanged.** `agent-marketplace` does not write `description` into compiled harness MCP configuration files, so strict native schemas remain valid.
-- **Fallback when omitted.** Leaving `description` out keeps hosted Marketplace listings blank. The TUI detail pane instead shows a connection summary: `Remote MCP server: <url>` (without credentials, query string, or fragment) for remote servers, or `Command: <executable>` (executable name only, without arguments or environment values) for stdio servers.
+- **Fallback when omitted.** Leaving `description` out keeps hosted Marketplace listings blank. When the TUI can derive a safe endpoint or executable name, the detail pane shows a connection summary: `Remote MCP server: <url>` (without credentials, query string, or fragment) for remote servers, or `Command: <executable>` (executable name only, without arguments or environment values) for stdio servers. If the URL is invalid or non-HTTP(S), or the command contains whitespace or other ambiguous syntax, the TUI leaves the summary blank.
 - **String values only.** Non-string values (such as `null` or objects) and empty strings (`""`) leave the description blank.
 - **Codex and OpenCode.** Neither source layout accepts `description` on MCP server entries.
 
