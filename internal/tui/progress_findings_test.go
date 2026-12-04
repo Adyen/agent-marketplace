@@ -236,6 +236,52 @@ func TestToastStackExpiresOnTick(t *testing.T) {
 	}
 }
 
+// spec: tui-interactions/prerequisite-toggle-feedback-continues-after-notifications-expire
+func TestPendingPrerequisiteToastsDrainWithoutDroppingExistingNotifications(t *testing.T) {
+	m := progressTestModel(t)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	m.pushToast("existing notification", time.Minute)
+	m.pendingPrerequisiteToasts = []string{"prerequisite one", "prerequisite two", "prerequisite three", "prerequisite four"}
+
+	if cmd := m.showPendingPrerequisiteToasts(); cmd == nil {
+		t.Fatal("showing prerequisite notes did not arm expiry")
+	}
+	texts := func() []string {
+		out := make([]string, 0, len(m.visibleToasts()))
+		for _, toast := range m.visibleToasts() {
+			out = append(out, toast.text)
+		}
+		return out
+	}
+	if got := texts(); len(got) != toastStackMax || got[0] != "existing notification" || got[1] != "prerequisite one" || got[2] != "prerequisite two" {
+		t.Fatalf("first visible batch = %v", got)
+	}
+	if len(m.pendingPrerequisiteToasts) != 2 || m.pendingPrerequisiteToasts[0] != "prerequisite three" || m.pendingPrerequisiteToasts[1] != "prerequisite four" {
+		t.Fatalf("pending notes after first batch = %v", m.pendingPrerequisiteToasts)
+	}
+
+	m.toastQueue[0].exp = time.Now().Add(-time.Second)
+	if cmd := m.expireToast(); cmd == nil {
+		t.Fatal("remaining visible notifications were not re-armed")
+	}
+	if got := texts(); len(got) != toastStackMax || got[0] != "prerequisite one" || got[1] != "prerequisite two" || got[2] != "prerequisite three" {
+		t.Fatalf("second visible batch = %v", got)
+	}
+	if len(m.pendingPrerequisiteToasts) != 1 || m.pendingPrerequisiteToasts[0] != "prerequisite four" {
+		t.Fatalf("pending notes after one expiry = %v", m.pendingPrerequisiteToasts)
+	}
+
+	m.toastQueue[0].exp = time.Now().Add(-time.Second)
+	if cmd := m.expireToast(); cmd == nil {
+		t.Fatal("newly visible prerequisite did not receive an expiry")
+	}
+	got := texts()
+	if len(got) != toastStackMax || got[0] != "prerequisite two" || got[1] != "prerequisite three" || got[2] != "prerequisite four" || len(m.pendingPrerequisiteToasts) != 0 {
+		t.Fatalf("final visible batch = %v, pending=%v", got, m.pendingPrerequisiteToasts)
+	}
+}
+
 func TestNotificationGrowthKeepsSelectedListRowVisible(t *testing.T) {
 	m := progressTestModel(t)
 	m.width, m.height, m.pane = 50, 12, paneList

@@ -100,7 +100,7 @@ func syncAfterRemove(ctx context.Context, opts RemoveOptions, extra ...silentSyn
 		if err != nil {
 			return err
 		}
-		if err := preflightHookRemoval(ctx, ws, edits, nil); err != nil {
+		if err := preflightHookRemoval(ctx, ws, edits, nil, nil); err != nil {
 			return err
 		}
 		extra = append(extra, withConfigStaging(opts.configStaging))
@@ -324,7 +324,8 @@ func Remove(ctx context.Context, opts RemoveOptions) (result *RemoveResult, retE
 		return &RemoveResult{RemovedName: name, CollectionVia: target.Via, InferredUserScope: inferredUserScope}, nil
 	}
 
-	if err := removeResource(opts.RepoRoot, effective, opts.configStaging, repoCfg, target, name, opts.ScopeSpecified); err != nil {
+	stillRequired := len(target.RequiredBy) > 0 && mergedCfg.RequiresExpansionEnabled()
+	if err := removeResource(opts.RepoRoot, effective, opts.configStaging, repoCfg, target, name, opts.ScopeSpecified, stillRequired); err != nil {
 		return nil, enrichRemoveError(err, name, target)
 	}
 
@@ -696,11 +697,11 @@ func removeMissingMarketplaceSelection(ctx context.Context, opts RemoveOptions, 
 			return nil, true, errors.Join(effective.Errors...)
 		}
 	}
-	scope := inferMarketplaceRemoveScope(match.source)
+	scope := inferMarketplaceRemoveScope(match.Source)
 	if opts.ScopeSpecified {
 		scope = opts.Scope
 	}
-	if err := config.ValidateScopeBoundary(match.source, scopeToConfigSource(scope)); err != nil {
+	if err := config.ValidateScopeBoundary(match.Source, scopeToConfigSource(scope)); err != nil {
 		return nil, true, err
 	}
 
@@ -715,7 +716,7 @@ func removeMissingMarketplaceSelection(ctx context.Context, opts RemoveOptions, 
 	if createdStaging {
 		defer closeConfigStaging(opts.configStaging, "remove", &retErr)
 	}
-	entry := config.MarketplaceEntry{URL: match.url, Alias: match.sourceName, Source: match.source}
+	entry := config.MarketplaceEntry{URL: match.URL, Alias: match.SourceName, Source: match.Source}
 	if err := editRemovalLayer(opts.RepoRoot, scope, opts.configStaging, func(m *LayerMutation) error {
 		binding, found, err := m.editor.LookupMarketplaceSource(entry.URL)
 		if err != nil {
@@ -742,7 +743,7 @@ func removeMissingMarketplaceSelection(ctx context.Context, opts RemoveOptions, 
 	if err := MarketplaceAllowlistError(stagedIntent); err != nil {
 		return nil, true, err
 	}
-	if err := preflightHookRemoval(ctx, ws, edits, nil); err != nil {
+	if err := preflightHookRemoval(ctx, ws, edits, nil, match); err != nil {
 		return nil, true, err
 	}
 	if _, err := commitRemovalConfig(ctx, ws.RepoRoot(), ws.LocalConfigDir(), false, edits); err != nil {
@@ -756,10 +757,8 @@ func removeMissingMarketplaceSelection(ctx context.Context, opts RemoveOptions, 
 }
 
 type missingMarketplaceSelection struct {
-	source     config.Source
-	sourceName string
-	url        string
-	request    config.V4ResourceRequest
+	config.MarketplaceSelectionToSkip
+	request config.V4ResourceRequest
 }
 
 func missingMarketplaceRemovalCandidates(intent config.Intent, name string) ([]resolver.ResolvedArtifact, []missingMarketplaceSelection, []config.MarketplaceSelectionToSkip, error) {
@@ -820,15 +819,14 @@ func missingMarketplaceRemovalCandidates(intent config.Intent, name string) ([]r
 					continue
 				}
 				if !present {
-					missing = append(missing, missingMarketplaceSelection{
-						source: source, sourceName: marketplaceSource.Name, url: marketplaceSource.URL, request: request,
-					})
+					identity := config.MarketplaceSelectionToSkip{
+						Source: source, SourceName: marketplaceSource.Name, Locator: request.Locator,
+						URL: marketplaceSource.URL, Registry: request.Registry, Kind: request.MarketplaceKind(),
+						Name: request.Name, InstalledName: installedName,
+					}
+					missing = append(missing, missingMarketplaceSelection{MarketplaceSelectionToSkip: identity, request: request})
 					if !request.Required {
-						skipped = append(skipped, config.MarketplaceSelectionToSkip{
-							Source: source, SourceName: marketplaceSource.Name, Locator: request.Locator,
-							URL: marketplaceSource.URL, Registry: request.Registry, Kind: request.MarketplaceKind(),
-							Name: request.Name, InstalledName: installedName,
-						})
+						skipped = append(skipped, identity)
 					}
 				}
 				if kind, ok := skill.ParseKind(request.Kind); ok {
@@ -865,15 +863,10 @@ func missingMarketplaceSelectionForTarget(target *resolver.ResolvedArtifact, mis
 	}
 	for i := range missing {
 		selection := &missing[i]
-		installedName := selection.request.Name
-		if selection.request.Options.HasAs {
-			installedName = selection.request.Options.As
-		}
-		if selection.source == target.Source &&
-			selection.url == target.RegistryURL &&
-			selection.request.MarketplaceKind() == skill.KindLabel(target.Kind) &&
-			selection.request.Name == target.MarketplaceResourceName &&
-			installedName == target.Name {
+		if selection.Source == target.Source && selection.SourceName == target.MarketplaceAlias &&
+			selection.URL == target.RegistryURL && selection.Registry == target.RegistryPath &&
+			marketplaceKindMatches(target.Kind, selection.Kind) &&
+			selection.Name == target.MarketplaceResourceName && selection.InstalledName == target.Name {
 			return selection
 		}
 	}
@@ -1012,7 +1005,7 @@ func excludeCollectionMember(repoRoot string, scope Scope, staging *configStagin
 	return editRemovalSelection(repoRoot, scope, staging, registryEntryForResolved(target), target.Kind, name, config.SelectionExclude)
 }
 
-func removeResource(repoRoot string, scope Scope, staging *configStagingManager, repoCfg *config.Config, target *resolver.ResolvedArtifact, name string, scopeSpecified bool) error {
+func removeResource(repoRoot string, scope Scope, staging *configStagingManager, repoCfg *config.Config, target *resolver.ResolvedArtifact, name string, scopeSpecified bool, stillRequired bool) error {
 	entry := registryEntryForResolved(target)
 	switch scope {
 	case ScopeUser:
@@ -1023,6 +1016,9 @@ func removeResource(repoRoot string, scope Scope, staging *configStagingManager,
 		operation, err := removalSelectionOperation(destination, entry, target.Kind, name)
 		if err != nil {
 			return err
+		}
+		if stillRequired {
+			operation = config.SelectionExclude
 		}
 		return editRemovalSelection(repoRoot, scope, staging, entry, target.Kind, name, operation)
 
@@ -1043,6 +1039,9 @@ func removeResource(repoRoot string, scope Scope, staging *configStagingManager,
 		operation, err := removalSelectionOperation(destination, entry, target.Kind, name)
 		if err != nil {
 			return err
+		}
+		if stillRequired {
+			operation = config.SelectionExclude
 		}
 		return editRemovalSelection(repoRoot, scope, staging, entry, target.Kind, name, operation)
 	}
@@ -1939,7 +1938,8 @@ func removeFromAdHoc(ctx context.Context, opts RemoveOptions, fromURL string) (*
 	}
 	editEntry = removalEditEntry(editEntry, fromURL, selectedPath, shadowRef)
 	operation := config.SelectionExclude
-	if entryInTarget && !requiresShadow && removalDropsInclude(editEntry, resolvedKind, name) {
+	stillRequired := target != nil && len(target.RequiredBy) > 0 && mergedCfg.RequiresExpansionEnabled()
+	if entryInTarget && !requiresShadow && !stillRequired && removalDropsInclude(editEntry, resolvedKind, name) {
 		operation = config.SelectionRemoveInclude
 	}
 	if err := editRemoveLayer(func(m *LayerMutation) error {
@@ -2052,7 +2052,7 @@ func removeMarketplaceSelection(ctx context.Context, opts RemoveOptions, cfg *co
 	}
 
 	if pin, entry, matches := marketplaceDirectPinMatches(cfg, name, opts.Kind, opts.HasKind); matches > 1 {
-		return nil, true, fmt.Errorf("%q matches %d Marketplace pins by local or canonical name; remove by an unambiguous installed name", name, matches)
+		return nil, true, marketplacePinAmbiguousError(name, matches)
 	} else if matches == 1 {
 		if entry.Source == config.Organization {
 			result, err := excludeOrganizationMarketplacePin(ctx, opts, entry, pin, name)
@@ -2071,6 +2071,39 @@ func removeMarketplaceSelection(ctx context.Context, opts RemoveOptions, cfg *co
 		}
 		if _, err := MutateMarketplaceLayer(ctx, opts.RepoRoot, opts.RepoRoot, configPath, scopeToConfigSource(effective), func(m *MarketplaceLayerMutation) error {
 			return m.RemoveDirectPin(entry, pin)
+		}, func() ([]error, error) {
+			return nil, syncAfterRemove(ctx, opts)
+		}); err != nil {
+			return nil, true, err
+		}
+		return &RemoveResult{RemovedName: name}, true, nil
+	}
+
+	if pin, entry, matches := marketplaceRequiresHeldPinMatches(cfg, name, opts.Kind, opts.HasKind); matches > 1 {
+		return nil, true, marketplacePinAmbiguousError(name, matches)
+	} else if matches == 1 {
+		if entry.Source == config.Organization {
+			result, err := excludeOrganizationMarketplacePin(ctx, opts, entry, pin, name)
+			return result, true, err
+		}
+		effective := opts.Scope
+		if !opts.ScopeSpecified {
+			effective = inferMarketplaceRemoveScope(entry.Source)
+		}
+		if err := config.ValidateScopeBoundary(entry.Source, scopeToConfigSource(effective)); err != nil {
+			return nil, true, err
+		}
+		configPath, err := scopedConfigPath(opts.RepoRoot, effective)
+		if err != nil {
+			return nil, true, fmt.Errorf("resolve config path: %w", err)
+		}
+		// The exact exclusion is written only when expansion is enabled. It
+		// goes into the layer being mutated: a requires-held pin comes from
+		// that layer's lock, so the layer acquires the Marketplace and its
+		// exclusions take effect.
+		exclude := cfg.RequiresExpansionEnabled()
+		if _, err := MutateMarketplaceLayer(ctx, opts.RepoRoot, opts.RepoRoot, configPath, scopeToConfigSource(effective), func(m *MarketplaceLayerMutation) error {
+			return m.RemoveRequiresHeldPin(entry, pin, exclude)
 		}, func() ([]error, error) {
 			return nil, syncAfterRemove(ctx, opts)
 		}); err != nil {
@@ -2150,6 +2183,10 @@ func marketplaceDirectPinByName(cfg *config.Config, name string, kind ir.Resourc
 	return pin, entry, count == 1
 }
 
+func marketplacePinAmbiguousError(name string, matches int) error {
+	return fmt.Errorf("%q matches %d Marketplace pins by local or canonical name; remove by an unambiguous installed name", name, matches)
+}
+
 func marketplaceDirectPinMatches(cfg *config.Config, name string, kind ir.ResourceKind, hasKind bool) (config.MarketplaceResourcePin, config.MarketplaceEntry, int) {
 	if cfg == nil {
 		return config.MarketplaceResourcePin{}, config.MarketplaceEntry{}, 0
@@ -2165,7 +2202,7 @@ func marketplaceDirectPinMatches(cfg *config.Config, name string, kind ir.Resour
 			if hasKind && marketplaceProtocolKind(kind) != pin.Kind {
 				continue
 			}
-			if !pin.Direct && len(pin.SelectedBy.List()) > 0 {
+			if !pin.Direct && (len(pin.SelectedBy.List()) > 0 || len(pin.RequiresEdges.List()) > 0) {
 				continue
 			}
 			found, foundEntry, count = pin, entry, count+1
@@ -2197,6 +2234,32 @@ func marketplaceCollectionOnlyPinByName(cfg *config.Config, name string, kind ir
 		}
 	}
 	return config.MarketplaceResourcePin{}, config.MarketplaceEntry{}, false
+}
+
+// marketplaceRequiresHeldPinMatches counts the pins held only through
+// requires edges whose name or installed name matches. Such pins are
+// lock-derived prerequisite selections, never collection members.
+func marketplaceRequiresHeldPinMatches(cfg *config.Config, name string, kind ir.ResourceKind, hasKind bool) (config.MarketplaceResourcePin, config.MarketplaceEntry, int) {
+	if cfg == nil {
+		return config.MarketplaceResourcePin{}, config.MarketplaceEntry{}, 0
+	}
+	var found config.MarketplaceResourcePin
+	var foundEntry config.MarketplaceEntry
+	count := 0
+	for _, entry := range cfg.Marketplaces {
+		for _, pin := range entry.Resources {
+			if pin.Kind == "collection" || !marketplacePinNamed(pin, name) || cfg.MarketplacePinExcluded(entry, pin) {
+				continue
+			}
+			if hasKind && marketplaceProtocolKind(kind) != pin.Kind {
+				continue
+			}
+			if pin.RequiresHeld() {
+				found, foundEntry, count = pin, entry, count+1
+			}
+		}
+	}
+	return found, foundEntry, count
 }
 
 func inferMarketplaceRemoveScope(source config.Source) Scope {

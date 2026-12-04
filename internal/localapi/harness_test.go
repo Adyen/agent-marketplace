@@ -373,6 +373,21 @@ func TestLocalAPIUserHarness(t *testing.T) {
 		bootstrap["localSkillFilesDirectory"] = directorySource
 		bootstrap["localSkillFilesOutside"] = outsidePath
 	}
+	if fixture == "prerequisites" {
+		directorySource := filepath.Join(home, "prerequisites-source")
+		writeFile(t, filepath.Join(directorySource, "consumer", "SKILL.md"),
+			"---\nname: consumer\ndescription: Requires helper\nmetadata:\n  requires:\n    - kind: skill\n      name: helper\n    - kind: skill\n      name: missing\n      registry: https://not-configured.invalid/registry.git\n---\n# Consumer\n")
+		writeFile(t, filepath.Join(directorySource, "helper", "SKILL.md"),
+			"---\nname: helper\ndescription: Implied helper\n---\n# Helper\n")
+		writeFile(t, filepath.Join(directorySource, "missing", "SKILL.md"),
+			"---\nname: missing\ndescription: Available but not configured for this requirement\n---\n# Missing\n")
+		writeFile(t, filepath.Join(directorySource, "malformed", "SKILL.md"),
+			"---\nname: malformed\ndescription: Invalid prerequisite declaration\nmetadata:\n  requires:\n    - kind: unknown-kind\n      name: ignored\n---\n# Malformed\n")
+		writeFile(t, filepath.Join(home, ".agents", "config.yaml"), fmt.Sprintf(
+			"apiVersion: agent-marketplace/v4\nrequires: {expand: true}\nharnesses: [devin]\nsources:\n  prerequisites: {directory: %q}\nresources:\n  prerequisites: {include: [skill/consumer, skill/malformed]}\n",
+			directorySource,
+		))
+	}
 	if orgConfigPath != "" {
 		bootstrap["orgConfig"] = orgConfigPath
 	}

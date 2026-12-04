@@ -20,6 +20,7 @@ import (
 	ltable "charm.land/lipgloss/v2/table"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/session"
+	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 )
@@ -302,6 +303,25 @@ func renderDetail(m Model) string {
 	}
 	b.WriteString(table)
 	b.WriteString("\n")
+
+	if len(r.Prerequisites) > 0 {
+		writeLine(styleDetailLabel.Render("Requires:"))
+		for _, req := range r.Prerequisites {
+			line := fmt.Sprintf("  %s %s %q", req.State.Marker(), skill.KindLabel(req.Kind), safe(req.Name))
+			if req.Hint != "" {
+				line += " (from " + safe(req.Hint) + ")"
+			}
+			writeLine(value(line))
+		}
+		b.WriteString("\n")
+	}
+	if len(r.Artifact.RequiredBy) > 0 {
+		writeLine(styleDetailLabel.Render("Required by:"))
+		for _, ref := range r.Artifact.RequiredBy {
+			writeLine(value(fmt.Sprintf("  %s %q", skill.KindLabel(ref.Kind), safe(ref.Name))))
+		}
+		b.WriteString("\n")
+	}
 
 	if r.Artifact.Description != "" {
 		if !compact {

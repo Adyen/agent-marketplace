@@ -100,13 +100,31 @@ func (m *Model) expireToast() tea.Cmd {
 	}
 	if len(m.toastQueue) == 0 {
 		m.updateNotificationGeometry(notificationRows)
-		return nil
+		return m.showPendingPrerequisiteToasts()
 	}
 	newest := m.toastQueue[len(m.toastQueue)-1]
 	m.toast = newest.text
 	m.toastExp = newest.exp
 	m.updateNotificationGeometry(notificationRows)
-	return toastExpiryCmd(time.Until(m.toastQueue[0].exp))
+	expiryCmd := toastExpiryCmd(time.Until(m.toastQueue[0].exp))
+	pendingCmd := m.showPendingPrerequisiteToasts()
+	if pendingCmd == nil {
+		return expiryCmd
+	}
+	return tea.Batch(expiryCmd, pendingCmd)
+}
+
+func (m *Model) showPendingPrerequisiteToasts() tea.Cmd {
+	if len(m.pendingPrerequisiteToasts) == 0 || len(m.visibleToasts()) >= toastStackMax {
+		return nil
+	}
+	for len(m.pendingPrerequisiteToasts) > 0 && len(m.visibleToasts()) < toastStackMax {
+		note := m.pendingPrerequisiteToasts[0]
+		m.pendingPrerequisiteToasts[0] = ""
+		m.pendingPrerequisiteToasts = m.pendingPrerequisiteToasts[1:]
+		m.pushToast(note, 5*time.Second)
+	}
+	return toastExpiryCmd(5 * time.Second)
 }
 
 func (m *Model) updateNotificationGeometry(previousRows int) {

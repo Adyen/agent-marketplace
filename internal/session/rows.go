@@ -83,6 +83,15 @@ type Row struct {
 
 	PendingVerification bool
 
+	// Prerequisites holds the row's valid declared prerequisites with their
+	// resolved markers, precomputed by AnnotatePrerequisiteRows for detail
+	// views. RequiredBy keeps prerequisite provenance separate from collection
+	// provenance.
+	Implied              bool
+	RequiredBy           []resolver.ResourceRef
+	Prerequisites        []PrerequisiteEntry
+	HasUnmetPrerequisite bool
+
 	PluginSelectedGlobal  bool
 	PluginSelectedProject bool
 	PluginSelectedLocal   bool

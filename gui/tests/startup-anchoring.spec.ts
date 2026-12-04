@@ -66,6 +66,10 @@ function resourceRow(name: string, id: string, options: Partial<SnapshotRow> = {
     inspectable: false,
     installedFiles: false,
     resourceAction: 'none',
+    implied: false,
+    hasUnmetPrerequisites: false,
+    requires: [],
+    requiredBy: [],
     ...options,
     disabled: options.disabled ?? false,
   }

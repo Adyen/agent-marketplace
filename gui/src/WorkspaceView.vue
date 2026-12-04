@@ -1071,6 +1071,46 @@ function select(row: Row) {
   state.value?.browse(row)
 }
 
+async function selectPrerequisiteRow(rowID: string) {
+  const row = view.value?.rows.find((candidate) => candidate.id === rowID)
+  if (row == null) {
+    return
+  }
+  if (!searchMatchesByID.value.has(rowID)) {
+    clearResourceFilters()
+    clearSearch()
+    await nextTick()
+  }
+  const paths = sectionPathsContaining(sections.value, rowID)
+  if (paths.length === 0) {
+    return
+  }
+  const temporary = filteredSearch.value
+  const groups = temporary
+    ? temporarySearchFolds.value.query === activeQuery.value
+      ? temporarySearchFolds.value.groups
+      : {}
+    : foldedGroups.value[foldKey.value] ?? {}
+  if (paths.some((path) => groups[path] === true)) {
+    const nextGroups = { ...groups }
+    paths.forEach((path) => { nextGroups[path] = false })
+    if (temporary) {
+      temporarySearchFolds.value = { query: activeQuery.value, groups: nextGroups }
+    } else {
+      foldedGroups.value = { ...foldedGroups.value, [foldKey.value]: nextGroups }
+    }
+  }
+  await nextTick()
+  select(row)
+  if (inspectorOverlayOpen.value) {
+    setInspectorFolded(true)
+  }
+  await nextTick()
+  const element = document.getElementById(rowElementId(row.id))
+  element?.focus({ preventScroll: true })
+  element?.scrollIntoView?.({ block: 'nearest' })
+}
+
 function selectFromClick(row: Row) {
   select(row)
   setInspectorFolded(false)
@@ -1594,6 +1634,7 @@ async function run(action: 'sync' | 'update') {
       :action-busy="resourceActionBusy"
       @open-resource-action="openResourceAction"
       @open-inspection="openInspection"
+      @select-row="selectPrerequisiteRow"
     />
 
     <div

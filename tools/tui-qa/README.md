@@ -103,6 +103,8 @@ the pre-selected harness into the v4 user configuration.
 73. `tests/description-layout.spec.ts` stacks a long resource name, shrinks to 50x12, and proves its fallback hint and description remain visible. At 80x24, three live notifications leave the final line of a fitting stacked description and the footer visible. The collection-toggle and hostile-metadata journeys also check stacked collection members and sanitized malformed-resource errors.
 74. `tests/view-preferences-save.spec.ts` saves Source grouping with stacked layout, makes `tui.json` unreadable, then changes layout and grouping. Both changes stay active with save warnings while the original file bytes and permissions remain intact and no temporary files survive. Explicit changes repair malformed preferences using the other confirmed session setting.
 
+`tests/tui-requirements.spec.ts` shows prerequisite detail sections and the implied child's `req` badge, toggles the parent off and on to check that prerequisite notes remain reachable after the three-toast stack expires, then excludes the child and checks the dependent's warning and excluded prerequisite marker.
+
 `tests/target-pid.test.ts` is a helper test. It checks that the PID lookup used by the SIGTERM journey waits for the launcher to publish the PID.
 
 `tests/hook-review.spec.ts` selects a hook from a directory source, confirms sync-and-quit, and reviews the actual addition before leaving the TUI. It closes and reopens diagnostics, updates the hook and reviews both commands, proves an unchanged update clears the review, then deselects and syncs to review removal. The journey checks the native hook file after each publication.
