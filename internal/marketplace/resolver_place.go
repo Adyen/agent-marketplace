@@ -19,6 +19,15 @@ type ResolvedPlacePackage struct {
 	Revision    store.AssessedResourceRevision
 	Files       []targetprofile.PackageFile
 	ManualSetup []string
+	Direct      *DirectPlacePackage
+}
+
+type DirectPlacePackage struct {
+	SourceID     string
+	Kind         string
+	Name         string
+	Binding      targetprofile.Binding
+	Requirements []targetprofile.PackageRequirement
 }
 
 type placeResolutionPlan struct {

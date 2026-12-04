@@ -700,6 +700,9 @@ func planPlaceUpsert(
 	stateRoot string,
 	resolved marketplace.ResolvedPlacePackage,
 ) (placeUpsert, error) {
+	if resolved.Direct != nil {
+		return planDirectPlaceUpsert(binding, profile, stateRoot, resolved)
+	}
 	entry, pin, revision := resolved.Entry, resolved.Pin, resolved.Revision
 	endpoint, err := urlutil.NormalizeEndpointURL(entry.URL)
 	if err != nil || endpoint != entry.URL {
@@ -787,6 +790,108 @@ func planPlaceUpsert(
 		owner: owner, input: input,
 		generation: generation, sourceFiles: sourceFiles,
 	}, nil
+}
+
+func planDirectPlaceUpsert(
+	binding targetprofile.ApprovalBinding,
+	profile targetprofile.Profile,
+	stateRoot string,
+	resolved marketplace.ResolvedPlacePackage,
+) (placeUpsert, error) {
+	direct := resolved.Direct
+	targetID, _, scoped := nameutil.SplitPlaceKind(direct.Kind)
+	if !scoped || targetID != binding.Profile.TargetID || !nameutil.IsPlacePackageName(direct.Name) ||
+		direct.Binding.ProfileIdentity != binding.Profile {
+		return placeUpsert{}, fmt.Errorf("direct place package has an invalid scoped coordinate or profile binding")
+	}
+	if err := targetprofile.ValidatePackageDestinations(profile, direct.Kind, resolved.Files); err != nil {
+		return placeUpsert{}, fmt.Errorf("place package %s destinations: %w", direct.Name, err)
+	}
+	for _, file := range resolved.Files {
+		if int64(len(file.Bytes)) > dependencytxn.PlaceFileLimit {
+			return placeUpsert{}, fmt.Errorf("place package %s exceeds the placement file limit at %s", direct.Name, file.DestinationPath)
+		}
+	}
+	input := packagegen.PlaceInput{Binding: direct.Binding, Files: resolved.Files}
+	generation, err := packagegen.PlanPlace(input)
+	if err != nil {
+		return placeUpsert{}, fmt.Errorf("plan direct place package generation %s/%s: %w", direct.Kind, direct.Name, err)
+	}
+	if filepath.Dir(generation.Path) != filepath.Join(stateRoot, "packages") {
+		return placeUpsert{}, fmt.Errorf("place package generation is outside the approved state root")
+	}
+	var requires, declaredRequires []string
+	seen := make(map[string]struct{}, len(direct.Requirements))
+	for _, required := range direct.Requirements {
+		id := directPlacePackageID(direct.SourceID, required.Kind, required.Name)
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+		requires = append(requires, id)
+		declaredRequires = append(declaredRequires, required.Kind+"/"+required.Name)
+	}
+	sort.Strings(requires)
+	sort.Strings(declaredRequires)
+	owner := ownership.PlacePackage{
+		ID:   directPlacePackageID(direct.SourceID, direct.Kind, direct.Name),
+		Kind: direct.Kind, Name: direct.Name, Binding: direct.Binding,
+		GenerationKey: generation.Key, Requires: requires, DeclaredRequires: declaredRequires,
+		ManualSetup: append([]string(nil), resolved.ManualSetup...),
+	}
+	sourceFiles := make(map[string]targetprofile.PackageFile, len(resolved.Files))
+	for _, file := range resolved.Files {
+		if file.Aggregate != "" {
+			continue
+		}
+		owner.Files = append(owner.Files, ownership.PlaceFile{
+			Path: file.DestinationPath, Digest: ownership.Digest(file.Bytes), Mode: file.Mode,
+		})
+		sourceFiles[file.DestinationPath] = file
+	}
+	sort.Slice(owner.Files, func(i, j int) bool { return owner.Files[i].Path < owner.Files[j].Path })
+	return placeUpsert{owner: owner, input: input, generation: generation, sourceFiles: sourceFiles}, nil
+}
+
+func resolvedPlaceKind(pkg marketplace.ResolvedPlacePackage) string {
+	if pkg.Direct != nil {
+		return pkg.Direct.Kind
+	}
+	return pkg.Pin.Kind
+}
+
+func resolvedPlaceName(pkg marketplace.ResolvedPlacePackage) string {
+	if pkg.Direct != nil {
+		return pkg.Direct.Name
+	}
+	return pkg.Pin.Name
+}
+
+func resolvedPlaceBinding(pkg marketplace.ResolvedPlacePackage) targetprofile.Binding {
+	if pkg.Direct != nil {
+		return pkg.Direct.Binding
+	}
+	return pkg.Pin.LockHostPackageIdentity
+}
+
+func resolvedPlacePackageID(pkg marketplace.ResolvedPlacePackage) string {
+	if pkg.Direct != nil {
+		return directPlacePackageID(pkg.Direct.SourceID, pkg.Direct.Kind, pkg.Direct.Name)
+	}
+	return placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)
+}
+
+func resolvedPlaceRevision(pkg marketplace.ResolvedPlacePackage) string {
+	if pkg.Direct != nil {
+		return pkg.Direct.Binding.PackageContentDigest
+	}
+	return string(pkg.Revision.ContentDigest)
+}
+
+func directPlacePackageID(sourceID, kind, name string) string {
+	return dependencytxn.Digest([]byte(strings.Join([]string{
+		"agent-marketplace/direct-place-package/v1", sourceID, kind, name,
+	}, "\x00")))
 }
 
 func placePackageID(endpoint string, coordinate store.ResourceCoordinate) string {

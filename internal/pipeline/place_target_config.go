@@ -85,12 +85,8 @@ func SetDeployedPlaceTargetEnabled(ctx context.Context, ws Workspace, targetID s
 		return false, errors.Join(candidateEffective.Errors...)
 	}
 	if enable {
-		selected, err := candidateEffective.Merged.SelectedMarketplaceProfiles()
-		if err != nil {
+		if _, _, _, err := readSelectedDeployedPlaceProfile(ctx, candidate, evidence, candidateEffective.Merged, targetID); err != nil {
 			return false, err
-		}
-		if _, ok := selected[targetID]; !ok {
-			return false, fmt.Errorf("marketplace.profile.selection-invalid: target %q is not selected after enable", targetID)
 		}
 	}
 	reads, err := deployedPolicyReadAssertions(intent, evidence)

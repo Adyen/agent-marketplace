@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	telemetryconfig "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
@@ -57,6 +58,8 @@ type SourceDecl struct {
 	Ref           string
 	Path          string
 	SourceHarness string
+	PlaceRequests []V4ResourceRequest
+	PlaceOnly     bool
 	// Format opts a git or directory source into plugin package
 	// interpretation; empty keeps loose ingestion.
 	Format string
@@ -204,6 +207,9 @@ func (l LayerIntent) Sources() []SourceDecl {
 				decl.URL = src.CanonicalURL
 			}
 			if group, ok := l.v4.Groups[name]; ok {
+				decl.PlaceRequests = v4PlaceRequests(group)
+				decl.PlaceOnly = len(decl.PlaceRequests) > 0 &&
+					len(effectiveV4Requests(group)) == len(decl.PlaceRequests) && !group.HasAll && !group.HasTags
 				decl.Decisions = cloneV4Decisions(group.Decisions)
 				if group.HasAll && group.All != nil && *group.All {
 					decl.All = true
@@ -642,6 +648,7 @@ func validateEnabledPlaceIntent(intent *Intent) {
 		return
 	}
 	knownProfiles := make(map[string]struct{})
+	directProfiles := make(map[string]struct{})
 	admittedProfiles := make(map[string]struct{})
 	allowed := intent.AllowedMarketplaces()
 	machineLayers := []Source{Organization, UserPersonal}
@@ -667,6 +674,25 @@ func validateEnabledPlaceIntent(intent *Intent) {
 				admittedProfiles[targetID] = struct{}{}
 			}
 		}
+		for _, declaration := range layer.Sources() {
+			if declaration.Kind == V4SourceMarketplace {
+				continue
+			}
+			for _, request := range declaration.PlaceRequests {
+				if request.Kind == nameutil.TargetProfileKind {
+					directProfiles[request.Name] = struct{}{}
+					admittedProfiles[request.Name] = struct{}{}
+					continue
+				}
+				targetID, _, scoped := nameutil.SplitPlaceKind(request.Kind)
+				if scoped {
+					directProfiles[targetID] = struct{}{}
+					if _, _, err := targetprofile.BuiltinProfile(targetID); err == nil {
+						admittedProfiles[targetID] = struct{}{}
+					}
+				}
+			}
+		}
 	}
 	for _, source := range machineLayers {
 		layer := &intent.Layers[source]
@@ -685,6 +711,9 @@ func validateEnabledPlaceIntent(intent *Intent) {
 			if _, known := knownProfiles[targetID]; known {
 				code = "marketplace.profile.selection-invalid"
 				reason = "has no Marketplace target-profile request admitted by allowed_marketplaces"
+			} else if _, direct := directProfiles[targetID]; direct {
+				code = "marketplace.profile.selection-invalid"
+				reason = "has no direct target-profile candidate admitted by source policy"
 			}
 			path := fmt.Sprintf("%s[%d]", targetListKey(layer.v4.Targets), index)
 			err := v4err(code, path, 0, "target %q %s", targetID, reason)
@@ -840,9 +869,9 @@ func finishBind(intent Intent, ev Evidence, ec EffectiveConfig) EffectiveConfig 
 			ec.Errors = append(ec.Errors, err)
 		} else if len(ec.PlaceTargets) > 0 {
 			for _, targetID := range ec.PlaceTargets {
-				if _, ok := selected[targetID]; !ok {
+				if _, ok := selected[targetID]; !ok && !merged.HasDirectPlaceCandidate(targetID) {
 					ec.Errors = append(ec.Errors, fmt.Errorf(
-						"marketplace.profile.selection-invalid: enabled target %q has no selected Marketplace profile",
+						"marketplace.profile.selection-invalid: enabled target %q has no selected profile",
 						targetID,
 					))
 				}

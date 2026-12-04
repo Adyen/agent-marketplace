@@ -1639,6 +1639,9 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		locked, ok := old[identity]
 		rootRequirements := make([]lockfile.GitRootRequirement, 0, len(group.entries))
 		for _, entry := range group.entries {
+			if entry.V4PlaceOnly {
+				continue
+			}
 			rootPath := entry.Path
 			if rootPath == "" {
 				rootPath = "."
@@ -1866,6 +1869,9 @@ func acquireLockedRegistry(ctx context.Context, canonical, fetchURL, ref string,
 			result.pending = append(result.pending, pendingFormatRoot{entry: entry, rootPath: rootPath})
 			continue
 		}
+		if entry.V4PlaceOnly {
+			continue
+		}
 		// Requested policies stay distinct even when their resolved harness matches.
 		requirement := lockfile.GitRootRequirement{Path: rootPath, SourceHarness: entry.SourceHarness}
 		if builtRequirements[requirement] {
@@ -1967,9 +1973,12 @@ func documentMatchesEntries(doc lockfile.Document, entries []config.RegistryEntr
 }
 
 func projectLockedRoots(roots []lockfile.GitRoot, entries []config.RegistryEntry) ([]lockfile.GitRoot, bool) {
-	requirements := make([]lockfile.GitRootRequirement, len(entries))
-	for i, entry := range entries {
-		requirements[i] = lockfile.GitRootRequirement{Path: entry.Path, SourceHarness: entry.SourceHarness}
+	requirements := make([]lockfile.GitRootRequirement, 0, len(entries))
+	for _, entry := range entries {
+		if entry.V4PlaceOnly {
+			continue
+		}
+		requirements = append(requirements, lockfile.GitRootRequirement{Path: entry.Path, SourceHarness: entry.SourceHarness})
 	}
 	return lockfile.ProjectGitRoots(roots, requirements)
 }

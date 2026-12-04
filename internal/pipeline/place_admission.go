@@ -17,6 +17,8 @@ import (
 // CachedNoFetch mode.
 type PlaceProfileReader func(ctx context.Context, selected targetprofile.Identity, mode resolver.MarketplaceResolveMode) ([]byte, error)
 
+type PlaceProfileSelector func(ctx context.Context, targetID string, mode resolver.MarketplaceResolveMode) (targetprofile.Identity, []byte, error)
+
 // PlaceAdmission contains approved bindings, profiles awaiting consent, and
 // packages admitted against those bindings.
 type PlaceAdmission struct {
@@ -40,7 +42,7 @@ func PreparePlaceAdmission(
 	packages *marketplace.Resolver,
 	mode resolver.MarketplaceResolveMode,
 ) (PlaceAdmission, error) {
-	return preparePlaceAdmission(ctx, cfg, enabled, environment, readProfile, packages, mode, false, nil)
+	return preparePlaceAdmission(ctx, cfg, enabled, environment, readProfile, packages, mode, false, nil, nil, config.Evidence{})
 }
 
 func preparePlaceAdmission(
@@ -53,6 +55,8 @@ func preparePlaceAdmission(
 	mode resolver.MarketplaceResolveMode,
 	includeEmpty bool,
 	preapproval placePreapproval,
+	selectProfile PlaceProfileSelector,
+	evidence config.Evidence,
 ) (PlaceAdmission, error) {
 	if err := ctx.Err(); err != nil {
 		return PlaceAdmission{}, err
@@ -64,7 +68,7 @@ func preparePlaceAdmission(
 	if err != nil {
 		return PlaceAdmission{}, err
 	}
-	if len(selected) == 0 {
+	if len(selected) == 0 && selectProfile == nil {
 		return PlaceAdmission{}, nil
 	}
 	placeTargets := selectedPlaceTargetIDs(cfg)
@@ -83,7 +87,7 @@ func preparePlaceAdmission(
 		Approvals: make(map[targetprofile.Identity]targetprofile.ApprovalBinding),
 	}
 	approvedProfiles := make(map[targetprofile.Identity][]byte)
-	seen := make(map[targetprofile.Identity]struct{})
+	seen := make(map[string]struct{})
 	directTargets := directlySelectedPlaceTargets(cfg)
 	skipReasons := make(map[string]error)
 	for _, targetID := range enabled {
@@ -95,18 +99,23 @@ func preparePlaceAdmission(
 				continue
 			}
 		}
+		if _, duplicate := seen[targetID]; duplicate {
+			continue
+		}
+		seen[targetID] = struct{}{}
 		identity, ok := selected[targetID]
-		if !ok {
+		if !ok && selectProfile == nil {
 			continue
 		}
-		if _, duplicate := seen[identity]; duplicate {
-			continue
-		}
-		seen[identity] = struct{}{}
-		if readProfile == nil {
+		if readProfile == nil && selectProfile == nil {
 			return PlaceAdmission{}, fmt.Errorf("target %s profile reader is required", targetID)
 		}
-		raw, err := readProfile(ctx, identity, mode)
+		var raw []byte
+		if selectProfile != nil {
+			identity, raw, err = selectProfile(ctx, targetID, mode)
+		} else {
+			raw, err = readProfile(ctx, identity, mode)
+		}
 		if err != nil {
 			return PlaceAdmission{}, fmt.Errorf("target %s read exact profile: %w", targetID, err)
 		}
@@ -151,6 +160,13 @@ func preparePlaceAdmission(
 		return PlaceAdmission{}, fmt.Errorf("resolve approved place packages: %w", err)
 	}
 	admission.Packages = resolved
+	if selectProfile != nil {
+		direct, err := resolveDirectPlacePackages(ctx, cfg, evidence, approvedProfiles)
+		if err != nil {
+			return PlaceAdmission{}, fmt.Errorf("resolve direct place packages: %w", err)
+		}
+		admission.Packages = append(admission.Packages, direct...)
+	}
 	return admission, nil
 }
 
@@ -176,6 +192,14 @@ func directlySelectedPlaceTargets(cfg *config.Config) map[string]bool {
 			}
 			targetID, _, scoped := nameutil.SplitPlaceKind(pin.Kind)
 			if scoped && (pin.Direct || len(pin.SelectedBy.List()) == 0) {
+				targets[targetID] = true
+			}
+		}
+	}
+	for _, entry := range cfg.Registries {
+		for _, request := range entry.V4PlaceRequests {
+			targetID, _, scoped := nameutil.SplitPlaceKind(request.Kind)
+			if scoped {
 				targets[targetID] = true
 			}
 		}
@@ -234,6 +258,14 @@ func selectedPlaceTargetIDs(cfg *config.Config) map[string]struct{} {
 				continue
 			}
 			targetID, _, scoped := nameutil.SplitPlaceKind(pin.Kind)
+			if scoped {
+				targets[targetID] = struct{}{}
+			}
+		}
+	}
+	for _, entry := range cfg.Registries {
+		for _, request := range entry.V4PlaceRequests {
+			targetID, _, scoped := nameutil.SplitPlaceKind(request.Kind)
 			if scoped {
 				targets[targetID] = struct{}{}
 			}

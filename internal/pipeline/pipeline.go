@@ -156,12 +156,14 @@ type ResolveResult struct {
 	Diagnostics                    config.ManagedInstallationDiagnostics
 	// SelectedCollections are display-only collection roots that were
 	// selected but expanded into members in Resolved. Never materialize them.
-	SelectedCollections []resolver.ResolvedArtifact
-	placeTargets        []string
-	placeProfileReader  PlaceProfileReader
-	placeConfig         *config.Config
-	placeSelectionReads []dependencytxn.ReadAssertion
-	placePreapprovals   []config.PlacePreapproval
+	SelectedCollections  []resolver.ResolvedArtifact
+	placeTargets         []string
+	placeProfileReader   PlaceProfileReader
+	placeProfileSelector PlaceProfileSelector
+	placeConfig          *config.Config
+	placeEvidence        config.Evidence
+	placeSelectionReads  []dependencytxn.ReadAssertion
+	placePreapprovals    []config.PlacePreapproval
 }
 
 // DisplayArtifacts returns the materializable artifacts followed by the
@@ -244,6 +246,12 @@ func marketplaceConfigViews(cfg *config.Config, enablePlaceSync bool, sourceFilt
 	compiled.Marketplaces = nil
 	place := *cfg
 	place.Marketplaces = nil
+	if enablePlaceSync {
+		compiled.Registries = slices.DeleteFunc(slices.Clone(cfg.Registries), func(entry config.RegistryEntry) bool {
+			return entry.V4PlaceOnly
+		})
+		place.Registries = slices.Clone(cfg.Registries)
+	}
 	for _, entry := range cfg.Marketplaces {
 		if sourceFilter != nil && !sourceFilter(entry.Source) {
 			continue
@@ -621,6 +629,8 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 		}
 		result.placeTargets = append([]string(nil), ec.PlaceTargets...)
 		result.placeProfileReader = deployedPlaceProfileReader(deployedIntent, deployedEvidence, ec.Merged, marketplace.DefaultCache())
+		result.placeProfileSelector = deployedPlaceProfileSelector(deployedIntent, deployedEvidence, ec.Merged, marketplace.DefaultCache())
+		result.placeEvidence = deployedEvidence
 		if opts.MarketplaceSourceFilter == nil &&
 			effectiveOpts.FileOverlays == nil &&
 			transientOrganizationMarketplaceLock == transientOrganizationMarketplaceLockUnused {
@@ -749,7 +759,20 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 		catalogOpts = append(catalogOpts, catalog.WithLocalConfigDir(opts.Workspace.LocalConfigDir()))
 	}
 	ObservePhase(ctx, PhaseResolve)
-	loadResult := catalog.LoadRegistriesWithContext(ctx, mergedCfg, opts.Workspace.RepoRoot(), opts.CatalogMode, catalogOpts...)
+	catalogConfig := mergedCfg
+	var placeOnlyRegistries []config.RegistryEntry
+	if mergedCfg != nil && opts.EnablePlaceSync {
+		filtered := *mergedCfg
+		filtered.Registries = slices.DeleteFunc(slices.Clone(mergedCfg.Registries), func(entry config.RegistryEntry) bool {
+			if entry.V4PlaceOnly {
+				placeOnlyRegistries = append(placeOnlyRegistries, entry)
+				return true
+			}
+			return false
+		})
+		catalogConfig = &filtered
+	}
+	loadResult := catalog.LoadRegistriesWithContext(ctx, catalogConfig, opts.Workspace.RepoRoot(), opts.CatalogMode, catalogOpts...)
 	result.CatalogLoad = loadResult
 	result.CatalogErrors = loadResult.Errors
 	slog.Debug("catalogs loaded", "catalogs", len(loadResult.Catalogs), "errors", len(loadResult.Errors))
@@ -762,6 +785,9 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 	}
 
 	loadedCfg := loadResult.Config
+	if loadedCfg != nil && len(placeOnlyRegistries) > 0 {
+		loadedCfg.Registries = append(loadedCfg.Registries, placeOnlyRegistries...)
+	}
 
 	// Malformed resources are dropped from Entries by the ingesters, so the
 	// resolver needs them separately to tell "failed validation" apart from

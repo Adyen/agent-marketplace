@@ -66,10 +66,6 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		return view, warnings
 	}
 	sort.Strings(targets)
-	selected, err := resolved.placeConfig.SelectedMarketplaceProfiles()
-	if err != nil {
-		return view, append(warnings, fmt.Errorf("target.place.profile-unavailable: %w", err))
-	}
 	environment, err := currentPlaceApprovalEnvironment()
 	if err != nil {
 		return view, append(warnings, err)
@@ -83,19 +79,15 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 	}
 	approvedProfiles := make(map[targetprofile.Identity][]byte, len(targets))
 	approvedRoots := make(map[string]string, len(targets))
+	profileByTarget := make(map[string]targetprofile.Identity, len(targets))
 	for _, targetID := range targets {
 		if err := ctx.Err(); err != nil {
 			return view, append(warnings, err)
 		}
-		identity, ok := selected[targetID]
-		var raw []byte
-		if ok && resolved.placeProfileReader != nil {
-			raw, err = resolved.placeProfileReader(ctx, identity, resolver.MarketplaceResolveModeCachedNoFetch)
-		} else if !ok {
-			raw, identity, err = targetprofile.BuiltinProfile(targetID)
-		} else {
-			err = errors.New("deployed profile reader is unavailable")
-		}
+		identity, raw, err := readSelectedPlaceProfile(
+			ctx, resolved.placeConfig, resolved.placeProfileSelector, resolved.placeProfileReader,
+			targetID, resolver.MarketplaceResolveModeCachedNoFetch,
+		)
 		if err != nil {
 			view.Targets = append(view.Targets, PlaceTargetView{
 				TargetID: targetID, Enabled: true, ApprovalStatus: "profile unavailable",
@@ -127,6 +119,7 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		if bindErr == nil && targetprofile.RequireApproval(binding) == nil {
 			approval = "approved"
 			approvedRoots[targetID] = root
+			profileByTarget[targetID] = identity
 			approvedProfiles[identity] = append([]byte(nil), raw...)
 		}
 		view.Targets = append(view.Targets, PlaceTargetView{
@@ -149,9 +142,16 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		if root == "" {
 			continue
 		}
-		candidates := make([]marketplace.ResolvedPlacePackage, 0)
+		identity := profileByTarget[targetID]
+		direct, err := resolveDirectPlacePackages(ctx, resolved.placeConfig, resolved.placeEvidence,
+			map[targetprofile.Identity][]byte{identity: approvedProfiles[identity]})
+		if err != nil {
+			warnings = append(warnings, fmt.Errorf("target.place.package-inspection-unavailable: target %s: %w", targetID, err))
+			continue
+		}
+		candidates := direct
 		for _, pkg := range configured {
-			pkgTarget, _, scoped := nameutil.SplitPlaceKind(pkg.Pin.Kind)
+			pkgTarget, _, scoped := nameutil.SplitPlaceKind(resolvedPlaceKind(pkg))
 			if scoped && pkgTarget == targetID {
 				candidates = append(candidates, pkg)
 			}
@@ -202,16 +202,23 @@ func inspectPlaceDestinationCollisions(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		id := placePackageID(pkg.Entry.URL, pkg.Revision.Coordinate)
+		id := resolvedPlacePackageID(pkg)
 		files := make([]place.File, 0, len(pkg.Files))
 		for _, file := range pkg.Files {
+			if file.Aggregate != "" {
+				// Aggregate fragments claim entries, not the whole file.
+				continue
+			}
 			files = append(files, place.File{
 				Path: file.DestinationPath, Digest: ownership.Digest(file.Bytes), Mode: file.Mode,
 			})
 			paths[file.DestinationPath] = struct{}{}
 		}
+		if len(files) == 0 {
+			continue
+		}
 		desired = append(desired, place.Package{
-			ID: id, Revision: string(pkg.Revision.ContentDigest), Files: files,
+			ID: id, Revision: resolvedPlaceRevision(pkg), Files: files,
 		})
 		byID[id] = pkg
 	}
@@ -238,8 +245,8 @@ func inspectPlaceDestinationCollisions(
 			continue
 		}
 		collisions = append(collisions, PlaceCollision{
-			TargetID: targetID, PackageID: refusal.PackageID, Kind: pkg.Pin.Kind,
-			Name: pkg.Pin.Name, DestinationPath: refusal.Path,
+			TargetID: targetID, PackageID: refusal.PackageID, Kind: resolvedPlaceKind(pkg),
+			Name: resolvedPlaceName(pkg), DestinationPath: refusal.Path,
 			Guidance: "Move or remove the unmanaged file yourself, then retry. Agent Marketplace will not adopt or overwrite it.",
 		})
 	}
@@ -282,11 +289,6 @@ func InspectDeployedPlaceStatus(ctx context.Context, resolved ResolveResult) ([]
 	if err := dependencytxn.CheckPending(stateDir); err != nil {
 		return nil, allTargetsWarn(err)
 	}
-	selected, err := resolved.placeConfig.SelectedMarketplaceProfiles()
-	if err != nil {
-		return nil, allTargetsWarn(err)
-	}
-
 	var rows []PlaceStatusRow
 	var warnings []error
 	for _, targetID := range targets {
@@ -294,12 +296,10 @@ func InspectDeployedPlaceStatus(ctx context.Context, resolved ResolveResult) ([]
 			warnings = append(warnings, warn(targetID, err))
 			break
 		}
-		identity, ok := selected[targetID]
-		if !ok {
-			warnings = append(warnings, warn(targetID, errors.New("no selected deployed profile identity")))
-			continue
-		}
-		raw, err := resolved.placeProfileReader(ctx, identity, resolver.MarketplaceResolveModeCachedNoFetch)
+		identity, raw, err := readSelectedPlaceProfile(
+			ctx, resolved.placeConfig, resolved.placeProfileSelector, resolved.placeProfileReader,
+			targetID, resolver.MarketplaceResolveModeCachedNoFetch,
+		)
 		if err != nil {
 			warnings = append(warnings, warn(targetID, err))
 			continue

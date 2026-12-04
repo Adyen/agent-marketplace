@@ -61,6 +61,8 @@ after(() => {
 });
 
 // spec: target-profile-place/tui-guides-herdr-target-selection-approval-status-and-collision-remediation
+// spec: target-profile-place/missing-direct-package-preserves-unrelated-collision-guidance
+// spec: target-profile-place/direct-aggregate-fragments-are-not-whole-file-collisions
 journey.test("selected Herdr targets and package evidence are visible", async (terminal) => {
   await step("settled fixture baseline", () => {}, async () => {
     await locate(terminal, "beta-skill").expect({ timeout: 30_000 });
@@ -291,7 +293,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "missing-place-warning").unique().expect();
   });
   await step("open both inspection warnings", () => terminal.write("e"), async () => {
-    await locate(terminal, "missing-place-warning").unique().expect();
+    await locate(terminal, /skill "missing-place-warning" was selected but not found/).unique().expect();
     await locate(terminal, "target.place.ownership-unavailable: target herdr-app:").unique().expect();
     assert.deepEqual(fs.readFileSync(repositoryLockPath), repositoryLock);
     assert.deepEqual(fs.readFileSync(userLockPath), userLock);
@@ -304,6 +306,121 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   fs.writeFileSync(repositoryConfigPath, repositoryConfig);
   await step("reload restored fixture", () => terminal.write("r"), async () => {
     await locate(terminal, "~ in sync").unique().expect();
+  });
+  const userConfigPath = path.join(fixture.home, ".agents", "config.yaml");
+  const restoredUserConfig = fs.readFileSync(userConfigPath, "utf8");
+  const reviewSource = path.join(fixture.root, "review-source");
+  const reviewKeysPath = path.join(fixture.env.HERDR_APP_HOME!, "keys.json");
+  const reviewKeys = fs.readFileSync(reviewKeysPath);
+  const reviewReloadMarkerPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "review-reload", "main.js");
+  const reviewReloadMarker = fs.readFileSync(reviewReloadMarkerPath);
+  const reviewConfig = (locators: string[], addBrokenTarget: boolean) => {
+    let updated = restoredUserConfig;
+    if (addBrokenTarget) {
+      const targetLine = updated.match(/^targets: \[([^\]]*)\]$/m);
+      assert.ok(targetLine, "restored user config must contain its targets list");
+      updated = updated.replace(targetLine[0], `targets: [${targetLine[1]}, broken-app]`);
+    }
+    updated = updated.replace(
+      /^sources:\n/m,
+      `sources:\n  review: {directory: ${JSON.stringify(reviewSource)}}\n`,
+    );
+    updated = updated.replace(
+      /^resources:\n/m,
+      `resources:\n  review:\n    include:\n${locators.map((locator) => `      - ${locator}\n`).join("")}`,
+    );
+    return updated;
+  };
+  fs.writeFileSync(userConfigPath, reviewConfig([
+    "herdr-app.mod/review-reload",
+    "herdr-app.shortcuts/review-shortcuts",
+  ], false));
+  await step("reload aggregate-only direct package", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+  });
+  await step("open direct reload marker search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter direct reload marker", () => terminal.write("review-reload"), async () => {
+    await locate(terminal, "/ review-reload").unique().expect();
+  });
+  await step("confirm direct reload marker collision", () => terminal.write("\r"), async () => {
+    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /herdr-app\/mod review-reload/).unique().expect();
+    await locate(terminal, /unowned\s+collision/).expect();
+    assert.deepEqual(fs.readFileSync(reviewReloadMarkerPath), reviewReloadMarker);
+  });
+  await step("clear direct reload marker search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "/ review-reload").expect({ not: true });
+  });
+  await step("open review package search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter review packages", () => terminal.write("review"), async () => {
+    await locate(terminal, "/ review").unique().expect();
+  });
+  await step("confirm aggregate package is not a whole-file collision", () => terminal.write("\r"), async () => {
+    await locate(terminal, /enter apply/).expect({ not: true });
+    await locate(terminal, /herdr-app\/mod review-reload/).unique().expect();
+    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, /herdr-app\/shortcuts/).expect({ not: true });
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
+  });
+  await step("clear review package search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "/ review").expect({ not: true });
+  });
+  await step("open aggregate package search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter aggregate package", () => terminal.write("review-shortcuts"), async () => {
+    await locate(terminal, "/ review-shortcuts").unique().expect();
+  });
+  await step("confirm aggregate search has no collision", () => terminal.write("\r"), async () => {
+    await locate(terminal, /enter apply/).expect({ not: true });
+    await locate(terminal, /\/ review-shortcuts\s+0 matches\b/).unique().expect();
+    await locate(terminal, /unowned\s+collision/).expect({ not: true });
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
+  });
+  await step("clear aggregate package search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "/ review-shortcuts").expect({ not: true });
+  });
+
+  fs.writeFileSync(userConfigPath, reviewConfig([
+    "target-profile/broken-app",
+    "broken-app.mod/missing",
+    "herdr-app.shortcuts/review-shortcuts",
+  ], true));
+  await step("reload with an unavailable direct package", () => terminal.write("r"), async () => {
+    await locate(terminal, "Target broken-app").unique().expect({ timeout: 30_000 });
+  });
+  await step("open target inspection warnings", () => terminal.write("e"), async () => {
+    await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+  });
+  await step("scroll to the affected target's inspection warning", () => terminal.write("\x1b[6~"), async () => {
+    await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target broken-app:/).unique().expect();
+    await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target herdr-app:/).expect({ not: true });
+  });
+  await step("close the target warning", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Place targets").unique().expect();
+  });
+  await step("open queue-board collision search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter the unrelated queue-board collision", () => terminal.write("queue-board"), async () => {
+    await locate(terminal, "/ queue-board").unique().expect();
+  });
+  await step("retain collision guidance for the complete target", () => terminal.write("\r"), async () => {
+    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, "herdr-app/mod").unique().expect();
+    await locate(terminal, "queue-board").expect();
+    await locate(terminal, /unowned\s+collision/).expect();
+    assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
+    assert.deepEqual(fs.readFileSync(repositoryLockPath), repositoryLock);
+    assert.deepEqual(fs.readFileSync(userLockPath), userLock);
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
   await step("quit", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);

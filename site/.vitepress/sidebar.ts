@@ -16,7 +16,8 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
           text: 'Consumers',
           items: [
             { text: 'Install your first skill', link: `${docsPath}tutorials/install-your-first-skill` },
-            { text: 'Install your first Marketplace skill', link: `${docsPath}tutorials/install-your-first-marketplace-skill` }
+            { text: 'Install your first Marketplace skill', link: `${docsPath}tutorials/install-your-first-marketplace-skill` },
+            { text: 'Deploy your first target package', link: `${docsPath}tutorials/deploy-your-first-target-package` }
           ]
         },
         {

@@ -1,15 +1,15 @@
 # How to approve and deploy a place target
 
-Deploy a Marketplace place package to an application directory the CLI manages by ownership record rather than by harness compilation. A place target is an exact target profile, selected and locked by its full identity, that packages are assessed and placed against. Approval alone does not enable a target or run its checks.
+Deploy a target-profile package to an application directory the CLI manages by ownership record rather than by harness compilation. A place target is an exact target profile selected by its full identity. Marketplace packages are assessed against that profile; packages selected directly from Git or a local directory use the same approval, placement, verification, ownership, and retirement controls without being treated as hosted Marketplace resources.
 
-The CLI ships one built-in profile, `herdr-app` (target ID `herdr-app`, usable locally as `builtin:herdr-app`). Other profiles come from a Marketplace that advertises the `target-profile-place-v1` feature and serves `target-profile` records and the packages assessed against them.
+The CLI ships one built-in profile, `herdr-app` (target ID `herdr-app`, usable locally as `builtin:herdr-app`). Other profiles may come from a Marketplace that advertises the `target-profile-place-v1` feature, or from a Git or local-directory source selected in a machine-scope v4 configuration.
 
 ## Prerequisites
 
 - `agent-marketplace` on your `PATH`, on macOS or Linux.
 - An existing v4 user configuration and a profile admitted by organization policy.
 - The profile's canonical target directory must exist before approval.
-- A registered Marketplace endpoint that serves the target profile and its packages. See [how to install from a hosted Marketplace](./install-from-a-marketplace.md) to register one.
+- A configured source that serves the selected profile and package: a registered Marketplace endpoint, a locked Git source, or a local directory. See [how to install from a hosted Marketplace](./install-from-a-marketplace.md) to register an endpoint.
 
 ## 1. Select the profile and package
 
@@ -26,6 +26,38 @@ resources:
 ```
 
 The package's structured kind is `example-app/mod`; use `example-app.mod` in the locator. Leave the place target disabled for now and run `agent-marketplace sync` to write the exact acquisition lock and cache the profile. This step does not download the place package archive. Direct `install` is not supported for scoped packages.
+
+You can also select target-profile packages directly from a Git or local-directory source. A package-only selection for `herdr-app` uses the built-in profile:
+
+Merge these entries into your existing `sources:` and `resources:` maps, preserve your existing `targets:` or `harnesses:` list and its other entries, and keep the selected place target disabled until approval.
+
+```yaml
+sources:
+  local-apps:
+    directory: /absolute/path/to/target-packages
+resources:
+  local-apps:
+    include:
+      - herdr-app.mod/night-light
+```
+
+For a profile supplied by the source, select both the profile and a package:
+
+```yaml
+sources:
+  git-apps:
+    git: https://git.example.com/team/target-packages.git
+    ref: main
+resources:
+  git-apps:
+    include:
+      - target-profile/example-app
+      - example-app.mod/sample
+```
+
+The Git repository or local directory contains profiles at `profiles/<target-id>.yaml` and packages at `packages/<target-id>/<local-kind>/<name>/`. A Git selection is read from the exact commit recorded in the v2 acquisition lock; sync reads local-directory content live and does not create a source lock for it. A local profile edit changes its identity and needs a new approval. Keep these scoped selections in user or organization configuration; repository and personal-local layers cannot select place targets.
+
+For Git selections, run `agent-marketplace sync` before approval to write the commit pin. The built-in `herdr-app` profile with a local-directory source stays live and does not require a lock.
 
 ## 2. Approve the target
 
@@ -76,6 +108,7 @@ The command previews the recorded root, the files it will remove, and the files 
 
 ## Related documentation
 
+- [Deploy your first target package](../tutorials/deploy-your-first-target-package.md)
 - [How to install from a hosted Marketplace](./install-from-a-marketplace.md)
 - [How to troubleshoot sync drift](./troubleshoot-sync-drift.md)
 - [Reference: Command line](../reference/cli.md#target)

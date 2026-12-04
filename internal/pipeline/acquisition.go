@@ -290,17 +290,19 @@ func FormatSourceEntries(decls []config.SourceDecl) []config.RegistryEntry {
 
 func registryEntryForDecl(decl config.SourceDecl) config.RegistryEntry {
 	return config.RegistryEntry{
-		URL:           decl.URL,
-		Ref:           decl.Ref,
-		Path:          decl.Path,
-		SourceHarness: decl.SourceHarness,
-		V4Kind:        decl.Kind,
-		Format:        decl.Format,
-		Required:      decl.Required,
-		Default:       decl.All,
-		V4All:         decl.All,
-		V4Decisions:   append([]config.V4SelectionDecision(nil), decl.Decisions...),
-		Collections:   config.KindSelector{Include: append([]string(nil), decl.CollectionsInclude...)},
+		URL:             decl.URL,
+		Ref:             decl.Ref,
+		Path:            decl.Path,
+		SourceHarness:   decl.SourceHarness,
+		V4Kind:          decl.Kind,
+		Format:          decl.Format,
+		Required:        decl.Required,
+		Default:         decl.All,
+		V4All:           decl.All,
+		V4Decisions:     append([]config.V4SelectionDecision(nil), decl.Decisions...),
+		V4PlaceRequests: append([]config.V4ResourceRequest(nil), decl.PlaceRequests...),
+		V4PlaceOnly:     decl.PlaceOnly,
+		Collections:     config.KindSelector{Include: append([]string(nil), decl.CollectionsInclude...)},
 	}
 }
 

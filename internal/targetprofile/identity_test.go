@@ -95,3 +95,33 @@ func TestTargetProfileIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestDirectoryProfileSourceIDRoundTrip(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		root    string
+		want    string
+		wantErr bool
+	}{
+		{name: "valid root", root: "/tmp/with space", want: "directory:%2Ftmp%2Fwith%20space"},
+		{name: "control character", root: "/tmp/line\nbreak", wantErr: true},
+		{name: "invalid UTF-8", root: "/tmp/invalid\xff", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := DirectoryProfileSourceID(tt.root)
+			if tt.wantErr {
+				if got != "" || err == nil || !strings.Contains(err.Error(), identityInvalidCode) {
+					t.Fatalf("DirectoryProfileSourceID(%q) = %q, %v; want no ID and identity-invalid error", tt.root, got, err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("DirectoryProfileSourceID(%q) = %q, %v; want %q", tt.root, got, err, tt.want)
+			}
+			parsed, err := ParseSourceID(got)
+			if err != nil || parsed.Root != tt.root {
+				t.Fatalf("ParseSourceID(%q) = %#v, %v; want root %q", got, parsed, err, tt.root)
+			}
+		})
+	}
+}

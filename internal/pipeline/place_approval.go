@@ -99,16 +99,8 @@ func readSelectedDeployedPlaceProfile(
 	merged *config.Config,
 	targetID string,
 ) (targetprofile.Profile, targetprofile.Identity, []byte, error) {
-	selected, err := merged.SelectedMarketplaceProfiles()
-	if err != nil {
-		return targetprofile.Profile{}, targetprofile.Identity{}, nil, err
-	}
-	identity, ok := selected[targetID]
-	if !ok {
-		return targetprofile.Profile{}, targetprofile.Identity{}, nil, fmt.Errorf("marketplace.profile.selection-invalid: target %q has no selected Marketplace profile", targetID)
-	}
-	raw, err := deployedPlaceProfileReader(intent, evidence, merged, marketplace.DefaultCache())(
-		ctx, identity, resolver.MarketplaceResolveModeCachedNoFetch,
+	identity, raw, err := deployedPlaceProfileSelector(intent, evidence, merged, marketplace.DefaultCache())(
+		ctx, targetID, resolver.MarketplaceResolveModeCachedNoFetch,
 	)
 	if err != nil {
 		return targetprofile.Profile{}, targetprofile.Identity{}, nil, err
