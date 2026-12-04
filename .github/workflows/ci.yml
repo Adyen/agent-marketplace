@@ -400,6 +400,13 @@ jobs:
               "### $alert {#$anchor}"
           done
 
+          require "stalled alert documents refresh counter progress" \
+            "$(cat site/docs/how-to/operator/reindex-and-monitor.md)" \
+            "refresh counters have increased"
+          require "health metrics docs include registry refresh failure counter" \
+            "$(cat site/docs/reference/marketplace-health-and-metrics.md)" \
+            "agent_marketplace_registry_consecutive_refresh_failures"
+
           env_value() {
             awk -v target="$1" '
               $1 == "-" && $2 == "name:" { active = ($3 == target); next }
