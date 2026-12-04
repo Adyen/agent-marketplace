@@ -117,6 +117,57 @@ func TestManagedRefreshRecordsWorkerTelemetry(t *testing.T) {
 	assertWorkerMetricsHaveSafeLabels(t, deps.Metrics, secret)
 }
 
+// spec: marketplace-worker-telemetry/database-managed-refresh-records-outcome-duration-and-index-timestamp
+func TestManagedRefreshRecordsMetricsForRegistryEnqueuedByAnotherWorker(t *testing.T) {
+	ctx := context.Background()
+	enqueuer, _ := managedFixture(t)
+	enqueuer.Metrics = nil
+	worker := enqueuer
+	worker.Metrics = NewMetrics()
+	repo, cleanup := createTestRepo(t)
+	defer cleanup()
+	commit, err := testCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refresh := func(scope string, clone managedCloneFunc) error {
+		t.Helper()
+		if err := scheduleManaged(ctx, enqueuer, scope); err != nil {
+			return err
+		}
+		j, err := enqueuer.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute)
+		if err != nil {
+			return err
+		}
+		return processManagedRefresh(ctx, worker, j, "worker", clone)
+	}
+
+	labels := map[string]string{"registry": "src-test"}
+	for failure := 1; failure <= 2; failure++ {
+		err := refresh(fmt.Sprintf("other-worker-failure-%d", failure), fakeClone(repo, commit, errors.New("build failed")))
+		if err == nil {
+			t.Fatal("failed managed refresh returned nil")
+		}
+		if got := workerMetricValue(t, worker.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", labels); got != float64(failure) {
+			t.Fatalf("consecutive refresh failures = %v after failure %d, want %d", got, failure, failure)
+		}
+		if got := workerMetricValue(t, worker.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", labels); got != 0 {
+			t.Fatalf("failed managed refresh advanced last successful index to %v", got)
+		}
+	}
+
+	if err := refresh("other-worker-success", fakeClone(repo, commit, nil)); err != nil {
+		t.Fatalf("successful managed refresh: %v", err)
+	}
+	if got := workerMetricValue(t, worker.Metrics, "agent_marketplace_registry_consecutive_refresh_failures", labels); got != 0 {
+		t.Fatalf("consecutive refresh failures after success = %v, want 0", got)
+	}
+	if got := workerMetricValue(t, worker.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", labels); got == 0 {
+		t.Fatal("successful managed refresh did not record its index timestamp")
+	}
+}
+
 // spec: marketplace-worker-telemetry/removed-or-deactivated-managed-registry-drops-per-registry-series
 func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 	const secret = "credential-hunter2"

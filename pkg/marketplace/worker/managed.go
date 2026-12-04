@@ -341,6 +341,9 @@ func processManagedRefresh(ctx context.Context, deps Deps, j store.Job, worker s
 	if err != nil {
 		return recordManagedFailure(ctx, deps, j, worker, fence, p, err)
 	}
+	if deps.Metrics != nil && r.ID != "" {
+		deps.Metrics.TrackRegistry(r.ID)
+	}
 	recorder, ok := deps.MetadataStore.(managedAttemptRecorder)
 	if !ok {
 		return finishManaged(ctx, deps, j, worker, store.ErrTopology)

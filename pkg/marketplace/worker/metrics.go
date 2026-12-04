@@ -124,7 +124,8 @@ func (m *Metrics) RecordObservation(id store.RegistryID, outcome string, duratio
 	if m == nil {
 		return
 	}
-	m.TrackRegistry(id, lastIndexedAt)
+	m.TrackRegistry(id)
+	m.RecordSuccessfulIndex(id, lastIndexedAt)
 	if slices.Contains(observationOutcomes, outcome) {
 		m.sourceObservations.WithLabelValues(outcome).Inc()
 	}
@@ -147,14 +148,13 @@ func (m *Metrics) RecordSuccessfulIndex(id store.RegistryID, indexedAt time.Time
 	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
 }
 
-func (m *Metrics) TrackRegistry(id store.RegistryID, indexedAt time.Time) {
+func (m *Metrics) TrackRegistry(id store.RegistryID) {
 	if m == nil {
 		return
 	}
 	m.registryMu.Lock()
 	defer m.registryMu.Unlock()
 	m.ensureRegistryLocked(string(id))
-	m.lastSuccessfulIndex.WithLabelValues(string(id)).Set(unixSeconds(indexedAt))
 }
 
 func (m *Metrics) SyncRegistries(active map[store.RegistryID]time.Time) {
