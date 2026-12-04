@@ -119,6 +119,7 @@ func TestManagedRefreshRecordsWorkerTelemetry(t *testing.T) {
 
 // spec: marketplace-worker-telemetry/removed-or-deactivated-managed-registry-drops-per-registry-series
 func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
+	const secret = "credential-hunter2"
 	ctx := context.Background()
 	deps, service := managedFixture(t)
 	deps.Metrics = NewMetrics()
@@ -135,7 +136,7 @@ func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := processManagedRefresh(ctx, deps, j, "worker", fakeClone(repo, commit, errors.New("failed"))); err == nil {
+	if err := processManagedRefresh(ctx, deps, j, "worker", fakeClone(repo, commit, errors.New(secret))); err == nil {
 		t.Fatal("failed managed refresh returned nil")
 	}
 	labels := map[string]string{"registry": "src-test"}
@@ -177,6 +178,7 @@ func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 			}
 		}
 	}
+	assertWorkerMetricsHaveSafeLabels(t, deps.Metrics, secret)
 }
 
 // spec: marketplace-worker-telemetry/per-registry-consecutive-refresh-failures-alert-identifies-the-failing-registry
