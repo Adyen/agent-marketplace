@@ -76,6 +76,8 @@ or [deploy a production Marketplace](https://agent-marketplace.io/docs/how-to/op
 
 Read [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) before changing code, and
 [`AGENTS.md`](./AGENTS.md) for the build, test, and validation workflow.
+The [Windows contributor guide](./docs/windows-contributors.md) describes the
+native source-test slice; Windows is not a supported download platform.
 
 ```bash
 make build      # build ./agent-marketplace
