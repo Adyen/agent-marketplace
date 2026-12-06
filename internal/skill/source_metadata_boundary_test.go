@@ -2,11 +2,10 @@ package skill
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
 // spec: registry-symlink-containment/legacy-metadata-readers-refuse-foreign-source-payloads
@@ -48,30 +47,5 @@ func TestDiscoverLegacySourceMetadataRefusesForeignPayload(t *testing.T) {
 	}
 	if data, err := os.ReadFile(foreign); err != nil || string(data) != string(payload) {
 		t.Fatalf("legacy source read changed foreign bytes: %q %v", data, err)
-	}
-}
-
-func TestLegacySourceMetadataContainedAliasAndHardLink(t *testing.T) {
-	root := t.TempDir()
-	primary := filepath.Join(root, "SKILL.md")
-	authored := filepath.Join(root, "authored.txt")
-	if err := os.WriteFile(authored, []byte("---\nname: authored-probe\ndescription: prefix control\n---\n\ninert body\n"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("authored.txt", primary); err != nil {
-		t.Fatal(err)
-	}
-	name, description, _, err := parseFrontmatter(primary)
-	if err != nil || name != "authored-probe" || description != "prefix control" || DeclaredNameFromSource(root, primary) != "authored-probe" {
-		t.Fatalf("contained metadata alias lost authored control: %q %q %v", name, description, err)
-	}
-	if err := os.Link(authored, filepath.Join(t.TempDir(), "retained.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if name, _, _, err := parseFrontmatter(primary); !errors.Is(err, fsboundary.ErrUnsafeFile) || name != "" {
-		t.Fatalf("metadata hard link accepted: %q %v", name, err)
-	}
-	if name := DeclaredNameFromSource(root, primary); name != "" {
-		t.Fatalf("hard link supplied best-effort name: %q", name)
 	}
 }

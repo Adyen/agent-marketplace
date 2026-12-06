@@ -164,13 +164,3 @@ func (c cachedTx) QueryRowContext(ctx context.Context, query string, args ...any
 	}
 	return c.Tx.QueryRowContext(ctx, query, args...)
 }
-
-// uncached returns the store's queries without the statement cache, for query
-// text whose shape depends on the request, such as one condition per requested
-// item. Caching such text would let requests fill the bounded cache.
-func (s *Store) uncached() queryer {
-	if s.tx != nil {
-		return s.tx
-	}
-	return s.db
-}

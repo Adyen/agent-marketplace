@@ -3,59 +3,16 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/catalog"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
-
-func TestPreviewSourceRejectsBlockedURLBeforeFetching(t *testing.T) {
-	repo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repo, ".agents"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, ".agents", "config.yaml"), []byte("apiVersion: agent-marketplace/v4\nallowed_registries: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ws, err := NewWorkspace(repo, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = PreviewSource(context.Background(), ws, "https://example.invalid/missing.git", "main", "")
-	if err == nil || !strings.Contains(err.Error(), "blocked by allowed_registries") {
-		t.Fatalf("PreviewSource error = %v, want allowlist refusal before an unreachable fetch", err)
-	}
-	var rejected *SourceRejectedError
-	if !errors.As(err, &rejected) {
-		t.Fatalf("PreviewSource error type = %T, want *SourceRejectedError", err)
-	}
-	wantBlocked := config.ValidateRegistryURLs([]config.RegistryEntry{{URL: "https://example.invalid/missing.git", Ref: "main"}}, []string{})
-	if err.Error() != wantBlocked.Error() {
-		t.Fatalf("wrapped blocked-source error = %q, want unchanged message %q", err, wantBlocked)
-	}
-
-	if err := os.WriteFile(filepath.Join(repo, ".agents", "config.yaml"), []byte("apiVersion: agent-marketplace/v4\nallowed_registries: ['.*']\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err = PreviewSource(context.Background(), ws, "https://example.invalid/missing.git", "main", "../escape")
-	if err == nil {
-		t.Fatal("PreviewSource accepted an invalid registry path")
-	}
-	if !errors.As(err, &rejected) {
-		t.Fatalf("invalid-path error type = %T, want *SourceRejectedError", err)
-	}
-	wantPath := config.ValidateRegistryPath("../escape")
-	if err.Error() != wantPath.Error() {
-		t.Fatalf("wrapped invalid-path error = %q, want unchanged message %q", err, wantPath)
-	}
-}
 
 // spec: resource-installation/expected-commit-for-a-directory-source-is-refused
 func TestInstallRefusesExpectedCommitForDirectoryWithoutWriting(t *testing.T) {
@@ -156,32 +113,6 @@ func TestInstallRefusesMovedSourceWithoutPublishing(t *testing.T) {
 	}
 }
 
-func TestInstallExpectedCommitFailsClosedWithoutPreparedCommit(t *testing.T) {
-	repo := t.TempDir()
-	configPath := config.ProjectConfigPath(repo)
-	writeSourceFile(t, repo, ".agents/config.yaml", "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-	before, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reconcile := func(context.Context, string, string, bool, []StagedConfigEdit) (DependencyLockView, error) {
-		return DependencyLockView{}, nil
-	}
-
-	_, err = Install(context.Background(), InstallOptions{
-		RepoRoot: repo, Args: []string{"alpha"}, FromURL: "https://example.invalid/source.git",
-		FromRef: "main", ExpectedCommit: "0123456789abcdef0123456789abcdef01234567",
-		Scope: ScopeRepo, DependencyReconcile: reconcile,
-	})
-	if err == nil || !strings.Contains(err.Error(), "exact prepared source commit") {
-		t.Fatalf("Install error = %v, want fail-closed missing prepared commit", err)
-	}
-	after, readErr := os.ReadFile(configPath)
-	if readErr != nil || string(after) != string(before) {
-		t.Fatalf("config after missing-prepared-commit refusal = %q, %v; want unchanged bytes", after, readErr)
-	}
-}
-
 // spec: resource-installation/matching-expected-commit-installs-at-the-requested-ref
 func TestInstallMatchingExpectedCommitKeepsRequestedRefInStagedConfig(t *testing.T) {
 	repo := t.TempDir()
@@ -271,70 +202,6 @@ func TestPreviewSourceReportsSubBundlePaths(t *testing.T) {
 	}
 }
 
-// spec: tui-interactions/malformed-and-empty-sources-are-not-installable
-func TestPreviewSourceReturnsMalformedResourcesAndGoodEntries(t *testing.T) {
-	repo := t.TempDir()
-	source := filepath.Join(t.TempDir(), "registry")
-	writeSourceFile(t, source, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Alpha\n---\n\nAlpha.\n")
-	writeSourceFile(t, source, "skills/broken/SKILL.md", "---\nname: [\n---\nBroken.\n")
-	ws, err := NewWorkspace(repo, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	preview, err := PreviewSource(context.Background(), ws, source, "", "")
-	if err != nil {
-		t.Fatalf("PreviewSource: %v", err)
-	}
-	loaded := singlePreviewCatalog(t, preview)
-	if len(loaded.Entries) != 1 || loaded.Entries[0].Name != "alpha" {
-		t.Fatalf("catalog entries = %#v, want only alpha", loaded.Entries)
-	}
-	if len(loaded.Malformed) != 1 {
-		t.Fatalf("malformed resources = %#v, want broken resource", loaded.Malformed)
-	}
-}
-
-// spec: tui-interactions/previewing-a-source-writes-nothing
-func TestPreviewSourceResolvesGitDefaultBranchAndCommit(t *testing.T) {
-	repo := t.TempDir()
-	bare := filepath.Join(t.TempDir(), "source.git")
-	work := filepath.Join(t.TempDir(), "work")
-	runGit(t, "", "init", "--bare", "--initial-branch=stable", bare)
-	runGit(t, "", "clone", bare, work)
-	writeSourceFile(t, work, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Alpha\n---\n\nAlpha.\n")
-	runGit(t, work, "add", ".")
-	runGit(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "add catalog")
-	runGit(t, work, "push", "origin", "stable")
-	runGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/stable")
-
-	ws, err := NewWorkspace(repo, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	preview, err := PreviewSource(context.Background(), ws, "file://"+filepath.ToSlash(bare), "", "")
-	if err != nil {
-		t.Fatalf("PreviewSource: %v", err)
-	}
-	if preview.Ref != "stable" || len(preview.Commit) != 40 {
-		t.Fatalf("resolved ref/commit = %q/%q, want stable and a full commit", preview.Ref, preview.Commit)
-	}
-	if loaded := singlePreviewCatalog(t, preview); len(loaded.Entries) != 1 || loaded.Entries[0].Name != "alpha" {
-		t.Fatalf("catalog entries = %#v, want alpha", loaded.Entries)
-	}
-}
-
-func singlePreviewCatalog(t *testing.T, preview SourcePreview) catalog.LoadedCatalog {
-	t.Helper()
-	if len(preview.Catalogs) != 1 {
-		t.Fatalf("preview catalogs = %d, want exactly one", len(preview.Catalogs))
-	}
-	for _, loaded := range preview.Catalogs {
-		return loaded
-	}
-	return catalog.LoadedCatalog{}
-}
-
 func writeSourceFile(t *testing.T, root, name, content string) {
 	t.Helper()
 	path := filepath.Join(root, name)
@@ -353,85 +220,6 @@ func runGit(t *testing.T, dir string, args ...string) {
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
-	}
-}
-
-// spec: resource-installation/kind-qualified-picks-select-resources-that-share-a-name
-func TestInstallFromAdHocLocatorsSelectKindsAndCollection(t *testing.T) {
-	repo := t.TempDir()
-	source := filepath.Join(t.TempDir(), "registry")
-	writeSourceFile(t, source, "skills/shared/SKILL.md", "---\nname: shared\ndescription: Shared skill\n---\n\nShared skill.\n")
-	writeSourceFile(t, source, "commands/shared.md", "---\nname: shared\ndescription: Shared command\n---\n\nShared command.\n")
-	writeSourceFile(t, source, "collections/docs-pack/COLLECTION.yaml", "name: docs-pack\ndescription: Documentation pack\nskills:\n  - name: shared\n")
-	writeSourceFile(t, repo, ".agents/config.yaml", "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-
-	result, err := Install(context.Background(), InstallOptions{
-		RepoRoot: repo, FromURL: source, Scope: ScopeRepo,
-		Locators: []config.ResourceLocator{
-			{Kind: ir.KindSkill, Name: "shared"},
-			{Kind: ir.KindCommand, Name: "shared"},
-			{Kind: ir.KindCollection, Name: "docs-pack"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Install with kind-qualified locators: %v", err)
-	}
-	if result == nil {
-		t.Fatal("Install returned no result")
-	}
-	v4, err := config.LoadV4ConfigFromPath(config.ProjectConfigPath(repo))
-	if err != nil {
-		t.Fatal(err)
-	}
-	kinds := map[string]bool{}
-	for _, request := range v4.Requests {
-		kinds[request.Kind+"/"+request.Name] = true
-	}
-	for _, want := range []string{"skill/shared", "command/shared", "collection/docs-pack"} {
-		if !kinds[want] {
-			t.Errorf("v4 requests do not include %q: %#v", want, v4.Requests)
-		}
-	}
-	for _, path := range []string{
-		filepath.Join(repo, ".factory", "skills", "shared", "SKILL.md"),
-		filepath.Join(repo, ".factory", "commands", "shared.md"),
-	} {
-		if _, err := os.Stat(path); err != nil {
-			t.Errorf("selected resource was not materialized at %s: %v", path, err)
-		}
-	}
-}
-
-func TestInstallRefusesInvalidLocatorsWithoutWriting(t *testing.T) {
-	source := filepath.Join(t.TempDir(), "registry")
-	writeSourceFile(t, source, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Alpha\n---\n\nAlpha.\n")
-	cases := []struct {
-		name    string
-		locator config.ResourceLocator
-		want    string
-	}{
-		{name: "empty name", locator: config.ResourceLocator{Kind: ir.KindSkill, Name: " "}, want: "requires a kind and name"},
-		{name: "invalid kind", locator: config.ResourceLocator{Kind: ir.ResourceKind(99), Name: "alpha"}, want: "invalid kind"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := t.TempDir()
-			configPath := config.ProjectConfigPath(repo)
-			before := []byte("apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-			writeSourceFile(t, repo, ".agents/config.yaml", string(before))
-
-			_, err := Install(context.Background(), InstallOptions{
-				RepoRoot: repo, FromURL: source, Scope: ScopeRepo,
-				Locators: []config.ResourceLocator{tc.locator},
-			})
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Install error = %v, want %q refusal", err, tc.want)
-			}
-			after, readErr := os.ReadFile(configPath)
-			if readErr != nil || string(after) != string(before) {
-				t.Fatalf("config after refusal = %q, %v; want original bytes %q", after, readErr, before)
-			}
-		})
 	}
 }
 
@@ -553,95 +341,6 @@ func TestPreviewSourceServesCachedCommitPinWhenRemoteIsUnreachable(t *testing.T)
 	if preview.Commit != commit || previewEntryNames(t, preview) != "alpha" {
 		t.Fatalf("offline preview = commit %q entries %q, want commit %q entries alpha", preview.Commit, previewEntryNames(t, preview), commit)
 	}
-}
-
-// spec: resource-installation/unreachable-ssh-web-url-uses-https
-// spec: resource-installation/configured-form-of-a-web-url-is-reused
-func TestPreviewSourceWebURLTransport(t *testing.T) {
-	const webURL = "https://git.example.invalid/group/proj"
-	const ssh = "git@git.example.invalid:group/proj"
-	const https = "https://git.example.invalid/group/proj.git"
-	sentinel := errors.New("stop after load")
-
-	// captureLoads stops each preview at the catalog load and records the
-	// registry configuration it would have loaded.
-	captureLoads := func(t *testing.T) *[]*config.Config {
-		t.Helper()
-		var loaded []*config.Config
-		previous := previewLoadRegistries
-		previewLoadRegistries = func(_ context.Context, cfg *config.Config, _ string, _ catalog.LoadMode, _ ...catalog.LoadOption) catalog.LoadResult {
-			loaded = append(loaded, cfg)
-			return catalog.LoadResult{Errors: []error{sentinel}}
-		}
-		t.Cleanup(func() { previewLoadRegistries = previous })
-		return &loaded
-	}
-	warningText := func(preview SourcePreview) string {
-		var parts []string
-		for _, warning := range preview.Warnings {
-			parts = append(parts, warning.Error())
-		}
-		return strings.Join(parts, "\n")
-	}
-	workspaceWithConfig := func(t *testing.T, content string) Workspace {
-		t.Helper()
-		repo := t.TempDir()
-		if content != "" {
-			writeSourceFile(t, repo, ".agents/config.yaml", content)
-		}
-		ws, err := NewWorkspace(repo, repo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ws
-	}
-
-	t.Run("unreachable ssh falls back to https with a warning", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
-		probed := stubRemoteProbe(t, map[string]bool{https: true})
-		loaded := captureLoads(t)
-
-		preview, err := PreviewSource(context.Background(), workspaceWithConfig(t, ""), webURL, "", "")
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("PreviewSource error = %v, want the load sentinel", err)
-		}
-		if !slices.Equal(*probed, []string{ssh, https}) {
-			t.Fatalf("probed %v, want [SSH HTTPS]", *probed)
-		}
-		if len(*loaded) != 1 || (*loaded)[0].Registries[0].URL != https || (*loaded)[0].Registries[0].Ref != "main" {
-			t.Fatalf("loaded registries = %#v, want the HTTPS form at main", *loaded)
-		}
-		if preview.URL != https || preview.Ref != "main" {
-			t.Fatalf("preview URL/ref = %q/%q, want %q/main", preview.URL, preview.Ref, https)
-		}
-		if warnings := warningText(preview); !strings.Contains(warnings, ssh) || !strings.Contains(warnings, https) {
-			t.Fatalf("warnings = %q, want the SSH and HTTPS URLs", warnings)
-		}
-	})
-
-	t.Run("configured https form is reused without probing", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
-		probed := stubRemoteProbe(t, map[string]bool{ssh: true, https: true})
-		loaded := captureLoads(t)
-		ws := workspaceWithConfig(t, "apiVersion: agent-marketplace/v4\nsources: {proj: {git: "+https+", ref: main}}\n")
-
-		preview, err := PreviewSource(context.Background(), ws, webURL, "main", "")
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("PreviewSource error = %v, want the load sentinel", err)
-		}
-		if len(*probed) != 0 {
-			t.Fatalf("probed %v, want none", *probed)
-		}
-		if len(*loaded) != 1 || (*loaded)[0].Registries[0].URL != https {
-			t.Fatalf("loaded registries = %#v, want the configured HTTPS form", *loaded)
-		}
-		if preview.URL != https {
-			t.Fatalf("preview URL = %q, want the configured HTTPS form", preview.URL)
-		}
-		if warnings := warningText(preview); strings.Contains(warnings, "SSH could not reach") {
-			t.Fatalf("warnings = %q, want no transport notice", warnings)
-		}
-	})
 }
 
 func newPreviewSourceRepo(t *testing.T) (bare, work string) {

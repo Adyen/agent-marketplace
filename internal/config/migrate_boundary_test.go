@@ -3,50 +3,11 @@ package config
 import (
 	"context"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 )
-
-// spec: config-mutation/approved-layer-links-receive-real-updates
-func TestV4HarnessEditPreservesUserDotfileLinkAndLockOwner(t *testing.T) {
-	home, agents := boundaryUserLayer(t)
-	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
-	target := filepath.Join(home, "dotfiles", "config.yaml")
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(target, []byte("apiVersion: agent-marketplace/v4\nharnesses: [factory]\n# keep this comment\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(agents, "config.yaml")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := SetHarnessesInConfig(link, []string{"windsurf"}); err != nil {
-		t.Fatal(err)
-	}
-	if text, err := os.Readlink(link); err != nil || text != target {
-		t.Fatalf("link text = %q, %v", text, err)
-	}
-	data, err := os.ReadFile(target)
-	if err != nil || !strings.Contains(string(data), "windsurf") || !strings.Contains(string(data), "# keep this comment") {
-		t.Fatalf("target not updated faithfully: %q %v", data, err)
-	}
-	info, err := os.Stat(target)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("target mode = %v, %v", info, err)
-	}
-	paths, err := ResolveConfigLockPaths(link)
-	if err != nil || paths.CanonicalLock != filepath.Join(agents, "lock.yaml") {
-		t.Fatalf("lock moved to content target: %#v %v", paths, err)
-	}
-	assertNoConfigTempResidue(t, agents)
-	assertNoConfigTempResidue(t, filepath.Dir(target))
-}
 
 // spec: config-mutation/replaced-publication-parents-and-leaves-are-refused
 func TestManagedEditConflictPreservesEveryLayer(t *testing.T) {

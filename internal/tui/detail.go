@@ -359,14 +359,6 @@ func renderDetail(m Model) string {
 	return b.String()
 }
 
-func renderDetailFull(m Model) string {
-	r, ok := m.selectedRow()
-	if !ok {
-		return "No resource selected"
-	}
-	return renderDetailFullContent(m.currentTheme(), r, m.width)
-}
-
 // Bounds for the full detail view, all documented in
 // docs/tui-product-contract.md:
 //   - maxDetailSourceBytes caps the source read; larger sources are cut and
@@ -842,26 +834,10 @@ func formatJSONContent(raw string) (string, error) {
 	return "```json\n" + string(pretty) + "\n```", nil
 }
 
-// renderMarkdown renders markdown content using the process-level cached
-// glamour renderer at the default wrap width (glamour's built-in 80 columns).
-func renderMarkdown(content string) (string, error) {
-	return renderMarkdownAtWidth(content, compat.HasDarkBackground, 0)
-}
-
 // renderMarkdownAtWidth renders markdown content word-wrapped at width via
 // the concurrency-safe, width-keyed production renderer cache. Width <= 0
 // selects the default-wrap renderer. The content is sanitized after entity
 // decoding but before the renderer emits trusted ANSI.
 func renderMarkdownAtWidth(content string, dark bool, width int) (string, error) {
 	return cachedRenderers.render(sanitizeMarkdownForTerminal(content), dark, width)
-}
-
-// renderMarkdownWithStyle renders markdown with an explicit glamour style.
-// Used in tests where WithAutoStyle falls back to notty (no ANSI output).
-func renderMarkdownWithStyle(content string, option glamour.TermRendererOption) (string, error) {
-	renderer, err := glamour.NewTermRenderer(option)
-	if err != nil {
-		return "", err
-	}
-	return renderer.Render(sanitizeMarkdownForTerminal(content))
 }

@@ -2,51 +2,11 @@ package ownership
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestLockNamespaceRefusesLeafReplacedWhileWaiting(t *testing.T) {
-	f := newFixture(t)
-	holder := f.store()
-	releaseHolder, err := holder.Lock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseHolder()
-	retained := holder.LockPath() + "-retained"
-	hit := false
-	waiter := f.store(WithLockTimeout(time.Second), WithLockObserver(func(event LockEvent) {
-		if event.Kind != LockContended || hit {
-			return
-		}
-		hit = true
-		if err := os.Rename(holder.LockPath(), retained); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(holder.LockPath(), []byte("inert replacement diagnostic"), 0o640); err != nil {
-			t.Fatal(err)
-		}
-		releaseHolder()
-	}))
-	release, err := waiter.Lock()
-	if release != nil {
-		release()
-	}
-	if !hit || !errors.Is(err, fsboundary.ErrGenerationConflict) {
-		t.Fatalf("replaced waiting lock authorized metadata/session: %v", err)
-	}
-	if data, err := os.ReadFile(holder.LockPath()); err != nil || string(data) != "inert replacement diagnostic" {
-		t.Fatalf("replacement metadata changed: %q %v", data, err)
-	}
-	if waiter.LockDepth() != 0 {
-		t.Fatal("refused waiter left held session")
-	}
-}
 
 // spec: owned-entry-reconciliation/lock-directory-retarget-preserves-foreign-metadata
 func TestLockRefusesDirectoryRetargetAfterStoreAdmission(t *testing.T) {

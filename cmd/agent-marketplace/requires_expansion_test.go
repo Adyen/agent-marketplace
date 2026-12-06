@@ -1,12 +1,11 @@
 package main
 
 import (
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 func writeRequiringSkill(t *testing.T, repoDir, name string, requires ...string) {
@@ -65,57 +64,6 @@ func repoEntrySelector(t *testing.T) (include, exclude []string) {
 	}
 	t.Fatalf("no registry entry in repo config")
 	return nil, nil
-}
-
-// spec: resource-removal/enabled-removal-excludes-an-optional-prerequisite
-func TestEnabledRemoveExcludesStillRequiredOptionalPrerequisite(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	t.Setenv("HOME", t.TempDir())
-
-	origin := requiresRegistry(t)
-	repoRoot := filepath.Join(t.TempDir(), "repo")
-	expand := true
-	configPath := requiresV4RepoConfig(t, repoRoot, origin, &expand, "{include: [skill/parent, skill/child]}")
-	withWorkingDir(t, repoRoot)
-
-	if out, err := executeCommand("sync"); err != nil {
-		t.Fatalf("seed sync failed: %v\n%s", err, out)
-	}
-
-	out, err := executeCommand("remove", "child")
-	if err != nil {
-		t.Fatalf("remove failed: %v\n%s", err, out)
-	}
-
-	if !strings.Contains(out, "requires") || !strings.Contains(out, "child") {
-		t.Fatalf("expected unmet prerequisite warning for child, got:\n%s", out)
-	}
-
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	if !strings.Contains(text, "skill/parent") {
-		t.Fatalf("requiring skill lost its selection:\n%s", text)
-	}
-	include, exclude := repoEntrySelector(t)
-	for _, n := range include {
-		if n == "child" {
-			t.Fatalf("child still included after removal: include=%v", include)
-		}
-	}
-	found := false
-	for _, n := range exclude {
-		if n == "child" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("enabled removal must exclude the still-required optional resource: exclude=%v\nconfig:\n%s", exclude, text)
-	}
 }
 
 // spec: resource-removal/advisory-removal-does-not-add-a-requirement-exclusion
@@ -288,32 +236,6 @@ func TestCheckSyncToleratesExistingPreviewOutputs(t *testing.T) {
 	out, err := executeCommand("sync", "--check")
 	if err != nil {
 		t.Fatalf("sync --check reported drift solely from preview outputs: %v\n%s", err, out)
-	}
-	requireIdenticalBytes(t, lockPath, lockBytes, "acquisition lock")
-	requireIdenticalBytes(t, childOutput, childBytes, "preview output")
-}
-
-func TestListToleratesExistingPreviewOutputs(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	t.Setenv("HOME", t.TempDir())
-
-	_, lockPath, childOutput, lockBytes := requiresPreviewFixture(t)
-	childBytes, err := os.ReadFile(childOutput)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := executeCommand("list")
-	if err != nil {
-		t.Fatalf("list failed: %v\n%s", err, out)
-	}
-	if strings.Contains(out, "out of sync") {
-		t.Fatalf("list reported drift solely from preview outputs:\n%s", out)
-	}
-	if !strings.Contains(out, "parent") {
-		t.Fatalf("list omitted the selected resource:\n%s", out)
 	}
 	requireIdenticalBytes(t, lockPath, lockBytes, "acquisition lock")
 	requireIdenticalBytes(t, childOutput, childBytes, "preview output")

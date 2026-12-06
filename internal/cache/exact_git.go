@@ -15,7 +15,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -806,10 +805,6 @@ func validateExactGitConfigWithContext(ctx context.Context, repo string) error {
 	return nil
 }
 
-func verifyExactGitTrackedTreeWithContext(ctx context.Context, root, algorithm string) error {
-	return verifyExactGitTrackedTreeAtRootWithContext(ctx, root, algorithm, ".")
-}
-
 func verifyExactGitTrackedTreeAtRootWithContext(ctx context.Context, snapshot, algorithm, configuredRoot string) error {
 	args := []string{"ls-tree", "-rz", "--full-tree", "-r", "HEAD"}
 	if configuredRoot != "." {
@@ -1384,28 +1379,6 @@ func activeExactGitSources(urls []string) (map[string]struct{}, error) {
 		sources[sourceKey(source)] = struct{}{}
 	}
 	return sources, nil
-}
-
-func garbageCollectExactGitWithContext(ctx context.Context, dryRun bool, locks []lockfile.Document) (result GCResult, resultErr error) {
-	started := time.Now()
-	var reachable map[string]struct{}
-	slog.Debug("exact git cache garbage collection started", "dry_run", dryRun, "lock_layers", len(locks))
-	defer func() {
-		attrs := []any{"dry_run", dryRun, "reachable", len(reachable), "removed", len(result.Removed), "duration_ms", time.Since(started).Milliseconds()}
-		if resultErr != nil {
-			attrs = append(attrs, "error", resultErr)
-			slog.Error("exact git cache garbage collection failed", attrs...)
-			return
-		}
-		slog.Debug("exact git cache garbage collection completed", attrs...)
-	}()
-	resultErr = withExactGitExclusiveLock(ctx, func() error {
-		var err error
-		result, reachable, err = garbageCollectExactGitUnderLease(ctx, dryRun, locks, nil)
-		return err
-	})
-	slices.Sort(result.Removed)
-	return result, resultErr
 }
 
 // garbageCollectExactGitUnderLease derives reachability and removes candidates

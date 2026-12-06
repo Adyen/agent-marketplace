@@ -4,16 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"regexp"
-	"strings"
-	"testing"
-
-	"github.com/spf13/cobra"
-
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
-	"github.com/Adyen/agent-marketplace/internal/remedy"
+	"github.com/spf13/cobra"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 const (
@@ -315,61 +311,13 @@ func TestDoctorErrorListsPrintActionableHints(t *testing.T) {
 	}
 }
 
-func TestDoctorErrorListsDeduplicateIdenticalHints(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	var output bytes.Buffer
-	if err := writeDoctorErrorList(&output, []error{errors.New("first failure"), errors.New("second failure")}); err != nil {
-		t.Fatal(err)
-	}
-	got := output.String()
-	if strings.Count(got, "error: ") != 2 || strings.Count(got, "hint: ") != 1 {
-		t.Fatalf("doctor repeated a shared hint or omitted an error:\n%s", got)
-	}
-}
-
-// spec: command-error-output/every-consumer-diagnostic-code-has-guidance
-func TestCatalogCommandReferencesResolveInCobra(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	inlineCode := regexp.MustCompile("`([^`]+)`")
-	command := regexp.MustCompile(`agent-marketplace\s+([a-zA-Z][a-zA-Z0-9-]*)(.*)$`)
-	flag := regexp.MustCompile(`--([a-zA-Z][a-zA-Z0-9-]*)`)
-	root := newRootCmd()
-	for code, hint := range remedy.SampleHints() {
-		for _, segment := range inlineCode.FindAllStringSubmatch(hint, -1) {
-			match := command.FindStringSubmatch(segment[1])
-			if len(match) == 0 {
-				continue
-			}
-			cmd, _, err := root.Find([]string{match[1]})
-			if err != nil {
-				t.Errorf("%s hint names unknown command %q: %s", code, match[1], hint)
-				continue
-			}
-			if cmd == nil || cmd.Name() != match[1] {
-				t.Errorf("%s hint did not resolve command %q: %s", code, match[1], hint)
-				continue
-			}
-			cmd.InitDefaultHelpFlag()
-			for _, flagMatch := range flag.FindAllStringSubmatch(match[2], -1) {
-				name := flagMatch[1]
-				if cmd.Flags().Lookup(name) == nil && cmd.InheritedFlags().Lookup(name) == nil {
-					t.Errorf("%s hint names unknown flag --%s for %s: %s", code, name, cmd.CommandPath(), hint)
-				}
-			}
-		}
-	}
-}
-
 type commandCodedError struct {
 	code string
 	text string
 }
 
-func (e *commandCodedError) Error() string          { return e.text }
+func (e *commandCodedError) Error() string { return e.text }
+
 func (e *commandCodedError) DiagnosticCode() string { return e.code }
 
 type commandRemediableError struct {

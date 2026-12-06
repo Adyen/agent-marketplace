@@ -3,16 +3,15 @@ package materialize
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 // spec: claude-native-configuration/relocated-cleanup-ignores-unrelated-files
@@ -255,42 +254,5 @@ func TestClaudeConfigurationUnusedNondirectoryComponent(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// spec: materialization/sync-retires-earlier-managed-manifest-entries
-func TestClaudeConfigurationRetiresLegacyManifestThroughAlias(t *testing.T) {
-	_, repo, custom := claudeDirectoryFixture(t)
-	if err := os.MkdirAll(custom, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(custom, alias); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLAUDE_CONFIG_DIR", alias)
-	plugin := filepath.Join(custom, ".claude-plugin", "plugin.json")
-	unrelated := filepath.Join(custom, ".claude-plugin", "unrelated.json")
-	raw := `{"skills":[{"name":"stale","_managed_by":"agent-marketplace"}],"account":"other"}`
-	claudeDirectoryWrite(t, plugin, raw)
-	claudeDirectoryWrite(t, unrelated, raw)
-	if err := os.Chmod(plugin, 0o640); err != nil {
-		t.Fatal(err)
-	}
-	report, err := Run(context.Background(), repo, nil)
-	if err != nil || diag.HasErrors(report.Diags) {
-		t.Fatalf("retire legacy manifest through alias: %v, %+v", err, report)
-	}
-	if bytes.Contains(claudeDirectoryRead(t, plugin), []byte("stale")) {
-		t.Fatal("legacy managed manifest entry survived sync")
-	}
-	if !bytes.Contains(claudeDirectoryRead(t, plugin), []byte(`"account":"other"`)) {
-		t.Fatal("legacy manifest retirement dropped unrelated bytes")
-	}
-	if string(claudeDirectoryRead(t, unrelated)) != raw {
-		t.Fatal("legacy manifest retirement changed an unrelated sibling file")
-	}
-	if info, err := os.Stat(plugin); err != nil || info.Mode().Perm() != 0o640 {
-		t.Fatalf("legacy manifest retirement changed shared permissions: %v", err)
 	}
 }

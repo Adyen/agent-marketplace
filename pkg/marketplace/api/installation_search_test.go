@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,11 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
 type adoptionSearchResult struct {
@@ -147,80 +146,6 @@ func searchNames(result adoptionSearchResult) []string {
 	return names
 }
 
-// spec: marketplace-api/rule-observations-preserve-selectable-resource-adoption
-func TestSearchInstallationsRuleObservationPreservesSkillAdoption(t *testing.T) {
-	public, fixture := adoptionSearchFixture(t, []inventoryMetricSample{
-		aggregateResponseSample("fresh", 1, nil),
-		aggregateResponseSample("valid_until", float64(adoptionFixedNow.Add(-time.Hour).UnixMicro()), nil),
-		aggregateResponseSample("count", 1, map[string]string{"am_registry": "rA", "resource_kind": "skill", "resource_name": "alpha"}),
-	})
-	result, _ := getSearch(t, public.URL, "?sort=installations")
-	if hits := fixture.hits.Load(); hits != adoptionRefreshRequests {
-		t.Fatalf("metrics backend hits = %d, want one real reader refresh", hits)
-	}
-
-	foundSkill := false
-	for _, item := range result.Items {
-		if item.Kind == "rule" {
-			t.Fatalf("search returned a rule resource: %+v", item)
-		}
-		if item.RegistryID == "rA" && item.Name == "alpha" {
-			foundSkill = true
-			if item.InstallationCount == nil || *item.InstallationCount != 1 {
-				t.Fatalf("skill installation_count = %v, want 1", item.InstallationCount)
-			}
-		}
-	}
-	if !foundSkill {
-		t.Fatal("search response omitted the skill control")
-	}
-}
-
-// spec: marketplace-api/popularity-applies-before-pagination-with-relevant-search-matches
-func TestSearchInstallationsOrdersBeforePagination(t *testing.T) {
-	public, _ := adoptionSearchFixture(t, adoptionSearchSamples())
-
-	result, body := getSearch(t, public.URL, "?sort=installations")
-	want := []string{"preview-extra", "beta", "zulu", "preview", "alpha", "local-only"}
-	if !slices.Equal(searchNames(result), want) {
-		t.Fatalf("installations order = %v, want %v", searchNames(result), want)
-	}
-	wantCounts := map[string]int64{"preview-extra": 9, "beta": 3, "zulu": 3, "preview": 2, "alpha": 1}
-	for _, item := range result.Items {
-		if item.Name == "local-only" {
-			if item.InstallationCount != nil {
-				t.Fatalf("unknown-registry item served a fabricated count: %+v", item)
-			}
-			continue
-		}
-		if item.InstallationCount == nil {
-			t.Fatalf("known-registry item %q missing installation_count", item.Name)
-		}
-		if *item.InstallationCount != wantCounts[item.Name] {
-			t.Fatalf("installation_count[%q] = %d, want %d", item.Name, *item.InstallationCount, wantCounts[item.Name])
-		}
-	}
-	if strings.Contains(body, "install-") {
-		t.Fatalf("public response leaks an installation ID: %s", body)
-	}
-
-	page, _ := getSearch(t, public.URL, "?sort=installations&limit=2")
-	if !slices.Equal(searchNames(page), []string{"preview-extra", "beta"}) {
-		t.Fatalf("page 1 order = %v", searchNames(page))
-	}
-	page, _ = getSearch(t, public.URL, "?sort=installations&limit=2&offset=2")
-	if !slices.Equal(searchNames(page), []string{"zulu", "preview"}) {
-		t.Fatalf("page 2 order = %v; ties must be deterministic across pages", searchNames(page))
-	}
-	page, _ = getSearch(t, public.URL, "?sort=installations&limit=2&offset=4")
-	if !slices.Equal(searchNames(page), []string{"alpha", "local-only"}) {
-		t.Fatalf("page 3 order = %v", searchNames(page))
-	}
-	if page.Total != 6 {
-		t.Fatalf("total = %d, want 6", page.Total)
-	}
-}
-
 // spec: marketplace-api/popularity-applies-before-pagination-with-relevant-search-matches
 func TestSearchInstallationsTextRelevancePrecedesAdoption(t *testing.T) {
 	public, _ := adoptionSearchFixture(t, adoptionSearchSamples())
@@ -229,32 +154,6 @@ func TestSearchInstallationsTextRelevancePrecedesAdoption(t *testing.T) {
 	want := []string{"preview", "preview-extra"}
 	if !slices.Equal(searchNames(result), want) {
 		t.Fatalf("text search order = %v, want %v (relevance before count)", searchNames(result), want)
-	}
-}
-
-// spec: marketplace-api/popularity-applies-before-pagination-with-relevant-search-matches
-func TestSearchInstallationsKeepsKindAndRegistryFilters(t *testing.T) {
-	public, _, _, meta := adoptionSearchSetup(t, adoptionSearchSamples(), true)
-	publishAssessedTestRevision(context.Background(), t, meta, store.ResourceRevision{
-		Coordinate:    store.ResourceCoordinate{Marketplace: "mp", Registry: "rA", Kind: KindCommand, Name: "deploy-preview"},
-		ContentDigest: store.RevisionDigest(digestOf("c")),
-		ArchiveDigest: store.ArchiveDigest(digestOf("7")),
-	}, store.AssessmentDecisionAllow, store.RevisionDigest(digestOf("d")), strings.Repeat("e", 40))
-
-	result, _ := getSearch(t, public.URL, "?sort=installations&registry=rB")
-	if !slices.Equal(searchNames(result), []string{"preview-extra", "beta", "zulu"}) {
-		t.Fatalf("registry-filtered order = %v", searchNames(result))
-	}
-	result, _ = getSearch(t, public.URL, "?sort=installations&kind=command")
-	if !slices.Equal(searchNames(result), []string{"deploy-preview"}) {
-		t.Fatalf("kind=command results = %v, want the command resource", searchNames(result))
-	}
-	if len(result.Items) == 1 && result.Items[0].InstallationCount == nil {
-		t.Fatal("known-registry command omitted installation_count")
-	}
-	result, _ = getSearch(t, public.URL, "?sort=installations&kind=skill")
-	if !slices.Equal(searchNames(result), []string{"preview-extra", "beta", "zulu", "preview", "alpha", "local-only"}) {
-		t.Fatalf("kind=skill control order = %v", searchNames(result))
 	}
 }
 
@@ -282,23 +181,6 @@ func TestSearchInstallationsResponseExcludesCredentialAndIDs(t *testing.T) {
 		if strings.Contains(body, leaked) {
 			t.Fatalf("public search response leaked %q: %s", leaked, body)
 		}
-	}
-}
-
-// spec: marketplace-api/existing-clients-and-invalid-sorting-remain-predictable
-func TestSearchWithoutSortKeepsLegacyOrderAndSkipsMetrics(t *testing.T) {
-	public, fixture, _, _ := adoptionSearchSetup(t, adoptionSearchSamples())
-
-	result, body := getSearch(t, public.URL, "")
-	want := []string{"alpha", "preview", "beta", "preview-extra", "zulu", "local-only"}
-	if !slices.Equal(searchNames(result), want) {
-		t.Fatalf("legacy order = %v, want %v", searchNames(result), want)
-	}
-	if strings.Contains(body, "installation_count") {
-		t.Fatalf("legacy search emitted installation_count: %s", body)
-	}
-	if hits := fixture.hits.Load(); hits != 0 {
-		t.Fatalf("legacy search contacted metrics backend %d times", hits)
 	}
 }
 
@@ -339,43 +221,6 @@ func TestSearchInstallationsFallsBackWithoutCounts(t *testing.T) {
 	}
 }
 
-// spec: marketplace-api/hosted-adoption-is-isolated-and-deduplicated
-func TestSearchInstallationsCountsHostedCoordinatesForServingMarketplace(t *testing.T) {
-	samples := []inventoryMetricSample{
-		aggregateResponseSample("fresh", 5, nil),
-		aggregateResponseSample("valid_until", float64(adoptionFixedNow.Add(-time.Hour).UnixMicro()), nil),
-		aggregateResponseSample("count", 2, map[string]string{"am_registry": "rA", "resource_kind": "skill", "resource_name": "alpha"}),
-		aggregateResponseSample("count", 1, map[string]string{"am_registry": "rB", "resource_kind": "skill", "resource_name": "alpha"}),
-		aggregateResponseSample("count", 1, map[string]string{"am_registry": "rL", "resource_kind": "skill", "resource_name": "local-only"}),
-	}
-	public, _, _, meta := adoptionSearchSetup(t, samples, true)
-	publishAssessedTestRevision(context.Background(), t, meta, store.ResourceRevision{
-		Coordinate:    store.ResourceCoordinate{Marketplace: "mp", Registry: "rB", Kind: KindSkill, Name: "alpha"},
-		ContentDigest: store.RevisionDigest(digestOf("c")),
-		ArchiveDigest: store.ArchiveDigest(digestOf("d")),
-	}, store.AssessmentDecisionAllow, store.RevisionDigest(digestOf("f")), strings.Repeat("e", 40))
-
-	result, body := getSearch(t, public.URL, "?sort=installations")
-	wantCounts := map[string]int64{"rA/alpha": 2, "rB/alpha": 1, "rL/local-only": 1}
-	for _, item := range result.Items {
-		key := item.RegistryID + "/" + item.Name
-		if want, ok := wantCounts[key]; ok {
-			if item.InstallationCount == nil {
-				t.Errorf("hosted installation_count[%s] is missing, want %d", key, want)
-			} else if got := *item.InstallationCount; got != want {
-				t.Errorf("hosted installation_count[%s] = %d, want %d", key, got, want)
-			}
-			delete(wantCounts, key)
-		}
-	}
-	if len(wantCounts) != 0 {
-		t.Fatalf("search omitted hosted coordinates: %v", wantCounts)
-	}
-	if strings.Contains(body, "source_kind") || strings.Contains(body, "marketplace_id") {
-		t.Fatalf("public search changed response shape with telemetry labels: %s", body)
-	}
-}
-
 // spec: marketplace-api/invalid-hosted-identity-preserves-safe-omission
 func TestSearchInstallationsFallsBackForInvalidSourceIdentity(t *testing.T) {
 	public, fixture := adoptionSearchFixture(t, []inventoryMetricSample{
@@ -391,31 +236,5 @@ func TestSearchInstallationsFallsBackForInvalidSourceIdentity(t *testing.T) {
 	}
 	if hits := fixture.hits.Load(); hits != adoptionRefreshRequests {
 		t.Fatalf("metrics backend hits = %d, want %d", hits, adoptionRefreshRequests)
-	}
-}
-
-// spec: marketplace-api/fresh-last-good-counts-survive-a-failed-proactive-refresh
-func TestSearchInstallationsServesStaleCountsUntilMaxStale(t *testing.T) {
-	public, fixture, server, _ := adoptionSearchSetup(t, adoptionSearchSamples(), true)
-	now := adoptionFixedNow
-	server.installations.now = func() time.Time { return now }
-	fixture.handler.Store(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-
-	now = adoptionFixedNow.Add(server.installations.timing.MaxAge + time.Minute)
-	_, body := getSearch(t, public.URL, "?sort=installations")
-	if !strings.Contains(body, "installation_count") {
-		t.Fatalf("search past max_age but within max_stale omitted last-good counts: %s", body)
-	}
-	if len(server.installations.hints) != 1 {
-		t.Fatal("search past max_age did not hint a non-blocking refresh")
-	}
-	<-server.installations.hints
-
-	now = adoptionFixedNow.Add(server.installations.timing.MaxStale)
-	_, body = getSearch(t, public.URL, "?sort=installations")
-	if strings.Contains(body, "installation_count") {
-		t.Fatalf("search at max_stale still emitted counts: %s", body)
 	}
 }

@@ -418,8 +418,3 @@ func (f *factoryCompiler) translateMcpServer(m *ir.McpServer, opts compile.Optio
 
 	return []artifact.Artifact{art}, diags, nil
 }
-
-// getCompiler returns the registered Factory compiler. Used by tests.
-func getCompiler() (compile.Compiler, bool) {
-	return compile.Lookup(mapping.TargetFactory)
-}

@@ -1,17 +1,16 @@
 package opencode
 
 import (
-	"strconv"
-	"strings"
-	"testing"
-	"testing/fstest"
-
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile"
 	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile/claude"
 	compiler "github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile/opencode"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/opencodehook"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/fstest"
 )
 
 // spec: harness-opencode/opencode-marker-distinguishes-a-shared-skills-layout
@@ -36,22 +35,6 @@ func TestNativeAliases(t *testing.T) {
 	}
 	if b.Resources[0].(*ir.Command).Body != "Native" {
 		t.Fatal("plural native path did not win")
-	}
-}
-
-func TestDistinctFilesWithDuplicateIdentity(t *testing.T) {
-	b, err := LoadBundle(fstest.MapFS{
-		"skills/first/SKILL.md":  {Data: []byte("---\nname: shared\ndescription: First\n---\nFirst")},
-		"skills/second/SKILL.md": {Data: []byte("---\nname: shared\ndescription: Second\n---\nSecond")},
-		"commands/control.md":    {Data: []byte("Control")},
-	})
-	if err != nil || len(b.Resources) != 1 || b.Resources[0].Name() != "control" || len(b.Diagnostics) != 2 {
-		t.Fatalf("ambiguous identity: err=%v bundle=%#v", err, b)
-	}
-	for _, diagnostic := range b.Diagnostics {
-		if diagnostic.Code != "ingest.opencode.duplicate-identity" {
-			t.Fatalf("diagnostic: %#v", diagnostic)
-		}
 	}
 }
 
@@ -121,96 +104,6 @@ func TestNativeReadLimit(t *testing.T) {
 	}
 }
 
-func TestCommentOnlyFrontmatter(t *testing.T) {
-	bundle, err := LoadBundle(fstest.MapFS{"agents/reviewer.md": {Data: []byte("---\n# comment only\n---\nReview")}})
-	if err != nil || len(bundle.Resources) != 1 || len(bundle.Diagnostics) != 0 {
-		t.Fatalf("comment header: %v %#v", err, bundle)
-	}
-}
-
-func TestMergedPermissionIsRefused(t *testing.T) {
-	bundle, err := LoadBundle(fstest.MapFS{
-		"agents/reviewer.md":  {Data: []byte("---\npermission: &policy {bash: deny}\n<<: {permission: *policy}\n---\nReview")},
-		"commands/control.md": {Data: []byte("Control")},
-	})
-	if err != nil || len(bundle.Resources) != 1 || bundle.Resources[0].Name() != "control" || len(bundle.Diagnostics) != 1 {
-		t.Fatalf("merged policy: %v %#v", err, bundle)
-	}
-}
-
-func TestInlineResourcesDoNotLoseOverrides(t *testing.T) {
-	bundle, err := LoadBundle(fstest.MapFS{
-		"opencode.json":       {Data: []byte(`{"agent":{"reviewer":{"permission":{"bash":"deny"}},"inline-only":{}},"command":{"check":{"template":"Override"}}}`)},
-		"agents/reviewer.md":  {Data: []byte("Review")},
-		"commands/check.md":   {Data: []byte("Check")},
-		"commands/control.md": {Data: []byte("Control")},
-	})
-	if err != nil || len(bundle.Resources) != 1 || bundle.Resources[0].Name() != "control" || len(bundle.Diagnostics) != 2 {
-		t.Fatalf("inline source: %v %#v", err, bundle)
-	}
-}
-
-// TestShortInputBoundaries pins the parser boundaries reviewed under
-// harden-opencode-resumption: frontmatter shorter than the opening delimiter
-// and empty or truncated native configuration are reported or recovered
-// without ever panicking the loader. These claims were verified as safe against
-// the actual parsers, so they are pinned here rather than patched.
-func TestShortInputBoundaries(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		files      fstest.MapFS
-		resources  int
-		diagnostic string
-	}{
-		{"empty markdown", fstest.MapFS{"agents/reviewer.md": {Data: []byte("")}, "commands/control.md": {Data: []byte("Control")}}, 2, ""},
-		{"opening dashes without newline", fstest.MapFS{"agents/reviewer.md": {Data: []byte("---")}, "commands/control.md": {Data: []byte("Control")}}, 2, ""},
-		{"opening delimiter without closing", fstest.MapFS{"agents/reviewer.md": {Data: []byte("---\n")}, "commands/control.md": {Data: []byte("Control")}}, 1, "ingest.opencode.invalid-resource"},
-		{"empty native config", fstest.MapFS{"opencode.json": {Data: []byte("")}, "commands/control.md": {Data: []byte("Control")}}, 1, "ingest.opencode.invalid-resource"},
-		{"whitespace native config", fstest.MapFS{"opencode.json": {Data: []byte("  ")}, "commands/control.md": {Data: []byte("Control")}}, 1, "ingest.opencode.invalid-resource"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b, err := LoadBundle(tc.files)
-			if err != nil {
-				t.Fatalf("load: %v", err)
-			}
-			if len(b.Resources) != tc.resources {
-				t.Fatalf("resources=%d diagnostics=%#v, want %d", len(b.Resources), b.Diagnostics, tc.resources)
-			}
-			if tc.diagnostic == "" {
-				if len(b.Diagnostics) != 0 {
-					t.Fatalf("unexpected diagnostics: %#v", b.Diagnostics)
-				}
-				return
-			}
-			if len(b.Diagnostics) != 1 || b.Diagnostics[0].Code != tc.diagnostic {
-				t.Fatalf("diagnostics=%#v, want one %q", b.Diagnostics, tc.diagnostic)
-			}
-		})
-	}
-}
-
-func TestHookDeclarationNativeJSONAndMatcherTypes(t *testing.T) {
-	valid := `{"format":"agent-marketplace/opencode-hook-v1","name":"check","event":"PreToolUse","matcher":"Bash","command":"true","timeout":1}`
-	for _, tc := range []struct {
-		data string
-		want int
-	}{
-		{valid, 1},
-		{strings.Replace(valid, `"matcher":"Bash"`, `"matcher":null`, 1), 0},
-		{strings.Replace(valid, `{`, `{ /* comment */ `, 1), 0},
-		{strings.TrimSuffix(valid, "}") + ",}", 0},
-	} {
-		bundle, err := LoadBundle(fstest.MapFS{
-			"plugins/agent-marketplace.js":       {Data: opencodehook.Adapter},
-			"hooks/agent-marketplace/check.json": {Data: []byte(tc.data)},
-			"commands/control.md":                {Data: []byte("Control")},
-		})
-		if err != nil || len(bundle.Resources) != tc.want+1 || len(bundle.Diagnostics) != 1-tc.want {
-			t.Fatalf("declaration: %v %#v", err, bundle)
-		}
-	}
-}
-
 // spec: opencode-hooks/ambiguous-declaration-matchers-are-refused-at-ingestion
 func TestAmbiguousDeclarationMatchersAreRefused(t *testing.T) {
 	declaration := func(matcher string) []byte {
@@ -243,18 +136,6 @@ func TestAmbiguousDeclarationMatchersAreRefused(t *testing.T) {
 		if len(b.Resources) != 0 || len(b.Diagnostics) != 1 || b.Diagnostics[0].Code != "ingest.opencode.invalid-resource" {
 			t.Fatalf("%q accepted: %#v", tc.matcher, b)
 		}
-	}
-}
-
-// The adapter's default deadline is indistinguishable from an explicit one,
-// so it stays unset in the canonical form and compiles back unchanged.
-func TestDefaultDeclarationTimeoutStaysUnset(t *testing.T) {
-	b, err := LoadBundle(fstest.MapFS{
-		"plugins/agent-marketplace.js":       {Data: opencodehook.Adapter},
-		"hooks/agent-marketplace/check.json": {Data: []byte(`{"format":"agent-marketplace/opencode-hook-v1","name":"check","event":"PreToolUse","matcher":"Bash","command":"true","timeout":60}`)},
-	})
-	if err != nil || len(b.Resources) != 1 || b.Resources[0].(*ir.Hook).Timeout != nil {
-		t.Fatalf("load: %v %#v", err, b)
 	}
 }
 

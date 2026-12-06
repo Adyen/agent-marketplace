@@ -3,19 +3,14 @@ package store_test
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
-	"path/filepath"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/inspection"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 // spec: marketplace-publication/stale-same-commit-assessment-is-refused
@@ -118,38 +113,6 @@ func TestStaleSameCommitPublicationDoesNotReplaceCurrentAssessment(t *testing.T)
 		after, err := meta.GetResourceRevision(ctx, coordinate, revision)
 		if err != nil || !reflect.DeepEqual(after, current) {
 			t.Fatalf("verified retry changed the assessment: %+v %v", after, err)
-		}
-	}
-}
-
-func BenchmarkLegacyRegistryPublicationDisk(b *testing.B) {
-	logger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	b.Cleanup(func() { slog.SetDefault(logger) })
-	ctx := context.Background()
-	meta := sqlite.New(filepath.Join(b.TempDir(), "metadata.db"))
-	if err := meta.Open(ctx); err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = meta.Close() })
-	if err := meta.PutRegistry(ctx, store.Registry{ID: "registry", Slug: "registry", Ref: "main", Acquisition: store.AcquisitionIndexOnly}); err != nil {
-		b.Fatal(err)
-	}
-	blobs := fsblob.New(b.TempDir())
-	manifest := []byte(`{"schema_version":"v1","generator":"agent-marketplace registry-revision/v1","resources":[]}`)
-	request := store.RegistryRevisionPublication{
-		Occurrence:      store.RegistryOccurrence{RegistryID: "registry", Ref: "main", Commit: "commit-current", Acquisition: store.AcquisitionIndexOnly, RegistryRevisionManifestDigest: store.RevisionDigest(sha256Digest(manifest))},
-		ManifestPayload: manifest,
-	}
-	if err := store.PublishRegistryRevision(ctx, meta, blobs, request); err != nil {
-		b.Fatal(err)
-	}
-	request.ExpectedHeadCommit = request.Occurrence.Commit
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		if err := store.PublishRegistryRevision(ctx, meta, blobs, request); err != nil {
-			b.Fatal(err)
 		}
 	}
 }

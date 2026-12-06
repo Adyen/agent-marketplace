@@ -1188,10 +1188,6 @@ func validateRegistryScopeBoundary(source config.Source, scope Scope, url string
 	return nil
 }
 
-func resolvedResourceByName(resolved []resolver.ResolvedArtifact, name string, kind ir.ResourceKind, hasKind bool, cfg *config.Config) (*resolver.ResolvedArtifact, error) {
-	return resolveResourceMatches(resourceMatches(resolved, name, kind, hasKind), name, cfg)
-}
-
 // Early removal must disambiguate authored selections without requiring a
 // discoverable catalog: removing a broken collection must remain possible.
 func earlyRemovalCandidates(cfg *config.Config, name string) []resolver.ResolvedArtifact {
@@ -2176,11 +2172,6 @@ func marketplaceCollectionByName(cfg *config.Config, name string, kind ir.Resour
 		}
 	}
 	return found, foundEntry, count == 1
-}
-
-func marketplaceDirectPinByName(cfg *config.Config, name string, kind ir.ResourceKind, hasKind bool) (config.MarketplaceResourcePin, config.MarketplaceEntry, bool) {
-	pin, entry, count := marketplaceDirectPinMatches(cfg, name, kind, hasKind)
-	return pin, entry, count == 1
 }
 
 func marketplacePinAmbiguousError(name string, matches int) error {

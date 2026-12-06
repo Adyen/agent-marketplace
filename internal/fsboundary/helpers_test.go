@@ -3,7 +3,6 @@ package fsboundary
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"testing"
@@ -32,15 +31,6 @@ func mustWrite(t *testing.T, path string, data []byte, mode os.FileMode) {
 	}
 }
 
-func statOf(t *testing.T, path string) os.FileInfo {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat %s: %v", path, err)
-	}
-	return info
-}
-
 func mustRead(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -48,13 +38,6 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	return string(data)
-}
-
-func mustMkdir(t *testing.T, path string) {
-	t.Helper()
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		t.Fatalf("mkdir %s: %v", path, err)
-	}
 }
 
 // mustSymlink creates a symbolic link. Windows allows it only with Developer
@@ -95,17 +78,4 @@ func mustNoErr(t *testing.T, what string, err error) {
 	if err != nil {
 		t.Fatalf("%s: %v", what, err)
 	}
-}
-
-// systemOwnedPath returns an existing path that the current (non-privileged)
-// user does not own.
-func systemOwnedPath(t *testing.T) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("SystemRoot"))
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("running as root, which owns the system paths")
-	}
-	return "/"
 }

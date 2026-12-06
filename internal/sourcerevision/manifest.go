@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 
@@ -58,23 +57,6 @@ func canonicalManifestJSON(manifest sourceRevisionManifest) ([]byte, error) {
 		return nil, fmt.Errorf("encode revision manifest: %w", err)
 	}
 	return bytes.TrimRight(out.Bytes(), "\n"), nil
-}
-
-func verifyManifest(manifest sourceRevisionManifest, payload []byte) error {
-	if manifest.RevisionDigest == "" {
-		return errors.New("revision manifest revision_digest is empty")
-	}
-	encoded, canonical, err := encodeManifest(manifest)
-	if err != nil {
-		return err
-	}
-	if canonical.RevisionDigest != manifest.RevisionDigest {
-		return fmt.Errorf("revision digest mismatch: got %s, want %s", canonical.RevisionDigest, manifest.RevisionDigest)
-	}
-	if len(payload) > 0 && !bytes.Equal(encoded, payload) {
-		return errors.New("provided payload is not canonical JSON")
-	}
-	return nil
 }
 
 func validateManifest(manifest sourceRevisionManifest) error {

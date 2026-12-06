@@ -356,8 +356,3 @@ func (c *claudeCompiler) translateMcpServer(m *ir.McpServer, opts compile.Option
 
 	return []artifact.Artifact{art}, diags, nil
 }
-
-// getCompiler returns the registered Claude compiler. Used by tests.
-func getCompiler() (compile.Compiler, bool) {
-	return compile.Lookup(mapping.TargetClaude)
-}

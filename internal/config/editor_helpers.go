@@ -390,33 +390,6 @@ func setMappingValue(mapping *yaml.Node, key string, value *yaml.Node) {
 	)
 }
 
-func stringSliceContains(values []string, wanted string) bool {
-	for _, value := range values {
-		if strings.TrimSpace(value) == wanted {
-			return true
-		}
-	}
-	return false
-}
-
-func sequenceValues(sequence *yaml.Node) []string {
-	values := make([]string, 0, len(sequence.Content))
-	for _, node := range sequence.Content {
-		if node.Kind != yaml.ScalarNode {
-			continue
-		}
-
-		value := strings.TrimSpace(node.Value)
-		if value == "" {
-			continue
-		}
-
-		values = append(values, value)
-	}
-
-	return normalizedUniqueValues(values)
-}
-
 func setSequenceValues(sequence *yaml.Node, values []string) {
 	existing := make(map[string]*yaml.Node, len(sequence.Content))
 	for _, node := range sequence.Content {

@@ -29,8 +29,6 @@ func init() {
 // hooks/hooks.json, mcp.json.
 type cursorCompiler struct{}
 
-func newCursorCompiler() *cursorCompiler { return &cursorCompiler{} }
-
 func (c *cursorCompiler) Target() mapping.Target { return mapping.TargetCursor }
 
 func (c *cursorCompiler) Translate(r ir.Resource) ([]artifact.Artifact, []diag.Diagnostic, error) {

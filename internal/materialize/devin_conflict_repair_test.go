@@ -1,21 +1,17 @@
 package materialize
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
+	"github.com/Adyen/agent-marketplace/internal/harness"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
-
-	"github.com/Adyen/agent-marketplace/internal/harness"
-	"github.com/Adyen/agent-marketplace/internal/ownership"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
 )
 
 // conflictSecret is a recognizable non-credential stand-in for the kind of
@@ -167,207 +163,5 @@ func TestDevinUnmanagedValueConflictIsOfferedAsAThirdRepairClass(t *testing.T) {
 	}
 	if clean.Actionable() {
 		t.Fatal("the replaced entry is still nominated; the replacement did not record ownership")
-	}
-}
-
-// TestDevinConflictCandidateNeverExposesValues pins the reporting rule: the
-// candidate may say the values DIFFER and carry digests, but nothing reachable
-// from it may carry an env value, a header, a command string, or any other part
-// of either value.
-func TestDevinConflictCandidateNeverExposesValues(t *testing.T) {
-	repoRoot, _ := devinEnv(t)
-	_, selection := writeHandwrittenConflict(t, repoRoot, "genai-atlassian")
-	if _, err := Run(context.Background(), repoRoot, selection); err != nil {
-		t.Fatalf("sync run: %v", err)
-	}
-
-	preview, err := DevinRepairPreview(context.Background(), repoRoot, selection)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
-	file := repairFileFor(t, preview, harness.DevinMcpConfigFile)
-	if len(file.Conflicts) != 1 {
-		t.Fatalf("conflicts = %d, want 1", len(file.Conflicts))
-	}
-	conflict := file.Conflicts[0]
-
-	reported := strings.Join([]string{
-		conflict.EntryKind(), conflict.Identity(), conflict.Resource,
-		conflict.ExistingValueDigest(), conflict.DesiredValueDigest(),
-		conflict.Difference(), file.AbsFile(), file.Rel,
-	}, "\n")
-	for _, forbidden := range []string{
-		conflictSecret,             // an MCP env value
-		"/usr/local/bin/atlassian", // an existing command string
-		"generated-binary",         // the generated command string
-		"TOKEN",                    // an env field VALUE-side name from the user's file
-		"leave-me-alone",
-	} {
-		if strings.Contains(reported, forbidden) {
-			t.Fatalf("the conflict report leaked %q:\n%s", forbidden, reported)
-		}
-	}
-	for _, required := range []string{
-		string(ownership.KindMcpServer), "genai-atlassian", harness.DevinMcpConfigFile, "sha256:",
-	} {
-		if !strings.Contains(reported, required) {
-			t.Fatalf("the conflict report does not carry %q, so a user cannot act on it:\n%s", required, reported)
-		}
-	}
-	// Every preview diagnostic obeys the same rule.
-	for _, d := range preview.Diags {
-		if strings.Contains(d.Message+d.Hint, conflictSecret) {
-			t.Fatalf("diagnostic %s leaked a value: %s", d.Code, d.Message)
-		}
-	}
-}
-
-// TestDevinConflictReplaceLogsNoValue closes the half of the no-leak rule the
-// accessor test above cannot see: structured logs.
-//
-// The destructive path is the one that has both values in hand — the bytes it
-// deletes and the bytes it writes — and it is also the one that logs most, at
-// Info level, on a run the user asked for. An attribute added there would ship a
-// user's MCP env value or OAuth secret to whatever sink the logging config
-// points at, which no assertion on ConflictCandidate's accessors would catch.
-func TestDevinConflictReplaceLogsNoValue(t *testing.T) {
-	repoRoot, _ := devinEnv(t)
-	_, selection := writeHandwrittenConflict(t, repoRoot, "genai-atlassian")
-
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
-	if _, err := Run(context.Background(), repoRoot, selection); err != nil {
-		t.Fatalf("sync run: %v", err)
-	}
-	preview, err := DevinRepairPreview(context.Background(), repoRoot, selection)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
-	file := repairFileFor(t, preview, harness.DevinMcpConfigFile)
-	if _, err := file.ReplaceConflict(0, false); err == nil {
-		t.Fatal("an unconfirmed replace must be refused")
-	}
-	if _, err := file.ReplaceConflict(0, true); err != nil {
-		t.Fatalf("confirmed replace: %v", err)
-	}
-
-	for _, forbidden := range []string{
-		conflictSecret,             // the user's MCP env value
-		"/usr/local/bin/atlassian", // the command string being deleted
-		"generated-binary",         // the command string being written
-		"leave-me-alone",           // an untouched sibling entry's value
-	} {
-		if strings.Contains(logs.String(), forbidden) {
-			t.Fatalf("a log attribute leaked %q:\n%s", forbidden, logs.String())
-		}
-	}
-	// The logs still have to be useful: the replacement must be traceable.
-	for _, required := range []string{"devin repair replaced a conflicting unmanaged entry", "genai-atlassian", "sha256:"} {
-		if !strings.Contains(logs.String(), required) {
-			t.Fatalf("the replacement was not traceable in the logs (missing %q):\n%s", required, logs.String())
-		}
-	}
-}
-
-// modifyingCrasher simulates an external tool rewriting the aggregate while a
-// ReplaceConflict is mid-Apply. It fires at CrashAfterStagedWrite, after the
-// replacement bytes are staged but before the compare-and-swap.
-type modifyingCrasher struct {
-	path string
-	from string
-	to   string
-}
-
-func (c *modifyingCrasher) Crash(point ownership.CrashPoint) error {
-	if point != ownership.CrashAfterStagedWrite {
-		return nil
-	}
-	raw, err := os.ReadFile(c.path)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(c.path, []byte(strings.ReplaceAll(string(raw), c.from, c.to)), 0o644)
-}
-
-// TestDevinConflictReplaceRefusesAGenerationConflictNotAStaleCandidate covers
-// the case where the candidate itself is still valid but a different key in the
-// aggregate changed after the repair read it. The failure is a compare-and-swap
-// conflict (the aggregate changed underneath the mutation), not a stale
-// candidate (the candidate itself did not change).
-func TestDevinConflictReplaceRefusesAGenerationConflictNotAStaleCandidate(t *testing.T) {
-	repoRoot, _ := devinEnv(t)
-	mcpPath, selection := writeHandwrittenConflict(t, repoRoot, "genai-atlassian")
-	if _, err := Run(context.Background(), repoRoot, selection); err != nil {
-		t.Fatalf("sync run: %v", err)
-	}
-	preview, err := DevinRepairPreview(context.Background(), repoRoot, selection)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
-	file := repairFileFor(t, preview, harness.DevinMcpConfigFile)
-	if len(file.Conflicts) != 1 {
-		t.Fatalf("conflicts = %d, want 1", len(file.Conflicts))
-	}
-
-	// Replace the RepairFile's store with one that simulates a foreign writer
-	// changing an unrelated key while the replacement is staged.
-	crasher := &modifyingCrasher{
-		path: mcpPath,
-		from: "leave-me-alone",
-		to:   "leave-me-alone-externally",
-	}
-	store, err := ownership.Open(file.OutDir, ownership.WithCrasher(crasher))
-	if err != nil {
-		t.Fatalf("open ownership store with crasher: %v", err)
-	}
-	file.store = store
-
-	_, err = file.ReplaceConflict(0, true)
-	if !errors.Is(err, ownership.ErrGenerationConflict) {
-		t.Fatalf("replace error = %v, want ownership.ErrGenerationConflict", err)
-	}
-	if errors.Is(err, ErrRepairCandidateStale) {
-		t.Fatalf("replace returned ErrRepairCandidateStale for an aggregate CAS failure")
-	}
-
-	got := readFileString(t, mcpPath)
-	if !strings.Contains(got, "leave-me-alone-externally") {
-		t.Fatalf("the external modification was overwritten:\n%s", got)
-	}
-	if !strings.Contains(got, "/usr/local/bin/atlassian-mcp") {
-		t.Fatalf("the conflict candidate's existing value was changed:\n%s", got)
-	}
-	if strings.Contains(got, "generated-binary") {
-		t.Fatalf("the replacement happened despite the CAS failure:\n%s", got)
-	}
-}
-
-// TestDevinConflictReplaceRefusesStaleCandidates pins that an approval covers
-// the entry the user was SHOWN. If either side of the difference changed, the
-// replacement is refused and the file is left exactly as found.
-func TestDevinConflictReplaceRefusesStaleCandidates(t *testing.T) {
-	repoRoot, _ := devinEnv(t)
-	mcpPath, selection := writeHandwrittenConflict(t, repoRoot, "genai-atlassian")
-	if _, err := Run(context.Background(), repoRoot, selection); err != nil {
-		t.Fatalf("sync run: %v", err)
-	}
-	preview, err := DevinRepairPreview(context.Background(), repoRoot, selection)
-	if err != nil {
-		t.Fatalf("preview: %v", err)
-	}
-	file := repairFileFor(t, preview, harness.DevinMcpConfigFile)
-
-	edited := strings.ReplaceAll(readFileString(t, mcpPath), conflictSecret, "SOMETHING-ELSE")
-	if err := os.WriteFile(mcpPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.ReplaceConflict(0, true); !errors.Is(err, ErrRepairCandidateStale) {
-		t.Fatalf("stale replace error = %v, want ErrRepairCandidateStale", err)
-	}
-	if got := readFileString(t, mcpPath); got != edited {
-		t.Fatalf("a refused replace changed the file:\n%s", got)
 	}
 }

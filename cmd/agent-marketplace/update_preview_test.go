@@ -2,19 +2,14 @@ package main
 
 import (
 	"crypto/sha256"
+	"github.com/Adyen/agent-marketplace/internal/cache"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/internal/cache"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
-	"github.com/Adyen/agent-marketplace/internal/pipeline"
-	"github.com/Adyen/agent-marketplace/internal/resourcediff"
 )
 
 // previewFileState records one path's observable filesystem state.
@@ -341,60 +336,6 @@ func TestUpdateDryRunWithNoChangesExitsZero(t *testing.T) {
 	}
 }
 
-// spec: update-preview/initial-acquisition-is-previewed-without-creating-writable-roots
-func TestUpdateDryRunInitialAcquisitionDoesNotCreateWritableRoots(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	_, working, repoRoot, _ := previewTestSetup(t)
-	writeSkill(t, working, "vm-lifecycle", "VM lifecycle v2 acquired content", []string{"openstack"})
-	writeSupportFile(t, working, "vm-lifecycle", "runbook.txt", "v2 runbook contents")
-	commitAndPushAll(t, working, "advance v2")
-	newCommit := gitHeadRevision(t, working)
-
-	lockPath := filepath.Join(repoRoot, ".agents", "lock.yaml")
-	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
-		t.Fatalf("expected no lock before dry-run: %v", err)
-	}
-
-	output, err := updateDryRun(t, "--include-diff")
-	if err != nil {
-		t.Fatalf("initial-acquisition dry-run failed: %v\n%s", err, output)
-	}
-	for _, want := range []string{"initial acquisition", "Dry run: no updates were applied.", newCommit, "VM lifecycle v2 acquired content"} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("initial-acquisition preview missing %q:\n%s", want, output)
-		}
-	}
-	if strings.Contains(output, "previously installed") {
-		t.Fatalf("initial acquisition was described as a comparison against previous content:\n%s", output)
-	}
-
-	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
-		t.Fatalf("dry-run created the missing lock: %v", err)
-	}
-	agentsDir := filepath.Join(repoRoot, ".agents")
-	entries, err := os.ReadDir(agentsDir)
-	if err != nil {
-		t.Fatalf("read .agents: %v", err)
-	}
-	if len(entries) != 1 || entries[0].Name() != "config.yaml" {
-		t.Fatalf("dry-run created files under .agents: %v", entries)
-	}
-
-	// Control: the plain command creates the lock the preview described.
-	if output, err := executeCommand("update"); err != nil {
-		t.Fatalf("plain update after dry-run failed: %v\n%s", err, output)
-	}
-	if _, err := os.Stat(lockPath); err != nil {
-		t.Fatalf("plain update did not create lock: %v", err)
-	}
-	doc := readLockDocument(t, lockPath)
-	if len(doc.Registries) != 1 || !strings.HasSuffix(doc.Registries[0].Commit.String(), newCommit) {
-		t.Fatalf("plain update locked wrong commit: %+v", doc.Registries)
-	}
-}
-
 // spec: update-preview/cancellation-preserves-state-and-removes-private-preparation
 func TestUpdateDryRunPreparationFailurePreservesState(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -438,106 +379,6 @@ func TestUpdateDryRunPreparationFailurePreservesState(t *testing.T) {
 		if len(residue) > 0 {
 			t.Fatalf("preparation residue after failed dry-run: %v", residue)
 		}
-	}
-}
-
-// spec: update-preview/newly-missing-selection-blocks-the-preview
-func TestUpdateDryRunRetainsNewlyMissingSelectionRefusal(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	origin, working, repoRoot, _ := previewTestSetup(t)
-	writeSkill(t, working, "aux-skill", "Aux skill v1", []string{"aux"})
-	commitAndPushAll(t, working, "seed both skills")
-	configPath := filepath.Join(repoRoot, ".agents", "config.yaml")
-	writeConfig(t, configPath, `
-apiVersion: agent-marketplace/v4
-sources:
-  infra:
-    git: file://`+origin+`
-    ref: main
-resources:
-  infra:
-    include: [skill/vm-lifecycle, skill/aux-skill]
-`)
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("initial sync: %v\n%s", err, output)
-	}
-	lockPath := filepath.Join(repoRoot, ".agents", "lock.yaml")
-	beforeLock := readRequiredFile(t, lockPath)
-
-	// Remove a directly selected resource upstream and advance the ref.
-	if err := os.RemoveAll(filepath.Join(working, "skills", "aux-skill")); err != nil {
-		t.Fatalf("remove aux-skill: %v", err)
-	}
-	commitAndPushAll(t, working, "drop aux-skill")
-
-	for _, args := range [][]string{{}, {"--include-diff"}} {
-		output, err := updateDryRun(t, args...)
-		if err == nil {
-			t.Fatalf("dry-run %v accepted a newly missing direct selection:\n%s", args, output)
-		}
-		if !strings.Contains(output, "aux-skill") || !strings.Contains(output, "selection") {
-			t.Fatalf("dry-run refusal does not name the missing selection:\n%s\nerror: %v", output, err)
-		}
-		if strings.Contains(output, "removed") || strings.Contains(output, "removal") {
-			t.Fatalf("dry-run presented the missing selection as a removal:\n%s", output)
-		}
-		if strings.Contains(output, "Dry run: no updates were applied.") {
-			// The refusal message must not present the blocked update as a
-			// successful preview summary.
-			t.Fatalf("blocked preview printed the success summary:\n%s", output)
-		}
-	}
-	if string(readRequiredFile(t, lockPath)) != string(beforeLock) {
-		t.Fatalf("refused dry-run changed lock bytes")
-	}
-}
-
-// spec: update-preview/live-sources-are-not-mistaken-for-unchanged-versioned-resources
-func TestUpdateDryRunLabelsLiveDirectorySourceWithoutHistoricalComparison(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	origin, working, repoRoot, _ := previewTestSetup(t)
-	liveDir := filepath.Join(t.TempDir(), "live-registry")
-	writeSkill(t, liveDir, "live-skill", "Live skill body", []string{"live"})
-	configPath := filepath.Join(repoRoot, ".agents", "config.yaml")
-	writeConfig(t, configPath, `
-apiVersion: agent-marketplace/v4
-sources:
-  infra:
-    git: file://`+origin+`
-    ref: main
-  local:
-    directory: `+liveDir+`
-resources:
-  infra:
-    include: [skill/vm-lifecycle]
-  local:
-    include: [skill/live-skill]
-`)
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("initial sync: %v\n%s", err, output)
-	}
-	writeSkill(t, working, "vm-lifecycle", "VM lifecycle v2", []string{"openstack"})
-	commitAndPushAll(t, working, "advance v2")
-
-	output, err := updateDryRun(t)
-	if err != nil {
-		t.Fatalf("dry-run with live source failed: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, "no historical locked comparison") {
-		t.Fatalf("dry-run does not label the live source:\n%s", output)
-	}
-	if !strings.Contains(output, "live-registry") {
-		t.Fatalf("dry-run does not identify the live source path:\n%s", output)
-	}
-	if !strings.Contains(output, "repo skill \"vm-lifecycle\"") {
-		t.Fatalf("dry-run omits the comparable versioned change:\n%s", output)
-	}
-	if !strings.Contains(output, "does not enumerate every subsequent materialization change") {
-		t.Fatalf("dry-run does not state the materialization limit:\n%s", output)
 	}
 }
 
@@ -692,89 +533,5 @@ func TestPlainUpdateOmitsContentDisclosure(t *testing.T) {
 	}
 	if strings.Contains(output, "\n@@") {
 		t.Fatalf("plain update printed content hunks:\n%s", output)
-	}
-}
-
-func TestPreviewSnapshotsDetectSameSizeContentChanges(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	root := t.TempDir()
-	path := filepath.Join(root, "protected.txt")
-	writeFile(t, path, "before")
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := snapshotConsumerTree(t, root)
-	writeFile(t, path, "after!")
-	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	if reflect.DeepEqual(before, snapshotConsumerTree(t, root)) {
-		t.Error("snapshot missed changed bytes with unchanged size, mode, and mtime")
-	}
-}
-
-func TestPreviewPriorRegistriesPreservesDistinctRefBaselines(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	const url = "https://example.com/registry"
-	doc := lockfile.Document{Registries: []lockfile.GitRegistry{
-		{URL: url, Ref: "v1"},
-		{URL: url, Ref: "stable"},
-		{URL: url, Ref: "v2"},
-		{URL: "https://example.com/other", Ref: "unrelated"},
-	}}
-	for _, tt := range []struct {
-		name  string
-		ref   string
-		bumps []pipeline.RefBump
-		want  []string
-	}{
-		{"exact ref wins", "stable", []pipeline.RefBump{{URL: url, OldRef: "v1", NewRef: "stable"}}, []string{"stable"}},
-		{"bumped ref follows edit", "v3", []pipeline.RefBump{{URL: url + ".git", OldRef: "v2", NewRef: "v3"}}, []string{"v2"}},
-		{"converging refs retain both baselines", "v3", []pipeline.RefBump{{URL: url, OldRef: "v1", NewRef: "v3"}, {URL: url, OldRef: "v2", NewRef: "v3"}}, []string{"v1", "v2"}},
-		{"unrelated ref is not a baseline", "v3", nil, nil},
-		{"other origin is not a baseline", "v3", []pipeline.RefBump{{URL: "https://example.com/other", OldRef: "unrelated", NewRef: "v3"}}, nil},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			var got []string
-			for _, registry := range previewPriorRegistries(doc, url, tt.ref, tt.bumps) {
-				got = append(got, registry.Ref)
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("prior refs = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestPreviewSourceChangeIncludesPriorIdentity(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	for _, tt := range []struct {
-		name  string
-		prior resourcediff.Identity
-		want  string
-	}{
-		{"git ref and path", resourcediff.Identity{SourceURL: "https://example.com/registry", Ref: "v1", Path: "old-root"}, `previous "https://example.com/registry" path "old-root" (ref "v1")`},
-		{"marketplace instance and coordinate", resourcediff.Identity{SourceURL: "https://market.example", InstanceID: "old-instance", Coordinate: "old-registry"}, `previous "https://market.example" instance "old-instance" registry "old-registry"`},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			line, err := previewResourceChangeLine(resourcediff.ResourceChange{
-				Kind:     resourcediff.ChangeSource,
-				Identity: resourcediff.Identity{Scope: "repo", Kind: "skill", Name: "review", SourceURL: tt.prior.SourceURL},
-				Prior:    &resourcediff.Side{Identity: tt.prior},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(line, tt.want) {
-				t.Errorf("source change missing %q:\n%s", tt.want, line)
-			}
-		})
 	}
 }

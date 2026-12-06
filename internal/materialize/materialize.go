@@ -25,7 +25,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -65,13 +64,6 @@ const (
 	managedByField = "_managed_by"
 	managedByValue = "agent-marketplace"
 )
-
-var bufPool = sync.Pool{
-	New: func() interface{} {
-		buf := make([]byte, 32*1024)
-		return &buf
-	},
-}
 
 type materializePlan struct {
 	outDir       string
@@ -5439,20 +5431,6 @@ func aggregateProtectedPathsFor(info harness.TargetInfo, machineScope bool) map[
 	return protected
 }
 
-// pruneManagedMergeFiles walks outDir for JSON files that contain managed
-// entries (marked with _managed_by: agent-marketplace) and strips those
-// entries. User-owned entries are preserved. Files that become empty after
-// stripping are deleted.
-//
-// It is pruneUncoveredManagedMergeFiles with nothing covered and nothing
-// protected — the deinit case where no merge-artifact plan claimed a directory.
-// Sharing the body is what keeps the per-file failure handling identical in both
-// walks, which was the whole point of bead agent-marketplace-5exj.25: the two
-// callbacks had drifted into two copies of the same abort-the-walk mistake.
-func pruneManagedMergeFiles(outDir string, dryRun bool, boundaries ...*destinationBoundary) (*hcc.WriteReport, []diag.Diagnostic) {
-	return pruneUncoveredManagedMergeFiles(outDir, nil, dryRun, nil, nil, nil, boundaries...)
-}
-
 // stripManagedEntriesFromFile reads a JSON file, removes all top-level
 // container entries that carry the _managed_by marker, and writes the
 // result back. Empty top-level containers are preserved so config files like
@@ -5635,10 +5613,6 @@ type ensureSymlinkResult struct {
 	alreadySynced    bool  // symlink already points to the desired target
 	skippedUserOwned bool  // path exists but is user-owned (not managed by us)
 	err              error // I/O or permission error
-}
-
-func ensureSymlinkPath(linkPath, target string, dryRun bool) ensureSymlinkResult {
-	return ensureSymlinkPathWithOwnership(linkPath, target, dryRun, false)
 }
 
 func ensureSymlinkPathWithOwnership(linkPath, target string, dryRun bool, manifestOwned bool, boundary ...*destinationBoundary) ensureSymlinkResult {
@@ -6923,50 +6897,6 @@ func pruneSkillCacheSupportFiles(cacheDir string, compiled map[string]bool) (err
 	return prune(".")
 }
 
-// copySupportFiles copies all files from srcDir to dstDir except the compiled
-// SKILL.md artifact. It remains a small convenience wrapper for callers that
-// do not need to protect additional compiled artifact paths.
-func copySupportFiles(srcDir, dstDir string) error {
-	return copySupportFilesExcluding(srcDir, dstDir, nil, "", true)
-}
-
-func copySupportFilesExcluding(srcDir, dstDir string, compiled map[string]bool, rel string, missingOK bool) error {
-	return copyScopedSupport(srcDir, dstDir, compiled, rel, missingOK, writeSupportSnapshot)
-}
-
-func copyFile(src, dst string) error {
-	srcInfo, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	// If dst exists and matches, skip.
-	if dstInfo, err := os.Lstat(dst); err == nil {
-		if dstInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("destination %s is a symlink; refusing to follow or overwrite it", dst)
-		}
-		if os.SameFile(srcInfo, dstInfo) {
-			return nil
-		}
-		if dstInfo.Size() == srcInfo.Size() {
-			same, err := filesEqual(src, dst)
-			if err != nil {
-				return err
-			}
-			if same {
-				if dstInfo.Mode() != srcInfo.Mode() {
-					return os.Chmod(dst, srcInfo.Mode())
-				}
-				return nil
-			}
-		}
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return atomicWriteFile(dst, data, srcInfo.Mode())
-}
-
 func atomicWriteFile(path string, data []byte, mode fs.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -7059,50 +6989,6 @@ func portableArtifactDigest(a artifact.Artifact) string {
 	_, _ = fmt.Fprintf(h, "file\x00\x00%#o\x00%d\x00", portableArtifactMode(a.Mode), len(a.Bytes))
 	_, _ = h.Write(a.Bytes)
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
-}
-
-func filesEqual(src, dst string) (_ bool, err error) {
-	srcFile, err := os.Open(src)
-	if err != nil {
-		return false, err
-	}
-	defer func() {
-		err = errors.Join(err, srcFile.Close())
-	}()
-
-	dstFile, err := os.Open(dst)
-	if err != nil {
-		return false, err
-	}
-	defer func() {
-		err = errors.Join(err, dstFile.Close())
-	}()
-
-	srcBufPtr := bufPool.Get().(*[]byte)
-	dstBufPtr := bufPool.Get().(*[]byte)
-	defer bufPool.Put(srcBufPtr)
-	defer bufPool.Put(dstBufPtr)
-	srcBuf := *srcBufPtr
-	dstBuf := *dstBufPtr
-	for {
-		srcN, srcErr := srcFile.Read(srcBuf)
-		dstN, dstErr := dstFile.Read(dstBuf)
-		if srcN != dstN || !bytes.Equal(srcBuf[:srcN], dstBuf[:dstN]) {
-			return false, nil
-		}
-		if srcErr == io.EOF && dstErr == io.EOF {
-			return true, nil
-		}
-		if srcErr == io.EOF || dstErr == io.EOF {
-			return false, nil
-		}
-		if srcErr != nil {
-			return false, srcErr
-		}
-		if dstErr != nil {
-			return false, dstErr
-		}
-	}
 }
 
 // skillPruneObservedHook runs after a skill-directory prune entry is
@@ -7582,15 +7468,6 @@ func managedCommandFileState(path string, observed os.FileInfo, boundary *destin
 		return false, nil
 	}
 	return isManagedCommandContent(data), nil
-}
-
-func isManagedCommandFile(path string, boundaries ...*destinationBoundary) bool {
-	var boundary *destinationBoundary
-	if len(boundaries) > 0 {
-		boundary = boundaries[0]
-	}
-	data, err := readNativeCommandFile(path, nil, boundary)
-	return err == nil && isManagedCommandContent(data)
 }
 
 func isManagedCommandContent(data []byte) bool {

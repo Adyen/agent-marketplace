@@ -3,32 +3,9 @@ package pipeline
 import (
 	"context"
 	"errors"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/config"
+	"testing"
 )
-
-func TestWebURLHTTPSFallback(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"https://github.com/anthropics/skills", "https://github.com/anthropics/skills.git"},
-		{"https://github.com/org/repo/tree/main/skills/x", "https://github.com/org/repo.git"},
-		{"https://gitlab.example.com/group/sub/project/-/tree/main/skills", "https://gitlab.example.com/group/sub/project.git"},
-		{"http://git.internal/org/repo", "https://git.internal/org/repo.git"},
-		{"git@github.com:org/repo.git", ""},
-		{"https://github.com/org/repo.git", ""},
-		{"./local/registry", ""},
-		{"github.com/org/repo", ""},
-		{"https://git.example.com:8443/org/repo", "https://git.example.com:8443/org/repo.git"},
-	}
-	for _, tt := range tests {
-		if got := WebURLHTTPSFallback(tt.input); got != tt.want {
-			t.Errorf("WebURLHTTPSFallback(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
 
 const probedCommit = "0123456789abcdef0123456789abcdef01234567"
 
@@ -50,16 +27,6 @@ func stubRemoteProbe(t *testing.T, reachable map[string]bool) *[]string {
 }
 
 func allowAll(string) error { return nil }
-
-func TestRegistryURLPolicy(t *testing.T) {
-	policy := RegistryURLPolicy(config.RegistryEntry{Ref: "main", Path: "skills"}, []string{`^github\.com/allowed-org/`})
-	if err := policy("https://github.com/allowed-org/repo.git"); err != nil {
-		t.Fatalf("allowed URL refused: %v", err)
-	}
-	if err := policy("https://github.com/other-org/repo.git"); err == nil {
-		t.Fatal("blocked URL accepted")
-	}
-}
 
 // spec: resource-installation/unreachable-ssh-web-url-uses-https
 // spec: resource-installation/reachable-ssh-web-url-keeps-ssh

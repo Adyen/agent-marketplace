@@ -29,13 +29,6 @@ func SourceRangeAt(file, content string, offset int) *SourceRange {
 	return cursor.at(file, offset)
 }
 
-// lineColumn returns 1-based line and column (in runes) for a byte offset.
-func lineColumn(content string, offset int) (line, column int) {
-	cursor := sourceRangeCursor{content: content}
-	location := cursor.at("", offset)
-	return location.Line, location.Column
-}
-
 // ToCanonicalFinding converts an analyze.Finding into a
 // harness-compilation CanonicalFinding.
 func ToCanonicalFinding(f Finding) hccartifact.CanonicalFinding {
