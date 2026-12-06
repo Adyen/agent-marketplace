@@ -76,3 +76,42 @@ func TestLoadHooksKeepsNativeBeforeAgentEvent(t *testing.T) {
 		t.Fatalf("compiled Claude artifacts = %+v, want UserPromptSubmit command hook echo hi", result.Artifacts)
 	}
 }
+
+// spec: harness-compilation/mcp-server-description-propagates-to-catalog-without-breaking-native-mcp-compilation
+func TestLoadMcpServersIngestsDescription(t *testing.T) {
+	src := fstest.MapFS{"mcp.json": {Data: []byte(`{"mcpServers":{"docs":{"command":"node","description":"Reads project documentation."}}}`)}}
+	servers, _, err := gemini.LoadMcpServers(src, "mcp.json")
+	if err != nil {
+		t.Fatalf("LoadMcpServers: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Description != "Reads project documentation." {
+		t.Fatalf("ingested MCP server = %#v", servers)
+	}
+	if _, retained := servers[0].Extra["description"]; retained {
+		t.Fatal("description remained an untyped MCP extra")
+	}
+	if !servers[0].DescriptionSet {
+		t.Fatal("described MCP server did not mark description as set")
+	}
+
+	src = fstest.MapFS{"mcp.json": {Data: []byte(`{"mcpServers":{"docs":{"command":"node","description":""}}}`)}}
+	servers, _, err = gemini.LoadMcpServers(src, "mcp.json")
+	if err != nil {
+		t.Fatalf("LoadMcpServers explicit empty description: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Description != "" || !servers[0].DescriptionSet {
+		t.Fatalf("explicit empty MCP server = %#v", servers)
+	}
+	if _, retained := servers[0].Extra["description"]; retained {
+		t.Fatal("explicit empty description remained an untyped MCP extra")
+	}
+
+	src = fstest.MapFS{"mcp.json": {Data: []byte(`{"mcpServers":{"docs":{"command":"node"}}}`)}}
+	servers, _, err = gemini.LoadMcpServers(src, "mcp.json")
+	if err != nil {
+		t.Fatalf("LoadMcpServers absent description: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Description != "" || servers[0].DescriptionSet {
+		t.Fatalf("absent description MCP server = %#v", servers)
+	}
+}

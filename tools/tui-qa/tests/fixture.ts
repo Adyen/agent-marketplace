@@ -16,6 +16,7 @@ export interface FixtureOptions {
   marketplaceAcquisitionGate?: () => Promise<void>;
   directorySource?: boolean;
   pluginSource?: boolean;
+  mcpDetail?: boolean;
   overflowStatus?: boolean;
   overflowCount?: number;
   overflowSupportingFiles?: boolean;
@@ -193,6 +194,9 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
     const source = path.join(registries, "source");
     write(path.join(source, "skills", "alpha-skill", "SKILL.md"), alphaSkillContent);
     write(path.join(source, "skills", "beta-skill", "SKILL.md"), betaSkillContent);
+    if (options.mcpDetail) {
+      write(path.join(source, ".mcp.json"), `{"mcpServers":{"remote-summary":{"url":"https://user:synthetic-url-password@example.invalid/mcp?token=synthetic-query-secret#synthetic-fragment","headers":{"Authorization":"synthetic-header-secret"},"oauthClientSecret":"synthetic-oauth-secret"},"stdio-summary":{"command":"/opt/mcp-tools/bin/npx","args":["--synthetic-standalone-flag","@org/mcp-server","--token","synthetic-argument-secret"],"env":{"TOKEN":"synthetic-env-secret"}},"ambiguous-summary":{"command":"/usr/bin/tool --token base64/synthetic-inline-marker"},"described-summary":{"description":"Authored description for described-summary","command":"node","args":["described-server.js"]}}}`);
+    }
     if (options.malformedCommand) {
       if (!options.directorySource) throw new Error("malformedCommand needs directorySource, whose root discovers commands/");
       write(path.join(source, "commands", "broken-command.md"), "---\ndescription: [unterminated\n---\n\nBroken command\n");
@@ -257,7 +261,7 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       const neutralSource = options.neutralConfiguredSkill ? `  quiet:\n    git: ${registryURL}\n    ref: main\n    path: helpers\n` : "";
       const neutralResource = options.neutralConfiguredSkill ? "  quiet:\n    include:\n      - skill/quiet-helper\n" : "";
       // The removed-pin journey adds a Factory rule beside the skills after its successful updates.
-      const sourceLayout = options.userMarketplaceRemoved ? "    source_harness: factory\n" : options.transparentCollection ? "" : "    path: skills\n";
+      const sourceLayout = options.userMarketplaceRemoved ? "    source_harness: factory\n" : options.transparentCollection || options.mcpDetail ? "" : "    path: skills\n";
       expectedRepoConfig = `apiVersion: agent-marketplace/v4\nsources:\n  fixture:\n    git: ${registryURL}\n    ref: main\n${sourceLayout}${neutralSource}resources:\n  fixture:\n    include:\n      - skill/beta-skill\n${overflowSkills.map((name) => `      - skill/${name}\n`).join("")}${neutralResource}`;
       if ((options.userMarketplaceDrift || options.userMarketplaceRemoved) && stub) {
         const required = options.userMarketplaceDrift ? "    required: true\n" : "";

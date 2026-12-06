@@ -652,7 +652,7 @@ func descriptionFromResource(r ir.Resource) string {
 	case *ir.Hook:
 		return v.Event + " " + v.Type
 	case *ir.McpServer:
-		return v.Command
+		return v.Description
 	case *ir.Collection:
 		return v.Description
 	default:

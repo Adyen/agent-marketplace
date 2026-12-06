@@ -141,6 +141,15 @@ func populateStructFromMap(raw map[string]any, v any) (map[string]any, error) {
 		if !ok {
 			continue
 		}
+		if mcp, ok := v.(*ir.McpServer); ok && key == "description" {
+			if matchedKey != "description" {
+				continue
+			}
+			if _, ok := val.(string); !ok {
+				continue
+			}
+			mcp.DescriptionSet = true
+		}
 		used[matchedKey] = struct{}{}
 
 		b, err := json.Marshal(val)

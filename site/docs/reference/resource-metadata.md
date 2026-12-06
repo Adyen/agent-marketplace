@@ -72,6 +72,32 @@ This marker belongs to Devin and Codex converted-command layouts. Other command 
 
 A marked command cannot also carry controls a command cannot hold. In a Devin layout, `permissions`, `agent`, `subagent`, or `triggers` that do not include `user` make the CLI refuse the resource with `ingest.devin.command-security-unsupported`. Remove the marker to keep such a file as a skill.
 
+## MCP server descriptions
+
+JSON-based MCP server definitions under `mcpServers` accept an optional `description` field on each server entry:
+
+```json
+{
+  "mcpServers": {
+    "docs-server": {
+      "description": "Search internal engineering documentation.",
+      "command": "npx",
+      "args": ["-y", "@example/docs-mcp"]
+    }
+  }
+}
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `description` | string | no | Short summary shown in the TUI detail pane and in hosted Marketplace listings. Omitted from compiled native harness MCP files. |
+
+- **Supported source layouts:** Claude Code, Factory Droid, Cursor, Windsurf, Devin CLI, and Gemini CLI.
+- **Unsupported source layouts:** Codex (`.codex/config.toml`) and OpenCode (`opencode.json`, `opencode.jsonc`) reject unknown MCP keys, including `description`.
+- **Empty and non-string values:** An empty string or non-string value (such as `null` or an object) produces no display description.
+- **Hosted Marketplace normalization:** Hosted Marketplace ingestion collapses control characters and whitespace runs to single spaces and truncates descriptions at 1,024 bytes on a UTF-8 rune boundary with `...`.
+- **TUI fallback:** When `description` is absent or empty, the TUI detail pane displays a sanitized remote endpoint URL (without credentials, query, or fragment) or the stdio executable name (without arguments or environment values) when it can derive one safely; otherwise it leaves the summary blank. Hosted Marketplace listings stay blank.
+
 ## Non-skill resources
 
 Subagent, hook, and MCP files use source-harness-specific native formats. The [registry layout reference](./registry-layout.md) lists the supported source paths.
@@ -80,6 +106,7 @@ Subagent, hook, and MCP files use source-harness-specific native formats. The [r
 
 - [Registry layout reference](./registry-layout.md)
 - [Resource prerequisites reference](./resource-prerequisites.md)
+- [How to describe MCP servers in a registry](../how-to/author/describe-mcp-servers.md)
 - [How to declare resource prerequisites](../how-to/author/declare-resource-prerequisites.md)
 - [How to declare tags and a license](../how-to/author/declare-tags-and-licenses.md)
 - [How to add a resource to a registry](../how-to/author/add-a-resource-to-a-registry.md)
