@@ -141,6 +141,16 @@ The side-by-side TUI detail summary pane SHALL display a `Source layer:` field d
 - **THEN** the optional organization resource MUST show badge `O` in the list and `Source layer: organization default (optional)` in the detail pane
 - **AND** the collection-selected resource MUST show `Included via:` naming its parent collection in the detail pane
 
+### Requirement: MCP detail pane falls back to a secret-safe connection summary
+
+When the TUI detail pane displays an MCP server whose `Description` is empty and whose canonical resource is loaded, it SHALL display a sanitized summary of its remote endpoint URL (without credentials) or stdio command instead of leaving the description area blank. It SHALL NEVER render environment variable values, HTTP header values, or OAuth client secrets in that fallback summary. If the stdio command contains whitespace, the detail pane SHALL omit the fallback rather than guess where an executable path ends and inline arguments begin.
+
+#### Scenario: Undescribed MCP server renders a secret-safe summary in detail
+
+- **WHEN** a user selects an MCP server with an empty description that configures either a remote URL with secret headers or an unambiguous stdio command with secret environment variables
+- **THEN** the detail pane MUST show the sanitized remote URL or stdio command summary
+- **AND** it MUST NOT display header values, environment variable values, or OAuth secrets
+
 ### Requirement: Framed Marketplace risk-consent dialog with explicit finding summary
 
 When a prepared Marketplace installation requires risk acceptance for security findings, the TUI SHALL render a bounded modal frame stating the finding count and reason, a scrollable sanitized findings preview, and explicit `[Y] Install` and `[N] Cancel` controls inside the frame across 50×12, 80×24, and 120×34. Pressing `y` SHALL commit the prepared plan; `n` or `esc` SHALL cancel with no writes.

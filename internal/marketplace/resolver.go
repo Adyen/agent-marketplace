@@ -1623,7 +1623,7 @@ func descriptionFromResource(r ir.Resource) string {
 	case *ir.Hook:
 		return ""
 	case *ir.McpServer:
-		return ""
+		return v.Description
 	}
 	return ""
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/catalog"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	hccir "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/analyze"
@@ -826,14 +827,33 @@ func resourceRevisionFor(tb testing.TB, revisions []store.ResourceRevision, kind
 	return store.ResourceRevision{}
 }
 
+// spec: harness-compilation/mcp-server-description-propagates-to-catalog-without-breaking-native-mcp-compilation
 // The description authored in the registry must survive ingestion all the way
 // onto the persisted revision, for every kind that declares one.
 func TestBuildRegistryRevisionCarriesDescriptions(t *testing.T) {
 	ctx := context.Background()
 	repoDir := createIngestRepo(t)
+	agentsDir := filepath.Join(repoDir, ".agents")
+	if err := os.WriteFile(filepath.Join(agentsDir, "mcp.json"), []byte(`{"mcpServers":{"described":{"command":"node","description":"Reads project documentation."},"undescribed":{"command":"python"}}}`), 0o644); err != nil {
+		t.Fatalf("write MCP fixture: %v", err)
+	}
 	commit, err := repoCommit(repoDir)
 	if err != nil {
 		t.Fatalf("repo commit: %v", err)
+	}
+
+	loadedCatalog, err := catalog.Load(agentsDir, "factory")
+	if err != nil {
+		t.Fatalf("catalog.Load: %v", err)
+	}
+	catalogDescriptions := map[string]string{}
+	for _, entry := range loadedCatalog.Entries {
+		if entry.Kind == hccir.KindMcpServer {
+			catalogDescriptions[entry.Name] = entry.Description
+		}
+	}
+	if catalogDescriptions["described"] != "Reads project documentation." || catalogDescriptions["undescribed"] != "" {
+		t.Fatalf("catalog MCP descriptions = %#v", catalogDescriptions)
 	}
 
 	source := store.Registry{
@@ -856,6 +876,25 @@ func TestBuildRegistryRevisionCarriesDescriptions(t *testing.T) {
 	}
 	if got := resourceRevisionFor(t, rev.Resources, "collection").Description; got != "Default collection" {
 		t.Errorf("collection description = %q, want %q", got, "Default collection")
+	}
+	var describedMCP, undescribedMCP *store.ResourceRevision
+	for i := range rev.Resources {
+		resource := &rev.Resources[i]
+		if resource.Coordinate.Kind != "mcpserver" {
+			continue
+		}
+		switch resource.Coordinate.Name {
+		case "described":
+			describedMCP = resource
+		case "undescribed":
+			undescribedMCP = resource
+		}
+	}
+	if describedMCP == nil || undescribedMCP == nil {
+		t.Fatalf("MCP revisions missing: %#v", rev.Resources)
+	}
+	if describedMCP.Description != "Reads project documentation." || undescribedMCP.Description != "" {
+		t.Fatalf("Marketplace MCP descriptions = %q and %q", describedMCP.Description, undescribedMCP.Description)
 	}
 }
 

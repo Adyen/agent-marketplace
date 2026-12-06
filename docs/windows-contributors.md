@@ -21,16 +21,20 @@ pwsh -NoProfile -File ./scripts/test-windows.ps1
 
 The script forces Windows amd64 with CGO disabled and runs the packages and
 top-level witnesses declared in `tools/witness-check/windows_contribution.go`.
-The initial slice is `github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc`:
+The declared native slices are:
 
-- `TestJSONReadersRetainAcceptedDepthAndNativeBytes`
-- `TestJSONReadersRetainNestedDiagnosticPaths`
+| Package | Required coverage |
+| --- | --- |
+| `pkg/harness-compilation/jsonc` | Shared-configuration JSON parsing, byte preservation and diagnostic paths. |
+| `internal/fsboundary` | NTFS containment and successful publication, junction and hard-link refusal, unchanged outside bytes, special filenames and streams, generation conflicts, source metadata, and rollback of only attempt-created empty directories. |
+| `internal/harness/internal/destinationpath` | Check and creation refuse a machine-scope root alias through the same capture path the harness uses, without touching its target. |
 
-These witnesses cover shared-configuration JSON parsing, byte preservation and
-diagnostic paths, not filesystem materialization or the CLI. Hosted native
-execution of this initial slice is **pending**; a local cross-build is not
-native evidence. The command logs the Go runtime, platform, each package and
-witness, package/test output and errors. A missing, skipped, failed or
+These witnesses do not claim end-to-end harness materialization or CLI support.
+Real directory junctions supply the required alias evidence without Developer
+Mode or elevated privileges. Tests that create symbolic links or synthetic
+reparse points are supplemental; their skips do not count as required evidence.
+The command logs the Go runtime, platform, package and witness names, output and
+errors. A missing, skipped, failed or
 unfinished required run, failed build, or nonzero test process fails the check.
 Investigate the logged package, witness and producer diagnostics; do not bypass
 or remove a failing witness to obtain a green result.
@@ -45,18 +49,11 @@ another non-skipping native witness proves the same mandatory behavior. Update
 the coverage record, applicable OpenSpec delta, and tests; supply the hosted
 Windows run and relevant Unix regression evidence in the contribution.
 
-For the separate filesystem follow-up #1125, extend the gate with native NTFS
-evidence for junction and hard-linked output refusal, cleanup of only
-attempt-created empty directories, outside-byte preservation, a legitimate
-in-scope success, and other claimed behavior such as special filenames. A
-symlink-creation skip does not prove junction refusal. Run relevant Unix
-regressions; this foundation does not import or require that port.
-
 ## Parity evidence and release decision
 
-This record is a starting inventory, not an exhaustive capability list. Every
-row and architecture below remains **unproven**, including the proposed
-baseline until actual hosted native evidence is recorded. For release review,
+This record is a starting inventory, not an exhaustive capability list. The
+declared slices above provide limited evidence, not release parity. For release
+review,
 enumerate every applicable supported capability at the candidate revision
 against specs, commands/flags, harness targets and Unix gates. For each record
 the contract, Unix control, required Windows witness, OS, architecture,
@@ -66,15 +63,15 @@ unexecuted or failed evidence is an open gap.
 
 | Area | Current status and evidence needed |
 | --- | --- |
-| JSON configuration parsing | Baseline witnesses declared; native hosted run pending. |
+| JSON configuration parsing | Baseline witnesses are part of the native Windows x64 check. Full CLI configuration parity is unproven. |
 | Public CLI and config | Unproven: command/flag success and refusals, v4 roots, includes, precedence, exit status, diagnostics and no unintended writes. |
 | Acquisition and transactions | Unproven: directory, Git and Marketplace acquisition, exact snapshots and locks, offline use, updates, rollback, crash recovery and shared-state interoperability. |
-| Filesystem and materialization | Unproven: containment, identity, links/reparse points, aliases, permissions/ACLs, atomic publication, no-op preservation, backup, safe prune and materialization modes. |
+| Filesystem and materialization | Boundary-only witnesses are declared above. End-to-end materialization, permissions/ACLs, backup, and safe prune remain unproven. |
 | Harness targets and resources | Unproven: every target, source layout, resource kind and scope; install, sync, drift, remove, conversion, plugin delivery and preservation of handwritten and owned entries. |
 | User interaction | Unproven: native real-terminal TUI journeys and redirected/non-interactive operation. |
 | Service and processes | Unproven: `serve`, shipped entry points, APIs, authentication, lifecycle, cancellation and subprocesses. |
 | Candidate packaging | Unproven: clean-machine execution of the exact staged candidate for every intended architecture, installation, discovery, update, checksums and end-to-end workflows. Use private transient staging. |
-| Architectures and GUI | Windows x64 hosted evidence pending; all other Windows architectures unproven. CLI parity never approves the GUI, which needs its own full parity and release decision. |
+| Architectures and GUI | The native contributor check is Windows x64 only. Release parity remains unproven; CLI parity never approves the GUI, which needs its own full parity and release decision. |
 
 Equivalent OS mechanisms may satisfy the same observable contract, but weaker
 safety, missing workflows or a reduced support matrix do not. A green subset or

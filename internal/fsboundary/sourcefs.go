@@ -257,10 +257,10 @@ func (s *SourceFS) Stat(name string) (info fs.FileInfo, err error) {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
 	}
 	defer func() { err = errors.Join(err, source.Close()) }()
-	return statCapturedSource(source)
+	return statCapturedSource(source, nil)
 }
 
-func statCapturedSource(source *Destination) (info fs.FileInfo, err error) {
+func statCapturedSource(source *Destination, beforeStat func()) (info fs.FileInfo, err error) {
 	parent, err := source.verifyTarget()
 	if err != nil {
 		return nil, err
@@ -272,20 +272,24 @@ func statCapturedSource(source *Destination) (info fs.FileInfo, err error) {
 	if !source.exists {
 		return nil, fs.ErrNotExist
 	}
-	file, _, err := openLeaf(parent, source.effectiveName())
+	file, identity, err := openLeaf(parent, source.effectiveName())
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
+	if beforeStat != nil {
+		beforeStat()
+	}
 	info, err = file.Stat()
 	if err != nil {
 		return nil, err
 	}
-	identity, err := FileInfoIdentity(info)
+	current, err := identityOf(file)
 	if err != nil {
 		return nil, err
 	}
-	if !identity.SameState(source.Identity()) {
+	if !identity.SameState(source.Identity()) || !current.SameState(identity) ||
+		info.Size() != current.Size || info.ModTime().UnixNano() != current.ModTimeNS || info.Mode() != current.Mode {
 		return nil, fmt.Errorf("%w: source metadata changed since capture", ErrGenerationConflict)
 	}
 	return info, nil
