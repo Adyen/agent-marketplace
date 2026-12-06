@@ -32,6 +32,7 @@ type Metrics struct {
 	consecutiveProbeFailures   *prometheus.GaugeVec
 	consecutiveRefreshFailures *prometheus.GaugeVec
 	registryMu                 sync.Mutex
+	managedRegistryRevision    int64
 	trackedRegistries          map[string]time.Time
 }
 
@@ -176,12 +177,16 @@ func (m *Metrics) trackRegistry(id store.RegistryID, initializeIndex bool) {
 	}
 }
 
-func (m *Metrics) syncManagedRegistries(active map[store.RegistryID]managedIndexSample) {
+func (m *Metrics) syncManagedRegistries(revision int64, active map[store.RegistryID]managedIndexSample) {
 	if m == nil {
 		return
 	}
 	m.registryMu.Lock()
 	defer m.registryMu.Unlock()
+	if revision < m.managedRegistryRevision {
+		return
+	}
+	m.managedRegistryRevision = revision
 	for id := range m.trackedRegistries {
 		if _, exists := active[store.RegistryID(id)]; !exists {
 			m.removeRegistryLocked(id)

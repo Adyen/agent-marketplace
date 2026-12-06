@@ -127,7 +127,7 @@ func syncManagedMetrics(ctx context.Context, deps Deps, view admin.View) error {
 		}
 		active[registry.ID] = sample
 	}
-	deps.Metrics.syncManagedRegistries(active)
+	deps.Metrics.syncManagedRegistries(view.Revision, active)
 	return nil
 }
 

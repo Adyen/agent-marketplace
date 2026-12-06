@@ -218,6 +218,42 @@ func TestManagedDeactivatedRegistryDropsWorkerMetrics(t *testing.T) {
 	assertWorkerMetricsHaveSafeLabels(t, deps.Metrics, secret)
 }
 
+// spec: marketplace-worker-telemetry/removed-or-deactivated-managed-registry-drops-per-registry-series
+func TestManagedTelemetryIgnoresStaleRegistryMembership(t *testing.T) {
+	ctx := context.Background()
+	deps, service := managedFixture(t)
+	deps.Metrics = NewMetrics()
+	const id = "src-test"
+	if err := scheduleManaged(ctx, deps, "before-pause"); err != nil {
+		t.Fatal(err)
+	}
+	workerMetric(t, deps.Metrics, "agent_marketplace_registry_last_successful_index_timestamp_seconds", map[string]string{"registry": id})
+
+	stale := deps
+	stale.MetadataStore = &managedPublicationReader{
+		Store: deps.MetadataStore.(*sqlite.Store),
+		err:   store.ErrNotFound,
+		beforeRead: func() {
+			// Apply the newer snapshot while the old scheduling pass is sampling publications.
+			if _, err := service.Apply(ctx, "test-mp", admin.Mutation{
+				Action: "pause", RegistryID: id, ExpectedRevision: 1,
+				Actor:  store.ManagedActor{Issuer: "test", Subject: "operator"},
+				Reason: "pause", RequestID: "pause", IdempotencyKey: "pause",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := scheduleManaged(ctx, deps, "after-pause"); err != nil {
+				t.Fatal(err)
+			}
+			assertNoWorkerRegistrySeries(t, deps.Metrics, id)
+		},
+	}
+	if err := scheduleManaged(ctx, stale, "stale-before-pause"); err != nil {
+		t.Fatal(err)
+	}
+	assertNoWorkerRegistrySeries(t, deps.Metrics, id)
+}
+
 // spec: marketplace-worker-telemetry/database-managed-refresh-records-outcome-duration-and-index-timestamp
 // spec: marketplace-worker-telemetry/removed-or-deactivated-managed-registry-drops-per-registry-series
 func TestManagedTelemetryPublicationReadFailure(t *testing.T) {
