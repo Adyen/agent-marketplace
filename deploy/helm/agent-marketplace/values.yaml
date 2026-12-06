@@ -322,6 +322,11 @@ prometheusRule:
       for: 5m
       severity: warning
       threshold: 3
+    registryRefreshFailing:
+      enabled: true
+      for: 5m
+      severity: warning
+      threshold: 2
     registryObservationStale:
       enabled: true
       for: 10m

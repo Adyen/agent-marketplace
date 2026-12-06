@@ -99,9 +99,9 @@ Read the log file or collect it with your container tooling. Alert or investigat
 
 ## Alert on metrics
 
-Scrape `/metrics` on every worker and API operations listener. The Helm chart's ServiceMonitor scrapes API and worker operations Services when `serviceMonitor.enabled` is set. Its optional Prometheus Operator rules are enabled with `prometheusRule.enabled: true`; the chart README lists their configurable values. The rules cover worker availability and progress, per-registry probe and index health, refresh failures, configuration changes, and sustained host-budget delays.
+Scrape `/metrics` on every worker and API operations listener. The Helm chart's ServiceMonitor scrapes API and worker operations Services when `serviceMonitor.enabled` is set. Its optional Prometheus Operator rules are enabled with `prometheusRule.enabled: true`; the chart README lists their configurable values. The rules cover worker availability and progress, per-registry probe, index, and refresh health, configuration changes, and sustained host-budget delays.
 
-An increasing `unchanged` observation counter with a stable nonzero last-index timestamp is healthy; a `0` last-index timestamp means the registry has been observed but not yet indexed successfully. Rising host-budget delays indicate admission limits rather than source failure. A recent successful observation with an old last-index timestamp can indicate a failed or delayed refresh. With multiple workers, aggregate per-registry timestamps using `max by (registry)`. The [health and metrics reference](../../reference/marketplace-health-and-metrics.md#metrics) lists every series and label.
+An increasing `unchanged` observation counter with a stable nonzero last-index timestamp is healthy; a `0` last-index timestamp means the registry has been observed but not yet indexed successfully. Database-managed workers record refresh counts, durations, and successful index timestamps even though source-observation counters do not advance. Rising host-budget delays indicate admission limits rather than source failure. A recent successful observation with an old last-index timestamp can indicate a failed or delayed refresh. With multiple workers, aggregate per-registry timestamps using `max by (registry)`. The [health and metrics reference](../../reference/marketplace-health-and-metrics.md#metrics) lists every series and label.
 
 ### AgentMarketplaceWorkerDown {#agentmarketplaceworkerdown}
 
@@ -111,9 +111,9 @@ No source-observation series is being scraped from either the API or worker Serv
 
 ### AgentMarketplaceWorkerObservationsStalled {#agentmarketplaceworkerobservationsstalled}
 
-Source-observation counters have not increased within the configured window even though an index timestamp exists.
+Neither source-observation counters nor refresh counters have increased within the configured window, even though an index timestamp exists. Database-managed refreshes suppress this alert while they continue to advance.
 
-**First response:** Inspect `source observation` logs and compare the observation and index timestamps. Check whether the worker is waiting on upstream access or host-budget admission; use `serve reindex` when an immediate refresh is needed.
+**First response:** Inspect `source observation` and `managed refresh attempt failed` logs and compare the observation, refresh, and index counters. Check whether the worker is waiting on upstream access or host-budget admission; use `serve reindex` when an immediate refresh is needed.
 
 ### AgentMarketplaceRegistryProbeFailing {#agentmarketplaceregistryprobefailing}
 
@@ -144,6 +144,12 @@ The registry has been observed by a worker, but no successful index timestamp ha
 One or more refreshes with the indicated trigger failed. Superseded refreshes and source probe failures are not counted as refresh failures.
 
 **First response:** Inspect `refresh finished`, `reindex failed`, or `managed refresh attempt failed` logs for the cause. A superseded refresh is expected to be retried under the current settings.
+
+### AgentMarketplaceRegistryRefreshFailing {#agentmarketplaceregistryrefreshfailing}
+
+The indicated registry has reached the configured number of consecutive refresh failures. The last published index remains available while refreshes fail. A successful refresh resets the gauge; a superseded refresh does not increase it.
+
+**First response:** Inspect `refresh finished` and `managed refresh attempt failed` logs for the registry. Resolve the refresh error, then confirm that `agent_marketplace_registry_consecutive_refresh_failures` returns below the configured threshold.
 
 ### AgentMarketplaceConfigCandidateRejected {#agentmarketplaceconfigcandidaterejected}
 

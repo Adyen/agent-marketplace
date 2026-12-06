@@ -29,12 +29,12 @@ spec:
         {{- with .Values.prometheusRule.alerts.workerObservationsStalled }}
         {{- if .enabled }}
         - alert: AgentMarketplaceWorkerObservationsStalled
-          expr: sum(increase(agent_marketplace_source_observations_total{ {{ include "agent-marketplace.workerMetricSelector" $ }} }[{{ .window }}])) == 0 and on() count(agent_marketplace_registry_last_successful_index_timestamp_seconds{ {{ include "agent-marketplace.workerMetricSelector" $ }} }) > 0
+          expr: sum(increase(agent_marketplace_source_observations_total{ {{ include "agent-marketplace.workerMetricSelector" $ }} }[{{ .window }}])) == 0 and on() sum(increase(agent_marketplace_registry_refreshes_total{ {{ include "agent-marketplace.workerMetricSelector" $ }} }[{{ .window }}])) == 0 and on() count(agent_marketplace_registry_last_successful_index_timestamp_seconds{ {{ include "agent-marketplace.workerMetricSelector" $ }} }) > 0
           for: {{ .for | quote }}
           labels:
             {{- include "agent-marketplace.prometheusRule.alertLabels" (dict "root" $ "severity" .severity) | nindent 12 }}
           annotations:
-            {{- include "agent-marketplace.prometheusRule.alertAnnotations" (dict "root" $ "alertName" "agentmarketplaceworkerobservationsstalled" "summary" "Marketplace worker observations have stalled" "description" "Source observations have not increased despite an observed index.") | nindent 12 }}
+            {{- include "agent-marketplace.prometheusRule.alertAnnotations" (dict "root" $ "alertName" "agentmarketplaceworkerobservationsstalled" "summary" "Marketplace worker observations have stalled" "description" "Source observations and registry refreshes have not increased despite an observed index.") | nindent 12 }}
         {{- end }}
         {{- end }}
         {{- with .Values.prometheusRule.alerts.registryProbeFailing }}
@@ -46,6 +46,17 @@ spec:
             {{- include "agent-marketplace.prometheusRule.alertLabels" (dict "root" $ "severity" .severity) | nindent 12 }}
           annotations:
             {{- include "agent-marketplace.prometheusRule.alertAnnotations" (dict "root" $ "alertName" "agentmarketplaceregistryprobefailing" "summary" "Marketplace registry source probes are repeatedly failing" "description" "Registry {{ $labels.registry }} has repeated source probe failures; the last published index remains available but may be stale.") | nindent 12 }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.prometheusRule.alerts.registryRefreshFailing }}
+        {{- if .enabled }}
+        - alert: AgentMarketplaceRegistryRefreshFailing
+          expr: max by (registry) (agent_marketplace_registry_consecutive_refresh_failures{ {{ include "agent-marketplace.workerMetricSelector" $ }} }) >= {{ .threshold }}
+          for: {{ .for | quote }}
+          labels:
+            {{- include "agent-marketplace.prometheusRule.alertLabels" (dict "root" $ "severity" .severity) | nindent 12 }}
+          annotations:
+            {{- include "agent-marketplace.prometheusRule.alertAnnotations" (dict "root" $ "alertName" "agentmarketplaceregistryrefreshfailing" "summary" "Marketplace registry refreshes are repeatedly failing" "description" "Registry {{ $labels.registry }} has repeated refresh failures; the last published index remains available while refreshes fail.") | nindent 12 }}
         {{- end }}
         {{- end }}
         {{- with .Values.prometheusRule.alerts.registryObservationStale }}
