@@ -217,10 +217,6 @@ func AcquireExactGitWithRootContext(ctx context.Context, canonicalSource, fetchU
 	return snapshot, nil
 }
 
-func WithAcquiredExactGit(ctx context.Context, canonicalSource, fetchURL string, oid GitOID, consume func(string) error) error {
-	return WithAcquiredExactGitRoot(ctx, canonicalSource, fetchURL, oid, ".", consume)
-}
-
 func WithAcquiredExactGitRoot(ctx context.Context, canonicalSource, fetchURL string, oid GitOID, root string, consume func(string) error) error {
 	if consume == nil {
 		return errors.New("exact git consumer is required")
@@ -359,13 +355,6 @@ func availableExactGitSnapshotPath(canonicalSource string, oid GitOID, root stri
 		}
 	}
 	return "", fmt.Errorf("%w: %s", ErrExactGitSnapshotUnavailable, oid.String())
-}
-
-// WithExactGitReadOnly verifies an exact snapshot and runs consume while the
-// shared exact-cache namespace lease is held. This prevents GC from deleting
-// the verified snapshot between validation and its actual consumption.
-func WithExactGitReadOnly(ctx context.Context, canonicalSource string, oid GitOID, consume func(string) error) error {
-	return WithExactGitReadOnlyRoot(ctx, canonicalSource, oid, ".", consume)
 }
 
 func WithExactGitReadOnlyRoot(ctx context.Context, canonicalSource string, oid GitOID, root string, consume func(string) error) error {
@@ -990,12 +979,6 @@ func gitBlobOID(algorithm string, reader io.Reader, size int64) (string, error) 
 		return "", fmt.Errorf("%w: read %d bytes, expected %d", errGitBlobSizeMismatch, copied, size)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func AcquireExactGitNamespaceLease() (func(), error) {
-	ctx, cancel := context.WithTimeout(context.Background(), exactGitLockTimeout)
-	defer cancel()
-	return AcquireExactGitNamespaceLeaseWithContext(ctx)
 }
 
 func AcquireExactGitNamespaceLeaseWithContext(ctx context.Context) (func(), error) {

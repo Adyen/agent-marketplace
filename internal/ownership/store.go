@@ -148,11 +148,6 @@ func WithCrasher(c Crasher) Option {
 	return func(s *Store) { s.crasher = c }
 }
 
-// WithProofLoadObserver observes Proof calls that read state.json; it must not call back into the same Store.
-func WithProofLoadObserver(observer func()) Option {
-	return func(s *Store) { s.proofLoadObserver = observer }
-}
-
 // WithClock overrides the clock used for timestamps.
 func WithClock(now func() time.Time) Option {
 	return func(s *Store) { s.now = now }

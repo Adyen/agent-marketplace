@@ -366,63 +366,35 @@ func writeDiagnosticPayload(stateRoot, traceID string, payload *DiagnosticPayloa
 	return path, nil
 }
 
-func metricToDiagnosticMetrics(m metricdata.Metrics) []DiagnosticMetric {
-	var out []DiagnosticMetric
-	switch d := m.Data.(type) {
-	case metricdata.Sum[int64]:
-		for _, dp := range d.DataPoints {
-			out = append(out, DiagnosticMetric{
-				Name:        m.Name,
-				Description: m.Description,
-				Unit:        m.Unit,
-				Type:        "sum",
-				Attributes:  attributeSetToMap(dp.Attributes),
-				Value:       dp.Value,
-			})
-		}
-	case metricdata.Histogram[int64]:
-		for _, dp := range d.DataPoints {
-			out = append(out, DiagnosticMetric{
-				Name:        m.Name,
-				Description: m.Description,
-				Unit:        m.Unit,
-				Type:        "histogram",
-				Attributes:  attributeSetToMap(dp.Attributes),
-				Value: histValue{
-					Count:  dp.Count,
-					Sum:    dp.Sum,
-					Bucket: histogramBucketLabel(dp.Bounds, float64(dp.Sum)),
-				},
-			})
-		}
-	case metricdata.Sum[float64]:
-		for _, dp := range d.DataPoints {
-			out = append(out, DiagnosticMetric{
-				Name:        m.Name,
-				Description: m.Description,
-				Unit:        m.Unit,
-				Type:        "sum",
-				Attributes:  attributeSetToMap(dp.Attributes),
-				Value:       dp.Value,
-			})
-		}
-	case metricdata.Histogram[float64]:
-		for _, dp := range d.DataPoints {
-			out = append(out, DiagnosticMetric{
-				Name:        m.Name,
-				Description: m.Description,
-				Unit:        m.Unit,
-				Type:        "histogram",
-				Attributes:  attributeSetToMap(dp.Attributes),
-				Value: histValue{
-					Count:  dp.Count,
-					Sum:    dp.Sum,
-					Bucket: histogramBucketLabel(dp.Bounds, dp.Sum),
-				},
-			})
-		}
+func appendSumMetrics[N int64 | float64](out []DiagnosticMetric, m metricdata.Metrics, d metricdata.Sum[N]) []DiagnosticMetric {
+	for _, dp := range d.DataPoints {
+		out = append(out, DiagnosticMetric{Name: m.Name, Description: m.Description, Unit: m.Unit, Type: "sum", Attributes: attributeSetToMap(dp.Attributes), Value: dp.Value})
 	}
 	return out
+}
+
+func appendHistogramMetrics[N int64 | float64](out []DiagnosticMetric, m metricdata.Metrics, d metricdata.Histogram[N]) []DiagnosticMetric {
+	for _, dp := range d.DataPoints {
+		out = append(out, DiagnosticMetric{
+			Name: m.Name, Description: m.Description, Unit: m.Unit, Type: "histogram", Attributes: attributeSetToMap(dp.Attributes),
+			Value: histValue{Count: dp.Count, Sum: dp.Sum, Bucket: histogramBucketLabel(dp.Bounds, float64(dp.Sum))},
+		})
+	}
+	return out
+}
+
+func metricToDiagnosticMetrics(m metricdata.Metrics) []DiagnosticMetric {
+	switch d := m.Data.(type) {
+	case metricdata.Sum[int64]:
+		return appendSumMetrics(nil, m, d)
+	case metricdata.Histogram[int64]:
+		return appendHistogramMetrics(nil, m, d)
+	case metricdata.Sum[float64]:
+		return appendSumMetrics(nil, m, d)
+	case metricdata.Histogram[float64]:
+		return appendHistogramMetrics(nil, m, d)
+	}
+	return nil
 }
 
 type histValue struct {

@@ -270,12 +270,6 @@ func WithScope(scope Scope) Option {
 	}
 }
 
-// WithMcpCredentialKeyTokens overrides the credential-key token list used by
-// MCP literal-credential detection. An empty list clears the override.
-func WithMcpCredentialKeyTokens(tokens ...string) Option {
-	return func(o *Options) { o.mcpCredentialKeyTokens = slices.Clone(tokens) }
-}
-
 // WithMcpInterpolationPattern overrides the interpolation pattern used by
 // MCP literal-credential detection. If pattern is not a valid regular
 // expression, the option is ignored and the previous pattern is kept.

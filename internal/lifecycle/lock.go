@@ -396,26 +396,6 @@ func canonicalConfigDependencyPath(name string) (string, error) {
 	return dependencytxn.CanonicalConfigDestination(filepath.Clean(absolute))
 }
 
-func CanonicalizeFuturePath(name string) (string, error) {
-	missing := []string{}
-	current := filepath.Clean(name)
-	for {
-		canonical, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			for i := len(missing) - 1; i >= 0; i-- {
-				canonical = filepath.Join(canonical, missing[i])
-			}
-			return canonical, nil
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return "", err
-		}
-		missing = append(missing, filepath.Base(current))
-		current = parent
-	}
-}
-
 func validateStagedConfigPathIdentity(edit pipeline.StagedConfigEdit) (string, error) {
 	requested, err := canonicalConfigDependencyPath(edit.RequestedPath)
 	if err != nil {

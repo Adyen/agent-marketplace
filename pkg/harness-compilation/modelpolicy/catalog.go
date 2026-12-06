@@ -1,22 +1,19 @@
 package modelpolicy
 
 import (
-	"bytes"
 	"embed"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"path"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
-	"gopkg.in/yaml.v3"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/toolpolicy"
 )
 
 //go:embed catalogs/*.yaml
@@ -72,11 +69,6 @@ var shipped = sync.OnceValues(func() (*registry, error) {
 	return loadCatalogs(catalogFiles, "catalogs/*.yaml")
 })
 
-func ValidateCatalogs() error {
-	_, err := shipped()
-	return err
-}
-
 func loadCatalogs(files fs.FS, pattern string) (*registry, error) {
 	names, err := fs.Glob(files, pattern)
 	if err != nil {
@@ -88,22 +80,9 @@ func loadCatalogs(files fs.FS, pattern string) (*registry, error) {
 		if err != nil {
 			return nil, err
 		}
-		var doc yaml.Node
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
+		c, err := toolpolicy.DecodeStrict[catalog](raw)
+		if err != nil {
 			return nil, fmt.Errorf("model catalog %s: %w", name, err)
-		}
-		if err := validateYAML(&doc); err != nil {
-			return nil, fmt.Errorf("model catalog %s: %w", name, err)
-		}
-		decoder := yaml.NewDecoder(bytes.NewReader(raw))
-		decoder.KnownFields(true)
-		var c catalog
-		if err := decoder.Decode(&c); err != nil {
-			return nil, fmt.Errorf("model catalog %s: %w", name, err)
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			return nil, fmt.Errorf("model catalog %s: expected exactly one document", name)
 		}
 		if c.Schema != 1 || !target.IsValid(string(c.Harness)) || path.Base(name) != string(c.Harness)+".yaml" {
 			return nil, fmt.Errorf("model catalog %s: invalid schema or harness", name)
@@ -130,42 +109,12 @@ func loadCatalogs(files fs.FS, pattern string) (*registry, error) {
 	return r, nil
 }
 
-func validateYAML(node *yaml.Node) error {
-	if node.Kind == yaml.AliasNode {
-		return fmt.Errorf("YAML aliases are not supported")
-	}
-	if node.Kind == yaml.MappingNode {
-		seen := map[string]bool{}
-		for i := 0; i < len(node.Content); i += 2 {
-			key := node.Content[i]
-			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || seen[key.Value] {
-				return fmt.Errorf("invalid or duplicate key at line %d", key.Line)
-			}
-			seen[key.Value] = true
-		}
-	}
-	for _, child := range node.Content {
-		if err := validateYAML(child); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func validName(value string) bool {
 	return value != "" && strings.TrimSpace(value) == value && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
 func (e evidence) validate() error {
-	if _, err := time.Parse("2006-01-02", e.Checked); err != nil || len(e.Refs) == 0 {
-		return fmt.Errorf("evidence requires a checked date and references")
-	}
-	for _, ref := range e.Refs {
-		if !validName(ref) {
-			return fmt.Errorf("invalid evidence reference")
-		}
-	}
-	return nil
+	return toolpolicy.CheckEvidence(e.Checked, e.Refs)
 }
 
 func (c *catalog) validate() error {

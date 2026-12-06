@@ -42,6 +42,45 @@ func (s *Store) open(digest store.ArchiveDigest, create bool) (*os.Root, string,
 	return root, p, err
 }
 
+func (s *Store) openExisting(digest store.ArchiveDigest) (*os.Root, string, error) {
+	root, p, err := s.open(digest, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", store.ErrNotFound
+	}
+	return root, p, err
+}
+
+func writeTempBlob(root *os.Root, p string, data []byte) (string, error) {
+	if err := root.MkdirAll(filepath.Dir(p), 0755); err != nil {
+		return "", fmt.Errorf("create blob directory: %w", err)
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate random suffix: %w", err)
+	}
+	tmp := p + ".tmp." + hex.EncodeToString(b[:])
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
+	if err != nil {
+		return "", fmt.Errorf("create temp blob: %w", err)
+	}
+	cleanup := func() { _ = root.Remove(tmp) }
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", fmt.Errorf("write temp blob: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", fmt.Errorf("sync temp blob: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return "", fmt.Errorf("close temp blob: %w", err)
+	}
+	return tmp, nil
+}
+
 // Probe verifies that the blob root is usable. A missing root is valid for a
 // new empty store; it is created on the first write.
 func (s *Store) Probe(ctx context.Context) error {
@@ -61,10 +100,7 @@ func (s *Store) Probe(ctx context.Context) error {
 // Get returns the blob bytes for digest. It returns [store.ErrNotFound] when
 // the blob does not exist.
 func (s *Store) Get(ctx context.Context, digest store.ArchiveDigest) ([]byte, error) {
-	root, p, err := s.open(digest, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, store.ErrNotFound
-	}
+	root, p, err := s.openExisting(digest)
 	if err != nil {
 		return nil, err
 	}
@@ -83,10 +119,7 @@ func (s *Store) GetBounded(ctx context.Context, digest store.ArchiveDigest, limi
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	root, p, err := s.open(digest, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, store.ErrNotFound
-	}
+	root, p, err := s.openExisting(digest)
 	if err != nil {
 		return nil, err
 	}
@@ -110,39 +143,12 @@ func (s *Store) Put(ctx context.Context, digest store.ArchiveDigest, data []byte
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	if err := root.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		return fmt.Errorf("create blob directory: %w", err)
-	}
-
-	suffix, err := randomSuffix()
+	tmp, err := writeTempBlob(root, p, data)
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp." + suffix
-
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
-	if err != nil {
-		return fmt.Errorf("create temp blob: %w", err)
-	}
-
-	cleanup := func() { _ = root.Remove(tmp) }
-
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		cleanup()
-		return fmt.Errorf("write temp blob: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		cleanup()
-		return fmt.Errorf("sync temp blob: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return fmt.Errorf("close temp blob: %w", err)
-	}
 	if err := root.Rename(tmp, p); err != nil {
-		cleanup()
+		_ = root.Remove(tmp)
 		return fmt.Errorf("rename temp blob: %w", err)
 	}
 	return nil
@@ -157,66 +163,49 @@ func (s *Store) PutImmutable(ctx context.Context, digest store.ArchiveDigest, da
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	if existing, err := root.ReadFile(p); err == nil {
-		if string(existing) == string(data) {
-			return nil
+	checkExisting := func(readOp string) (bool, error) {
+		existing, readErr := root.ReadFile(p)
+		if errors.Is(readErr, os.ErrNotExist) {
+			return false, nil
 		}
-		return fmt.Errorf("%w: blob %s already contains different data", store.ErrConflict, digest)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read existing blob %s: %w", digest, err)
+		if readErr != nil {
+			return false, fmt.Errorf("%s %s: %w", readOp, digest, readErr)
+		}
+		if string(existing) == string(data) {
+			return true, nil
+		}
+		return false, fmt.Errorf("%w: blob %s already contains different data", store.ErrConflict, digest)
 	}
-	if err := root.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		return fmt.Errorf("create blob directory: %w", err)
+	if ok, err := checkExisting("read existing blob"); err != nil || ok {
+		return err
 	}
-
-	suffix, err := randomSuffix()
+	tmp, err := writeTempBlob(root, p, data)
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp." + suffix
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
-	if err != nil {
-		return fmt.Errorf("create temp blob: %w", err)
-	}
-	cleanup := func() { _ = root.Remove(tmp) }
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		cleanup()
-		return fmt.Errorf("write temp blob: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		cleanup()
-		return fmt.Errorf("sync temp blob: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return fmt.Errorf("close temp blob: %w", err)
-	}
+	defer func() { _ = root.Remove(tmp) }()
 	// Linking, rather than renaming, makes the destination creation
 	// non-overwriting even when another publisher wins the race.
 	if err := root.Link(tmp, p); err != nil {
-		cleanup()
 		if os.IsExist(err) {
-			existing, readErr := root.ReadFile(p)
-			if readErr == nil && string(existing) == string(data) {
-				return nil
-			}
+			ok, readErr := checkExisting("read concurrently published blob")
 			if readErr != nil {
-				return fmt.Errorf("read concurrently published blob %s: %w", digest, readErr)
+				return readErr
 			}
-			return fmt.Errorf("%w: blob %s already contains different data", store.ErrConflict, digest)
+			if !ok {
+				return fmt.Errorf("read concurrently published blob %s: %w", digest, os.ErrNotExist)
+			}
+			return nil
 		}
 		return fmt.Errorf("create immutable blob %s: %w", digest, err)
 	}
-	cleanup()
 	return nil
 }
 
 // Exists reports whether a blob exists for digest.
 func (s *Store) Exists(ctx context.Context, digest store.ArchiveDigest) (bool, error) {
-	root, p, err := s.open(digest, false)
-	if errors.Is(err, os.ErrNotExist) {
+	root, p, err := s.openExisting(digest)
+	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -235,25 +224,14 @@ func (s *Store) Exists(ctx context.Context, digest store.ArchiveDigest) (bool, e
 
 // Delete removes the blob for digest.
 func (s *Store) Delete(ctx context.Context, digest store.ArchiveDigest) error {
-	root, p, err := s.open(digest, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return store.ErrNotFound
-	}
+	root, p, err := s.openExisting(digest)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	err = root.Remove(p)
-	if errors.Is(err, os.ErrNotExist) {
+	if err := root.Remove(p); errors.Is(err, os.ErrNotExist) {
 		return store.ErrNotFound
+	} else {
+		return err
 	}
-	return err
-}
-
-func randomSuffix() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate random suffix: %w", err)
-	}
-	return hex.EncodeToString(b[:]), nil
 }

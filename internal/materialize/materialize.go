@@ -37,7 +37,6 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc"
 	targetmeta "github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
-	"gopkg.in/yaml.v3"
 
 	"github.com/Adyen/agent-marketplace/internal/cache"
 	"github.com/Adyen/agent-marketplace/internal/config"
@@ -47,6 +46,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/packagegen"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"gopkg.in/yaml.v3"
 )
 
 const windsurfDir = ".windsurf"
@@ -7607,15 +7607,6 @@ func (r *Report) TotalWritten() int {
 	n := 0
 	for _, tr := range r.TargetReports() {
 		n += len(tr.Written)
-	}
-	return n
-}
-
-// TotalSkipped returns the total number of files skipped across all targets.
-func (r *Report) TotalSkipped() int {
-	n := 0
-	for _, tr := range r.TargetReports() {
-		n += len(tr.Skipped)
 	}
 	return n
 }

@@ -152,10 +152,6 @@ func (c *DiscoveryCache) catalogPath(ep config.MarketplaceEntry, limit int) stri
 	return filepath.Join(c.root, hex.EncodeToString(epSum[:]), c.catalogKey(ep, limit)+".json")
 }
 
-func (c *DiscoveryCache) Load(ep config.MarketplaceEntry, query, kind string, limit int) (DiscoveryOutcome, bool) {
-	return c.load(ep, query, kind, "", limit)
-}
-
 func (c *DiscoveryCache) load(ep config.MarketplaceEntry, query, kind, includeKind string, limit int) (DiscoveryOutcome, bool) {
 	if c == nil {
 		return DiscoveryOutcome{}, false
@@ -748,19 +744,6 @@ func DiscoverUpdates(ctx context.Context, ec config.EffectiveConfig, query strin
 		logDiscoveryCompletion(started, outcomes)
 	}()
 	return updates, nil
-}
-
-// Discover returns the final deterministic endpoint-granular snapshot.
-func Discover(ctx context.Context, ec config.EffectiveConfig, query string, opts DiscoveryOptions) ([]DiscoveryOutcome, error) {
-	updates, err := DiscoverUpdates(ctx, ec, query, opts)
-	if err != nil {
-		return nil, err
-	}
-	var outcomes []DiscoveryOutcome
-	for update := range updates {
-		outcomes = update
-	}
-	return outcomes, ctx.Err()
 }
 
 func validateDiscoveryPage(items []mpapi.ResourceListItem, total, limit int) error {

@@ -152,12 +152,6 @@ func IsIngesterTarget(name string) bool {
 	return ok && definition.Ingester
 }
 
-// IsConversionTarget reports whether name is exposed by conversion UX.
-func IsConversionTarget(name string) bool {
-	definition, ok := Lookup(name)
-	return ok && definition.Conversion
-}
-
 // Names returns all target names in stable display order.
 func Names() []string { return namesFor(Targets()) }
 
@@ -166,9 +160,6 @@ func CompilerNames() []string { return namesFor(CompilerTargets()) }
 
 // IngesterNames returns ingester-backed target names in stable display order.
 func IngesterNames() []string { return namesFor(IngesterTargets()) }
-
-// ConversionNames returns conversion target names in stable display order.
-func ConversionNames() []string { return namesFor(ConversionTargets()) }
 
 func namesFor(targets []Target) []string {
 	names := make([]string, 0, len(targets))

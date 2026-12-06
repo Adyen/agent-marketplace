@@ -159,11 +159,6 @@ func FileInfoIdentity(info os.FileInfo) (Identity, error) {
 // effective user.
 func ownedByCurrentUser(id Identity) bool { return id.UID == uint32(os.Geteuid()) }
 
-// openNonblocking opens path read-only so a FIFO cannot block the open.
-func openNonblocking(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
-}
-
 // openNoFollow opens path with O_NOFOLLOW; a final symlink is ErrLink.
 func openNoFollow(path string, flag int, perm os.FileMode, nonblock bool) (*os.File, error) {
 	flags := flag | unix.O_CLOEXEC | unix.O_NOFOLLOW
@@ -255,94 +250,8 @@ func identityFromStat(st *unix.Stat_t) Identity {
 	}
 }
 
-func pathIdentity(path string, follow bool) (Identity, error) {
-	stat := os.Lstat
-	if follow {
-		stat = os.Stat
-	}
-	info, err := stat(path)
-	if err != nil {
-		return Identity{}, err
-	}
-	return FileInfoIdentity(info)
-}
-
-func pathOwnedByCurrentUser(path string) (bool, error) {
-	id, err := pathIdentity(path, false)
-	if err != nil {
-		return false, err
-	}
-	return ownedByCurrentUser(id), nil
-}
-
-// tryLock takes a non-blocking flock. SyscallConn is used instead of Fd(), which
-// would put the file into blocking mode and detach it from the runtime poller.
-func tryLock(file *os.File, exclusive bool) error {
-	how := unix.LOCK_SH
-	if exclusive {
-		how = unix.LOCK_EX
-	}
-	return flockFile(file, how|unix.LOCK_NB)
-}
-
-func unlock(file *os.File) error { return flockFile(file, unix.LOCK_UN) }
-
-func flockFile(file *os.File, how int) error {
-	raw, err := file.SyscallConn()
-	if err != nil {
-		return fmt.Errorf("lock %s: %w", file.Name(), err)
-	}
-	var opErr error
-	if ctlErr := raw.Control(func(fd uintptr) {
-		for {
-			opErr = unix.Flock(int(fd), how)
-			// A Go program takes signals constantly, so EINTR is routine.
-			if !errors.Is(opErr, unix.EINTR) {
-				return
-			}
-		}
-	}); ctlErr != nil {
-		return fmt.Errorf("lock %s: %w", file.Name(), ctlErr)
-	}
-	if errors.Is(opErr, unix.EWOULDBLOCK) || errors.Is(opErr, unix.EAGAIN) {
-		return errors.Join(ErrLockBusy, opErr)
-	}
-	return opErr
-}
-
-func pathOwnedByTrustedPrincipal(path string) (bool, error) {
-	id, err := pathIdentity(path, false)
-	if err != nil {
-		return false, err
-	}
-	return id.UID == 0 || ownedByCurrentUser(id), nil
-}
-
-func volumeRoot(string) string { return "/" }
-
-func pathComponents(absolute string) []string {
-	trimmed := strings.TrimPrefix(filepath.Clean(absolute), "/")
-	if trimmed == "" || trimmed == "." {
-		return nil
-	}
-	return strings.Split(trimmed, "/")
-}
-
 // restoreBlocking returns a descriptor opened nonblocking to blocking mode.
 func restoreBlocking(file *os.File) error { return unix.SetNonblock(int(file.Fd()), false) }
-
-// syncDirectoryPath flushes the directory at path.
-func syncDirectoryPath(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	if err := dir.Sync(); err != nil {
-		_ = dir.Close()
-		return err
-	}
-	return dir.Close()
-}
 
 // syncDir flushes a captured directory's metadata to stable storage.
 func syncDir(file *os.File) error { return file.Sync() }
@@ -486,4 +395,28 @@ func openFilesystemRoot() (*os.File, error) {
 func (d *Dir) ownedPrivately() (bool, error) {
 	id, err := d.CurrentIdentity()
 	return err == nil && ownedByCurrentUser(id) && id.Mode.Perm()&0o077 == 0, err
+}
+
+func pathIdentity(path string, follow bool) (Identity, error) {
+	stat := os.Lstat
+	if follow {
+		stat = os.Stat
+	}
+	info, err := stat(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	return FileInfoIdentity(info)
+}
+
+func syncDirectoryPath(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return err
+	}
+	return dir.Close()
 }

@@ -86,7 +86,7 @@ func (s *Store) Open(ctx context.Context) error {
 			return store.SanitizeDSNError(fmt.Errorf("create schema: %w", err), s.dsn)
 		}
 	}
-	if err := runMigrations(ctx, db); err != nil {
+	if err := sqlstore.RunMigrations(ctx, db, true, nil); err != nil {
 		_ = db.Close()
 		return store.SanitizeDSNError(fmt.Errorf("run migrations: %w", err), s.dsn)
 	}

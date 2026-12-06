@@ -1,7 +1,6 @@
 package factory
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -78,67 +77,11 @@ func (f *factoryCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag
 	return []artifact.Artifact{art}, diags, nil
 }
 
-// translateSkill produces skills/<name>/SKILL.md with YAML frontmatter
-// containing name, description, triggers, and any extra fields.
-func (f *factoryCompiler) translateSkill(s *ir.Skill, opts compile.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	fm := &compile.Frontmatter{}
-	fm.Set("name", s.Name())
-	fm.Set("description", s.Description)
-	if s.Triggers != nil {
-		fm.Set("triggers", s.Triggers)
-	}
-	if s.ArgumentHint != "" {
-		fm.Set("argument-hint", s.ArgumentHint)
-	}
-	if s.Model != "" {
-		fm.Set("model", s.Model)
-	}
-	if s.AllowedTools != nil {
-		fm.Set("allowed-tools", s.AllowedTools)
-	}
-	permissions := compile.SkillPermissionsValueWithExtra(s.Permissions.Allow, s.Permissions.Ask, s.Permissions.Deny, s.Permissions.Extra, s.PermissionsSet)
-	if permissions != nil {
-		fm.Set("permissions", permissions)
-	}
-	if s.Subagent != "" {
-		fm.Set("subagent", s.Subagent)
-	}
-	if s.Agent != "" {
-		fm.Set("agent", s.Agent)
-	}
-	canonical := compile.PresentFields(map[string]bool{
-		"name":          true,
-		"description":   true,
-		"triggers":      s.Triggers != nil,
-		"argument-hint": s.ArgumentHint != "",
-		"model":         s.Model != "",
-		"allowed-tools": s.AllowedTools != nil,
-		"permissions":   permissions != nil,
-		"subagent":      s.Subagent != "",
-		"agent":         s.Agent != "",
+func (f *factoryCompiler) translateSkill(s *ir.Skill, _ compile.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {
+	return compile.RenderSkillArtifact(s, compile.SkillRenderConfig{
+		Target:     mapping.TargetFactory,
+		PathPrefix: "skills/",
 	})
-	extraKeys, extraDiags := compile.ExtraKeys(s.Extra, canonical, mapping.TargetFactory, s.Name(), diag.SourceRef(s.Source))
-	extraDiags = append(compile.SupportFileDiagnostics(s, mapping.TargetFactory), extraDiags...)
-	for _, k := range extraKeys {
-		fm.Set(k, s.Extra[k])
-	}
-
-	frontmatter, err := fm.Render()
-	if err != nil {
-		return nil, nil, fmt.Errorf("factory: render skill frontmatter: %w", err)
-	}
-	content := frontmatter + s.Body
-
-	bodyArt := artifact.Artifact{
-		Path:  fmt.Sprintf("skills/%s/SKILL.md", s.Name()),
-		Bytes: []byte(content),
-	}
-
-	// Factory discovers skills by scanning the skills/ directory, not from
-	// plugin.json arrays. The plugin.json manifest is a simple identity file
-	// (name/description/version) owned by Factory — generating skill entries
-	// in it only causes collisions with Factory's own manifest.
-	return []artifact.Artifact{bodyArt}, extraDiags, nil
 }
 
 // translateCommand is the same as Claude: commands/<name>.md.
@@ -370,20 +313,10 @@ func (f *factoryCompiler) translateHook(h *ir.Hook, opts compile.Options) ([]art
 	fragment := map[string]any{
 		resolved.Event: []any{ruleGroup},
 	}
-	fragBytes, err := json.Marshal(fragment)
+	art, err := compile.JSONFragmentArtifact("hooks/hooks.json", "hooks.json", fragment, opts, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("factory: marshal hooks.json: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        "hooks/hooks.json",
-		Bytes:       fragBytes,
-		Fragment:    true,
-		FragmentKey: "hooks.json",
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
-
 	return []artifact.Artifact{art}, diags, nil
 }
 
@@ -402,19 +335,9 @@ func (f *factoryCompiler) translateMcpServer(m *ir.McpServer, opts compile.Optio
 			m.Name(): serverEntry,
 		},
 	}
-	fragBytes, err := json.Marshal(fragment)
+	art, err := compile.JSONFragmentArtifact("mcp.json", "mcp.json", fragment, opts, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("factory: marshal mcp.json: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        "mcp.json",
-		Bytes:       fragBytes,
-		Fragment:    true,
-		FragmentKey: "mcp.json",
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
-
 	return []artifact.Artifact{art}, diags, nil
 }

@@ -542,71 +542,68 @@ func (b *Base) leaseError(ctx context.Context, id store.JobID, sentinel error) e
 	return sentinel
 }
 
+func (b *Base) execAffected(ctx context.Context, query string, args ...any) (int64, error) {
+	res, err := b.Q.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (b *Base) execLeasedJob(ctx context.Context, id store.JobID, query string, args ...any) error {
+	n, err := b.execAffected(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return b.leaseError(ctx, id, store.ErrLeaseExpired)
+	}
+	return nil
+}
+
+func (b *Base) execObservationUpdate(ctx context.Context, id store.RegistryID, zeroErr error, query string, args ...any) error {
+	n, err := b.execAffected(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := b.GetRegistryObservation(ctx, id); err != nil {
+			return err
+		}
+		return zeroErr
+	}
+	return nil
+}
+
 func (b *Base) ExtendLease(ctx context.Context, id store.JobID, workerID string, d time.Duration) error {
 	return b.WithBaseTx(ctx, func(tx *Base) error {
 		now := time.Now().UTC()
 		nowMicro := timeToMicro(now)
-		res, err := tx.Q.ExecContext(ctx,
+		return tx.execLeasedJob(ctx, id,
 			`UPDATE jobs SET lease_until=$1, updated_at=$2
 			 WHERE id=$3 AND worker_id=$4 AND status=$5 AND lease_until > $6`,
-			timeToMicro(now.Add(d)), nowMicro, id, workerID, store.JobStatusLeased, nowMicro,
-		)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return tx.leaseError(ctx, id, store.ErrLeaseExpired)
-		}
-		return nil
+			timeToMicro(now.Add(d)), nowMicro, id, workerID, store.JobStatusLeased, nowMicro)
 	})
 }
 
 func (b *Base) ReleaseJob(ctx context.Context, id store.JobID, workerID string) error {
 	return b.WithBaseTx(ctx, func(tx *Base) error {
 		nowMicro := timeToMicro(time.Now().UTC())
-		res, err := tx.Q.ExecContext(ctx,
+		return tx.execLeasedJob(ctx, id,
 			`UPDATE jobs SET status=$1, worker_id=NULL, lease_until=NULL,
 			     attempt=CASE WHEN attempt > 0 THEN attempt-1 ELSE 0 END, updated_at=$2
 			 WHERE id=$3 AND worker_id=$4 AND status=$5 AND lease_until > $6`,
-			store.JobStatusPending, nowMicro, id, workerID, store.JobStatusLeased, nowMicro,
-		)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return tx.leaseError(ctx, id, store.ErrLeaseExpired)
-		}
-		return nil
+			store.JobStatusPending, nowMicro, id, workerID, store.JobStatusLeased, nowMicro)
 	})
 }
 
 func (b *Base) CompleteJob(ctx context.Context, id store.JobID, workerID string) error {
 	return b.WithBaseTx(ctx, func(tx *Base) error {
 		nowMicro := timeToMicro(time.Now().UTC())
-		res, err := tx.Q.ExecContext(ctx,
+		return tx.execLeasedJob(ctx, id,
 			`UPDATE jobs SET status=$1, worker_id=NULL, lease_until=NULL, updated_at=$2
 			 WHERE id=$3 AND worker_id=$4 AND status=$5 AND lease_until > $6`,
-			store.JobStatusCompleted, nowMicro, id, workerID, store.JobStatusLeased, nowMicro,
-		)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return tx.leaseError(ctx, id, store.ErrLeaseExpired)
-		}
-		return nil
+			store.JobStatusCompleted, nowMicro, id, workerID, store.JobStatusLeased, nowMicro)
 	})
 }
 
@@ -618,21 +615,12 @@ func (b *Base) FailJob(ctx context.Context, id store.JobID, workerID string, bac
 		if backoff > 0 {
 			retryAt = timeToMicro(now.Add(backoff))
 		}
-		res, err := tx.Q.ExecContext(ctx,
+		if err := tx.execLeasedJob(ctx, id,
 			`UPDATE jobs SET status=$1, worker_id=NULL, lease_until=$2, backoff=$3, updated_at=$4
 			 WHERE id=$5 AND worker_id=$6 AND status=$7 AND lease_until > $8`,
 			store.JobStatusFailed, retryAt, int64(backoff), nowMicro,
-			id, workerID, store.JobStatusLeased, nowMicro,
-		)
-		if err != nil {
+			id, workerID, store.JobStatusLeased, nowMicro); err != nil {
 			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return tx.leaseError(ctx, id, store.ErrLeaseExpired)
 		}
 		job, err := tx.GetJob(ctx, id)
 		if err != nil {
@@ -727,7 +715,9 @@ func (b *Base) GetRegistryObservation(ctx context.Context, id store.RegistryID) 
 func (b *Base) UpdateRegistryObservation(ctx context.Context, expectedVersion uint64, next store.RegistryObservation) (store.RegistryObservation, error) {
 	var updated store.RegistryObservation
 	err := b.WithBaseTx(ctx, func(tx *Base) error {
-		result, err := tx.Q.ExecContext(ctx, `UPDATE registry_observations SET
+		if err := tx.execObservationUpdate(ctx, next.RegistryID,
+			fmt.Errorf("%w: registry observation %q changed", store.ErrConflict, next.RegistryID),
+			`UPDATE registry_observations SET
 			version=version+1, observed_commit=$1, observed_at=$2, probe_status=$3, probe_error=$4,
 			next_probe_at=$5, next_reconcile_at=$6, consecutive_probe_failures=$7, desired_commit=$8,
 			desired_generation=$9, successful_commit=$10, successful_generation=$11, last_successful_index_at=$12
@@ -735,22 +725,10 @@ func (b *Base) UpdateRegistryObservation(ctx context.Context, expectedVersion ui
 			next.ObservedCommit, timeToMicro(next.ObservedAt), next.ProbeStatus, next.ProbeError,
 			timeToMicro(next.NextProbeAt), timeToMicro(next.NextReconcileAt), next.ConsecutiveProbeFailures,
 			next.DesiredCommit, next.DesiredGeneration, next.SuccessfulCommit, next.SuccessfulGeneration,
-			timeToMicro(next.LastSuccessfulIndexAt), next.RegistryID, expectedVersion)
-		if err != nil {
+			timeToMicro(next.LastSuccessfulIndexAt), next.RegistryID, expectedVersion); err != nil {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := tx.GetRegistryObservation(ctx, next.RegistryID); errors.Is(err, store.ErrNotFound) {
-				return err
-			} else if err != nil {
-				return err
-			}
-			return fmt.Errorf("%w: registry observation %q changed", store.ErrConflict, next.RegistryID)
-		}
+		var err error
 		updated, err = tx.GetRegistryObservation(ctx, next.RegistryID)
 		return err
 	})
@@ -759,11 +737,7 @@ func (b *Base) UpdateRegistryObservation(ctx context.Context, expectedVersion ui
 
 func (b *Base) DeleteRegistryObservation(ctx context.Context, id store.RegistryID) error {
 	return b.WithBaseTx(ctx, func(tx *Base) error {
-		result, err := tx.Q.ExecContext(ctx, `DELETE FROM registry_observations WHERE registry_id=$1`, id)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
+		n, err := tx.execAffected(ctx, `DELETE FROM registry_observations WHERE registry_id=$1`, id)
 		if err != nil {
 			return err
 		}
@@ -811,31 +785,18 @@ func (b *Base) AcquireRegistryLease(ctx context.Context, id store.RegistryID, ow
 			return fmt.Errorf("registry lease requires owner and positive ttl")
 		}
 		now := time.Now().UTC()
-		result, err := tx.Q.ExecContext(ctx, `UPDATE registry_observations SET
+		if err := tx.execObservationUpdate(ctx, id, fmt.Errorf("%w: registry lease held for %q", store.ErrConflict, id),
+			`UPDATE registry_observations SET
 			version=version+1, work_lease_owner=$1, work_lease_epoch=work_lease_epoch+1, work_lease_until=$2
 			WHERE registry_id=$3 AND (work_lease_owner='' OR work_lease_until<=$4)`,
-			owner, timeToMicro(now.Add(ttl)), id, timeToMicro(now))
-		if err != nil {
+			owner, timeToMicro(now.Add(ttl)), id, timeToMicro(now)); err != nil {
 			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := tx.GetRegistryObservation(ctx, id); errors.Is(err, store.ErrNotFound) {
-				return err
-			} else if err != nil {
-				return err
-			}
-			return fmt.Errorf("%w: registry lease held for %q", store.ErrConflict, id)
 		}
 		obs, err := tx.GetRegistryObservation(ctx, id)
-		if err != nil {
-			return err
+		if err == nil {
+			lease = sharedobservation.Lease(obs)
 		}
-		lease = sharedobservation.Lease(obs)
-		return nil
+		return err
 	})
 	return lease, err
 }
@@ -847,57 +808,29 @@ func (b *Base) RenewRegistryLease(ctx context.Context, id store.RegistryID, leas
 			return store.ErrLeaseExpired
 		}
 		now := time.Now().UTC()
-		result, err := tx.Q.ExecContext(ctx, `UPDATE registry_observations SET
+		if err := tx.execObservationUpdate(ctx, id, store.ErrLeaseExpired,
+			`UPDATE registry_observations SET
 			version=version+1, work_lease_epoch=work_lease_epoch+1, work_lease_until=$1
 			WHERE registry_id=$2 AND work_lease_owner=$3 AND work_lease_epoch=$4 AND work_lease_until>$5`,
-			timeToMicro(now.Add(ttl)), id, lease.Owner, lease.Epoch, timeToMicro(now))
-		if err != nil {
+			timeToMicro(now.Add(ttl)), id, lease.Owner, lease.Epoch, timeToMicro(now)); err != nil {
 			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := tx.GetRegistryObservation(ctx, id); errors.Is(err, store.ErrNotFound) {
-				return err
-			} else if err != nil {
-				return err
-			}
-			return store.ErrLeaseExpired
 		}
 		obs, err := tx.GetRegistryObservation(ctx, id)
-		if err != nil {
-			return err
+		if err == nil {
+			renewed = sharedobservation.Lease(obs)
 		}
-		renewed = sharedobservation.Lease(obs)
-		return nil
+		return err
 	})
 	return renewed, err
 }
 
 func (b *Base) ReleaseRegistryLease(ctx context.Context, id store.RegistryID, lease store.RegistryLease) error {
 	return b.WithBaseTx(ctx, func(tx *Base) error {
-		result, err := tx.Q.ExecContext(ctx, `UPDATE registry_observations SET
+		return tx.execObservationUpdate(ctx, id, store.ErrLeaseExpired,
+			`UPDATE registry_observations SET
 			version=version+1, work_lease_owner='', work_lease_until=0
 			WHERE registry_id=$1 AND work_lease_owner=$2 AND work_lease_epoch=$3 AND work_lease_until>$4`,
 			id, lease.Owner, lease.Epoch, timeToMicro(time.Now().UTC()))
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := tx.GetRegistryObservation(ctx, id); errors.Is(err, store.ErrNotFound) {
-				return err
-			} else if err != nil {
-				return err
-			}
-			return store.ErrLeaseExpired
-		}
-		return nil
 	})
 }
 

@@ -83,7 +83,7 @@ func (s *Store) Open(ctx context.Context) error {
 		},
 	}
 
-	if err := runMigrations(ctx, db); err != nil {
+	if err := sqlstore.RunMigrations(ctx, db, false, beginMigrationTx); err != nil {
 		_ = db.Close()
 		return store.SanitizeDSNError(fmt.Errorf("run migrations: %w", err), s.path)
 	}
