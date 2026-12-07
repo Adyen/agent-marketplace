@@ -21,11 +21,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -6576,8 +6578,95 @@ func prepareSkillLinkCaches(links []skillLink, dryRun bool) error {
 	if dryRun {
 		return nil
 	}
+	if len(links) <= 1 || skillLinkCacheCompareHook != nil || supportStageCopyHook != nil || supportStageCleanupHook != nil {
+		for _, link := range links {
+			if err := prepareSkillLinkCache(link); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Only run concurrently when every link targets a distinct cache directory.
+	seenDirs := make(map[string]struct{}, len(links))
+	distinct := true
 	for _, link := range links {
-		if err := prepareSkillLinkCache(link); err != nil {
+		if len(link.artifacts) == 0 {
+			continue
+		}
+		dir := link.cacheDir
+		if dir == "" {
+			dir = link.target
+		}
+		if _, dup := seenDirs[dir]; dup {
+			distinct = false
+			break
+		}
+		seenDirs[dir] = struct{}{}
+	}
+	if !distinct {
+		for _, link := range links {
+			if err := prepareSkillLinkCache(link); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Pre-capture each distinct base directory (e.g. ~/.cache/.../compiled/<target>)
+	// once so workers open each link's <hash> parent with one openat instead of
+	// walking from "/" for every link.
+	baseDirs := make(map[string]*fsboundary.Dir)
+	defer func() {
+		for _, dir := range baseDirs {
+			_ = dir.Close()
+		}
+	}()
+	for _, link := range links {
+		if len(link.artifacts) == 0 {
+			continue
+		}
+		cacheDir := link.cacheDir
+		if cacheDir == "" {
+			cacheDir = link.target
+		}
+		absDir, err := filepath.Abs(cacheDir)
+		if err != nil {
+			continue
+		}
+		basePath := filepath.Dir(filepath.Dir(absDir))
+		if _, exists := baseDirs[basePath]; exists {
+			continue
+		}
+		captured, err := harness.CaptureDestinationPath(true, "", basePath, basePath, ".", true)
+		if err == nil {
+			baseDirs[basePath] = captured
+		}
+	}
+	workers := min(max(runtime.GOMAXPROCS(0), 1), len(links), 12)
+	errs := make([]error, len(links))
+	var failed atomic.Bool
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				if failed.Load() {
+					return
+				}
+				i := int(next.Add(1) - 1)
+				if i >= len(links) {
+					return
+				}
+				if err := prepareSkillLinkCacheWithBase(links[i], baseDirs); err != nil {
+					errs[i] = err
+					failed.Store(true)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
 			return err
 		}
 	}
@@ -6684,6 +6773,10 @@ func removeCapturedDirectoryContents(dir *fsboundary.Dir) (err error) {
 }
 
 func prepareSkillLinkCache(link skillLink) (err error) {
+	return prepareSkillLinkCacheWithBase(link, nil)
+}
+
+func prepareSkillLinkCacheWithBase(link skillLink, baseDirs map[string]*fsboundary.Dir) (err error) {
 	if len(link.artifacts) == 0 {
 		return nil
 	}
@@ -6696,7 +6789,13 @@ func prepareSkillLinkCache(link skillLink) (err error) {
 		return err
 	}
 	parentPath := filepath.Dir(cacheDir)
-	parent, err := harness.CaptureDestinationPath(true, "", parentPath, parentPath, ".", true)
+	baseDir := baseDirs[filepath.Dir(parentPath)]
+	var parent *fsboundary.Dir
+	if baseDir != nil {
+		parent, err = baseDir.EnsurePath(filepath.Base(parentPath))
+	} else {
+		parent, err = harness.CaptureDestinationPath(true, "", parentPath, parentPath, ".", true)
+	}
 	if err != nil {
 		return err
 	}
@@ -6716,15 +6815,21 @@ func prepareSkillLinkCache(link skillLink) (err error) {
 	}()
 	namespace := &destinationBoundary{capturedRoot: parent, capturedRootPath: parentPath}
 	slog.Debug("cache namespace admitted", "path", parentPath, "phase", "cache-namespace")
-	if err := namespace.directory(parentPath, false); err != nil {
-		return err
-	}
 	cacheName := filepath.Base(cacheDir)
 	if compared, current := skillLinkCacheCurrent(link, parent, native, cacheName); current {
 		if skillLinkCacheCompareHook != nil {
 			skillLinkCacheCompareHook(cacheDir)
 		}
-		if namespace.directory(parentPath, false) == nil && cacheGenerationUnchanged(native, cacheName, compared) {
+		parentStillSame := false
+		if baseDir != nil {
+			if fresh, openErr := baseDir.OpenPath(filepath.Base(parentPath)); openErr == nil {
+				parentStillSame = fresh.Identity().SameObject(parent.Identity())
+				_ = fresh.Close()
+			}
+		} else {
+			parentStillSame = namespace.directory(parentPath, false) == nil
+		}
+		if parentStillSame && cacheGenerationUnchanged(native, cacheName, compared) {
 			slog.Debug("skill link cache already current", "path", cacheDir, "phase", "cache-current")
 			return nil
 		}
@@ -6815,7 +6920,7 @@ func skillLinkCacheCurrent(link skillLink, parent *fsboundary.Dir, native *os.Ro
 		return fsboundary.Identity{}, false
 	}
 	h := sha256.New()
-	if err := writePortableDigestEntry(h, parent, name, ""); err != nil {
+	if err := writePortableDigestEntryWithRoot(h, parent, native, name, ""); err != nil {
 		return compared, false
 	}
 	desired, support, err := portableSkillVirtualDigestWithSupport(link)
@@ -7147,6 +7252,7 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		}
 	}
 
+	var pendingDryRunChecks []string
 	for name, targetPath := range desired {
 		linkPath := filepath.Join(skillsDir, name)
 		manifestPath := filepath.ToSlash(filepath.Join(reportPrefix, name))
@@ -7213,17 +7319,11 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		}
 		if result.alreadySynced {
 			if dryRun {
-				changed, err := linkedCacheChanged(linkMeta[name])
-				if err != nil {
-					return report, err
-				}
-				if changed {
-					report.Written = append(report.Written, name)
-					continue
-				}
+				pendingDryRunChecks = append(pendingDryRunChecks, name)
+				continue
 			}
 			report.Skipped = append(report.Skipped, name)
-			if state != nil && !dryRun {
+			if state != nil {
 				state.remove(target, manifestPath)
 			}
 			continue
@@ -7231,6 +7331,53 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		report.Written = append(report.Written, name)
 		if state != nil && !dryRun {
 			state.remove(target, manifestPath)
+		}
+	}
+	if len(pendingDryRunChecks) > 0 {
+		sort.Strings(pendingDryRunChecks)
+		type checkResult struct {
+			changed bool
+			err     error
+		}
+		results := make([]checkResult, len(pendingDryRunChecks))
+		if len(pendingDryRunChecks) == 1 {
+			changed, err := linkedCacheChanged(linkMeta[pendingDryRunChecks[0]])
+			results[0] = checkResult{changed: changed, err: err}
+		} else {
+			workers := min(max(runtime.GOMAXPROCS(0), 1), len(pendingDryRunChecks), 12)
+			var failed atomic.Bool
+			var next atomic.Int64
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Go(func() {
+					for {
+						if failed.Load() {
+							return
+						}
+						i := int(next.Add(1) - 1)
+						if i >= len(pendingDryRunChecks) {
+							return
+						}
+						changed, err := linkedCacheChanged(linkMeta[pendingDryRunChecks[i]])
+						results[i] = checkResult{changed: changed, err: err}
+						if err != nil {
+							failed.Store(true)
+							return
+						}
+					}
+				})
+			}
+			wg.Wait()
+		}
+		for i, name := range pendingDryRunChecks {
+			if results[i].err != nil {
+				return report, results[i].err
+			}
+			if results[i].changed {
+				report.Written = append(report.Written, name)
+			} else {
+				report.Skipped = append(report.Skipped, name)
+			}
 		}
 	}
 

@@ -47,6 +47,70 @@ func nearestGitMarker(dir string) (string, error) {
 	}
 }
 
+func probeGitRootLocal(dir, markerRoot string) (string, bool, bool) {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" || os.Getenv("GIT_CEILING_DIRECTORIES") != "" {
+		return "", false, false
+	}
+	if markerRoot == "" {
+		// No .git marker in any ancestor. If dir is not inside a bare repo
+		// (no HEAD file), it cannot be inside a Git worktree.
+		if _, err := os.Lstat(filepath.Join(dir, "HEAD")); errors.Is(err, os.ErrNotExist) {
+			return "", true, true
+		}
+		return "", false, false
+	}
+	gitDir := filepath.Join(markerRoot, ".git")
+	// Reject if dir is inside the .git directory itself.
+	if rel, err := filepath.Rel(gitDir, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false, false
+	}
+	info, err := os.Lstat(gitDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", false, false
+	}
+	if objInfo, err := os.Lstat(filepath.Join(gitDir, "objects")); err != nil || !objInfo.IsDir() {
+		return "", false, false
+	}
+	if refInfo, err := os.Lstat(filepath.Join(gitDir, "refs")); err != nil || !refInfo.IsDir() {
+		return "", false, false
+	}
+	headBytes, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil || len(headBytes) == 0 || len(headBytes) > 4096 {
+		return "", false, false
+	}
+	headLine := strings.TrimSuffix(string(headBytes), "\n")
+	headLine = strings.TrimSuffix(headLine, "\r")
+	validHead := false
+	if ref, ok := strings.CutPrefix(headLine, "ref: "); ok {
+		validHead = strings.HasPrefix(ref, "refs/") && !strings.ContainsAny(ref, " \t\r\n")
+	} else if len(headLine) == 40 || len(headLine) == 64 {
+		validHead = true
+		for _, c := range headLine {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				validHead = false
+				break
+			}
+		}
+	}
+	if !validHead {
+		return "", false, false
+	}
+	if cfgBytes, err := os.ReadFile(filepath.Join(gitDir, "config")); err == nil {
+		lower := strings.ToLower(string(cfgBytes))
+		if strings.Contains(lower, "bare") || strings.Contains(lower, "worktree") {
+			// Fall back to git rev-parse when bare=true or core.worktree might override.
+			if strings.Contains(lower, "bare = true") || strings.Contains(lower, "bare=true") || strings.Contains(lower, "worktree") {
+				return "", false, false
+			}
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(markerRoot)
+	if err != nil {
+		return "", false, false
+	}
+	return filepath.Clean(resolved), true, true
+}
+
 func probeGitRoot(dir string) (string, bool) {
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return "", true
@@ -55,6 +119,9 @@ func probeGitRoot(dir string) (string, bool) {
 	if markerErr != nil {
 		slog.Warn("git root probe failed", "dir", dir, "reason", "git_marker", "error", markerErr)
 		return "", false
+	}
+	if root, valid, handled := probeGitRootLocal(dir, markerRoot); handled {
+		return root, valid
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

@@ -1590,6 +1590,10 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		// exact instead of tracking the ref.
 		if ok && !upgrade && hasFormat {
 			job.pinned = &locked
+		} else if ok && upgrade && !hasFormat {
+			lockedCopy := locked
+			job.existing = &lockedCopy
+			job.rootRequirements = rootRequirements
 		}
 		acquisitions = append(acquisitions, job)
 	}
@@ -1601,7 +1605,7 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		acquired = make([]AcquiredRegistry, len(acquisitions))
 		err := runRegistryJobs(len(acquisitions), func(i int) error {
 			job := acquisitions[i]
-			result, err := AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, job.pinned)
+			result, err := acquireLockedRegistryJob(ctx, job)
 			acquired[i] = result
 			return err
 		})
@@ -1668,8 +1672,46 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 }
 
 type registryAcquireJob struct {
-	group  remoteGroup
-	pinned *lockfile.GitRegistry
+	group            remoteGroup
+	pinned           *lockfile.GitRegistry
+	existing         *lockfile.GitRegistry
+	rootRequirements []lockfile.GitRootRequirement
+}
+
+func acquireLockedRegistryJob(ctx context.Context, job registryAcquireJob) (AcquiredRegistry, error) {
+	if job.pinned == nil && job.existing != nil {
+		if existingOID, err := cache.ParseGitOID(job.existing.Commit.String()); err == nil {
+			resolved, err := cache.ResolveExactGitRefWithHintContext(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, existingOID)
+			if err != nil {
+				return AcquiredRegistry{}, fmt.Errorf("resolve exact Git ref %s@%s: %w", job.group.canonical, job.group.ref, err)
+			}
+			if resolved.String() == existingOID.String() {
+				if projected, matches := lockfile.ProjectGitRoots(job.existing.Roots, job.rootRequirements); matches {
+					currentSchema := true
+					for _, root := range projected {
+						if root.RevisionSchema != lockfile.CurrentRevisionSchema {
+							currentSchema = false
+							break
+						}
+					}
+					if currentSchema {
+						reused := *job.existing
+						reused.Roots = projected
+						return AcquiredRegistry{Registry: reused, OID: resolved}, nil
+					}
+				}
+			}
+			// The ref resolved to a different commit or needs root rebuild:
+			// reuse the already-resolved commit OID without fetching again.
+			commit, err := lockfile.ParseGitOID(resolved.String())
+			if err != nil {
+				return AcquiredRegistry{}, err
+			}
+			pinned := lockfile.GitRegistry{URL: job.group.canonical, Ref: job.group.ref, Commit: commit}
+			return AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, &pinned)
+		}
+	}
+	return AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, job.pinned)
 }
 
 type AcquiredRegistry struct {
