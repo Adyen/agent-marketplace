@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,13 +106,25 @@ func TestServeReindex(t *testing.T) {
 	env.AssertFileExists("/workspace/blobs")
 }
 
-// spec: marketplace-publication/reindex-publishes-valid-content-beside-an-unsupported-external-member
-func TestServeReindexSkipsExternalCollections(t *testing.T) {
+// spec: marketplace-publication/reindex-publishes-valid-content-beside-invalid-resources
+func TestServeReindexSkipsInvalidResources(t *testing.T) {
+	const invalidYAMLMarker = "private-invalid-yaml-marker"
 	env, _ := newServeReindexEnvWithFiles(t, map[string]string{
 		".agents/collections/external-registry/COLLECTION.yaml": "name: external-registry\nresources:\n  - name: review\n    registry: https://example.invalid/other.git\n",
 		".agents/collections/external-ref/COLLECTION.yaml":      "name: external-ref\nresources:\n  - name: review\n    ref: another-branch\n",
-		".agents/collections/parent/COLLECTION.yaml":            "name: parent\nincludes:\n  - name: external-registry\n",
+		".agents/collections/parent-external/COLLECTION.yaml":   "name: parent-external\nincludes:\n  - name: external-registry\n",
+		".agents/collections/missing-member/COLLECTION.yaml":    "name: missing-member\nresources:\n  - name: absent-skill\n",
+		".agents/collections/missing-child/COLLECTION.yaml":     "name: missing-child\nincludes:\n  - name: absent-collection\n",
+		".agents/collections/cycle-a/COLLECTION.yaml":           "name: cycle-a\nincludes:\n  - name: cycle-b\n",
+		".agents/collections/cycle-b/COLLECTION.yaml":           "name: cycle-b\nincludes:\n  - name: cycle-a\n",
+		".agents/collections/parent-cycle/COLLECTION.yaml":      "name: parent-cycle\nincludes:\n  - name: cycle-a\n",
+		".agents/collections/malformed-yaml/COLLECTION.yaml":    "name: malformed-yaml\nresources: " + invalidYAMLMarker + "\n",
+		".agents/collections/parent-malformed/COLLECTION.yaml":  "name: parent-malformed\nincludes:\n  - name: malformed-yaml\n",
+		".agents/collections/unsupported-kind/COLLECTION.yaml":  "name: unsupported-kind\nresources:\n  - name: review\n  - name: review\n    kind: not-a-resource-kind\n",
+		".agents/collections/empty-collection/COLLECTION.yaml":  "name: empty-collection\n",
+		".agents/collections/duplicate-member/COLLECTION.yaml":  "name: duplicate-member\nresources:\n  - name: review\n  - name: review\n",
 		".agents/collections/local/COLLECTION.yaml":             "name: local\nresources:\n  - name: review\n",
+		".agents/skills/malformed/SKILL.md":                     "---\nname: malformed\nmetadata: [\n---\n\nMalformed skill\n",
 	})
 
 	r := env.RunAM("--debug", "serve", "reindex", "--config", "marketplace.yaml", "serve-source")
@@ -129,12 +142,97 @@ func TestServeReindexSkipsExternalCollections(t *testing.T) {
 	if _, err := metadata.GetLatestResourceRevision(t.Context(), coordinate); err != nil {
 		t.Fatalf("load independent collection revision: %v", err)
 	}
-	for _, name := range []string{"external-registry", "external-ref", "parent"} {
+	for _, name := range []string{
+		"external-registry", "external-ref", "parent-external",
+		"missing-member", "missing-child", "cycle-a", "cycle-b", "parent-cycle",
+		"malformed-yaml", "parent-malformed", "unsupported-kind", "empty-collection", "duplicate-member",
+	} {
 		coordinate.Name = name
 		if _, err := metadata.GetLatestResourceRevision(t.Context(), coordinate); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("collection %s: got %v, want not found", name, err)
 		}
 		env.AssertOutputContains(r, "code=marketplace.ingest.invalid-collection registry=src-serve collection="+name)
+	}
+	env.AssertOutputNotContains(r, invalidYAMLMarker)
+	coordinate.Kind, coordinate.Name = "skill", "malformed"
+	if _, err := metadata.GetLatestResourceRevision(t.Context(), coordinate); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("malformed skill: got %v, want not found", err)
+	}
+	env.AssertOutputContains(r, "code=ingest.factory.load-skill-failed")
+	env.AssertOutputContains(r, "skills/malformed")
+}
+
+// spec: marketplace-publication/no-valid-resources-preserves-publication
+func TestServeReindexAllInvalidPreservesPublication(t *testing.T) {
+	env := newServeReindexEnv(t)
+	if r := env.RunAM("serve", "reindex", "--config", "marketplace.yaml", "serve-source"); r.ExitCode != 0 {
+		t.Fatalf("initial serve reindex exited %d:\n%s", r.ExitCode, r.Combined)
+	}
+
+	coordinate := store.ResourceCoordinate{Marketplace: "e2e-serve-mp", Registry: "src-serve", Kind: "skill", Name: "review"}
+	metadata := openServeMetadata(t, env)
+	baselineHistory, err := metadata.RegistryHistory(t.Context(), "src-serve")
+	if err != nil {
+		_ = metadata.Close()
+		t.Fatalf("load baseline registry history: %v", err)
+	}
+	if len(baselineHistory) != 1 {
+		_ = metadata.Close()
+		t.Fatalf("baseline registry history has %d occurrences, want 1", len(baselineHistory))
+	}
+	baselineSkill, err := metadata.GetLatestResourceRevision(t.Context(), coordinate)
+	if err != nil {
+		_ = metadata.Close()
+		t.Fatalf("load baseline skill revision: %v", err)
+	}
+	if err := metadata.Close(); err != nil {
+		t.Fatalf("close Marketplace metadata store: %v", err)
+	}
+
+	clone := env.Exec("git", "clone", filepath.Join(env.repos, "serve-reg.git"), "all-invalid-source")
+	if clone.ExitCode != 0 {
+		t.Fatalf("git clone exited %d:\n%s", clone.ExitCode, clone.Combined)
+	}
+	env.WriteFile("/workspace/all-invalid-source/.agents/skills/review/SKILL.md", "---\nname: [invalid\n---\n")
+	env.WriteFile("/workspace/all-invalid-source/.agents/collections/defaults/COLLECTION.yaml", "name: defaults\nresources:\n  - name: absent\n")
+	stage := env.Exec("git", "-C", "all-invalid-source", "add", ".agents/skills/review/SKILL.md", ".agents/collections/defaults/COLLECTION.yaml")
+	if stage.ExitCode != 0 {
+		t.Fatalf("git add exited %d:\n%s", stage.ExitCode, stage.Combined)
+	}
+	commit := env.Exec("git", "-C", "all-invalid-source", "-c", "user.name=E2E Test", "-c", "user.email=e2e@test.local", "commit", "-q", "-m", "make source invalid")
+	if commit.ExitCode != 0 {
+		t.Fatalf("git commit exited %d:\n%s", commit.ExitCode, commit.Combined)
+	}
+	push := env.Exec("git", "-C", "all-invalid-source", "push", "origin", "main")
+	if push.ExitCode != 0 {
+		t.Fatalf("git push to local fixture exited %d:\n%s", push.ExitCode, push.Combined)
+	}
+
+	r := env.RunAM("--debug", "serve", "reindex", "--config", "marketplace.yaml", "serve-source")
+	if r.ExitCode == 0 {
+		t.Fatalf("serve reindex unexpectedly accepted an all-invalid source:\n%s", r.Combined)
+	}
+	env.AssertOutputContains(r, "no valid resources remain")
+	env.AssertOutputContains(r, "code=marketplace.ingest.invalid-collection registry=src-serve collection=defaults")
+
+	metadata = openServeMetadata(t, env)
+	defer func() { _ = metadata.Close() }()
+	currentHistory, err := metadata.RegistryHistory(t.Context(), "src-serve")
+	if err != nil {
+		t.Fatalf("load current registry history: %v", err)
+	}
+	if len(currentHistory) != len(baselineHistory) {
+		t.Fatalf("registry history changed from %d to %d occurrences after all-invalid reindex", len(baselineHistory), len(currentHistory))
+	}
+	if !currentHistory[0].Equal(baselineHistory[0]) {
+		t.Fatalf("current registry occurrence changed from %+v to %+v after all-invalid reindex", baselineHistory[0], currentHistory[0])
+	}
+	currentSkill, err := metadata.GetLatestResourceRevision(t.Context(), coordinate)
+	if err != nil {
+		t.Fatalf("load skill revision after all-invalid reindex: %v", err)
+	}
+	if currentSkill.ContentDigest != baselineSkill.ContentDigest {
+		t.Fatalf("skill revision changed from %q to %q after all-invalid reindex", baselineSkill.ContentDigest, currentSkill.ContentDigest)
 	}
 }
 
