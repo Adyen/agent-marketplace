@@ -6,17 +6,17 @@ import (
 	"strings"
 )
 
-// TargetProfileKind is the virtual Marketplace kind for target profiles.
-const TargetProfileKind = "target-profile"
+// TargetProfileKind is the virtual Marketplace kind for adapters.
+const TargetProfileKind = "adapter"
 
-// PlaceKindDisplayFormat is the human-facing syntax for a scoped place kind.
-const PlaceKindDisplayFormat = "<target-id>.<local-kind>"
+// PlaceKindDisplayFormat is the human-facing syntax for a scoped adapter kind.
+const PlaceKindDisplayFormat = "<adapter-id>.<local-kind>"
 
-// PlacePackageInspectionPath is the canonical inspection path for a place package.
-const PlacePackageInspectionPath = "PLACE-PACKAGE.json"
+// PlacePackageInspectionPath is the canonical inspection path for an adapter resource.
+const PlacePackageInspectionPath = "ADAPTER-RESOURCE.json"
 
-// TargetProfileInspectionPath is the canonical inspection path for a target profile.
-const TargetProfileInspectionPath = "TARGET-PROFILE.yaml"
+// TargetProfileInspectionPath is the canonical inspection path for an adapter.
+const TargetProfileInspectionPath = "ADAPTER.yaml"
 
 var encodedPathSeparator = regexp.MustCompile("(?i)%(25)*(2f|5c)")
 var ownershipToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)

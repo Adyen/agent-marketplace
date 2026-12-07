@@ -90,7 +90,7 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		)
 		if err != nil {
 			view.Targets = append(view.Targets, PlaceTargetView{
-				TargetID: targetID, Enabled: true, ApprovalStatus: "profile unavailable",
+				TargetID: targetID, Enabled: true, ApprovalStatus: "adapter unavailable",
 			})
 			warnings = append(warnings, fmt.Errorf("target.place.profile-unavailable: target %s: %w", targetID, err))
 			continue
@@ -98,7 +98,7 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 		profile, parseErr := targetprofile.Parse(raw, identity)
 		if parseErr != nil {
 			view.Targets = append(view.Targets, PlaceTargetView{
-				TargetID: targetID, Enabled: true, ApprovalStatus: "profile unavailable",
+				TargetID: targetID, Enabled: true, ApprovalStatus: "adapter unavailable",
 			})
 			warnings = append(warnings, fmt.Errorf("target.place.profile-unavailable: target %s: %w", targetID, parseErr))
 			continue
@@ -114,10 +114,10 @@ func InspectDeployedPlaceView(ctx context.Context, resolved ResolveResult) (Depl
 			warnings = append(warnings, fmt.Errorf("target.place.root-unavailable: target %s: %w", targetID, rootErr))
 			continue
 		}
-		approval := "pending-approval"
+		approval := "pending-trust"
 		binding, bindErr := resolvePlaceApprovalBinding(profile, identity, environment)
 		if bindErr == nil && targetprofile.RequireApproval(binding) == nil {
-			approval = "approved"
+			approval = "trusted"
 			approvedRoots[targetID] = root
 			profileByTarget[targetID] = identity
 			approvedProfiles[identity] = append([]byte(nil), raw...)
@@ -316,10 +316,10 @@ func InspectDeployedPlaceStatus(ctx context.Context, resolved ResolveResult) ([]
 			warnings = append(warnings, warn(targetID, err))
 			continue
 		}
-		approvalStatus := "pending-approval"
+		approvalStatus := "pending-trust"
 		if binding, bindErr := resolvePlaceApprovalBinding(profile, identity, environment); bindErr == nil {
 			if approveErr := targetprofile.RequireApproval(binding); approveErr == nil {
-				approvalStatus = "approved"
+				approvalStatus = "trusted"
 			}
 		}
 		targetRows, err := inspectDeployedPlaceStatusTarget(

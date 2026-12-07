@@ -622,112 +622,132 @@ The output reports `Removed <n> managed artifact(s)` (or `Would remove ...` with
 
 Unreadable configuration does not stop the teardown. The command prints a warning, assumes the default materialization mode, and notes that output created in another mode may remain.
 
-## `target`
+## `adapter`
 
-Manage local approval receipts for exact deployed target profiles.
+Manage local trust receipts and lifecycle for desktop app adapters.
 
-`target list` and `target show` read local configuration, deployed locks, cached profile bytes, and approval receipts only. They never fetch registries, resolve packages, write state or locks, or run host commands.
+`adapter list` and `adapter show` read local configuration, deployed locks, cached adapter bytes, and trust receipts only. They never fetch registries, resolve resources, write state or locks, or run host commands.
 
-### `target list`
+### `adapter list`
 
-Lists built-in and configured target profiles from shipped definitions and already-deployed local lock/cache evidence:
+Lists built-in and configured adapters from shipped definitions and already-deployed local lock/cache evidence:
 
 ```text
-agent-marketplace target list [--json]
+agent-marketplace adapter list [--json]
 ```
 
-The table shows target ID, source, revision digest, and local status. A configured target is marked enabled when it appears in the effective place-target selection; approval status is reported separately. Built-ins remain visible alongside a configured profile with the same target ID. `--json` emits summary records without profile definitions.
+The table shows adapter ID, source, revision digest, selected resource count, and local status. A configured adapter is marked enabled when it appears in the effective target selection; trust status (`trusted`, `pending-trust`, `not-selected`, `adapter-unavailable`) is reported alongside it. Built-ins remain visible alongside a configured adapter with the same ID. `--json` emits summary records including `selected_count` without full adapter definitions.
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
-| `--json` | boolean | no | `false` | Emit indented JSON profile summaries instead of the human-readable table. |
+| `--json` | boolean | no | `false` | Emit indented JSON adapter summaries instead of the human-readable table. |
 
-### `target show`
+### `adapter show`
 
-Displays one built-in or configured target profile definition:
+Displays one built-in or configured adapter definition:
 
 ```text
-agent-marketplace target show <target-id> [--json]
+agent-marketplace adapter show <adapter-id> [--json]
 ```
 
-A bare ID prefers its configured profile and otherwise selects a built-in; use `builtin:<target-id>` to select a shipped definition explicitly. The output includes identity, status, platforms, user-root defaults and override, `allowed_bases`, supported kinds, aggregates, checks, and shipped names. Unknown IDs fail with `target.profile.not-found`. `--json` emits the validated authored definition with stable field names.
+A bare ID prefers its configured adapter and otherwise selects a built-in; use `builtin:<adapter-id>` to select a shipped definition explicitly. The output includes identity, status, platforms, user-root defaults and override, `allowed_bases`, supported kinds, aggregates, checks, and shipped names. Unknown IDs fail with `target.profile.not-found`. `--json` emits the validated authored definition with stable field names.
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
-| `--json` | boolean | no | `false` | Emit the profile definition as indented JSON instead of human-readable YAML-style detail. |
+| `--json` | boolean | no | `false` | Emit the adapter definition as indented JSON instead of human-readable YAML-style detail. |
 
-### `target dry-run`
-
-Validate either a local `target-import/v1` manifest or a curated package directory against its profile:
+### `adapter trust`
 
 ```text
-agent-marketplace target dry-run --profile <file|builtin:<target-id>> (--source <directory> --import <file> | --package <curated-directory>) [--destination <directory>] [--json]
+agent-marketplace adapter trust <adapter-id> [--enable] [--json]
+```
+
+Reads the selected adapter from its source: built-in adapter bytes, the exact Git commit in the deployed v2 acquisition lock, live contained bytes from a local directory, or cached hosted Marketplace evidence. It displays a human-readable permission summary on standard error — target directory, `May write:` paths, `May run:` exact host commands (or `none`), and `Selected:` resource counts — and requires typing `yes` in a terminal. It writes one owner-private local trust receipt and prints `Next:` commands. Trusting does not install resources, execute host commands, or fetch adapter data. Pass `--enable` to also enable the adapter in user config after trusting. `--yes` is rejected; `--json` writes the indented result to standard output and keeps the confirmation prompt on standard error.
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--enable` | boolean | no | `false` | Also enable the adapter in user config after trusting. |
+| `--json` | boolean | no | `false` | Print the trust result as 2-space-indented JSON on standard output. |
+
+The trust binding includes the future installation ID for that trusted target root. It identifies the root and state location, not an installed resource. For a `deliver: register` adapter, the binding also binds the declared `inventory`, `register`, and `unregister` command argv to the trusted canonical executable path and SHA-256 digest.
+
+### `adapter enable`
+
+```text
+agent-marketplace adapter enable <adapter-id>
+```
+
+Adds a selected, admitted adapter to the existing v4 user config. This is a config-only change; it does not trust the adapter, install resources, or run sync. It uses deployed Git lock evidence, live local adapter bytes, or cached hosted Marketplace evidence without fetching a source. An existing user config is required.
+
+### `adapter disable`
+
+```text
+agent-marketplace adapter disable <adapter-id>
+```
+
+Removes an adapter from the user target list without changing its source selection, trust receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove resources. Disabling never invokes a register adapter's `unregister` command or drops durable register ownership records.
+
+### `adapter retire`
+
+```text
+agent-marketplace adapter retire <adapter-id-or-installation-id>
+```
+
+Retires an installation recorded in the current XDG state root. You may pass either the 64-hex installation ID or an `<adapter-id>` when that adapter has a single active installation. The command shows what it will remove on standard error and requires typing `yes` in a terminal; `--yes` is rejected. Target selection, trust receipts, and deployed locks are left intact. A still-enabled adapter can be installed again by a later sync.
+
+For a place-only installation, the adapter need not still be selected and the root override may have changed. The preview lists the recorded root, removable files, and ceded files. Retirement removes only unchanged files whose recorded parent identity is still proven and refuses if a recorded parent cannot be proven. It prunes unchanged, proven-owned aggregate entries, clears ceded tombstones, and preserves edited and unmanaged files and entries. Files, aggregate entries, and ownership are updated transactionally. Caches and directories are left intact.
+
+For a register-mode installation, the recorded adapter must still be selected and trusted for the recorded root and state store. The preview lists each registration ID and its recorded path. After confirmation, the command re-verifies the executable digest and requires live inventory to match the recorded path before running `unregister`. It commits removal only after inventory confirms the ID is absent.
+
+## `resource`
+
+Validate, pack, and verify adapter resources.
+
+### `resource validate`
+
+Validate either a local `resource-import/v1` manifest or a curated resource directory against its adapter:
+
+```text
+agent-marketplace resource validate --adapter <file|builtin:<adapter-id>> (--source <directory> --import <file> | --resource <curated-directory>) [--destination <directory>] [--json]
 ```
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
-| `--profile` | string | yes | none | Path to the local target profile, or `builtin:<target-id>` for a built-in profile such as `builtin:herdr-app`. |
+| `--adapter` | string | yes | none | Path to the local adapter file, or `builtin:<adapter-id>` for a built-in adapter such as `builtin:herdr-app`. |
 | `--source` | string | import mode | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
-| `--import` | string | import mode | none | Path to the `agent-marketplace.io/target-import/v1` manifest. |
-| `--package` | string | curated mode | none | Curated package directory containing `agent-marketplace.yaml` and `payload/`; mutually exclusive with `--source` and `--import`. |
-| `--destination` | string | no | not requested | Existing local directory to check for conflicts and predicted ownership changes, even outside the profile's allowed bases. |
+| `--import` | string | import mode | none | Path to the `agent-marketplace.io/resource-import/v1` manifest. |
+| `--resource` | string | curated mode | none | Curated resource directory containing `agent-marketplace.yaml` and `payload/`; mutually exclusive with `--source` and `--import`. |
+| `--destination` | string | no | not requested | Existing local directory to check for conflicts and predicted ownership changes, even outside the adapter's allowed bases. |
 | `--json` | boolean | no | false | Emit the versioned report as 2-space-indented JSON instead of the default human-readable summary. |
 
-Use exactly one input form: `--source` with `--import`, or `--package`. By default, the command prints a human-readable summary of status, profile, package, mappings, fragments, exclusions, requirements, manual setup, destination checks, and diagnostics. `--json` emits a 2-space-indented report with `schema_version: 1` and the existing fields. Both modes exit nonzero on refusal and include stable diagnostics. It validates mappings and aggregate fragments against the profile; fragment JSON entries must fit the aggregate's declared container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone. Curated mode reads the package's `agent-marketplace.yaml` and `payload/` directly and reports its mappings, fragments, requirements, and manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request approval, probe a host, or run package code.
+Use exactly one input form: `--source` with `--import`, or `--resource`. By default, the command prints a human-readable summary of status, adapter, resource, mappings, fragments, exclusions, requirements, manual setup, destination checks, and diagnostics. `--json` emits a 2-space-indented report with `schema_version: 1` and the existing fields. Both modes exit nonzero on refusal and include stable diagnostics. It validates mappings and aggregate fragments against the adapter; fragment JSON entries must fit the adapter's declared aggregate container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone. Curated mode reads the resource's `agent-marketplace.yaml` and `payload/` directly and reports its mappings, fragments, requirements, and manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request trust, probe a host, or run resource code.
 
-### `target pack`
-
-```text
-agent-marketplace target pack --profile <file|builtin:<target-id>> --source <directory> --import <file> --out <registry-directory>
-```
-
-Use `--profile` to select the target profile, `--source` for package files, `--import` for the mapping manifest, and `--out` for the registry directory. The command validates inputs before writing `packages/<target>/<kind>/<name>/agent-marketplace.yaml` and byte-identical `payload/` files. It preserves declared display files, metadata, and supported modes. An invalid import or an existing package directory, even an empty one, causes the command to refuse without changing `--out`. If the final directory sync or the write to standard output fails after publication, the package may already exist at the destination. The command does not execute package code or installers.
-
-### `target approve`
+### `resource pack`
 
 ```text
-agent-marketplace target approve <target-id> [--json]
+agent-marketplace resource pack --adapter <file|builtin:<adapter-id>> --source <directory> --import <file> --out <registry-directory>
 ```
 
-Reads the selected profile from its source: built-in profile bytes, the exact Git commit in the deployed v2 acquisition lock, live contained bytes from a local directory, or cached hosted Marketplace evidence. It displays the full approval binding and requires typing `yes` in a terminal. It writes one owner-private local receipt. Approval does not enable the target, install packages, execute host commands, or fetch profile data. `--yes` is rejected; `--json` writes the indented result to standard output and keeps the confirmation prompt on standard error.
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--adapter` | string | yes | none | Path to the local adapter file, or `builtin:<adapter-id>` for a built-in adapter such as `builtin:herdr-app`. |
+| `--source` | string | yes | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
+| `--import` | string | yes | none | Path to the `agent-marketplace.io/resource-import/v1` manifest. |
+| `--out` | string | yes | none | Registry root directory where `resources/<adapter>/<kind>/<name>/` will be written. |
 
-The approval binding includes the future installation ID for that approved target root. It identifies the root and state location, not an installed package. For a `deliver: register` profile, the binding also binds the declared `inventory`, `register`, and `unregister` command argv to the approved canonical executable path and SHA-256 digest.
+The command validates inputs before writing `resources/<adapter>/<kind>/<name>/agent-marketplace.yaml` and byte-identical `payload/` files. It preserves declared display files, metadata, and supported modes. An invalid import or an existing resource directory, even an empty one, causes the command to refuse without changing `--out`. If the final directory sync or the write to standard output fails after publication, the resource may already exist at the destination. The command does not execute resource code or installers.
 
-### `target enable`
+### `resource verify`
 
 ```text
-agent-marketplace target enable <target-id>
+agent-marketplace resource verify <adapter-id>.<local-kind>/<name> [--installation <id>]
 ```
 
-Adds a selected, admitted target profile to the existing v4 user config. This is a config-only change; it does not approve the profile, install packages, or run sync. It uses deployed Git lock evidence, live local profile bytes, or cached hosted Marketplace evidence without fetching a source. An existing user config is required.
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--installation` | string | no | active installation | Explicit 64-hex installation ID; inferred from the active installation for `<adapter-id>` when omitted. |
 
-### `target disable`
-
-```text
-agent-marketplace target disable <target-id>
-```
-
-Removes a place target from the user target list without changing its source selection, approval receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove packages. Disabling never invokes a register profile's `unregister` command or drops durable register ownership records.
-
-### `target verify`
-
-```text
-agent-marketplace target verify <target-id>.<local-kind>/<name> --installation <id>
-```
-
-Runs only the named approved check for an already-installed package. It records the exact package and profile revisions, generation, and check result without installing, activating, repairing, or synchronizing packages. The required `--installation` ID must identify the current approved target root. When the profile declares an approved `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.
-
-### `target retire`
-
-```text
-agent-marketplace target retire <installation-id>
-```
-
-Retires an installation recorded in the current XDG state root. The command shows what it will remove on standard error and requires typing `yes` in a terminal; `--yes` is rejected. Target selection, approval receipts, and deployed locks are left intact. A still-enabled target can be installed again by a later sync.
-
-For a place-only installation, the profile need not still be selected and the root override may have changed. The preview lists the recorded root, removable files, and ceded files. Retirement removes only unchanged files whose recorded parent identity is still proven and refuses if a recorded parent cannot be proven. It prunes unchanged, proven-owned aggregate entries, clears ceded tombstones, and preserves edited and unmanaged files and entries. Files, aggregate entries, and ownership are updated transactionally. Caches and directories are left intact.
-
-For a register-mode installation, the recorded profile must still be selected and approved for the recorded root and state store. The preview lists each registration ID and its recorded path. After confirmation, the command re-verifies the executable digest and requires live inventory to match the recorded path before running `unregister`. It commits removal only after inventory confirms the ID is absent.
+Runs only the named trusted check for an already-installed resource. It records the exact resource and adapter revisions, generation, and check result without installing, activating, repairing, or synchronizing resources. When `--installation` is omitted, the command infers the active installation for `<adapter-id>` from the current configuration and XDG state root. When the adapter declares a trusted `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.
 
 ## `telemetry`
 

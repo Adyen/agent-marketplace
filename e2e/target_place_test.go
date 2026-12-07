@@ -33,13 +33,13 @@ func TestTargetPlacePublicLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hidden := range []string{"target approve --yes", "target retire --yes"} {
+	for _, hidden := range []string{"adapter trust --yes", "adapter retire --yes"} {
 		if slices.Contains(tree.Flags, hidden) {
 			t.Fatalf("unsupported confirmation flag %q is public", hidden)
 		}
 	}
 
-	profile := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	profile := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: example-app
 label: Example App
 platforms: [macos, linux]
@@ -48,7 +48,7 @@ host: {executable: example-app-check, version_probe: {argv: [--version], pattern
 checks: {initial-load: {scope: eager-package-load, argv: [check, "{subject}"], subject: {under: mods, component: package-name}}}
 kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 `)
-	const packageRevision = `target_id: example-app
+	const packageRevision = `adapter_id: example-app
 kind: example-app/mod
 name: sample
 files:
@@ -58,8 +58,8 @@ files:
 	const profilePath = "-example-app.yaml"
 	env.CreateBareRepo("place-e2e", map[string]string{
 		profilePath: strings.TrimSuffix(string(profile), "\n"),
-		"packages/example-app/mod/sample/agent-marketplace.yaml": packageRevision,
-		"packages/example-app/mod/sample/payload/guide.md":       "place package guide",
+		"resources/example-app/mod/sample/agent-marketplace.yaml": packageRevision,
+		"resources/example-app/mod/sample/payload/guide.md":       "place package guide",
 		"skills/place-fixture/SKILL.md":                          "---\nname: place-fixture\ndescription: E2E source layout fixture\n---\n",
 	})
 	gitServer := newGitHTTPServer(t, env.repos)
@@ -79,12 +79,12 @@ files:
 		t.Fatal(err)
 	}
 	_, writeErr := fmt.Fprintf(configFile, `
-host_package_assessment_profiles:
+host_resource_assessment_adapters:
   - registry_id: place-source-id
     kind: example-app/mod
     name: sample
-    profile_identity:
-      target_id: example-app
+    adapter_identity:
+      adapter_id: example-app
       source_id: %q
       revision_digest: %q
 `, profileSourceID, profileRevision)
@@ -136,23 +136,30 @@ sources:
 resources:
   place-source:
     include:
-      - place-source/target-profile/example-app: {revision: %q}
+      - place-source/adapter/example-app: {revision: %q}
       - place-source/example-app.mod/sample: {revision: %q}
 `, marketplace.URL, profileRevision, packageIdentity.ContentDigest))
-	targetGroup := env.RunAM("target")
+	targetGroup := env.RunAM("adapter")
 	env.AssertExitCode(targetGroup, 0)
-	for _, command := range []string{"approve", "enable", "disable", "verify", "retire"} {
+	for _, command := range []string{"list", "show", "trust", "enable", "disable", "retire"} {
 		if !strings.Contains(targetGroup.Combined, command) {
-			t.Fatalf("target group output omits %q:\n%s", command, targetGroup.Combined)
+			t.Fatalf("adapter group output omits %q:\n%s", command, targetGroup.Combined)
+		}
+	}
+	resourceGroup := env.RunAM("resource")
+	env.AssertExitCode(resourceGroup, 0)
+	for _, command := range []string{"validate", "pack", "verify"} {
+		if !strings.Contains(resourceGroup.Combined, command) {
+			t.Fatalf("resource group output omits %q:\n%s", command, resourceGroup.Combined)
 		}
 	}
 	initialSync := env.RunAM("sync")
 	env.AssertExitCode(initialSync, 0)
 	for _, args := range [][]string{
-		{"target", "list"},
-		{"target", "list", "--json"},
-		{"target", "show", "example-app"},
-		{"target", "show", "example-app", "--json"},
+		{"adapter", "list"},
+		{"adapter", "list", "--json"},
+		{"adapter", "show", "example-app"},
+		{"adapter", "show", "example-app", "--json"},
 	} {
 		inspection := env.RunAM(args...)
 		if inspection.ExitCode != 0 {
@@ -187,7 +194,7 @@ resources:
 		"EXAMPLE_APP_HOME": targetRoot,
 		"PATH":             strings.Join([]string{binDir, env.path}, string(os.PathListSeparator)),
 	}
-	approveRefusal := env.RunAMWithEnv(commandEnv, "target", "approve", "example-app", "--yes")
+	approveRefusal := env.RunAMWithEnv(commandEnv, "adapter", "trust", "example-app", "--yes")
 	if approveRefusal.ExitCode == 0 || !strings.Contains(approveRefusal.Combined, "target.confirmation-required") {
 		t.Fatalf("target approve --yes = %+v, want explicit refusal", approveRefusal)
 	}
@@ -195,7 +202,7 @@ resources:
 		t.Fatalf("approve refusal changed installation: %v", err)
 	}
 
-	stdout := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "example-app", "--json")
+	stdout := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "example-app", "--json")
 	var approval struct {
 		Status  string `json:"status"`
 		Binding struct {
@@ -206,11 +213,11 @@ resources:
 		t.Fatalf("decode approval stdout: %v\n%s", err, stdout)
 	}
 	installationID := approval.Binding.InstallationID
-	if approval.Status != "approved" || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(installationID) {
+	if approval.Status != "trusted" || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(installationID) {
 		t.Fatalf("want approved status and a 64-character lowercase hex binding.installation_id; got:\n%s", stdout)
 	}
 
-	enable := env.RunAM("target", "enable", "example-app")
+	enable := env.RunAM("adapter", "enable", "example-app")
 	env.AssertExitCode(enable, 0)
 	sync := env.RunAMWithEnv(commandEnv, "sync")
 	if sync.ExitCode != 0 {
@@ -220,25 +227,25 @@ resources:
 		t.Fatalf("installed package = %q, err=%v", got, err)
 	}
 
-	verify := env.RunAMWithEnv(commandEnv, "target", "verify", "example-app.mod/sample", "--installation", installationID)
+	verify := env.RunAMWithEnv(commandEnv, "resource", "verify", "example-app.mod/sample", "--installation", installationID)
 	if verify.ExitCode != 0 || !strings.Contains(verify.Combined, "Verified example-app.mod/sample") {
 		t.Fatalf("target verify failed (exit %d):\n%s", verify.ExitCode, verify.Combined)
 	}
 
-	disable := env.RunAM("target", "disable", "example-app")
+	disable := env.RunAM("adapter", "disable", "example-app")
 	env.AssertExitCode(disable, 0)
 	if got, err := os.ReadFile(installed); err != nil || string(got) != "place package guide\n" {
 		t.Fatalf("disable changed installed package = %q, err=%v", got, err)
 	}
 
-	retireRefusal := env.RunAMWithEnv(commandEnv, "target", "retire", installationID, "--yes")
+	retireRefusal := env.RunAMWithEnv(commandEnv, "adapter", "retire", installationID, "--yes")
 	if retireRefusal.ExitCode == 0 || !strings.Contains(retireRefusal.Combined, "target.confirmation-required") {
 		t.Fatalf("target retire --yes = %+v, want explicit refusal", retireRefusal)
 	}
 	if _, err := os.Stat(installed); err != nil {
 		t.Fatalf("retire refusal changed installed package: %v", err)
 	}
-	retirement := runTargetPlaceConfirmation(t, env, commandEnv, "target", "retire", installationID)
+	retirement := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "retire", installationID)
 	if !bytes.Contains(retirement, []byte("Retired "+installationID)) {
 		t.Fatalf("retirement output does not confirm installation ID:\n%s", retirement)
 	}
@@ -259,18 +266,19 @@ func assertTargetPlaceInvocationCoverage(t *testing.T) {
 	}
 	covered := coveredRequirements(invocations)
 	for _, requirement := range []string{
-		"target [v4]",
-		"target list [v4]",
-		"target list --json [v4]",
-		"target show [v4]",
-		"target show --json [v4]",
-		"target approve [v4]",
-		"target approve --json [v4]",
-		"target enable [v4]",
-		"target disable [v4]",
-		"target verify [v4]",
-		"target verify --installation [v4]",
-		"target retire [v4]",
+		"adapter [v4]",
+		"adapter list [v4]",
+		"adapter list --json [v4]",
+		"adapter show [v4]",
+		"adapter show --json [v4]",
+		"adapter trust [v4]",
+		"adapter trust --json [v4]",
+		"adapter enable [v4]",
+		"adapter disable [v4]",
+		"adapter retire [v4]",
+		"resource [v4]",
+		"resource verify [v4]",
+		"resource verify --installation [v4]",
 	} {
 		if !covered[requirement] {
 			t.Errorf("public lifecycle did not record successful invocation for %q", requirement)

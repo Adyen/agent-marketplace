@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-const targetDryRunProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const targetDryRunProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -63,8 +63,8 @@ func TestTargetDryRunUsesOnlyLocalInputs(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer registry.Close()
-	manifest := fmt.Sprintf(`apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := fmt.Sprintf(`apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/mod
 name: sample-links
 mappings:
@@ -81,7 +81,7 @@ metadata:
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(refusedImportPath, []byte(strings.Replace(manifest,
-		"agent-marketplace.io/target-import/v1", "agent-marketplace.io/target-import/v2", 1)), 0o600); err != nil {
+		"agent-marketplace.io/resource-import/v1", "agent-marketplace.io/target-import/v2", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	mainJS := []byte("#!/bin/sh\nprintf package >> \"$TARGET_DRY_RUN_HOST_COUNTER\"\n")
@@ -164,7 +164,7 @@ logging: {level: debug, file: %q}
 	run := func(manifestPath string, withDestination bool) ExecResult {
 		t.Helper()
 		args := []string{
-			"target", "dry-run", "--profile", profilePath,
+			"resource", "validate", "--adapter", profilePath,
 			"--source", source, "--import", manifestPath, "--json",
 		}
 		if withDestination {
@@ -202,12 +202,12 @@ logging: {level: debug, file: %q}
 	}
 	assertUnchanged(before)
 	outRoot := filepath.Join(inputRoot, "curated")
-	result = env.RunAMWithEnv(guardEnv, "target", "pack", "--profile", profilePath, "--source", source,
+	result = env.RunAMWithEnv(guardEnv, "resource", "pack", "--adapter", profilePath, "--source", source,
 		"--import", importPath, "--out", outRoot)
 	if result.ExitCode != 0 {
 		t.Fatalf("target pack exited %d:\n%s", result.ExitCode, result.Combined)
 	}
-	packageDir := filepath.Join(outRoot, "packages", "invented-app", "mod", "sample-links")
+	packageDir := filepath.Join(outRoot, "resources", "invented-app", "mod", "sample-links")
 	if _, err := os.Stat(filepath.Join(packageDir, "agent-marketplace.yaml")); err != nil {
 		t.Fatalf("stat packed package manifest: %v", err)
 	}
@@ -232,8 +232,8 @@ logging: {level: debug, file: %q}
 		t.Fatalf("packed payload mode = %v, source mode = %v", packedInfo.Mode(), sourceInfo.Mode())
 	}
 	before = writeSnapshot()
-	result = env.RunAMWithEnv(guardEnv, "target", "dry-run", "--profile", profilePath,
-		"--package", packageDir, "--destination", destination, "--json")
+	result = env.RunAMWithEnv(guardEnv, "resource", "validate", "--adapter", profilePath,
+		"--resource", packageDir, "--destination", destination, "--json")
 	if result.ExitCode != 0 || decodeStatus(result.Stdout) != "valid" {
 		t.Fatalf("curated dry-run exited %d:\n%s", result.ExitCode, result.Combined)
 	}

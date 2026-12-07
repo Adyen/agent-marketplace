@@ -123,27 +123,27 @@ func TestV4PlaceScopedKindRefusesLegacyAndMalformed(t *testing.T) {
 	} {
 		raw := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", locator, 1)
 		if _, err := ParseV4([]byte(raw)); err == nil ||
-			!strings.Contains(err.Error(), "expected <target-id>.<local-kind>") {
+			!strings.Contains(err.Error(), "expected <adapter-id>.<local-kind>") {
 			t.Errorf("ParseV4(%q) error = %v, want scoped kind display format diagnostic", locator, err)
 		}
 	}
 	for _, wildcard := range []string{"tools/invented-app%2Fmod/*", "tools/invented-app..mod/*"} {
 		wildcardYAML := v4PlaceMarketplaceYAML + "    exclude:\n      - " + wildcard + "\n"
 		_, err := ParseV4([]byte(wildcardYAML))
-		if err == nil || !strings.Contains(err.Error(), "expected <target-id>.<local-kind>") {
+		if err == nil || !strings.Contains(err.Error(), "expected <adapter-id>.<local-kind>") {
 			t.Errorf("scoped wildcard validation error = %v, want scoped kind display format diagnostic", err)
 		}
 	}
 }
 
 func TestV4VirtualProfileSelectionUsesItsOwnLockRecord(t *testing.T) {
-	configYAML := v4PlaceMarketplaceYAML + "      - tools/target-profile/invented-app\n"
+	configYAML := v4PlaceMarketplaceYAML + "      - tools/adapter/invented-app\n"
 	cfg, err := ParseV4([]byte(configYAML))
 	if err != nil {
 		t.Fatalf("ParseV4 virtual profile request: %v", err)
 	}
-	if len(cfg.Requests) != 2 || cfg.Requests[1].Locator != "tools/target-profile/invented-app" ||
-		cfg.Requests[1].Kind != "target-profile" || cfg.Requests[1].MarketplaceKind() != "target-profile" {
+	if len(cfg.Requests) != 2 || cfg.Requests[0].Locator != "tools/adapter/invented-app" ||
+		cfg.Requests[0].Kind != "adapter" || cfg.Requests[0].MarketplaceKind() != "adapter" {
 		t.Fatalf("virtual profile request = %#v", cfg.Requests)
 	}
 
@@ -159,7 +159,7 @@ func TestV4VirtualProfileSelectionUsesItsOwnLockRecord(t *testing.T) {
 	for i := range runtime.Marketplaces[0].Resources {
 		pin := &runtime.Marketplaces[0].Resources[i]
 		switch pin.Kind {
-		case "target-profile":
+		case "adapter":
 			profilePin = pin
 		case "invented-app/mod":
 			packagePin = pin
@@ -229,7 +229,7 @@ func TestV4VirtualProfileSelectionUsesItsOwnLockRecord(t *testing.T) {
 		t.Fatalf("conflicting cross-layer selection error = %v", err)
 	}
 
-	virtualOnlyYAML := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", "tools/target-profile/invented-app", 1)
+	virtualOnlyYAML := strings.Replace(v4PlaceMarketplaceYAML, "tools/invented-app.mod/sample", "tools/adapter/invented-app", 1)
 	virtualOnly, err := ParseV4([]byte(virtualOnlyYAML))
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func v4VirtualProfileLock(t *testing.T, profileIdentity targetprofile.Identity, 
 	t.Helper()
 	var resources []lockfile.MarketplaceResourceLock
 	if profileIdentity != (targetprofile.Identity{}) {
-		virtual := v4LockResource("tools", "tools-id", "target-profile", "invented-app", profileIdentity.RevisionDigest, profileIdentity.RevisionDigest)
+		virtual := v4LockResource("tools", "tools-id", "adapter", "invented-app", profileIdentity.RevisionDigest, profileIdentity.RevisionDigest)
 		virtual.ProfileIdentity = &profileIdentity
 		resources = append(resources, virtual)
 	}
@@ -288,7 +288,7 @@ func v4VirtualProfileLock(t *testing.T, profileIdentity targetprofile.Identity, 
 
 func virtualProfilePinEntry(source Source, identity targetprofile.Identity) MarketplaceEntry {
 	pin := MarketplaceResourcePin{
-		Kind: "target-profile", Name: identity.TargetID, Revision: identity.RevisionDigest,
+		Kind: "adapter", Name: identity.TargetID, Revision: identity.RevisionDigest,
 		Digest: identity.RevisionDigest, Direct: true, LockProfileIdentity: identity,
 	}
 	return MarketplaceEntry{Source: source, Resources: []MarketplaceResourcePin{pin}}

@@ -139,7 +139,7 @@ func TestSyncPlaceUpsertsOnlineThenOffline(t *testing.T) {
 	if entries, err := os.ReadDir(fixture.root); err != nil || len(entries) != 0 {
 		t.Fatalf("pending admission changed target root: %v, %v", entries, err)
 	}
-	assertPlacePublishPathAbsent(t, filepath.Join(fixture.state, "packages"))
+	assertPlacePublishPathAbsent(t, filepath.Join(fixture.state, "resources"))
 	assertPlacePublishPathAbsent(t, filepath.Join(fixture.state, "ownership"))
 	assertPlacePublishPathAbsent(t, filepath.Join(fixture.state, "dependencies"))
 	if entries, err := os.ReadDir(cacheRoot); err != nil || len(entries) != 0 {
@@ -260,7 +260,7 @@ func TestSyncPlaceUpsertsReportsUnmetHostPrerequisite(t *testing.T) {
 
 func syncHerdrPrerequisitePackages(t *testing.T, includeMod, conflictingAggregate bool) (PlaceSyncResult, PlaceSyncResult) {
 	t.Helper()
-	raw := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	raw := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: herdr-app
 label: Herdr App
 platforms: [macos, linux]
@@ -318,7 +318,7 @@ kinds:
 		URL: "https://market.example", InstanceID: "market-id", Source: config.UserPersonal,
 		Resources: []config.MarketplaceResourcePin{
 			{
-				RegistryID: "tools-id", RegistrySlug: "tools", Kind: "target-profile", Name: identity.TargetID,
+				RegistryID: "tools-id", RegistrySlug: "tools", Kind: "adapter", Name: identity.TargetID,
 				Revision: identity.RevisionDigest, Digest: identity.RevisionDigest,
 				Acquisition: config.MarketplaceAcquisitionMirror, Direct: true, LockProfileIdentity: identity,
 			},

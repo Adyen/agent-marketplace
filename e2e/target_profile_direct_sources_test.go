@@ -29,20 +29,20 @@ func TestTargetProfilePackagesFromDirectSources(t *testing.T) {
     - herdr-app/mod:missing-addon
 `
 	files := map[string]string{
-		"packages/herdr-app/mod/night-light/agent-marketplace.yaml": nightLightManifest,
-		"packages/herdr-app/mod/night-light/payload/guide.md":       "local source one\n",
-		"packages/herdr-app/mod/moon-light/agent-marketplace.yaml":  directPlacePackageManifest("herdr-app", "moon-light"),
-		"packages/herdr-app/mod/moon-light/payload/guide.md":        "git source",
-		"profiles/invented-local.yaml":                              directPlaceProfile("invented-local"),
-		"packages/invented-local/mod/local-addon/agent-marketplace.yaml": directPlacePackageManifest(
+		"resources/herdr-app/mod/night-light/agent-marketplace.yaml": nightLightManifest,
+		"resources/herdr-app/mod/night-light/payload/guide.md":       "local source one\n",
+		"resources/herdr-app/mod/moon-light/agent-marketplace.yaml":  directPlacePackageManifest("herdr-app", "moon-light"),
+		"resources/herdr-app/mod/moon-light/payload/guide.md":        "git source",
+		"adapters/invented-local.yaml":                              directPlaceProfile("invented-local"),
+		"resources/invented-local/mod/local-addon/agent-marketplace.yaml": directPlacePackageManifest(
 			"invented-local", "local-addon",
 		),
-		"packages/invented-local/mod/local-addon/payload/guide.md": "local profile\n",
-		"profiles/invented-git.yaml":                               directPlaceProfile("invented-git"),
-		"packages/invented-git/mod/git-addon/agent-marketplace.yaml": directPlacePackageManifest(
+		"resources/invented-local/mod/local-addon/payload/guide.md": "local profile\n",
+		"adapters/invented-git.yaml":                               directPlaceProfile("invented-git"),
+		"resources/invented-git/mod/git-addon/agent-marketplace.yaml": directPlacePackageManifest(
 			"invented-git", "git-addon",
 		),
-		"packages/invented-git/mod/git-addon/payload/guide.md": "git profile\n",
+		"resources/invented-git/mod/git-addon/payload/guide.md": "git profile\n",
 	}
 	writeDirectPlaceSourceTree(t, localRoot, files, "local source one\n")
 	gitFiles := make(map[string]string, len(files))
@@ -74,12 +74,12 @@ resources:
   local:
     include:
       - invented-local.mod/local-addon
-      - target-profile/invented-local
+      - adapter/invented-local
       - herdr-app.mod/night-light
   remote:
     include:
       - invented-git.mod/git-addon
-      - target-profile/invented-git
+      - adapter/invented-git
       - herdr-app.mod/moon-light
   harness:
     include:
@@ -150,12 +150,16 @@ resources:
 		t.Fatalf("v2 lock does not pin %s@main to %s: %#v", gitOrigin, wantCommit, locked.Registries)
 	}
 	pushRegistryFiles(t, gitURL, map[string]string{
-		"nested-registry/packages/herdr-app/mod/moon-light/payload/guide.md": "moving Git head\n",
+		"nested-registry/resources/herdr-app/mod/moon-light/payload/guide.md": "moving Git head\n",
 	})
 
 	approvals := make(map[string]string, 3)
 	for _, targetID := range []string{"herdr-app", "invented-local", "invented-git"} {
-		stdout := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", targetID, "--json")
+		trustArgs := []string{"adapter", "trust", targetID, "--json"}
+		if targetID == "herdr-app" {
+			trustArgs = append(trustArgs, "--enable")
+		}
+		stdout := runTargetPlaceConfirmation(t, env, commandEnv, trustArgs...)
 		var result struct {
 			Status  string `json:"status"`
 			Binding struct {
@@ -165,19 +169,19 @@ resources:
 		if err := json.Unmarshal(stdout, &result); err != nil {
 			t.Fatalf("decode %s approval: %v\n%s", targetID, err, stdout)
 		}
-		if result.Status != "approved" || len(result.Binding.InstallationID) != 64 {
+		if result.Status != "trusted" || len(result.Binding.InstallationID) != 64 {
 			t.Fatalf("approval for %s = %s", targetID, stdout)
 		}
 		approvals[targetID] = result.Binding.InstallationID
 	}
 	writeConfig("[]")
 	for _, targetID := range []string{"herdr-app", "invented-local", "invented-git"} {
-		enable := env.RunAM("target", "enable", targetID)
+		enable := env.RunAM("adapter", "enable", targetID)
 		env.AssertExitCode(enable, 0)
 	}
-	disable := env.RunAM("target", "disable", "invented-git")
+	disable := env.RunAM("adapter", "disable", "invented-git")
 	env.AssertExitCode(disable, 0)
-	reEnable := env.RunAM("target", "enable", "invented-git")
+	reEnable := env.RunAM("adapter", "enable", "invented-git")
 	env.AssertExitCode(reEnable, 0)
 	configured, err := os.ReadFile(configPath)
 	if err != nil || !bytes.Contains(configured, []byte("herdr-app.mod/night-light")) ||
@@ -239,7 +243,7 @@ resources:
 	if err != nil {
 		t.Fatalf("read installed night-light package before containment check: %v", err)
 	}
-	sidecarPath := filepath.Join(localRoot, "packages", "herdr-app", "mod", "night-light", "agent-marketplace.yaml")
+	sidecarPath := filepath.Join(localRoot, "resources", "herdr-app", "mod", "night-light", "agent-marketplace.yaml")
 	sidecar, err := os.ReadFile(sidecarPath)
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +284,7 @@ resources:
 		!strings.Contains(status.Combined, "missing-addon") {
 		t.Fatalf("status omitted direct Git place package (exit %d):\n%s", status.ExitCode, status.Combined)
 	}
-	localPayload := filepath.Join(localRoot, "packages", "herdr-app", "mod", "night-light", "payload", "guide.md")
+	localPayload := filepath.Join(localRoot, "resources", "herdr-app", "mod", "night-light", "payload", "guide.md")
 	if err := os.WriteFile(localPayload, []byte("local source two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +292,7 @@ resources:
 	if refreshed.ExitCode != 0 {
 		t.Fatalf("sync live local source update failed (exit %d):\n%s", refreshed.ExitCode, refreshed.Combined)
 	}
-	localProfilePath := filepath.Join(localRoot, "profiles", "invented-local.yaml")
+	localProfilePath := filepath.Join(localRoot, "adapters", "invented-local.yaml")
 	localProfile, err := os.ReadFile(localProfilePath)
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +304,7 @@ resources:
 	if err := os.WriteFile(localProfilePath, updatedProfile, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	localPackagePayload := filepath.Join(localRoot, "packages", "invented-local", "mod", "local-addon", "payload", "guide.md")
+	localPackagePayload := filepath.Join(localRoot, "resources", "invented-local", "mod", "local-addon", "payload", "guide.md")
 	if err := os.WriteFile(localPackagePayload, []byte("local profile updated\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +316,7 @@ resources:
 	if got, err := os.ReadFile(localInstalled); err != nil || string(got) != "local profile\n" {
 		t.Fatalf("unapproved local profile change altered its installed package: %q, %v", got, err)
 	}
-	reApproval := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "invented-local", "--json")
+	reApproval := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "invented-local", "--json")
 	var updatedApproval struct {
 		Status  string `json:"status"`
 		Binding struct {
@@ -320,7 +324,7 @@ resources:
 		} `json:"binding"`
 	}
 	if err := json.Unmarshal(reApproval, &updatedApproval); err != nil ||
-		updatedApproval.Status != "approved" || len(updatedApproval.Binding.InstallationID) != 64 {
+		updatedApproval.Status != "trusted" || len(updatedApproval.Binding.InstallationID) != 64 {
 		t.Fatalf("local profile reapproval = %s, err=%v", reApproval, err)
 	}
 	approvals["invented-local"] = updatedApproval.Binding.InstallationID
@@ -339,7 +343,7 @@ resources:
 		{"invented-local", "invented-local.mod/local-addon"},
 		{"invented-git", "invented-git.mod/git-addon"},
 	} {
-		verified := env.RunAMWithEnv(commandEnv, "target", "verify", check.locator, "--installation", approvals[check.targetID])
+		verified := env.RunAMWithEnv(commandEnv, "resource", "verify", check.locator, "--installation", approvals[check.targetID])
 		if verified.ExitCode != 0 || !strings.Contains(verified.Combined, "Verified "+check.locator) {
 			t.Fatalf("target verify %s failed (exit %d):\n%s", check.locator, verified.ExitCode, verified.Combined)
 		}
@@ -349,7 +353,7 @@ resources:
 	}
 
 	for _, targetID := range []string{"herdr-app", "invented-local", "invented-git"} {
-		retired := runTargetPlaceConfirmation(t, env, commandEnv, "target", "retire", approvals[targetID])
+		retired := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "retire", approvals[targetID])
 		if !bytes.Contains(retired, []byte("Retired "+approvals[targetID])) {
 			t.Fatalf("retirement of %s did not confirm its installation:\n%s", targetID, retired)
 		}
@@ -370,7 +374,7 @@ resources:
 }
 
 func directPlacePackageManifest(targetID, name string) string {
-	return fmt.Sprintf(`target_id: %s
+	return fmt.Sprintf(`adapter_id: %s
 kind: %s/mod
 name: %s
 files:
@@ -380,7 +384,7 @@ files:
 }
 
 func directPlaceProfile(targetID string) string {
-	return fmt.Sprintf(`apiVersion: agent-marketplace.io/target-profile/v1
+	return fmt.Sprintf(`apiVersion: agent-marketplace.io/adapter/v1
 id: %s
 label: %s
 platforms: [macos, linux]
@@ -401,7 +405,7 @@ kinds:
 func writeDirectPlaceSourceTree(t *testing.T, root string, files map[string]string, localPayload string) {
 	t.Helper()
 	for name, content := range files {
-		if name == "packages/herdr-app/mod/night-light/payload/guide.md" {
+		if name == "resources/herdr-app/mod/night-light/payload/guide.md" {
 			content = localPayload
 		}
 		path := filepath.Join(root, filepath.FromSlash(name))
@@ -421,10 +425,10 @@ func TestDirectPlaceSourceExclusions(t *testing.T) {
 
 	placeRoot := filepath.Join(env.workspace, "organization-place-source")
 	writeDirectPlaceSourceTree(t, placeRoot, map[string]string{
-		"packages/herdr-app/mod/optional-addon/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "optional-addon"),
-		"packages/herdr-app/mod/optional-addon/payload/guide.md":       "optional package\n",
-		"packages/herdr-app/mod/required-addon/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "required-addon"),
-		"packages/herdr-app/mod/required-addon/payload/guide.md":       "required package\n",
+		"resources/herdr-app/mod/optional-addon/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "optional-addon"),
+		"resources/herdr-app/mod/optional-addon/payload/guide.md":       "optional package\n",
+		"resources/herdr-app/mod/required-addon/agent-marketplace.yaml": directPlacePackageManifest("herdr-app", "required-addon"),
+		"resources/herdr-app/mod/required-addon/payload/guide.md":       "required package\n",
 		"skills/shadow-control/SKILL.md":                               (Skill{Name: "shadow-control"}).SkillFile(),
 	}, "")
 	placeURL, err := filepath.Abs(placeRoot)
@@ -492,11 +496,11 @@ sources:
 	if initial.ExitCode != 0 {
 		t.Fatalf("initial sync failed (exit %d):\n%s", initial.ExitCode, initial.Combined)
 	}
-	approved := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "herdr-app", "--json")
+	approved := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "herdr-app", "--json")
 	var approval struct {
 		Status string `json:"status"`
 	}
-	if err := json.Unmarshal(approved, &approval); err != nil || approval.Status != "approved" {
+	if err := json.Unmarshal(approved, &approval); err != nil || approval.Status != "trusted" {
 		t.Fatalf("target approval = %s, err=%v", approved, err)
 	}
 	synced := env.RunAMWithEnv(commandEnv, "sync")
@@ -570,7 +574,7 @@ func TestDirectPlaceRegisterRefusesSyncAndCheck(t *testing.T) {
 			env := newEnv(t)
 			env.InitGitRepo()
 
-			profile := `apiVersion: agent-marketplace.io/target-profile/v1
+			profile := `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -591,15 +595,15 @@ kinds:
     inventory: {command: [invented-app-host, inventory], items: items, id: id, path: path}
 `
 			files := map[string]string{
-				"profiles/invented-app.yaml": profile,
-				"packages/invented-app/extension/sample/agent-marketplace.yaml": `target_id: invented-app
+				"adapters/invented-app.yaml": profile,
+				"resources/invented-app/extension/sample/agent-marketplace.yaml": `adapter_id: invented-app
 kind: invented-app/extension
 name: sample
 files:
   - source_path: registration.json
     destination_path: registration.json
 `,
-				"packages/invented-app/extension/sample/payload/registration.json": `{"id":"sample"}`,
+				"resources/invented-app/extension/sample/payload/registration.json": `{"id":"sample"}`,
 			}
 			sourceRoot := filepath.Join(env.workspace, "direct-register-source")
 			source := ""
@@ -625,7 +629,7 @@ sources:
 resources:
   direct:
     include:
-      - target-profile/invented-app
+      - adapter/invented-app
       - invented-app.extension/sample
 `, source))
 
@@ -660,11 +664,11 @@ resources:
 					t.Fatalf("warm direct Git lock failed (exit %d):\n%s", locked.ExitCode, locked.Combined)
 				}
 			}
-			approval := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "invented-app", "--json")
+			approval := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "invented-app", "--json")
 			var result struct {
 				Status string `json:"status"`
 			}
-			if err := json.Unmarshal(approval, &result); err != nil || result.Status != "approved" {
+			if err := json.Unmarshal(approval, &result); err != nil || result.Status != "trusted" {
 				t.Fatalf("target approval = %s, err=%v", approval, err)
 			}
 			if _, err := os.Lstat(marker); !os.IsNotExist(err) {

@@ -40,7 +40,7 @@ type registerTestInstallation struct {
 	Path           string                `json:"path"`
 }
 
-const registerTxnProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const registerTxnProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: register-app
 label: Register fixture
 platforms: [macos, linux]

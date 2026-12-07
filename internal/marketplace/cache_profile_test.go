@@ -27,7 +27,7 @@ func TestPrepareTargetProfileLockSupportsOfflineRead(t *testing.T) {
 		t.Fatalf("validate profile identity: %v", err)
 	}
 	coordinate := store.ResourceCoordinate{
-		Marketplace: "mp", Registry: "src", Kind: "target-profile", Name: identity.TargetID,
+		Marketplace: "mp", Registry: "src", Kind: "adapter", Name: identity.TargetID,
 	}
 	base, err := buildTargetProfileAcquisitionResponse(t, coordinate, identity, profileBytes)
 	if err != nil {
@@ -35,7 +35,7 @@ func TestPrepareTargetProfileLockSupportsOfflineRead(t *testing.T) {
 	}
 
 	var requests atomic.Int32
-	revisionPath := "/api/v1/resources/src/target-profile/" + identity.TargetID + "/revisions/" + identity.RevisionDigest
+	revisionPath := "/api/v1/resources/src/adapter/" + identity.TargetID + "/revisions/" + identity.RevisionDigest
 	manifestPath := revisionPath + "/inspection"
 	contentPath := manifestPath + "/content"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +51,7 @@ func TestPrepareTargetProfileLockSupportsOfflineRead(t *testing.T) {
 		case "/api/v1/registries/tools":
 			writeTestRegistry(w, store.Registry{
 				ID: "src", Slug: "tools", Origins: []string{"https://git.example.com/tools"},
-				Ref: "main", Roots: []store.RegistryRoot{{Path: "profiles"}},
+				Ref: "main", Roots: []store.RegistryRoot{{Path: "adapters"}},
 				Acquisition: store.AcquisitionMirror, Listed: true,
 			})
 		case revisionPath:
@@ -84,7 +84,7 @@ func TestPrepareTargetProfileLockSupportsOfflineRead(t *testing.T) {
 	resolver := &Resolver{Cache: cache, HTTPClient: server.Client()}
 	entry := config.MarketplaceEntry{URL: server.URL, Source: config.UserPersonal}
 	locator := MarketplaceLocator{
-		Registry: "tools", Kind: "target-profile", Name: identity.TargetID, Revision: identity.RevisionDigest,
+		Registry: "tools", Kind: "adapter", Name: identity.TargetID, Revision: identity.RevisionDigest,
 	}
 	if _, _, err := resolver.PrepareTargetProfileLock(
 		context.Background(), entry,

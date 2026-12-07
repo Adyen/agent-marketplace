@@ -22,11 +22,11 @@ func skipTargetInspectionStartup(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func newTargetListCmd() *cobra.Command {
+func newAdapterListCmd() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:               "list",
-		Short:             "List available target profiles",
+		Short:             "List available adapters",
 		Args:              cobra.NoArgs,
 		PersistentPreRunE: skipTargetInspectionStartup,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -44,20 +44,20 @@ func newTargetListCmd() *cobra.Command {
 			return writeTargetProfileTable(cmd, profiles)
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print target profiles as JSON")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print adapters as JSON")
 	return cmd
 }
 
-func newTargetShowCmd() *cobra.Command {
+func newAdapterShowCmd() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
-		Use:               "show <target-id>",
-		Short:             "Show a target profile definition",
+		Use:               "show <adapter-id>",
+		Short:             "Show an adapter definition",
 		Args:              cobra.ExactArgs(1),
 		PersistentPreRunE: skipTargetInspectionStartup,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if args[0] == "" {
-				return errors.New("target.profile.not-found: no matching target profile was found for an empty target ID")
+				return errors.New("target.profile.not-found: no matching adapter was found for an empty adapter ID")
 			}
 			ws, err := discoverSyncWorkspace()
 			if err != nil {
@@ -73,19 +73,20 @@ func newTargetShowCmd() *cobra.Command {
 			return writeTargetProfileDetails(cmd, profiles[0])
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the target profile as JSON")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the adapter definition as JSON")
 	return cmd
 }
 
 func writeTargetProfileTable(cmd *cobra.Command, profiles []pipeline.PlaceProfileInspection) error {
 	writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(writer, "TARGET\tSOURCE\tREVISION\tSTATUS"); err != nil {
+	if _, err := fmt.Fprintln(writer, "ADAPTER\tSOURCE\tREVISION\tRESOURCES\tSTATUS"); err != nil {
 		return err
 	}
 	for _, profile := range profiles {
-		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n",
+		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%d\t%s\n",
 			terminalSafeText(profile.TargetID), terminalSafeText(profile.SourceID),
-			terminalSafeText(profile.RevisionDigest), terminalSafeText(targetProfileStatus(profile))); err != nil {
+			terminalSafeText(profile.RevisionDigest), profile.SelectedCount,
+			terminalSafeText(targetProfileStatus(profile))); err != nil {
 			return err
 		}
 	}
@@ -102,10 +103,10 @@ func targetProfileStatus(profile pipeline.PlaceProfileInspection) string {
 func writeTargetProfileDetails(cmd *cobra.Command, inspection pipeline.PlaceProfileInspection) error {
 	profile, err := yaml.Marshal(inspection.Profile)
 	if err != nil {
-		return fmt.Errorf("encode target profile: %w", err)
+		return fmt.Errorf("encode adapter: %w", err)
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"Target: %s\nSource: %s\nRevision: %s\nStatus: %s\n",
+		"Adapter: %s\nSource: %s\nRevision: %s\nStatus: %s\n",
 		terminalSafeText(inspection.TargetID), terminalSafeText(inspection.SourceID),
 		terminalSafeText(inspection.RevisionDigest), terminalSafeText(targetProfileStatus(inspection))); err != nil {
 		return err

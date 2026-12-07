@@ -14,8 +14,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const validTargetImportYAML = `apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+const validTargetImportYAML = `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/mod
 name: sample-links
 mappings:
@@ -101,7 +101,7 @@ func TestImportLocalPackagePreservesMappingsAndNormalizesForLoadPackage(t *testi
 	}
 
 	registryPath := t.TempDir()
-	packagePath := filepath.Join(registryPath, "packages", "invented-app", "mod", "sample-links")
+	packagePath := filepath.Join(registryPath, "resources", "invented-app", "mod", "sample-links")
 	for _, dir := range []string{
 		packagePath,
 		filepath.Join(packagePath, "payload", "mods", "sample-links"),
@@ -165,8 +165,8 @@ func TestImportLocalPackageLoadsFragmentOnlyAggregatePackage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "keys.json"), fragment, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := []byte(`apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/shortcuts
 name: sample-shortcuts
 fragments:
@@ -188,14 +188,14 @@ fragments:
 	}
 
 	registryPath := t.TempDir()
-	packageRoot := filepath.Join(registryPath, "packages", "invented-app", "shortcuts", "sample-shortcuts")
+	packageRoot := filepath.Join(registryPath, "resources", "invented-app", "shortcuts", "sample-shortcuts")
 	if err := os.MkdirAll(filepath.Join(packageRoot, "payload"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(packageRoot, "payload", "keys.json"), fragment, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sidecar := []byte(`target_id: invented-app
+	sidecar := []byte(`adapter_id: invented-app
 kind: invented-app/shortcuts
 name: sample-shortcuts
 files: []
@@ -226,8 +226,8 @@ mapping_digest: "` + imported.Binding.DeliveryMappingDigest + `"
 func TestImportLocalPackageRejectsFragmentForUnknownKind(t *testing.T) {
 	profileBytes := profileWithAggregateDeclarations()
 	source := t.TempDir()
-	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := []byte(`apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/unknown
 name: sample-shortcuts
 fragments:
@@ -264,8 +264,8 @@ func TestImportLocalPackageRejectsWholeFileMappingToUnboundAggregate(t *testing.
 // spec: target-profile-aggregates/fragment-outside-declared-containers-refuses-at-validation
 func TestImportLocalPackageRejectsUndeclaredAggregateContainer(t *testing.T) {
 	profileBytes := profileWithAggregateDeclarations()
-	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := []byte(`apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/shortcuts
 name: sample-shortcuts
 fragments:
@@ -322,8 +322,8 @@ func TestImportLocalPackageRejectsInvalidFragmentManifest(t *testing.T) {
     source_path: keys.json
 `
 	unboundProfile := strings.Replace(string(profileBytes), ", aggregates: [keys]", "", 1)
-	fragmentOnlyMod := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	fragmentOnlyMod := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/mod
 name: sample-links
 fragments:
@@ -430,12 +430,12 @@ func TestImportLocalPackageRejectsStrictManifestAndIdentityViolations(t *testing
 			"requires: [\"invented-app/mod:sample-tabs\"]", "requires: [*shown]", 1), "manifest"},
 		{"merge", strings.Replace(valid, "metadata:\n", "metadata:\n  <<: {manual_setup: [merged]}\n", 1), "manifest"},
 		{"unknown field", strings.Replace(valid, "name: sample-links\n", "name: sample-links\nunexpected: true\n", 1), "unexpected"},
-		{"invalid version", strings.Replace(valid, "agent-marketplace.io/target-import/v1", "agent-marketplace.io/target-import/v2", 1), "apiVersion"},
+		{"invalid version", strings.Replace(valid, "agent-marketplace.io/resource-import/v1", "agent-marketplace.io/target-import/v2", 1), "apiVersion"},
 		{"malformed mapping", strings.Replace(valid, "destination_path: mods/sample-links/main.js", "destination_path: 8", 1), "destination_path"},
 		{"empty mappings", strings.Replace(valid, "mappings:\n  - source_path: mods/sample-links/main.js\n    destination_path: mods/sample-links/main.js\n  - source_path: mods/sample-links/mod.json\n    destination_path: mods/sample-links/mod.json", "mappings: []", 1), "mappings"},
 		{"second document", valid + "---\nname: other\n", "manifest"},
-		{"invalid target ID", strings.Replace(valid, "target_id: invented-app", "target_id: Invented-App", 1), "target_id"},
-		{"profile target mismatch", strings.Replace(valid, "target_id: invented-app", "target_id: other-app", 1), "target_id"},
+		{"invalid target ID", strings.Replace(valid, "adapter_id: invented-app", "adapter_id: Invented-App", 1), "adapter_id"},
+		{"profile target mismatch", strings.Replace(valid, "adapter_id: invented-app", "adapter_id: other-app", 1), "adapter_id"},
 		{"kind target mismatch", strings.Replace(valid, "kind: invented-app/mod", "kind: other-app/mod", 1), "kind"},
 		{"invalid name", strings.Replace(valid, "name: sample-links", "name: ../sample-links", 1), "name"},
 		{"duplicate display", strings.Replace(valid, "display_files: [README.md]", "display_files: [README.md, README.md]", 1), "manifest.display_files"},

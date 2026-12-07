@@ -137,7 +137,7 @@ func renderHarnessModal(m Model) string {
 	if compactTerminalLayout(m) {
 		body = append(body, fmt.Sprintf("%s · %s", activeStyle.Render(modal.scope.label()), harnessListLabel(effectiveHarnesses(m), ", ")))
 		if targets := selectedPlaceTargetLabels(m); targets != "" {
-			body = append(body, "Place targets: "+targets)
+			body = append(body, "Adapters: "+targets)
 		}
 		if modal.form != nil {
 			body = append(body, modal.form.View())
@@ -152,7 +152,7 @@ func renderHarnessModal(m Model) string {
 		"Project:   "+harnessListLabel(m.projectHarnesses, ", "),
 		"")
 	if targets := selectedPlaceTargetLabels(m); targets != "" {
-		body = append(body, "Place targets: "+targets)
+		body = append(body, "Adapters: "+targets)
 	}
 	if modal.form != nil {
 		body = append(body, modal.form.View())

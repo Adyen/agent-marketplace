@@ -3,7 +3,7 @@ import type { components, operations } from '~/generated/api'
 export const RESOURCE_KINDS = ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection'] as const
 
 export type ScopedResourceKind = `${string}/${string}`
-export type ResourceKind = (typeof RESOURCE_KINDS)[number] | 'target-profile' | ScopedResourceKind
+export type ResourceKind = (typeof RESOURCE_KINDS)[number] | 'adapter' | ScopedResourceKind
 
 type Schemas = components['schemas']
 type JsonResponse<Operation extends keyof operations> = operations[Operation]['responses'] extends Record<200, { content: { 'application/json': infer Response } }>

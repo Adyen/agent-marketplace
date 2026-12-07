@@ -19,7 +19,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
-const placeAdmissionProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const placeAdmissionProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -92,7 +92,7 @@ func newPlaceAdmissionFixtureWithProfile(t *testing.T, raw []byte) placeAdmissio
 		LockHostPackageIdentity: hostBinding,
 	}
 	profilePin := config.MarketplaceResourcePin{
-		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "target-profile", Name: identity.TargetID,
+		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "adapter", Name: identity.TargetID,
 		Revision: identity.RevisionDigest, Digest: identity.RevisionDigest,
 		Acquisition: config.MarketplaceAcquisitionMirror, Direct: true, LockProfileIdentity: identity,
 	}

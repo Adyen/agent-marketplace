@@ -230,8 +230,8 @@ agent-marketplace update [--scope S] [--registry URL]   # advance Git locks, the
 agent-marketplace lock [--check|--upgrade] [--scope S]
 agent-marketplace doctor [--repair [--yes]]
 agent-marketplace gc --dry-run         # cache cleanup sees only the current repo
-agent-marketplace target list|show|approve|enable|disable|verify|retire
-agent-marketplace target dry-run|pack  # validate/pack target packages (see target-package-authoring)
+agent-marketplace adapter list|show|approve|enable|disable|verify|retire
+agent-marketplace resource validate|pack  # validate/pack resource packages (see target-package-authoring)
 agent-marketplace backup create|list|restore --target <harness>
 agent-marketplace deinit               # remove managed artifacts and cache
 ```
@@ -268,8 +268,8 @@ mods, layouts, themes, icons, or shortcuts**, or migrating existing
 `hp.py`/`herdr-plugins` mods and clearing unmanaged collisions — read
 [`references/target-profiles.md`](references/target-profiles.md).
 
-For creating, splitting, validating, or packing new target packages (or
-authoring a custom `target-profile/v1` YAML), use the
+For creating, splitting, validating, or packing new resource packages (or
+authoring a custom `adapter/v1` YAML), use the
 **`target-package-authoring`** skill instead.
 
 ## Hosted Marketplaces

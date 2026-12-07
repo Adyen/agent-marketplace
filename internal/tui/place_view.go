@@ -105,7 +105,7 @@ func placeListRowText(r row) string {
 		if target.Enabled {
 			enabled = "enabled"
 		}
-		return "Target " + target.TargetID + " · " + enabled + " · " + target.ApprovalStatus
+		return "Adapter " + target.TargetID + " · " + enabled + " · " + target.ApprovalStatus
 	}
 	if pkg := r.PlacePackage; pkg != nil {
 		return pkg.Kind + " " + pkg.Name + " · " + placePackageListStatus(pkg, r.PlaceCollisions)
@@ -115,7 +115,7 @@ func placeListRowText(r row) string {
 
 func placeRowGlyph(r row) string {
 	if r.PlaceTarget != nil {
-		if r.PlaceTarget.ApprovalStatus == "approved" {
+		if r.PlaceTarget.ApprovalStatus == "trusted" {
 			return "●"
 		}
 		return "!"
@@ -142,7 +142,7 @@ func renderPlaceDetail(r row) string {
 			TargetID: target.TargetID, ApprovalStatus: target.ApprovalStatus,
 			CanonicalRoot: target.CanonicalRoot, InstallationID: target.InstallationID,
 			ProfileRevision: target.ProfileRevision, PackageRevision: "not applicable",
-			Placement: "selected target", RuntimeEvidence: "not exercised",
+			Placement: "selected adapter", RuntimeEvidence: "not exercised",
 		}
 	} else if pkg := r.PlacePackage; pkg != nil {
 		evidence = config.PlacePackageEvidence{

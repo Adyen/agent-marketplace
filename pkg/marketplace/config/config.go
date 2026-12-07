@@ -138,7 +138,7 @@ type Config struct {
 	Revocations                   Revocations                    `yaml:"revocations"`
 	CatalogProjection             CatalogProjection              `yaml:"catalog_projection"`
 	InstallationMetrics           InstallationMetrics            `yaml:"installation_metrics"`
-	HostPackageAssessmentProfiles []HostPackageAssessmentProfile `yaml:"host_package_assessment_profiles,omitempty"`
+	HostPackageAssessmentProfiles []HostPackageAssessmentProfile `yaml:"host_resource_assessment_adapters,omitempty"`
 }
 
 type InstallationMetrics struct {
@@ -459,7 +459,7 @@ type Registry struct {
 	Publisher                Publisher         `yaml:"publisher"`
 	License                  string            `yaml:"license"`
 	Roots                    []RegistryRoot    `yaml:"roots"`
-	TargetProfileAssessments map[string]string `yaml:"target_profile_assessments,omitempty"`
+	TargetProfileAssessments map[string]string `yaml:"adapter_assessments,omitempty"`
 	Credentials              Credentials       `yaml:"credentials"`
 	PolicyOverrides          map[string]any    `yaml:"policy_overrides"`
 }

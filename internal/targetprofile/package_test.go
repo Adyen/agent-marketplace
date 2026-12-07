@@ -10,7 +10,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
-const packageSidecarFixture = `target_id: invented-app
+const packageSidecarFixture = `adapter_id: invented-app
 kind: invented-app/mod
 name: sample
 files:
@@ -128,7 +128,7 @@ func TestLoadPackageFromExactProfile(t *testing.T) {
 func openPackageFixture(t *testing.T, sidecar string) (*fsboundary.Dir, string) {
 	t.Helper()
 	rootPath := t.TempDir()
-	pkg := filepath.Join(rootPath, "packages", "invented-app", "mod", "sample")
+	pkg := filepath.Join(rootPath, "resources", "invented-app", "mod", "sample")
 	writePackageFixtureFile(t, filepath.Join(pkg, "agent-marketplace.yaml"), []byte(sidecar), 0o644)
 	writePackageFixtureFile(t, filepath.Join(pkg, "payload", "src", "z.bin"), []byte("zeta"), 0o755)
 	writePackageFixtureFile(t, filepath.Join(pkg, "payload", "src", "a.bin"), []byte{0, 1}, 0o644)

@@ -13,11 +13,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newTargetPackCmd() *cobra.Command {
+func newResourcePackCmd() *cobra.Command {
 	var profilePath, sourcePath, importPath, outPath string
 	cmd := &cobra.Command{
 		Use:               "pack",
-		Short:             "Pack a validated local target import as a curated registry package",
+		Short:             "Pack a validated local resource import into a registry directory",
 		Args:              cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -61,16 +61,16 @@ func newTargetPackCmd() *cobra.Command {
 				return fmt.Errorf("target.pack.destination-invalid: %w", err)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Packed %s\n", path.Join(
-				"packages", pkg.TargetID, path.Base(pkg.Kind), pkg.Name,
+				"resources", pkg.TargetID, path.Base(pkg.Kind), pkg.Name,
 			))
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile or builtin:<target-id>")
+	cmd.Flags().StringVar(&profilePath, "adapter", "", "Path to the local adapter file or builtin:<adapter-id>")
 	cmd.Flags().StringVar(&sourcePath, "source", "", "Path to the local source directory")
-	cmd.Flags().StringVar(&importPath, "import", "", "Path to the target-import/v1 manifest")
-	cmd.Flags().StringVar(&outPath, "out", "", "Registry directory to receive the curated package")
-	_ = cmd.MarkFlagRequired("profile")
+	cmd.Flags().StringVar(&importPath, "import", "", "Path to the resource-import/v1 manifest")
+	cmd.Flags().StringVar(&outPath, "out", "", "Registry directory to receive the curated resource")
+	_ = cmd.MarkFlagRequired("adapter")
 	_ = cmd.MarkFlagRequired("source")
 	_ = cmd.MarkFlagRequired("import")
 	_ = cmd.MarkFlagRequired("out")
@@ -94,7 +94,7 @@ func publishTargetPackage(outPath string, pkg targetprofile.ImportedPackage, sid
 		return err
 	}
 	defer func() { _ = parent.Close() }()
-	relative := filepath.Join(rootName, "packages", pkg.TargetID, path.Base(pkg.Kind), pkg.Name)
+	relative := filepath.Join(rootName, "resources", pkg.TargetID, path.Base(pkg.Kind), pkg.Name)
 	return parent.PublishTree(relative, func(packageDir *fsboundary.Dir) error {
 		if err := packageDir.Chmod(0o755); err != nil {
 			return err

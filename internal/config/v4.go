@@ -377,7 +377,7 @@ var v4RootKeys = map[string]struct{}{
 	"apiVersion": {}, "include": {}, "sources": {}, "resources": {},
 	"harnesses": {}, "targets": {}, "allowed_registries": {}, "allowed_marketplaces": {},
 	"backup": {}, "logging": {}, "update_check": {}, "telemetry": {}, "materialization": {},
-	"requires": {}, "target_preapprovals": {},
+	"requires": {}, "adapter_pretrusts": {},
 }
 
 var v4SourceKeys = map[string]struct{}{
@@ -585,17 +585,17 @@ func parseV4Document(data []byte, file string, root bool, kinds ...layerKind) (r
 		return nil, v4DocumentError(file, raw, err, !root)
 	}
 	doc := &v4Document{path: file, sources: map[string]V4Source{}, groups: map[string]V4ResourceGroup{}}
-	if n := mappingValue(raw, "target_preapprovals"); n != nil {
+	if n := mappingValue(raw, "adapter_pretrusts"); n != nil {
 		if !root || len(kinds) == 0 || kinds[0] != organizationLayer {
 			return nil, v4DocumentError(file, raw, v4err(
-				"v4.target-preapprovals-scope", "target_preapprovals", n.Line,
-				"target_preapprovals is allowed only in the organization root",
+				"v4.target-preapprovals-scope", "adapter_pretrusts", n.Line,
+				"adapter_pretrusts is allowed only in the organization root",
 			), !root)
 		}
 		entries, err := decodeV4PlacePreapprovals(n)
 		if err != nil {
 			return nil, v4DocumentError(file, raw, v4err(
-				"v4.target-preapprovals", "target_preapprovals", n.Line, "%v", err,
+				"v4.target-preapprovals", "adapter_pretrusts", n.Line, "%v", err,
 			), !root)
 		}
 		doc.placePreapprovals = entries

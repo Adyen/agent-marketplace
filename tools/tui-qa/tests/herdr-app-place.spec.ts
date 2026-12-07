@@ -74,15 +74,15 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.doesNotMatch(screen, /pending-helper|place-archive-missing/);
   });
   await step("return from baseline warnings", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   const fixture = journey.current();
   const acquisitionRequests = marketplaceStub?.acquisitionDataRequestCount() ?? 0;
   const collisionPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "queue-board", "main.js");
   const unmanaged = fs.readFileSync(collisionPath);
   await step("selected place target and package states appear in the list", () => {}, async () => {
-    await locate(terminal, "Place targets").unique().expect();
-    await locate(terminal, "Target herdr-app").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
+    await locate(terminal, "Adapter herdr-app").unique().expect();
     await locate(terminal, "pane-switcher").unique().expect();
     await locate(terminal, "passed").expect();
     await locate(terminal, "manual setup pending").expect();
@@ -99,16 +99,16 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "/ pending-app").unique().expect();
   });
   await step("apply pending target filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, "Target pending-app").unique().expect();
-    await locate(terminal, "pending-approval").expect();
+    await locate(terminal, "Adapter pending-app").unique().expect();
+    await locate(terminal, "pending-trust").expect();
   });
   await step("inspect pending target root", () => terminal.write("\r"), async () => {
-    await locate(terminal, "target: pending-app").unique().expect();
-    await locate(terminal, "approval: pending-approval").unique().expect();
+    await locate(terminal, "adapter: pending-app").unique().expect();
+    await locate(terminal, "trust: pending-trust").unique().expect();
     await locate(terminal, "home/pending-app").unique().expect();
   });
   await step("return to Place target list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear pending target filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ pending-app").expect({ not: true });
@@ -124,27 +124,27 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("open search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
   });
-  await step("filter for the approved target", () => terminal.write("approved"), async () => {
-    await locate(terminal, "/ approved").unique().expect();
-    await locate(terminal, "Target herdr-app").unique().expect();
+  await step("filter for the approved target", () => terminal.write("trusted"), async () => {
+    await locate(terminal, "/ trusted").unique().expect();
+    await locate(terminal, "Adapter herdr-app").unique().expect();
   });
   await step("apply the target filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, /\/ approved\s+0 matches\b/).unique().expect();
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
-    await locate(terminal, "Target herdr-app").unique().expect();
+    await locate(terminal, /\/ trusted\s+0 matches\b/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
+    await locate(terminal, "Adapter herdr-app").unique().expect();
   });
   await step("open the target detail", () => terminal.write("\r"), async () => {
-    await locate(terminal, "target: herdr-app").unique().expect();
-    await locate(terminal, "approval: approved").unique().expect();
+    await locate(terminal, "adapter: herdr-app").unique().expect();
+    await locate(terminal, "trust: trusted").unique().expect();
     await locate(terminal, "canonical root:").unique().expect();
     await locate(terminal, "home/herdr-app").unique().expect();
     await locate(terminal, "installation:").unique().expect();
   });
   await step("return to the package list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear the target filter", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "/ approved").expect({ not: true });
+    await locate(terminal, "/ trusted").expect({ not: true });
   });
   await step("open mod search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
@@ -154,7 +154,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "pane-switcher").expect();
   });
   await step("apply the mod filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, "herdr-app/mod pane-switcher").unique().expect();
     await locate(terminal, "passed").expect();
     await locate(terminal, "manual setup pending").expect();
@@ -167,7 +167,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "runtime evidence: not exercised").unique().expect();
   });
   await step("return to the mod list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear the mod filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ pane-switcher").expect({ not: true });
@@ -180,7 +180,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "workspace-bundle").expect();
   });
   await step("apply the layout filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, "herdr-app/layout").unique().expect();
     await locate(terminal, "workspace-bundle").expect();
     await locate(terminal, /unmet\s+prerequisite/).expect();
@@ -191,7 +191,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "runtime evidence: not exercised").unique().expect();
   });
   await step("return to the layout list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear the layout filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ workspace-bundle").expect({ not: true });
@@ -204,7 +204,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "midnight-theme").expect();
   });
   await step("apply the theme filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, "herdr-app/theme").unique().expect();
     await locate(terminal, "midnight-theme").expect();
     await locate(terminal, "not-configured").expect();
@@ -215,7 +215,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "runtime evidence: not exercised").unique().expect();
   });
   await step("return to the theme list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear the theme filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ midnight-theme").expect({ not: true });
@@ -241,7 +241,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     );
   });
   await step("return to failed package list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear failed package filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ helper-preview").expect({ not: true });
@@ -254,7 +254,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "queue-board").expect();
   });
   await step("apply the collision filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, "herdr-app/mod").unique().expect();
     await locate(terminal, "queue-board").expect();
     await locate(terminal, /unowned\s+collision/).expect();
@@ -270,7 +270,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.ok(screen.replace(/\s+/g, "").includes("AgentMarketplacewillnotadoptoroverwriteit."), screen);
   });
   await step("return to the list", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("clear the collision filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ queue-board").expect({ not: true });
@@ -300,7 +300,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.deepEqual(fs.readFileSync(path.join(movedRoot, "mods", "queue-board", "main.js")), unmanaged);
   });
   await step("close inspection warnings", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   fs.renameSync(movedRoot, fixture.env.HERDR_APP_HOME!);
   fs.writeFileSync(repositoryConfigPath, repositoryConfig);
@@ -345,13 +345,13 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "/ review-reload").unique().expect();
   });
   await step("confirm direct reload marker collision", () => terminal.write("\r"), async () => {
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, /herdr-app\/mod review-reload/).unique().expect();
     await locate(terminal, /unowned\s+collision/).expect();
     assert.deepEqual(fs.readFileSync(reviewReloadMarkerPath), reviewReloadMarker);
   });
   await step("clear direct reload marker search", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
     await locate(terminal, "/ review-reload").expect({ not: true });
   });
   await step("open review package search", () => terminal.write("/"), async () => {
@@ -368,7 +368,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
   await step("clear review package search", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
     await locate(terminal, "/ review").expect({ not: true });
   });
   await step("open aggregate package search", () => terminal.write("/"), async () => {
@@ -384,17 +384,17 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
   await step("clear aggregate package search", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
     await locate(terminal, "/ review-shortcuts").expect({ not: true });
   });
 
   fs.writeFileSync(userConfigPath, reviewConfig([
-    "target-profile/broken-app",
+    "adapter/broken-app",
     "broken-app.mod/missing",
     "herdr-app.shortcuts/review-shortcuts",
   ], true));
   await step("reload with an unavailable direct package", () => terminal.write("r"), async () => {
-    await locate(terminal, "Target broken-app").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "Adapter broken-app").unique().expect({ timeout: 30_000 });
   });
   await step("open target inspection warnings", () => terminal.write("e"), async () => {
     await locate(terminal, /Warnings \(\d+\)/).unique().expect();
@@ -404,7 +404,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target herdr-app:/).expect({ not: true });
   });
   await step("close the target warning", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Place targets").unique().expect();
+    await locate(terminal, "Adapters").unique().expect();
   });
   await step("open queue-board collision search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
@@ -413,7 +413,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "/ queue-board").unique().expect();
   });
   await step("retain collision guidance for the complete target", () => terminal.write("\r"), async () => {
-    await locate(terminal, /Place targets\s+\(1\)/).unique().expect();
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, "herdr-app/mod").unique().expect();
     await locate(terminal, "queue-board").expect();
     await locate(terminal, /unowned\s+collision/).expect();

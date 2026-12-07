@@ -99,7 +99,7 @@ func seed() error {
 	if err := targetprofile.RecordApproval(binding); err != nil {
 		return err
 	}
-	pendingProfile := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	pendingProfile := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: pending-app
 label: Pending App
 platforms: [macos, linux]
@@ -116,7 +116,7 @@ kinds:
 		TargetID: "pending-app",
 		SourceID: fmt.Sprintf("marketplace:%s#%s/%s/%s",
 			url.QueryEscape(marketplaceURL), url.QueryEscape(marketplaceID),
-			url.QueryEscape(registryID), url.QueryEscape("profiles/pending-app.yaml")),
+			url.QueryEscape(registryID), url.QueryEscape("adapters/pending-app.yaml")),
 		RevisionDigest: hash(string(pendingProfile)),
 	}
 	if _, err := targetprofile.Parse(pendingProfile, pendingIdentity); err != nil {
@@ -131,7 +131,7 @@ kinds:
 	}
 
 	reviewSource := filepath.Join(fixtureRoot, "review-source")
-	if err := os.MkdirAll(filepath.Join(reviewSource, "profiles"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(reviewSource, "adapters"), 0o700); err != nil {
 		return err
 	}
 	brokenProfile := []byte(strings.ReplaceAll(
@@ -167,15 +167,15 @@ kinds:
 	if err := targetprofile.RecordApproval(brokenBinding); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(reviewSource, "profiles", "broken-app.yaml"), brokenProfile, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(reviewSource, "adapters", "broken-app.yaml"), brokenProfile, 0o600); err != nil {
 		return err
 	}
-	reviewPackageRoot := filepath.Join(reviewSource, "packages", "herdr-app", "shortcuts", "review-shortcuts")
+	reviewPackageRoot := filepath.Join(reviewSource, "resources", "herdr-app", "shortcuts", "review-shortcuts")
 	if err := os.MkdirAll(filepath.Join(reviewPackageRoot, "payload"), 0o700); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(reviewPackageRoot, "agent-marketplace.yaml"), []byte(
-		`{target_id: herdr-app, kind: herdr-app/shortcuts, name: review-shortcuts, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		`{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: review-shortcuts, fragments: [{aggregate: keys, source_path: keys.json}]}`,
 	), 0o644); err != nil {
 		return err
 	}
@@ -184,12 +184,12 @@ kinds:
 	), 0o644); err != nil {
 		return err
 	}
-	reviewReloadPackageRoot := filepath.Join(reviewSource, "packages", "herdr-app", "mod", "review-reload")
+	reviewReloadPackageRoot := filepath.Join(reviewSource, "resources", "herdr-app", "mod", "review-reload")
 	if err := os.MkdirAll(filepath.Join(reviewReloadPackageRoot, "payload"), 0o700); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(reviewReloadPackageRoot, "agent-marketplace.yaml"), []byte(
-		`{target_id: herdr-app, kind: herdr-app/mod, name: review-reload, files: [{source_path: main.js, destination_path: mods/review-reload/main.js}]}`,
+		`{adapter_id: herdr-app, kind: herdr-app/mod, name: review-reload, files: [{source_path: main.js, destination_path: mods/review-reload/main.js}]}`,
 	), 0o644); err != nil {
 		return err
 	}
@@ -216,12 +216,12 @@ kinds:
 		{"pending-app/mod", "pending-helper", "mods/pending-helper/main.js", "export const pendingHelper = true\n", nil, nil, ""},
 	}
 	resources := []lockfile.MarketplaceResourceLock{{
-		RegistryName: registryName, RegistryID: registryID, Kind: "target-profile", Name: identity.TargetID,
+		RegistryName: registryName, RegistryID: registryID, Kind: "adapter", Name: identity.TargetID,
 		Revision: identity.RevisionDigest, ContentDigest: lockfile.Digest(identity.RevisionDigest),
 		ProfileIdentity: &identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	}}
 	resources = append(resources, lockfile.MarketplaceResourceLock{
-		RegistryName: registryName, RegistryID: registryID, Kind: "target-profile", Name: pendingIdentity.TargetID,
+		RegistryName: registryName, RegistryID: registryID, Kind: "adapter", Name: pendingIdentity.TargetID,
 		Revision: pendingIdentity.RevisionDigest, ContentDigest: lockfile.Digest(pendingIdentity.RevisionDigest),
 		ProfileIdentity: &pendingIdentity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	})
@@ -361,8 +361,8 @@ sources:
 resources:
   m:
     include:
-      - %s/target-profile/herdr-app
-      - %s/target-profile/pending-app
+      - %s/adapter/herdr-app
+      - %s/adapter/pending-app
       - %s/herdr-app.mod/pane-switcher
       - %s/herdr-app.layout/workspace-bundle
       - %s/herdr-app.theme/midnight-theme

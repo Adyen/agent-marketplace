@@ -15,7 +15,7 @@ Other tools have their own extension formats. A desktop terminal or workspace ap
 
 Harness materialization writes only into well-known coding-agent directories. A target profile can point at another application's configuration directory and may declare host commands such as a version probe, an initial-load check, or register and unregister commands.
 
-Because those paths and commands carry real trust boundaries, `agent-marketplace` binds every target to an exact profile identity: the target ID, its source, and the SHA-256 digest of the profile file. Before `sync` writes anything for a target, you approve that exact binding in a terminal with `agent-marketplace target approve`. Approval records:
+Because those paths and commands carry real trust boundaries, `agent-marketplace` binds every target to an exact profile identity: the target ID, its source, and the SHA-256 digest of the profile file. Before `sync` writes anything for a target, you approve that exact binding in a terminal with `agent-marketplace adapter trust`. Approval records:
 
 - the operating system and exact profile digest;
 - the canonical target directory and XDG state root;
@@ -35,7 +35,7 @@ A `deliver: place` kind copies payload files directly into allowed subdirectorie
 Every placed file is tracked in the durable ownership store under `$XDG_STATE_HOME/agent-marketplace`, keyed by the canonical target root and bound to the owning package and profile digest. Two rules protect your existing setup:
 
 - **Fail closed on unmanaged files:** if a destination path already exists and is not owned by the package, `sync` refuses the package rather than overwriting or adopting the file. Even identical bytes on disk are not proof of ownership.
-- **Preserve local edits:** if you edit or delete an owned file, `sync` reports drift and holds the package as a unit instead of silently clobbering your edits. Interactive retirement (`target retire`) removes only unchanged owned files and leaves edited or unowned files untouched.
+- **Preserve local edits:** if you edit or delete an owned file, `sync` reports drift and holds the package as a unit instead of silently clobbering your edits. Interactive retirement (`adapter retire`) removes only unchanged owned files and leaves edited or unowned files untouched.
 
 ### Shared aggregate files
 
@@ -58,7 +58,7 @@ Target-profile packages can come from three kinds of machine-scope sources:
 
 - **Local directories:** read live with no acquisition lock. Useful while developing packages or testing changes on one machine.
 - **Git repositories:** pinned to an exact commit in the v2 acquisition lock. `sync` reads profiles and packages only from that locked snapshot.
-- **Hosted Marketplaces:** the Marketplace validates each curated package against an exact profile (configured via `target_profile_assessments` or `host_package_assessment_profiles`) and serves exact content-addressed revisions.
+- **Hosted Marketplaces:** the Marketplace validates each curated package against an exact profile (configured via `adapter_assessments` or `host_resource_assessment_adapters`) and serves exact content-addressed revisions.
 
 All three sources go through the same local approval, placement, aggregate ownership, verification, and retirement controls. Repository and personal-local configuration layers cannot select target-profile packages because target roots are machine-wide.
 
@@ -68,15 +68,15 @@ All three sources go through the same local approval, placement, aggregate owner
 
 - **Placement** means the files and aggregate entries match the selected package revision on disk.
 - **Manual setup** lists human steps declared by the package author, such as restarting the host app.
-- **Verification** (`target verify`) runs only the profile's declared check (such as an `initial-load` check) against an already-installed package and records the exact package digest, profile digest, host version status, and outcome.
+- **Verification** (`resource verify`) runs only the profile's declared check (such as an `initial-load` check) against an already-installed package and records the exact package digest, profile digest, host version status, and outcome.
 
 Passing a check does not guarantee that a package behaves properly in every runtime scenario, and failing a check does not delete or repair installed files. `status` shows placement, drift, and verification separately so you can tell which layer needs attention.
 
 ## Related documentation
 
-- Tutorial (consumers): [Deploy your first target package](../tutorials/deploy-your-first-target-package.md)
-- Tutorial (authors): [Validate your first target package](../tutorials/validate-your-first-target-package.md)
-- Tutorial (operators): [Serve your first target package](../tutorials/serve-your-first-target-package.md)
+- Tutorial (consumers): [Deploy your first resource package](../tutorials/deploy-your-first-target-package.md)
+- Tutorial (authors): [Validate your first resource package](../tutorials/validate-your-first-target-package.md)
+- Tutorial (operators): [Serve your first resource package](../tutorials/serve-your-first-target-package.md)
 - How-to: [Approve and deploy a place target](../how-to/approve-and-deploy-a-place-target.md)
 - Reference: [Target profiles reference](../reference/target-profiles.md)
 - Reference: [Command line: `target`](../reference/cli.md#target)

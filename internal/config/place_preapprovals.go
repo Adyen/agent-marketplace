@@ -17,8 +17,8 @@ import (
 // PlacePreapproval is an exact organization-authorized target binding.
 type PlacePreapproval struct {
 	OS                 string   `yaml:"os"`
-	TargetID           string   `yaml:"target_id"`
-	ProfileDigest      string   `yaml:"profile_digest"`
+	TargetID           string   `yaml:"adapter_id"`
+	ProfileDigest      string   `yaml:"adapter_digest"`
 	CanonicalRoot      string   `yaml:"canonical_root"`
 	CanonicalStateRoot string   `yaml:"canonical_state_root"`
 	CommandRoles       []string `yaml:"command_roles"`
@@ -32,7 +32,7 @@ type rawPlacePreapproval struct {
 
 func decodeV4PlacePreapprovals(node *yaml.Node) ([]PlacePreapproval, error) {
 	if node == nil || node.Kind != yaml.SequenceNode || node.Tag != "!!seq" {
-		return nil, fmt.Errorf("target_preapprovals must be a sequence")
+		return nil, fmt.Errorf("adapter_pretrusts must be a sequence")
 	}
 	entries := make([]PlacePreapproval, 0, len(node.Content))
 	for i, item := range node.Content {
@@ -45,10 +45,10 @@ func decodeV4PlacePreapprovals(node *yaml.Node) ([]PlacePreapproval, error) {
 			return nil, fmt.Errorf("entry %d: os must be linux or macos", i)
 		}
 		if !nameutil.IsTargetIdentifier(entry.TargetID) || target.IsValid(entry.TargetID) {
-			return nil, fmt.Errorf("entry %d: target_id must name a non-compiled target profile", i)
+			return nil, fmt.Errorf("entry %d: adapter_id must name a non-compiled adapter", i)
 		}
 		if !nameutil.IsCanonicalSHA256Digest(entry.ProfileDigest) {
-			return nil, fmt.Errorf("entry %d: profile_digest must be a canonical SHA-256 digest", i)
+			return nil, fmt.Errorf("entry %d: adapter_digest must be a canonical SHA-256 digest", i)
 		}
 		if !validPlacePreapprovalPath(raw.CanonicalRoot) {
 			return nil, fmt.Errorf("entry %d: canonical_root must be a canonical absolute path", i)

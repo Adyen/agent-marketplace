@@ -1,6 +1,6 @@
-# Validate your first target package
+# Validate your first resource package
 
-In this tutorial, you validate a local target package with `target dry-run`, preview placement against a destination folder, pack the package into a curated registry layout with `target pack`, and confirm how a broken manifest is refused. Everything runs inside one temporary folder, so nothing in your real setup changes.
+In this tutorial, you validate a local resource package with `resource validate`, preview placement against a destination folder, pack the package into a curated registry layout with `resource pack`, and confirm how a broken manifest is refused. Everything runs inside one temporary folder, so nothing in your real setup changes.
 
 ## Before you begin
 
@@ -26,7 +26,7 @@ Create a minimal target profile (`profile.yaml`), a local import manifest (`impo
 ```bash
 mkdir -p source/mods/hello
 cat > profile.yaml <<'EOF'
-apiVersion: agent-marketplace.io/target-profile/v1
+apiVersion: agent-marketplace.io/adapter/v1
 id: sample-app
 label: Sample App
 platforms: [macos, linux]
@@ -41,8 +41,8 @@ kinds:
   mod: {deliver: place, into: [mods/]}
 EOF
 cat > import.yaml <<'EOF'
-apiVersion: agent-marketplace.io/target-import/v1
-target_id: sample-app
+apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: sample-app
 kind: sample-app/mod
 name: hello
 mappings:
@@ -60,11 +60,11 @@ Notice that `source/` has no Agent Marketplace metadata inside it. The external 
 
 ## 2. Validate the local import
 
-Run `target dry-run` to validate `import.yaml` and `source/` against `profile.yaml`:
+Run `resource validate` to validate `import.yaml` and `source/` against `profile.yaml`:
 
 ```bash
-agent-marketplace target dry-run \
-  --profile ./profile.yaml \
+agent-marketplace resource validate \
+  --adapter ./profile.yaml \
   --source ./source \
   --import ./import.yaml
 ```
@@ -98,8 +98,8 @@ Create an empty directory and pass its absolute path to `--destination`:
 
 ```bash
 mkdir -p dest
-agent-marketplace target dry-run \
-  --profile ./profile.yaml \
+agent-marketplace resource validate \
+  --adapter ./profile.yaml \
   --source ./source \
   --import ./import.yaml \
   --destination "$PWD/dest"
@@ -119,27 +119,27 @@ Notice that `--destination` checks local directories even outside the profile's 
 
 ## 4. Pack the package and validate the curated directory
 
-Write the curated registry layout with `target pack`, then validate the packed directory directly with `--package`:
+Write the curated registry layout with `resource pack`, then validate the packed directory directly with `--resource`:
 
 ```bash
-agent-marketplace target pack \
-  --profile ./profile.yaml \
+agent-marketplace resource pack \
+  --adapter ./profile.yaml \
   --source ./source \
   --import ./import.yaml \
   --out ./registry
 
-agent-marketplace target dry-run \
-  --profile ./profile.yaml \
-  --package ./registry/packages/sample-app/mod/hello
+agent-marketplace resource validate \
+  --adapter ./profile.yaml \
+  --resource ./registry/packages/sample-app/mod/hello
 ```
 
-Expected output from `target pack`:
+Expected output from `resource pack`:
 
 ```text
 Packed packages/sample-app/mod/hello
 ```
 
-Expected output from `target dry-run --package`:
+Expected output from `resource validate --package`:
 
 ```text
 Status: VALID
@@ -160,18 +160,18 @@ Destination conflicts: none
 Diagnostics: none
 ```
 
-Notice that `target pack` generated `agent-marketplace.yaml`, copied `payload/mods/hello/main.js` byte-for-byte, and preserved `README.md`. An existing package directory is never overwritten.
+Notice that `resource pack` generated `agent-marketplace.yaml`, copied `payload/mods/hello/main.js` byte-for-byte, and preserved `README.md`. An existing package directory is never overwritten.
 
-For scripts, add `--json` to any `target dry-run` call to print the same report as indented JSON with `schema_version: 1`.
+For scripts, add `--json` to any `resource validate` call to print the same report as indented JSON with `schema_version: 1`.
 
 ## 5. Confirm that a broken manifest is refused
 
-Point the manifest at a missing file and run `target dry-run` again:
+Point the manifest at a missing file and run `resource validate` again:
 
 ```bash
 sed 's/main.js/missing.js/' import.yaml > refused.yaml
-agent-marketplace target dry-run \
-  --profile ./profile.yaml \
+agent-marketplace resource validate \
+  --adapter ./profile.yaml \
   --source ./source \
   --import ./refused.yaml
 ```
@@ -199,9 +199,9 @@ rm -rf "$TUTORIAL_DIR"
 
 ## Next steps
 
-Now that you have validated and packed a target package, you can:
+Now that you have validated and packed a resource package, you can:
 
-- Index and serve a curated package from a local Marketplace: [Tutorial: serve your first target package](./serve-your-first-target-package.md)
-- Deploy and verify a target package as a consumer: [Tutorial: deploy your first target package](./deploy-your-first-target-package.md)
+- Index and serve a curated package from a local Marketplace: [Tutorial: serve your first resource package](./serve-your-first-target-package.md)
+- Deploy and verify a resource package as a consumer: [Tutorial: deploy your first resource package](./deploy-your-first-target-package.md)
 - Look up every profile, import manifest, and sidecar field: [Target profiles reference](../reference/target-profiles.md)
-- Read every `target dry-run` and `target pack` flag: [Command line: `target`](../reference/cli.md#target)
+- Read every `resource validate` and `resource pack` flag: [Command line: `target`](../reference/cli.md#target)

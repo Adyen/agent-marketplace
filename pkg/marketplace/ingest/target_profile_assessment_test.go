@@ -18,7 +18,7 @@ import (
 func TestTargetProfileAssessmentBindings(t *testing.T) {
 	repo, wantIdentity, explicitIdentity, commit := targetProfileAssessmentRepo(t, "one", "two")
 	registry := assessmentBindingRegistry()
-	cfg := parseTargetProfileAssessmentConfig(t, "profiles/invented-app.yaml")
+	cfg := parseTargetProfileAssessmentConfig(t, "adapters/invented-app.yaml")
 
 	revision, err := BuildRegistryRevision(t.Context(), cfg, "mp-test", registry, repo, commit)
 	if err != nil {
@@ -32,10 +32,10 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlaceCheckoutPaths(): %v", err)
 	}
-	if !slices.Equal(paths, []string{"packages/invented-app", "profiles/invented-app.yaml"}) {
+	if !slices.Equal(paths, []string{"resources/invented-app", "adapters/invented-app.yaml"}) {
 		t.Fatalf("PlaceCheckoutPaths() = %q, want target package root and profile path", paths)
 	}
-	invalidPathConfig := parseTargetProfileAssessmentConfig(t, "../profiles/invented-app.yaml")
+	invalidPathConfig := parseTargetProfileAssessmentConfig(t, "../adapters/invented-app.yaml")
 	if _, err := PlaceCheckoutPaths(invalidPathConfig, registry); err == nil ||
 		!strings.Contains(err.Error(), `registry "src-test"`) ||
 		!strings.Contains(err.Error(), `target "invented-app"`) ||
@@ -45,7 +45,7 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 
 	t.Run("single explicit coordinate overrides default", func(t *testing.T) {
 		oneRepo, _, explicit, oneCommit := targetProfileAssessmentRepo(t, "one")
-		oneConfig := parseTargetProfileAssessmentConfig(t, "profiles/invented-app.yaml")
+		oneConfig := parseTargetProfileAssessmentConfig(t, "adapters/invented-app.yaml")
 		oneConfig.HostPackageAssessmentProfiles = []config.HostPackageAssessmentProfile{{
 			RegistryID: "src-test", Kind: "invented-app/mod", Name: "one", ProfileIdentity: explicit,
 		}}
@@ -64,7 +64,7 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(pureRepo, ".agents")); err != nil {
 			t.Fatalf("remove .agents: %v", err)
 		}
-		writeAssessmentProfileFile(t, filepath.Join(pureRepo, "profiles", "invented-app.yaml"), []byte(checkoutProfileYAML))
+		writeAssessmentProfileFile(t, filepath.Join(pureRepo, "adapters", "invented-app.yaml"), []byte(checkoutProfileYAML))
 		writeAssessmentBindingPackage(t, pureRepo, "invented-app", "mod", "solo")
 		commitAllIngestRepo(t, pureRepo, "pure target package registry")
 		pureCommit, err := repoCommit(pureRepo)
@@ -102,8 +102,8 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 	for _, tc := range []struct {
 		name, reference, profile, code string
 	}{
-		{"missing file", "profiles/missing.yaml", "", "marketplace.profile.unavailable"},
-		{"mismatched target", "profiles/invented-app.yaml", strings.Replace(checkoutProfileYAML, "id: invented-app", "id: another-app", 1), "marketplace.profile.invalid"},
+		{"missing file", "adapters/missing.yaml", "", "marketplace.profile.unavailable"},
+		{"mismatched target", "adapters/invented-app.yaml", strings.Replace(checkoutProfileYAML, "id: invented-app", "id: another-app", 1), "marketplace.profile.invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := createIngestRepo(t)
@@ -154,7 +154,7 @@ func parseTargetProfileAssessmentConfig(t *testing.T, reference string) config.C
 	raw := fmt.Sprintf(`apiVersion: agent-marketplace.io/marketplace/v1
 instance: {id: assessment-test, name: Assessment Test, canonical_url: https://marketplace.test}
 storage: {metadata: {driver: sqlite, dsn: /tmp/assessment-test.db}, blobs: {driver: filesystem, path: /tmp/assessment-test-blobs}}
-registries: [{id: src-test, slug: example-source, origin: %q, ref: main, acquisition: mirror, license: MIT, roots: [{path: .agents, source_harness: factory}], target_profile_assessments: {invented-app: %q}}]
+registries: [{id: src-test, slug: example-source, origin: %q, ref: main, acquisition: mirror, license: MIT, roots: [{path: .agents, source_harness: factory}], adapter_assessments: {invented-app: %q}}]
 `, checkoutProfileOrigin, reference)
 	cfg, err := config.ParseConfig([]byte(raw))
 	if err != nil {
@@ -165,9 +165,9 @@ registries: [{id: src-test, slug: example-source, origin: %q, ref: main, acquisi
 
 func writeAssessmentBindingPackage(t *testing.T, repo, targetID, localKind, name string) {
 	t.Helper()
-	dir := filepath.Join(repo, "packages", targetID, localKind, name)
+	dir := filepath.Join(repo, "resources", targetID, localKind, name)
 	writeAssessmentProfileFile(t, filepath.Join(dir, "agent-marketplace.yaml"),
-		[]byte(fmt.Sprintf("{target_id: %s, kind: %s/%s, name: %s, files: [{source_path: guide.md, destination_path: mods/%s/guide.md}]}",
+		[]byte(fmt.Sprintf("{adapter_id: %s, kind: %s/%s, name: %s, files: [{source_path: guide.md, destination_path: mods/%s/guide.md}]}",
 			targetID, targetID, localKind, name, name)))
 	writeAssessmentProfileFile(t, filepath.Join(dir, "payload", "guide.md"), []byte("Package "+name+"\n"))
 }
@@ -177,8 +177,8 @@ func targetProfileAssessmentRepo(t *testing.T, packages ...string) (string, targ
 	repo := createIngestRepo(t)
 	defaultProfile := []byte(checkoutProfileYAML)
 	overrideProfile := []byte(strings.Replace(checkoutProfileYAML, "label: Invented App", "label: Override App", 1))
-	writeAssessmentProfileFile(t, filepath.Join(repo, "profiles", "invented-app.yaml"), defaultProfile)
-	writeAssessmentProfileFile(t, filepath.Join(repo, "profiles", "override.yaml"), overrideProfile)
+	writeAssessmentProfileFile(t, filepath.Join(repo, "adapters", "invented-app.yaml"), defaultProfile)
+	writeAssessmentProfileFile(t, filepath.Join(repo, "adapters", "override.yaml"), overrideProfile)
 	for _, name := range packages {
 		writeAssessmentBindingPackage(t, repo, "invented-app", "mod", name)
 	}

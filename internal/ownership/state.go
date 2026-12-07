@@ -75,7 +75,7 @@ type Entry struct {
 	// it, and only as a sha256 digest, so no hook payload can ride along in
 	// this field. Absent means "no source proof", never a guess.
 	SourceDigest  string `json:"source_digest,omitempty"`
-	ProfileDigest string `json:"profile_digest,omitempty"`
+	ProfileDigest string `json:"adapter_digest,omitempty"`
 	// SourceEvidence records every additional (resource, source fingerprint)
 	// pair a multi-source native writer proved for this entry, under the
 	// same non-secret validation rules as the scalar evidence. Readers must

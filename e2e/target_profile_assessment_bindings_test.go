@@ -17,10 +17,10 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 	env.InitGitRepo()
 	env.CreateBareRepo("profile-assessments", map[string]string{
 		".agents/skills/catalogue/SKILL.md":                    "---\nname: catalogue\ndescription: Catalogued package\nlicense: MIT\n---\nCatalog entry.\n",
-		"packages/herdr-app/mod/first/agent-marketplace.yaml":  `{target_id: herdr-app, kind: herdr-app/mod, name: first, files: [{source_path: guide.md, destination_path: mods/first/guide.md}]}`,
-		"packages/herdr-app/mod/first/payload/guide.md":        "First package.\n",
-		"packages/herdr-app/mod/second/agent-marketplace.yaml": `{target_id: herdr-app, kind: herdr-app/mod, name: second, files: [{source_path: guide.md, destination_path: mods/second/guide.md}]}`,
-		"packages/herdr-app/mod/second/payload/guide.md":       "Second package.\n",
+		"resources/herdr-app/mod/first/agent-marketplace.yaml":  `{adapter_id: herdr-app, kind: herdr-app/mod, name: first, files: [{source_path: guide.md, destination_path: mods/first/guide.md}]}`,
+		"resources/herdr-app/mod/first/payload/guide.md":        "First package.\n",
+		"resources/herdr-app/mod/second/agent-marketplace.yaml": `{adapter_id: herdr-app, kind: herdr-app/mod, name: second, files: [{source_path: guide.md, destination_path: mods/second/guide.md}]}`,
+		"resources/herdr-app/mod/second/payload/guide.md":       "Second package.\n",
 	})
 	gitServer := newGitHTTPServer(t, env.repos)
 	defer gitServer.Close()
@@ -32,8 +32,8 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 	}
 	configText := strings.Replace(string(raw),
 		"      - path: .\n        source_harness: claude\n",
-		"      - path: .agents\n        source_harness: claude\n    target_profile_assessments:\n      herdr-app: builtin:herdr-app\n", 1)
-	if configText == string(raw) || !strings.Contains(configText, "target_profile_assessments") {
+		"      - path: .agents\n        source_harness: claude\n    adapter_assessments:\n      herdr-app: builtin:herdr-app\n", 1)
+	if configText == string(raw) || !strings.Contains(configText, "adapter_assessments") {
 		t.Fatal("could not add registry binding and non-package catalog root to Marketplace config")
 	}
 	if err := os.WriteFile(configPath, []byte(configText), 0o644); err != nil {
@@ -79,7 +79,7 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 		}
 	}
 
-	missingConfig := strings.Replace(configText, "herdr-app: builtin:herdr-app", "herdr-app: profiles/missing.yaml", 1)
+	missingConfig := strings.Replace(configText, "herdr-app: builtin:herdr-app", "herdr-app: adapters/missing.yaml", 1)
 	if missingConfig == configText {
 		t.Fatal("could not change registry binding to missing profile")
 	}

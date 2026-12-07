@@ -35,8 +35,8 @@ func (prepared PreparedRegisterRetirement) Preview() PlaceRetirementPreview {
 }
 
 func PrepareRegisterRetirement(ctx context.Context, installationID string) (PreparedRegisterRetirement, error) {
-	if !validPlaceInstallationID(installationID) {
-		return PreparedRegisterRetirement{}, fmt.Errorf("target.register.installation-unavailable: invalid installation ID")
+	if _, matchErr := matchPlaceRetirementSelector(installationID, ""); matchErr != nil {
+		return PreparedRegisterRetirement{}, fmt.Errorf("target.register.installation-unavailable: %w", matchErr)
 	}
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
@@ -51,12 +51,12 @@ func PrepareRegisterRetirement(ctx context.Context, installationID string) (Prep
 		return PreparedRegisterRetirement{}, fmt.Errorf("target.place.installation-unavailable: open state root: %w", err)
 	}
 	defer func() { _ = stateRootPin.Close() }()
-	rootPath, targetID, err := ownership.FindPlaceInstallation(ctx, stateRoot, func(root, target string) bool {
-		return placeInstallationID(target, root, stateRoot) == installationID
-	})
+	matcher, _ := matchPlaceRetirementSelector(installationID, stateRoot)
+	rootPath, targetID, err := ownership.FindPlaceInstallation(ctx, stateRoot, matcher)
 	if err != nil {
 		return PreparedRegisterRetirement{}, fmt.Errorf("target.register.installation-unavailable: %w", err)
 	}
+	installationID = placeInstallationID(targetID, rootPath, stateRoot)
 	owner, snapshot, projection, err := registerRetirementSnapshot(rootPath, stateRoot)
 	if err != nil {
 		return PreparedRegisterRetirement{}, err

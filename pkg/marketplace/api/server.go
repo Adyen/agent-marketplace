@@ -42,7 +42,7 @@ const blobProbeTimeout = 2 * time.Second
 const defaultServerVersion = "dev"
 
 // TargetProfilePlaceFeature is the opt-in feature token for place resource routes.
-const TargetProfilePlaceFeature = "target-profile-place-v1"
+const TargetProfilePlaceFeature = "adapter-place-v1"
 const placeFeaturesHeader = "X-Agent-Marketplace-Features"
 
 type ServerOption func(*Server)

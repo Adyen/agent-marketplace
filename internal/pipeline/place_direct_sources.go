@@ -108,7 +108,7 @@ func readDirectPlaceProfile(
 	if !entry.Source.IsMachineScope() {
 		return targetprofile.Identity{}, nil, fmt.Errorf("marketplace.profile.invalid-scope: direct profile %s is not machine-scoped", targetID)
 	}
-	profileRelativePath := path.Join("profiles", targetID+".yaml")
+	profileRelativePath := path.Join("adapters", targetID+".yaml")
 	profilePath := path.Join(entry.Path, profileRelativePath)
 	var raw []byte
 	var sourceID string

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const validProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const validProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -53,7 +53,7 @@ func TestTargetProfileParse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if profile.APIVersion != "agent-marketplace.io/target-profile/v1" || profile.ID != "invented-app" ||
+	if profile.APIVersion != "agent-marketplace.io/adapter/v1" || profile.ID != "invented-app" ||
 		profile.Host.Executable != "invented-app-bin" || profile.Roots.User.Default["linux"] != (RootDefault{Base: "xdg-config", Path: "invented-app"}) ||
 		profile.Kinds["mod"].Deliver != "place" || len(profile.Kinds["mod"].Into) != 1 ||
 		profile.Kinds["mod"].Into[0] != "mods/" || profile.Kinds["mod"].Verify != "initial-load" {

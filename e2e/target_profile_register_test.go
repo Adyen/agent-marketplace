@@ -38,7 +38,7 @@ func TestTargetProfileRegisterPublicGate(t *testing.T) {
 	env := newEnv(t)
 	env.InitGitRepo()
 
-	profile := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	profile := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: example-app
 label: Example App
 platforms: [macos, linux]
@@ -53,14 +53,14 @@ kinds:
     inventory: {command: [example-app-host, inventory], items: items, id: id, path: path}
   asset: {deliver: place, into: [assets/]}
 `)
-	packageRevision := `target_id: example-app
+	packageRevision := `adapter_id: example-app
 kind: example-app/extension
 name: sample
 files:
   - source_path: registration.json
     destination_path: registration.json
 `
-	placePackageRevision := `target_id: example-app
+	placePackageRevision := `adapter_id: example-app
 kind: example-app/asset
 name: example
 files:
@@ -70,10 +70,10 @@ files:
 	profilePath := "-example-app.yaml"
 	repoFiles := map[string]string{
 		profilePath: strings.TrimSuffix(string(profile), "\n"),
-		"packages/example-app/extension/sample/agent-marketplace.yaml":    packageRevision,
-		"packages/example-app/extension/sample/payload/registration.json": `{"id":"sample"}`,
-		"packages/example-app/asset/example/agent-marketplace.yaml":       placePackageRevision,
-		"packages/example-app/asset/example/payload/example.txt":          "place payload",
+		"resources/example-app/extension/sample/agent-marketplace.yaml":    packageRevision,
+		"resources/example-app/extension/sample/payload/registration.json": `{"id":"sample"}`,
+		"resources/example-app/asset/example/agent-marketplace.yaml":       placePackageRevision,
+		"resources/example-app/asset/example/payload/example.txt":          "place payload",
 		"skills/register-fixture/SKILL.md":                                "---\nname: register-fixture\ndescription: E2E source layout fixture\n---\n",
 	}
 	env.CreateBareRepo("register-e2e", repoFiles)
@@ -93,19 +93,19 @@ files:
 		t.Fatal(err)
 	}
 	_, writeErr := fmt.Fprintf(configFile, `
-host_package_assessment_profiles:
+host_resource_assessment_adapters:
   - registry_id: register-source-id
     kind: example-app/extension
     name: sample
-    profile_identity:
-      target_id: example-app
+    adapter_identity:
+      adapter_id: example-app
       source_id: %q
       revision_digest: %q
   - registry_id: register-source-id
     kind: example-app/asset
     name: example
-    profile_identity:
-      target_id: example-app
+    adapter_identity:
+      adapter_id: example-app
       source_id: %q
       revision_digest: %q
 `, profileSourceID, profileRevision, profileSourceID, profileRevision)
@@ -133,7 +133,7 @@ sources:
 resources:
   register-source:
     include:
-      - register-source/target-profile/example-app: {revision: %q}
+      - register-source/adapter/example-app: {revision: %q}
       - register-source/example-app.extension/sample: {revision: %q}
       - register-source/example-app.asset/example: {revision: %q}
 `, marketplace.URL, profileRevision, latestDigest, placeDigest)
@@ -184,7 +184,7 @@ resources:
 	if locked.ExitCode != 0 {
 		t.Fatalf("create target profile lock (exit %d):\n%s", locked.ExitCode, locked.Combined)
 	}
-	approvalBytes, _ := runTargetPlaceConfirmationWithOutput(t, env, commandEnv, "target", "approve", "example-app", "--json")
+	approvalBytes, _ := runTargetPlaceConfirmationWithOutput(t, env, commandEnv, "adapter", "trust", "example-app", "--json")
 	var approval struct {
 		Status  string `json:"status"`
 		Binding struct {
@@ -194,10 +194,10 @@ resources:
 	if err := json.Unmarshal(approvalBytes, &approval); err != nil {
 		t.Fatalf("decode target approval: %v\n%s", err, approvalBytes)
 	}
-	if approval.Status != "approved" || len(approval.Binding.InstallationID) != 64 {
+	if approval.Status != "trusted" || len(approval.Binding.InstallationID) != 64 {
 		t.Fatalf("target approval = %s", approvalBytes)
 	}
-	enable := env.RunAM("target", "enable", "example-app")
+	enable := env.RunAM("adapter", "enable", "example-app")
 	env.AssertExitCode(enable, 0)
 	enabledConfig := env.ReadFile("/root/.agents/config.yaml")
 
@@ -501,7 +501,7 @@ resources:
 		t.Fatalf("deselection host unregister count = %s, %v", logAfterDeselection, err)
 	}
 
-	packagesDir := filepath.Join(env.home, ".local", "state", "agent-marketplace", "packages")
+	packagesDir := filepath.Join(env.home, ".local", "state", "agent-marketplace", "resources")
 	unownedPath := filepath.Join(packagesDir, strings.Repeat("e", 64))
 	if err := os.MkdirAll(unownedPath, 0o700); err != nil {
 		t.Fatal(err)
@@ -543,7 +543,7 @@ resources:
 	if err != nil {
 		t.Fatal(err)
 	}
-	disable := env.RunAMWithEnv(commandEnv, "target", "disable", "example-app")
+	disable := env.RunAMWithEnv(commandEnv, "adapter", "disable", "example-app")
 	env.AssertExitCode(disable, 0)
 	inventoryAfterDisable, err := os.ReadFile(inventory)
 	if err != nil || !bytes.Equal(inventoryBeforeDisable, inventoryAfterDisable) {
@@ -558,10 +558,10 @@ resources:
 	if disabledSync.ExitCode != 0 {
 		t.Fatalf("sync after target disable failed (exit %d):\n%s", disabledSync.ExitCode, disabledSync.Combined)
 	}
-	enableAgain := env.RunAMWithEnv(commandEnv, "target", "enable", "example-app")
+	enableAgain := env.RunAMWithEnv(commandEnv, "adapter", "enable", "example-app")
 	env.AssertExitCode(enableAgain, 0)
 	profileRemoved := strings.Replace(updatedConfig,
-		fmt.Sprintf("      - register-source/target-profile/example-app: {revision: %q}\n", profileRevision), "", 1)
+		fmt.Sprintf("      - register-source/adapter/example-app: {revision: %q}\n", profileRevision), "", 1)
 	env.WriteFile("/root/.agents/config.yaml", profileRemoved)
 	beforeProfileRemovalLog, err := os.ReadFile(log)
 	if err != nil {
@@ -574,7 +574,7 @@ resources:
 		t.Fatalf("profile removal invoked unregister: %s, %v", afterProfileRemovalLog, err)
 	}
 	env.WriteFile("/root/.agents/config.yaml", updatedConfig)
-	disableAgain := env.RunAMWithEnv(commandEnv, "target", "disable", "example-app")
+	disableAgain := env.RunAMWithEnv(commandEnv, "adapter", "disable", "example-app")
 	env.AssertExitCode(disableAgain, 0)
 	owned := readRegisterOwnership(t, ownershipPath)
 	if len(owned) != 1 || owned[0].RegistrationID != "sample" ||
@@ -586,8 +586,8 @@ resources:
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"target", "retire", approval.Binding.InstallationID},
-		{"target", "retire", approval.Binding.InstallationID, "--yes"},
+		{"adapter", "retire", approval.Binding.InstallationID},
+		{"adapter", "retire", approval.Binding.InstallationID, "--yes"},
 	} {
 		refused := env.RunAMWithEnv(commandEnv, args...)
 		if refused.ExitCode == 0 || !strings.Contains(refused.Combined, "target.confirmation-required") {
@@ -611,7 +611,7 @@ resources:
 		t.Fatal(err)
 	}
 	refusedRetirement, retirementTerminal, retirementErr := runTargetPlaceConfirmationWithExitError(
-		t, env, commandEnv, "target", "retire", approval.Binding.InstallationID,
+		t, env, commandEnv, "adapter", "retire", approval.Binding.InstallationID,
 	)
 	retirementOutput := append(refusedRetirement, retirementTerminal...)
 	if retirementErr == nil || !bytes.Contains(retirementOutput, []byte("target.register.inventory-mismatch")) {
@@ -631,7 +631,7 @@ resources:
 	if err := os.WriteFile(inventory, inventoryBeforeRetirement.bytes, inventoryBeforeRetirement.mode); err != nil {
 		t.Fatal(err)
 	}
-	retired := runTargetPlaceConfirmation(t, env, commandEnv, "target", "retire", approval.Binding.InstallationID)
+	retired := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "retire", approval.Binding.InstallationID)
 	if !bytes.Contains(retired, []byte("Retired "+approval.Binding.InstallationID)) {
 		t.Fatalf("retirement output omitted installation ID:\n%s", retired)
 	}
@@ -757,11 +757,11 @@ func updateRegisterFixture(t *testing.T, env *Env) error {
 	if err := run("clone", filepath.Join(env.repos, "register-e2e.git"), repo); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(repo, "packages", "example-app", "extension", "sample", "payload", "registration.json"),
+	if err := os.WriteFile(filepath.Join(repo, "resources", "example-app", "extension", "sample", "payload", "registration.json"),
 		[]byte("{\"id\":\"sample\",\"revision\":2}"), 0o600); err != nil {
 		return err
 	}
-	sidecarPath := filepath.Join(repo, "packages", "example-app", "extension", "sample", "agent-marketplace.yaml")
+	sidecarPath := filepath.Join(repo, "resources", "example-app", "extension", "sample", "agent-marketplace.yaml")
 	sidecar, err := os.ReadFile(sidecarPath)
 	if err != nil {
 		return err

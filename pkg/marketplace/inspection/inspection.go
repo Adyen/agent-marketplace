@@ -98,7 +98,7 @@ type Manifest struct {
 	RevisionDigest  string                   `json:"revision_digest"`
 	PrimaryPath     string                   `json:"primary_path"`
 	Files           []File                   `json:"files"`
-	ProfileIdentity *targetprofile.Identity  `json:"profile_identity,omitempty"`
+	ProfileIdentity *targetprofile.Identity  `json:"adapter_identity,omitempty"`
 	ManifestDigest  string                   `json:"-"`
 }
 

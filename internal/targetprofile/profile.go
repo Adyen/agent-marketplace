@@ -262,7 +262,7 @@ func validateProfile(profile Profile, expectedTargetID string) error {
 	if profile.ID != expectedTargetID {
 		return fmt.Errorf("%s: profile target ID does not match its identity", profileInvalidCode)
 	}
-	if profile.APIVersion != "agent-marketplace.io/target-profile/v1" {
+	if profile.APIVersion != "agent-marketplace.io/adapter/v1" {
 		return fmt.Errorf("%s: unsupported apiVersion", profileInvalidCode)
 	}
 	if strings.TrimSpace(profile.Label) == "" || hasControl(profile.Label) {

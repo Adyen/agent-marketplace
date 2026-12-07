@@ -672,7 +672,7 @@ func TestPublishTargetProfileRequiresAssessedRegistryRevision(t *testing.T) {
 			Coordinate: store.ResourceCoordinate{
 				Marketplace: marketplace.ID,
 				Registry:    registry.ID,
-				Kind:        "target-profile",
+				Kind:        "adapter",
 				Name:        "invented-app",
 			},
 			ContentDigest: store.RevisionDigest(sha256Digest(content)),

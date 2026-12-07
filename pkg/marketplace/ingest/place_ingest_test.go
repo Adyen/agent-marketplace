@@ -67,8 +67,8 @@ func TestBuildRegistryRevisionPublishesExactPlaceAssessment(t *testing.T) {
 	profileIdentity := checkoutAssessmentProfileIdentity(profileBytes)
 	_, root := openAssessmentProfileCheckout(t, profileBytes)
 
-	packageRoot := filepath.Join(root, "packages", "invented-app", "mod", "sample")
-	writeAssessmentProfileFile(t, filepath.Join(packageRoot, "agent-marketplace.yaml"), []byte(`target_id: invented-app
+	packageRoot := filepath.Join(root, "resources", "invented-app", "mod", "sample")
+	writeAssessmentProfileFile(t, filepath.Join(packageRoot, "agent-marketplace.yaml"), []byte(`adapter_id: invented-app
 kind: invented-app/mod
 name: sample
 files:
@@ -86,8 +86,8 @@ metadata:
 		t.Fatal(err)
 	}
 
-	otherPackageRoot := filepath.Join(root, "packages", "invented-app", "mod", "other")
-	writeAssessmentProfileFile(t, filepath.Join(otherPackageRoot, "agent-marketplace.yaml"), []byte(`target_id: invented-app
+	otherPackageRoot := filepath.Join(root, "resources", "invented-app", "mod", "other")
+	writeAssessmentProfileFile(t, filepath.Join(otherPackageRoot, "agent-marketplace.yaml"), []byte(`adapter_id: invented-app
 kind: invented-app/mod
 name: other
 files:
@@ -140,8 +140,8 @@ files:
 	if resource.Requires != wantRequires {
 		t.Fatalf("resource prerequisites = %q, want %q", resource.Requires, wantRequires)
 	}
-	if revision.ResourceOccurrences[resourceIndex].SourcePath != "packages/invented-app/mod/sample" {
-		t.Fatalf("resource source path = %q, want packages/invented-app/mod/sample", revision.ResourceOccurrences[resourceIndex].SourcePath)
+	if revision.ResourceOccurrences[resourceIndex].SourcePath != "resources/invented-app/mod/sample" {
+		t.Fatalf("resource source path = %q, want resources/invented-app/mod/sample", revision.ResourceOccurrences[resourceIndex].SourcePath)
 	}
 	if assessment.HostPackageIdentity == nil {
 		t.Fatal("scoped assessment has no host package identity")
@@ -218,14 +218,14 @@ files:
 	if persisted.Assessment.HostPackageIdentity == nil || *persisted.Assessment.HostPackageIdentity != *verified.Manifest.HostPackageIdentity {
 		t.Fatal("persisted assessment binding differs from verified artifact binding")
 	}
-	profileCoord := store.ResourceCoordinate{Marketplace: marketplaceID, Registry: registry.ID, Kind: "target-profile", Name: "invented-app"}
+	profileCoord := store.ResourceCoordinate{Marketplace: marketplaceID, Registry: registry.ID, Kind: "adapter", Name: "invented-app"}
 	profileRevision, err := meta.GetLatestResourceRevision(ctx, profileCoord)
 	if err != nil {
 		t.Fatalf("get published virtual profile: %v", err)
 	}
 	if profileRevision.ContentDigest != store.RevisionDigest(profileIdentity.RevisionDigest) ||
 		profileRevision.ArchiveDigest != "" || profileRevision.Assessment.HostPackageIdentity != nil ||
-		profileRevision.Occurrence.SourcePath != "profiles/invented-app.yaml" || profileRevision.Occurrence.Commit != commit {
+		profileRevision.Occurrence.SourcePath != "adapters/invented-app.yaml" || profileRevision.Occurrence.Commit != commit {
 		t.Fatalf("virtual profile revision = %#v; want exact identity, provenance, and no archive", profileRevision)
 	}
 	rawProfile, err := blobs.Get(ctx, store.ArchiveDigest(profileIdentity.RevisionDigest))
@@ -237,7 +237,7 @@ files:
 		t.Fatalf("read virtual profile inspection payload: %v", err)
 	}
 	var evidence struct {
-		ProfileIdentity *targetprofile.Identity `json:"profile_identity"`
+		ProfileIdentity *targetprofile.Identity `json:"adapter_identity"`
 	}
 	if err := json.Unmarshal(inspectionPayload, &evidence); err != nil {
 		t.Fatalf("decode virtual profile inspection payload: %v", err)
@@ -247,7 +247,7 @@ files:
 	}
 	profileCount := 0
 	for _, resource := range revision.Resources {
-		if resource.Coordinate.Kind == "target-profile" && resource.Coordinate.Name == "invented-app" {
+		if resource.Coordinate.Kind == "adapter" && resource.Coordinate.Name == "invented-app" {
 			profileCount++
 		}
 	}
@@ -262,8 +262,8 @@ files:
 	)
 	missingConfig.HostPackageAssessmentProfiles[0].ProfileIdentity.SourceID = strings.Replace(
 		profileIdentity.SourceID,
-		"profiles%2Finvented-app.yaml",
-		"profiles%2Fmissing.yaml",
+		"adapters%2Finvented-app.yaml",
+		"adapters%2Fmissing.yaml",
 		1,
 	)
 	missingRevision, err := BuildRegistryRevision(
@@ -290,13 +290,13 @@ files:
 		t.Fatalf("unavailable profile changed visible profile revision:\nbefore: %#v\nafter:  %#v", profileRevision, afterUnavailableProfile)
 	}
 
-	alternateProfilePath := filepath.Join(root, "profiles", "invented-app-copy.yaml")
+	alternateProfilePath := filepath.Join(root, "adapters", "invented-app-copy.yaml")
 	writeAssessmentProfileFile(t, alternateProfilePath, profileBytes)
 	alternateProfileIdentity := profileIdentity
 	alternateProfileIdentity.SourceID = strings.Replace(
 		profileIdentity.SourceID,
-		"profiles%2Finvented-app.yaml",
-		"profiles%2Finvented-app-copy.yaml",
+		"adapters%2Finvented-app.yaml",
+		"adapters%2Finvented-app-copy.yaml",
 		1,
 	)
 	ambiguousConfig := cfg
@@ -312,7 +312,7 @@ files:
 		t.Fatalf("BuildRegistryRevision without profile entry: %v", err)
 	}
 	for _, resource := range legacy.Resources {
-		if resource.Coordinate.Kind == "invented-app/mod" || resource.Coordinate.Kind == "target-profile" {
+		if resource.Coordinate.Kind == "invented-app/mod" || resource.Coordinate.Kind == "adapter" {
 			t.Fatalf("unconfigured build produced scoped resource: %+v", resource)
 		}
 	}
@@ -325,7 +325,7 @@ files:
 	}
 
 	changedProfile := bytes.Replace(profileBytes, []byte("evidence: fixture"), []byte("evidence: updated"), 1)
-	writeAssessmentProfileFile(t, filepath.Join(root, "profiles", "invented-app.yaml"), changedProfile)
+	writeAssessmentProfileFile(t, filepath.Join(root, "adapters", "invented-app.yaml"), changedProfile)
 	if _, err := BuildRegistryRevision(ctx, cfg, marketplaceID, registry, root, commit); err == nil ||
 		!strings.Contains(err.Error(), "marketplace.profile.digest-mismatch") {
 		t.Fatalf("BuildRegistryRevision after profile change error = %v, want profile digest refusal", err)

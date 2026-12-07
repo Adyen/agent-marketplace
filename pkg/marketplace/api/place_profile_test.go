@@ -17,7 +17,7 @@ import (
 
 func TestExactTargetProfileRoutesRequireOptIn(t *testing.T) {
 	server, meta, snapshot, handler, _ := managedRouteFixture(t)
-	raw := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	raw := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -46,7 +46,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 	if err != nil {
 		t.Fatalf("finalize profile assessment: %v", err)
 	}
-	assessed.Occurrence.SourcePath = "profiles/invented-app.yaml"
+	assessed.Occurrence.SourcePath = "adapters/invented-app.yaml"
 	meta.rev = assessed
 	meta.owners = []store.AssessedResourceRevision{assessed}
 	profileSource, err := targetprofile.ParseSourceID(identity.SourceID)
@@ -66,7 +66,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 		}
 	}
 
-	base := "/api/v1/resources/source/target-profile/invented-app/revisions/" + string(contentDigest)
+	base := "/api/v1/resources/source/adapter/invented-app/revisions/" + string(contentDigest)
 	request := func(path string, optedIn bool) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -152,7 +152,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 	if err != nil {
 		t.Fatalf("finalize alternate profile assessment: %v", err)
 	}
-	otherAssessed.Occurrence.SourcePath = "profiles/invented-app.yaml"
+	otherAssessed.Occurrence.SourcePath = "adapters/invented-app.yaml"
 	for digest, body := range map[string][]byte{
 		otherProjection.Manifest.ManifestDigest: otherProjection.Payload,
 		inspection.Digest(otherRaw):             otherRaw,

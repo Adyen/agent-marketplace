@@ -16,7 +16,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
-const checkoutProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const checkoutProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -27,7 +27,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 `
 
 const (
-	checkoutProfileSourceID = "git:https%3A%2F%2Fgit.example.com%2Ftools@main#profiles%2Finvented-app.yaml"
+	checkoutProfileSourceID = "git:https%3A%2F%2Fgit.example.com%2Ftools@main#adapters%2Finvented-app.yaml"
 	checkoutProfileOrigin   = "https://git.example.com/tools.git"
 )
 
@@ -54,7 +54,7 @@ func TestResolveCheckoutAssessmentProfile(t *testing.T) {
 	changedDigest := identity
 	changedDigest.RevisionDigest = "sha256:" + strings.Repeat("0", 64)
 	missingPath := identity
-	missingPath.SourceID = "git:https%3A%2F%2Fgit.example.com%2Ftools@main#profiles%2Fmissing.yaml"
+	missingPath.SourceID = "git:https%3A%2F%2Fgit.example.com%2Ftools@main#adapters%2Fmissing.yaml"
 	builtin := identity
 	builtin.SourceID = "builtin:agent-marketplace"
 	tests := []struct {
@@ -73,7 +73,7 @@ func TestResolveCheckoutAssessmentProfile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			current, currentRoot := openAssessmentProfileCheckout(t, profileBytes)
 			if tt.makeSymlink {
-				file := filepath.Join(currentRoot, "profiles", "invented-app.yaml")
+				file := filepath.Join(currentRoot, "adapters", "invented-app.yaml")
 				if err := os.Remove(file); err != nil {
 					t.Fatal(err)
 				}
@@ -108,7 +108,7 @@ func TestPlaceCheckoutPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlaceCheckoutPaths: %v", err)
 	}
-	want := []string{"profiles/invented-app.yaml", "packages/invented-app/mod/sample"}
+	want := []string{"adapters/invented-app.yaml", "resources/invented-app/mod/sample"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PlaceCheckoutPaths() = %q, want %q", got, want)
 	}
@@ -119,7 +119,7 @@ func TestPlaceCheckoutPaths(t *testing.T) {
 	}
 	t.Run("Git metadata cannot be selected", func(t *testing.T) {
 		unsafe := cfg.HostPackageAssessmentProfiles[0]
-		unsafe.ProfileIdentity.SourceID = strings.Replace(identity.SourceID, "#profiles", "#.Git", 1)
+		unsafe.ProfileIdentity.SourceID = strings.Replace(identity.SourceID, "#adapters", "#.Git", 1)
 		unsafeCfg := config.Config{HostPackageAssessmentProfiles: []config.HostPackageAssessmentProfile{unsafe}}
 		if _, err := PlaceCheckoutPaths(unsafeCfg, registry); err == nil || !strings.Contains(err.Error(), "marketplace.profile.unavailable") {
 			t.Fatalf("PlaceCheckoutPaths for Git metadata = %v, want unavailable", err)
@@ -153,7 +153,7 @@ func checkoutAssessmentProfileIdentity(data []byte) targetprofile.Identity {
 func openAssessmentProfileCheckout(t *testing.T, profile []byte) (*fsboundary.Dir, string) {
 	t.Helper()
 	root := t.TempDir()
-	writeAssessmentProfileFile(t, filepath.Join(root, "profiles", "invented-app.yaml"), profile)
+	writeAssessmentProfileFile(t, filepath.Join(root, "adapters", "invented-app.yaml"), profile)
 	writeAssessmentProfileFile(t, filepath.Join(root, "unrelated", "invented-app.yaml"), []byte("different profile bytes"))
 	checkout, err := fsboundary.OpenDir(root)
 	if err != nil {

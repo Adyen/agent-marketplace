@@ -20,8 +20,8 @@ import (
 type targetDryRunReport struct {
 	SchemaVersion    int                                `json:"schema_version"`
 	Status           string                             `json:"status"`
-	Profile          targetDryRunProfile                `json:"profile"`
-	Package          targetDryRunPackage                `json:"package"`
+	Profile          targetDryRunProfile                `json:"adapter"`
+	Package          targetDryRunPackage                `json:"resource"`
 	Mappings         []targetprofile.ImportMapping      `json:"mappings"`
 	Fragments        []targetprofile.ImportFragment     `json:"fragments,omitempty"`
 	ExcludedFiles    []targetprofile.ImportExcludedFile `json:"excluded_files"`
@@ -37,7 +37,7 @@ type targetDryRunProfile struct {
 }
 
 type targetDryRunPackage struct {
-	TargetID string `json:"target_id"`
+	TargetID string `json:"adapter_id"`
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 }
@@ -70,12 +70,12 @@ type targetDryRunDiagnostic struct {
 	Message string `json:"message"`
 }
 
-func newTargetDryRunCmd() *cobra.Command {
+func newResourceValidateCmd() *cobra.Command {
 	var profilePath, sourcePath, importPath, packagePath, destinationPath string
 	var jsonOutput bool
 	cmd := &cobra.Command{
-		Use:   "dry-run",
-		Short: "Validate a local target package without changing state",
+		Use:   "validate",
+		Short: "Validate a local adapter resource without changing state",
 		Args:  cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error {
 			return nil
@@ -111,12 +111,12 @@ func newTargetDryRunCmd() *cobra.Command {
 			}
 			limits := targetImportPackageLimits()
 			var imported targetprofile.ImportedPackage
-			if cmd.Flags().Changed("package") {
+			if cmd.Flags().Changed("resource") {
 				if cmd.Flags().Changed("source") || cmd.Flags().Changed("import") {
-					return refuse("target.import.mode-conflict", packagePath, "--package cannot be combined with --source or --import")
+					return refuse("target.import.mode-conflict", packagePath, "--resource cannot be combined with --source or --import")
 				}
 				if packagePath == "" {
-					return refuse("target.import.package-invalid", packagePath, "a curated package directory is required")
+					return refuse("target.import.package-invalid", packagePath, "a curated resource directory is required")
 				}
 				identity, err := targetprofile.IdentityForProfile(profileBytes)
 				if err != nil {
@@ -152,7 +152,7 @@ func newTargetDryRunCmd() *cobra.Command {
 				}
 			} else {
 				if !cmd.Flags().Changed("source") || !cmd.Flags().Changed("import") {
-					return fmt.Errorf("required flags: --source and --import, or --package")
+					return fmt.Errorf("required flags: --source and --import, or --resource")
 				}
 				manifestBytes, err := readTargetDryRunInput(importPath, 1<<20)
 				if err != nil {
@@ -242,13 +242,13 @@ func newTargetDryRunCmd() *cobra.Command {
 			return writeTargetDryRunReport(cmd, report, nil, jsonOutput)
 		},
 	}
-	cmd.Flags().StringVar(&profilePath, "profile", "", "Path to the local target profile or builtin:<target-id>")
+	cmd.Flags().StringVar(&profilePath, "adapter", "", "Path to the local adapter file or builtin:<adapter-id>")
 	cmd.Flags().StringVar(&sourcePath, "source", "", "Path to the local source directory")
-	cmd.Flags().StringVar(&importPath, "import", "", "Path to the target-import/v1 manifest")
-	cmd.Flags().StringVar(&packagePath, "package", "", "Path to a curated target package directory")
+	cmd.Flags().StringVar(&importPath, "import", "", "Path to the resource-import/v1 manifest")
+	cmd.Flags().StringVar(&packagePath, "resource", "", "Path to a curated adapter resource directory")
 	cmd.Flags().StringVar(&destinationPath, "destination", "", "Existing local directory to preview")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the report as JSON")
-	_ = cmd.MarkFlagRequired("profile")
+	_ = cmd.MarkFlagRequired("adapter")
 	return cmd
 }
 
@@ -280,9 +280,9 @@ func writeTargetDryRunReport(cmd *cobra.Command, report targetDryRunReport, resu
 func formatTargetDryRunReport(report targetDryRunReport) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Status: %s\n", strings.ToUpper(report.Status))
-	fmt.Fprintf(&out, "Profile: %s\n", strconv.Quote(report.Profile.ID))
-	fmt.Fprintf(&out, "Profile revision: %s\n", strconv.Quote(report.Profile.Revision))
-	fmt.Fprintf(&out, "Package: %s (%s, %s)\n",
+	fmt.Fprintf(&out, "Adapter: %s\n", strconv.Quote(report.Profile.ID))
+	fmt.Fprintf(&out, "Adapter revision: %s\n", strconv.Quote(report.Profile.Revision))
+	fmt.Fprintf(&out, "Resource: %s (%s, %s)\n",
 		strconv.Quote(report.Package.TargetID),
 		strconv.Quote(report.Package.Kind),
 		strconv.Quote(report.Package.Name))

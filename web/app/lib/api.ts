@@ -11,10 +11,10 @@ import { apiPath, devApiProxyTargets, isAbsoluteApiBase, wellKnownPath } from '~
 export { apiPath, devApiProxyTargets, isAbsoluteApiBase, normalizeApiBase, wellKnownPath } from '~/lib/api-base'
 export { isResourceKind } from '~/lib/resource-kind'
 
-const placeRead = { headers: { 'X-Agent-Marketplace-Features': 'target-profile-place-v1' } }
+const placeRead = { headers: { 'X-Agent-Marketplace-Features': 'adapter-place-v1' } }
 
 function placeReadOptions(kind: ResourceKind) {
-  return kind === 'target-profile' || isScopedResourceKind(kind) ? placeRead : undefined
+  return kind === 'adapter' || isScopedResourceKind(kind) ? placeRead : undefined
 }
 
 function scopedInspectionOptions(kind: ResourceKind) {

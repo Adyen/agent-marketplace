@@ -135,7 +135,7 @@ func PlaceCheckoutPaths(cfg config.Config, registry store.Registry) ([]string, e
 				return nil, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
 			}
 		}
-		addPath(path.Join("packages", targetID))
+		addPath(path.Join("resources", targetID))
 		addPath(profilePath)
 	}
 	for _, selection := range cfg.HostPackageAssessmentProfiles {
@@ -176,7 +176,7 @@ func PlaceCheckoutPaths(cfg config.Config, registry store.Registry) ([]string, e
 		if !scoped {
 			return nil, fmt.Errorf("marketplace.profile.unconfigured: %s/%s is not a scoped place kind", selection.Kind, selection.Name)
 		}
-		packagePath := path.Join("packages", targetID, localKind, selection.Name)
+		packagePath := path.Join("resources", targetID, localKind, selection.Name)
 		for _, exact := range []string{profilePath, packagePath} {
 			addPath(exact)
 		}

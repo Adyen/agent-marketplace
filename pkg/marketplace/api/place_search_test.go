@@ -83,10 +83,10 @@ func TestOptedInSearchIncludesBoundPlaceRows(t *testing.T) {
 	}
 	total, items := decode(response)
 	if total != 3 || len(items) != 3 ||
-		items[0].Kind != "invented-app/mod" || items[0].Name != "sample" ||
-		items[1].Kind != "mcpserver" || items[1].Name != "example" ||
-		items[2].Kind != nameutil.TargetProfileKind || items[2].Name != "invented-app" {
-		t.Fatalf("opted-in search total/items = %d/%+v, want invented-app/mod, mcpserver/example, target-profile/invented-app", total, items)
+		items[0].Kind != nameutil.TargetProfileKind || items[0].Name != "invented-app" ||
+		items[1].Kind != "invented-app/mod" || items[1].Name != "sample" ||
+		items[2].Kind != "mcpserver" || items[2].Name != "example" {
+		t.Fatalf("opted-in search total/items = %d/%+v, want adapter/invented-app, invented-app/mod, mcpserver/example", total, items)
 	}
 	assertVary(response)
 
@@ -101,7 +101,7 @@ func TestOptedInSearchIncludesBoundPlaceRows(t *testing.T) {
 		t.Fatalf("scoped kind search total/items = %d/%+v, want invented-app/mod/sample", total, items)
 	}
 
-	targetProfileQuery := "/api/v1/search?kind=target-profile"
+	targetProfileQuery := "/api/v1/search?kind=adapter"
 	response = search(targetProfileQuery, TargetProfilePlaceFeature)
 	if response.Code != http.StatusOK {
 		t.Fatalf("target-profile search status = %d: %s", response.Code, response.Body.String())
@@ -109,7 +109,7 @@ func TestOptedInSearchIncludesBoundPlaceRows(t *testing.T) {
 	assertVary(response)
 	total, items = decode(response)
 	if total != 1 || len(items) != 1 || items[0].Kind != nameutil.TargetProfileKind || items[0].Name != "invented-app" {
-		t.Fatalf("target-profile search total/items = %d/%+v, want target-profile/invented-app", total, items)
+		t.Fatalf("target-profile search total/items = %d/%+v, want adapter/invented-app", total, items)
 	}
 
 	for _, query := range []string{scopedQuery, targetProfileQuery} {

@@ -31,12 +31,12 @@ func TestProfileInspectionAddressIsImmutable(t *testing.T) {
 
 func testProfileInspectionAddress(t *testing.T, meta store.MetadataStore, blobs store.BlobStore, identified bool) {
 	ctx := t.Context()
-	coord := store.ResourceCoordinate{Marketplace: "market", Registry: "tools", Kind: "target-profile", Name: "invented-app"}
+	coord := store.ResourceCoordinate{Marketplace: "market", Registry: "tools", Kind: "adapter", Name: "invented-app"}
 	if err := meta.PutMarketplace(ctx, store.Marketplace{ID: coord.Marketplace, Name: "Market"}); err != nil {
 		t.Fatal(err)
 	}
 	registry := store.Registry{ID: coord.Registry, Slug: "tools", Ref: "main", Acquisition: store.AcquisitionMirror, Listed: true,
-		Origins: []string{"https://git.example.com/tools"}, Roots: []store.RegistryRoot{{Path: "profiles"}}}
+		Origins: []string{"https://git.example.com/tools"}, Roots: []store.RegistryRoot{{Path: "adapters"}}}
 	if err := meta.PutRegistry(ctx, registry); err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +44,15 @@ func testProfileInspectionAddress(t *testing.T, meta store.MetadataStore, blobs 
 	peer := httptest.NewServer(api.NewServer(cfg, meta, blobs).PublicHandler())
 	defer peer.Close()
 
-	profile := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	profile := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
 roots: {user: {override: INVENTED_APP_HOME, default: {macos: {base: home, path: .config/invented-app}, linux: {base: home, path: .config/invented-app}}, allowed_bases: [home]}}
 kinds: {mod: {deliver: place, into: [mods/]}}
 `)
-	const original = "profiles/invented-app.yaml"
-	const moved = "profiles/invented-app-copy.yaml"
+	const original = "adapters/invented-app.yaml"
+	const moved = "adapters/invented-app-copy.yaml"
 	build := func(path string, body []byte, commit, head string) store.RegistryRevisionPublication {
 		t.Helper()
 		identity := targetprofile.Identity{TargetID: coord.Name, SourceID: "git:https%3A%2F%2Fgit.example.com%2Ftools@main#" + url.QueryEscape(path), RevisionDigest: inspection.Digest(body)}

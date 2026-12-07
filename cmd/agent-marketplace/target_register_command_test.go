@@ -13,7 +13,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
-const targetRegisterTestProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const targetRegisterTestProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -61,7 +61,7 @@ func TestRegisterRejectsOptionLikeIdentity(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "target.register.identity-invalid") {
 		t.Fatalf("unsafe registration ID error = %v", err)
 	}
-	packages := filepath.Join(base, "state", "agent-marketplace", "packages")
+	packages := filepath.Join(base, "state", "agent-marketplace", "resources")
 	if _, err := os.Lstat(packages); !os.IsNotExist(err) {
 		t.Fatalf("unsafe registration ID created package storage: %v", err)
 	}

@@ -21,7 +21,7 @@ import (
 )
 
 func discoverTargetPlacePackages(checkout *fsboundary.Dir, registryID, targetID string) ([]config.HostPackageAssessmentProfile, error) {
-	targetDir, err := checkout.OpenPath(path.Join("packages", targetID))
+	targetDir, err := checkout.OpenPath(path.Join("resources", targetID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -106,7 +106,7 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 	if err != nil {
 		return placeCheckoutResult{}, err
 	}
-	sourcePath := path.Join("packages", targetID, localKind, selection.Name)
+	sourcePath := path.Join("resources", targetID, localKind, selection.Name)
 	inspectionBody, err := json.Marshal(struct {
 		Name string `json:"name"`
 	}{Name: selection.Name})

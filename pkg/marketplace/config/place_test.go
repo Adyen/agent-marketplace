@@ -70,7 +70,7 @@ func TestHostPackageAssessmentProfiles(t *testing.T) {
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := ParseConfig(hostPackageProfilesYAML(tt.entries...))
-			wantPath := "host_package_assessment_profiles[" + tt.index + "]"
+			wantPath := "host_resource_assessment_adapters[" + tt.index + "]"
 			if err == nil || !strings.Contains(err.Error(), wantPath) {
 				t.Fatalf("ParseConfig() error = %v, want error naming %s", err, wantPath)
 			}
@@ -82,7 +82,7 @@ func TestHostPackageAssessmentProfiles(t *testing.T) {
 	}
 	literal := Config{HostPackageAssessmentProfiles: []HostPackageAssessmentProfile{direct, direct}}
 	if _, err := literal.AssessmentProfileFor("src-test", "invented-app/mod", "sample"); err == nil ||
-		!strings.Contains(err.Error(), "host_package_assessment_profiles[1]") {
+		!strings.Contains(err.Error(), "host_resource_assessment_adapters[1]") {
 		t.Fatalf("direct literal duplicate error = %v", err)
 	}
 }
@@ -98,13 +98,13 @@ func hostPackageProfileEntry(registryID, kind, name, targetID, sourceID, revisio
 	return fmt.Sprintf(`  - registry_id: %q
     kind: %q
     name: %q
-    profile_identity:
-      target_id: %q
+    adapter_identity:
+      adapter_id: %q
       source_id: %q
       revision_digest: %q
 `, registryID, kind, name, targetID, sourceID, revisionDigest)
 }
 
 func hostPackageProfilesYAML(entries ...string) []byte {
-	return []byte(validConfigYAML() + "\nhost_package_assessment_profiles:\n" + strings.Join(entries, ""))
+	return []byte(validConfigYAML() + "\nhost_resource_assessment_adapters:\n" + strings.Join(entries, ""))
 }

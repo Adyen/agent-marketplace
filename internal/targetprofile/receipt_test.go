@@ -42,8 +42,8 @@ func TestApprovalReceiptPersistsAndRequiresExactBinding(t *testing.T) {
 		t.Fatalf("decode receipt: %v", err)
 	}
 	if receipt["schema_version"] != float64(1) || receipt["os"] != binding.OS ||
-		receipt["target_id"] != binding.Profile.TargetID || receipt["profile_digest"] != binding.Profile.RevisionDigest ||
-		receipt["profile_source_id"] != binding.Profile.SourceID || receipt["canonical_root"] != binding.CanonicalRoot ||
+		receipt["adapter_id"] != binding.Profile.TargetID || receipt["adapter_digest"] != binding.Profile.RevisionDigest ||
+		receipt["adapter_source_id"] != binding.Profile.SourceID || receipt["canonical_root"] != binding.CanonicalRoot ||
 		receipt["used_override"] != binding.UsedOverride {
 		t.Fatalf("receipt metadata = %#v", receipt)
 	}

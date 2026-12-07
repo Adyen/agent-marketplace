@@ -32,15 +32,15 @@ func VerifyDeployedPlace(
 	if !scoped || !nameutil.IsPlacePackageName(name) || validatePlaceTargetID(targetID) != nil {
 		return ownership.PlaceVerification{}, fmt.Errorf("target.place.package-invalid: kind and name must identify a scoped place package")
 	}
-	if !validPlaceInstallationID(installationID) {
+	if installationID != "" && !validPlaceInstallationID(installationID) {
 		return ownership.PlaceVerification{}, fmt.Errorf("target.place.installation-unavailable: installation ID is not a canonical lowercase SHA-256 identity")
 	}
 	prepared, err := loadDeployedPlaceApproval(ctx, ws, targetID)
 	if err != nil {
 		return ownership.PlaceVerification{}, err
 	}
-	if PlaceInstallationID(prepared.binding) != installationID {
-		return ownership.PlaceVerification{}, fmt.Errorf("target.place.installation-unavailable: installation ID does not match the current approved root")
+	if installationID != "" && PlaceInstallationID(prepared.binding) != installationID {
+		return ownership.PlaceVerification{}, fmt.Errorf("target.place.installation-unavailable: installation ID does not match the current trusted root")
 	}
 	return runPlaceVerification(ctx, prepared.binding, prepared.raw, prepared.environment, ws.RepoRoot(), kind, name)
 }

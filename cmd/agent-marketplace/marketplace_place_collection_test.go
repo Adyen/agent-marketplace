@@ -62,7 +62,7 @@ func TestMarketplacePlaceCollectionSkipsUnavailableMember(t *testing.T) {
 		switch record.Kind {
 		case "collection":
 			collection = record
-		case "target-profile":
+		case "adapter":
 			profile = record
 		case "invented-app/mod":
 			scoped = record
@@ -249,12 +249,12 @@ func newHostedPlaceSelection(t *testing.T) *hostedPlaceSelection {
 	configBytes := fmt.Sprintf(`apiVersion: agent-marketplace/v4
 targets: [factory, invented-app]
 sources:
-  profile: {git: %q, ref: main, path: profiles, source_harness: factory}
+  profile: {git: %q, ref: main, path: adapters, source_harness: factory}
   hosted: {marketplace: %q}
 resources:
   hosted:
     include:
-      - tools/target-profile/invented-app: {revision: %s}
+      - tools/adapter/invented-app: {revision: %s}
       - tools/collection/bundle: {revision: %s}
 `, fixture.rawGitURL, hosted.endpoint, fixture.identity.RevisionDigest, hosted.manifestDigest)
 	if err := os.WriteFile(fixture.userConfig, []byte(configBytes), 0o600); err != nil {
@@ -270,7 +270,7 @@ func serveHostedPlaceSelection(t *testing.T, fixture targetApprovalFixture, mark
 	t.Helper()
 	kind := fixture.identity.TargetID + "/mod"
 	profileCoordinate := store.ResourceCoordinate{
-		Marketplace: marketID, Registry: "tools-id", Kind: "target-profile", Name: fixture.identity.TargetID,
+		Marketplace: marketID, Registry: "tools-id", Kind: "adapter", Name: fixture.identity.TargetID,
 	}
 	profileProjection, err := inspection.BuildTargetProfile(
 		profileCoordinate, fixture.identity, fixture.profileBytes, 1,
@@ -316,7 +316,7 @@ func serveHostedPlaceSelection(t *testing.T, fixture targetApprovalFixture, mark
 	hosted := &hostedPlaceSelection{
 		targetApprovalFixture: fixture, revision: packageRevision, manifestDigest: manifestDigest, files: files,
 	}
-	profilePath := "/api/v1/resources/tools-id/target-profile/" + fixture.identity.TargetID + "/revisions/" + fixture.identity.RevisionDigest
+	profilePath := "/api/v1/resources/tools-id/adapter/" + fixture.identity.TargetID + "/revisions/" + fixture.identity.RevisionDigest
 	archivePath := "/api/v1/archives/sha256/" + strings.TrimPrefix(archiveDigest, "sha256:")
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -326,7 +326,7 @@ func serveHostedPlaceSelection(t *testing.T, fixture targetApprovalFixture, mark
 		case "/api/v1/registries/tools", "/api/v1/registries/tools-id":
 			_ = json.NewEncoder(w).Encode(mpapi.RegistryDTO{
 				ID: "tools-id", Slug: "tools", Origins: []string{"https://git.example/tools"},
-				Ref: "main", Roots: []store.RegistryRoot{{Path: "profiles"}},
+				Ref: "main", Roots: []store.RegistryRoot{{Path: "adapters"}},
 				Acquisition: store.AcquisitionMirror, Listed: true,
 			})
 		case profilePath:

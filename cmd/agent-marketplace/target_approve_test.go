@@ -35,7 +35,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
-const targetApproveProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const targetApproveProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -43,7 +43,7 @@ roots: {user: {override: INVENTED_APP_HOME, default: {macos: {base: home, path: 
 kinds: {mod: {deliver: place, into: [mods/]}}
 `
 
-const targetVerifyProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const targetVerifyProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -53,7 +53,7 @@ checks: {initial-load: {scope: eager-package-load, argv: [check, "{subject}"], s
 kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 `
 
-const targetVerifyVersionProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const targetVerifyVersionProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -112,8 +112,8 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 		t.Fatal(err)
 	}
 	runGit(t, sourceRepo, "init", "--object-format=sha1", "--initial-branch=main")
-	profilePath := filepath.Join(sourceRepo, "profiles", targetID+".yaml")
-	skillPath := filepath.Join(sourceRepo, "profiles", "skills", "machine-control", "SKILL.md")
+	profilePath := filepath.Join(sourceRepo, "adapters", targetID+".yaml")
+	skillPath := filepath.Join(sourceRepo, "adapters", "skills", "machine-control", "SKILL.md")
 	for _, path := range []string{filepath.Dir(profilePath), filepath.Dir(skillPath)} {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
@@ -125,7 +125,7 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 	if err := os.WriteFile(skillPath, []byte("---\nname: machine-control\ndescription: source lock control\n---\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, sourceRepo, "add", "profiles")
+	runGit(t, sourceRepo, "add", "adapters")
 	runGit(t, sourceRepo, "commit", "-m", "add target profile")
 	commitBytes, err := exec.Command("git", "-C", sourceRepo, "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -147,11 +147,11 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 	sum := sha256.Sum256(profileBytes)
 	identity := targetprofile.Identity{
 		TargetID:       targetID,
-		SourceID:       "git:" + url.QueryEscape(origin) + "@main#" + url.QueryEscape("profiles/"+targetID+".yaml"),
+		SourceID:       "git:" + url.QueryEscape(origin) + "@main#" + url.QueryEscape("adapters/"+targetID+".yaml"),
 		RevisionDigest: "sha256:" + hex.EncodeToString(sum[:]),
 	}
 	built, err := sourcerevision.BuildWithContext(context.Background(), sourcerevision.Input{
-		SnapshotRoot: sourceRepo, RootPath: "profiles", SourceHarness: "factory",
+		SnapshotRoot: sourceRepo, RootPath: "adapters", SourceHarness: "factory",
 		RevisionSchema: lockfile.CurrentRevisionSchema,
 	})
 	if err != nil {
@@ -159,7 +159,7 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 	}
 	projection := built.Projection()
 	gitRoot := lockfile.GitRoot{
-		Path: "profiles", SourceHarness: projection.SourceHarness, RevisionSchema: projection.RevisionSchema,
+		Path: "adapters", SourceHarness: projection.SourceHarness, RevisionSchema: projection.RevisionSchema,
 		RevisionDigest: lockfile.Digest(projection.RevisionDigest),
 	}
 	for _, resource := range projection.Resources {
@@ -190,10 +190,10 @@ func newTargetApprovalFixtureWithProfile(t *testing.T, profileBytes []byte) targ
 	userConfig := filepath.Join(home, ".agents", "config.yaml")
 	userConfigContent := fmt.Sprintf(`apiVersion: agent-marketplace/v4
 sources:
-  profile: {git: %q, ref: main, path: profiles, source_harness: factory}
+  profile: {git: %q, ref: main, path: adapters, source_harness: factory}
   hosted: {marketplace: https://market.example}
 resources:
-  hosted: [tools/target-profile/%s]
+  hosted: [tools/adapter/%s]
 `, rawGitURL, targetID)
 	if err := os.MkdirAll(filepath.Dir(userConfig), 0o755); err != nil {
 		t.Fatal(err)
@@ -254,19 +254,19 @@ func TestTargetApproveRequiresTerminal(t *testing.T) {
 		{
 			name: "non-terminal",
 			run: func() (string, error) {
-				return executeCommand("target", "approve", fixture.identity.TargetID)
+				return executeCommand("adapter", "trust", fixture.identity.TargetID)
 			},
 		},
 		{
 			name: "yes",
 			run: func() (string, error) {
-				return executeCommandAtTerminal(t, "yes\n", "target", "approve", fixture.identity.TargetID, "--yes")
+				return executeCommandAtTerminal(t, "yes\n", "adapter", "trust", fixture.identity.TargetID, "--yes")
 			},
 		},
 		{
 			name: "explicit false yes",
 			run: func() (string, error) {
-				return executeCommandAtTerminal(t, "yes\n", "target", "approve", fixture.identity.TargetID, "--yes=false")
+				return executeCommandAtTerminal(t, "yes\n", "adapter", "trust", fixture.identity.TargetID, "--yes=false")
 			},
 		},
 	} {
@@ -299,11 +299,11 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 		}
 		stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", func() {
 			t.Setenv("INVENTED_APP_HOME", changedRoot)
-		}, "target", "approve", fixture.identity.TargetID)
+		}, "adapter", "trust", fixture.identity.TargetID)
 		if err == nil || !strings.Contains(err.Error(), "target.approval.context-changed") {
 			t.Fatalf("changed binding error = %v, want context-changed\nstderr=%s", err, stderr)
 		}
-		if stdout != "" || !strings.Contains(stderr, fixture.targetRoot) || !strings.Contains(stderr, "Type yes to approve:") {
+		if stdout != "" || !strings.Contains(stderr, fixture.targetRoot) || !strings.Contains(stderr, "Type yes to trust:") {
 			t.Fatalf("context confirmation streams: stdout=%q stderr=%q", stdout, stderr)
 		}
 		assertTargetApprovalFixtureUnchanged(t, fixture)
@@ -319,7 +319,7 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 		}
 	})
 
-	output, err := executeCommandAtTerminal(t, "no\n", "target", "approve", fixture.identity.TargetID)
+	output, err := executeCommandAtTerminal(t, "no\n", "adapter", "trust", fixture.identity.TargetID)
 	if err == nil || !strings.Contains(err.Error(), "target.confirmation-required") {
 		t.Fatalf("negative confirmation error = %v, want target.confirmation-required\n%s", err, output)
 	}
@@ -329,11 +329,11 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 		t.Fatalf("denial wrote approval receipts %v, err=%v", receipts, err)
 	}
 
-	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "target", "approve", fixture.identity.TargetID, "--json")
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "adapter", "trust", fixture.identity.TargetID, "--json")
 	if err != nil {
 		t.Fatalf("confirmed approval: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
-	if !strings.HasPrefix(stdout, "{\n  \"status\": \"approved\",\n  \"binding\": {\n") {
+	if !strings.HasPrefix(stdout, "{\n  \"status\": \"trusted\",\n  \"binding\": {\n") {
 		t.Fatalf("approval JSON is not two-space indented:\n%s", stdout)
 	}
 	var result targetApprovalResult
@@ -344,9 +344,9 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != "approved" || result.Binding.Profile != fixture.identity || !result.Binding.NoExecution ||
+	if result.Status != "trusted" || result.Binding.Adapter != fixture.identity || !result.Binding.NoExecution ||
 		result.Binding.InstallationID != pipeline.PlaceInstallationID(approvalBinding) ||
-		!strings.Contains(stderr, fixture.targetRoot) || !strings.Contains(stderr, "Type yes to approve:") {
+		!strings.Contains(stderr, fixture.targetRoot) || !strings.Contains(stderr, "Type yes to trust:") {
 		t.Fatalf("approval result or pre-confirmation context: result=%#v stderr=%q", result, stderr)
 	}
 	assertTargetApprovalFixtureUnchanged(t, fixture, 1)
@@ -363,9 +363,9 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	var receipt struct {
-		TargetID        string `json:"target_id"`
-		ProfileDigest   string `json:"profile_digest"`
-		ProfileSourceID string `json:"profile_source_id"`
+		TargetID        string `json:"adapter_id"`
+		ProfileDigest   string `json:"adapter_digest"`
+		ProfileSourceID string `json:"adapter_source_id"`
 		CanonicalRoot   string `json:"canonical_root"`
 		Executable      string `json:"executable"`
 		StateStore      struct {
@@ -381,8 +381,8 @@ func TestTargetApproveRecordsOnlyConfirmedBinding(t *testing.T) {
 		receipt.Executable != "no-execution" || receipt.StateStore.CanonicalRoot != fixture.stateRoot || receipt.StateStore.RootKey == "" {
 		t.Fatalf("receipt binding = %#v", receipt)
 	}
-	humanOutput, err := executeCommandAtTerminal(t, "yes\n", "target", "approve", fixture.identity.TargetID)
-	if err != nil || !strings.Contains(humanOutput, "future installation ID for this approved root") ||
+	humanOutput, err := executeCommandAtTerminal(t, "yes\n", "adapter", "trust", fixture.identity.TargetID)
+	if err != nil || !strings.Contains(humanOutput, "Trusted "+fixture.identity.TargetID+" (installation ") ||
 		!strings.Contains(humanOutput, pipeline.PlaceInstallationID(approvalBinding)) {
 		t.Fatalf("human approval output = %q, %v", humanOutput, err)
 	}
@@ -396,7 +396,7 @@ func TestTargetEnableRequiresSelectedAdmittedProfile(t *testing.T) {
 	t.Run("enables selected cached profile without side effects", func(t *testing.T) {
 		fixture := newTargetApprovalFixture(t)
 		warmTargetApprovalProfileCache(t, fixture)
-		output, err := executeCommand("target", "enable", fixture.identity.TargetID)
+		output, err := executeCommand("adapter", "enable", fixture.identity.TargetID)
 		if err != nil {
 			t.Fatalf("enable selected target: %v\n%s", err, output)
 		}
@@ -413,7 +413,7 @@ func TestTargetEnableRequiresSelectedAdmittedProfile(t *testing.T) {
 	t.Run("unknown profile is refused without writes", func(t *testing.T) {
 		fixture := newTargetApprovalFixture(t)
 		warmTargetApprovalProfileCache(t, fixture)
-		output, err := executeCommand("target", "enable", "unknown-app")
+		output, err := executeCommand("adapter", "enable", "unknown-app")
 		if err == nil || !strings.Contains(err.Error(), "marketplace.profile.selection-invalid") {
 			t.Fatalf("enable unknown target error = %v\n%s", err, output)
 		}
@@ -428,7 +428,7 @@ func TestTargetEnableRequiresSelectedAdmittedProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		fixture.userConfigBytes = configBytes
-		output, err := executeCommand("target", "enable", fixture.identity.TargetID)
+		output, err := executeCommand("adapter", "enable", fixture.identity.TargetID)
 		var blocked *config.MarketplaceURLBlockedError
 		if err == nil || !errors.As(err, &blocked) || !slices.Contains(blocked.BlockedURLs, "https://market.example") {
 			t.Fatalf("enable blocked target error = %v\n%s", err, output)
@@ -479,7 +479,7 @@ func TestTargetDisablePreservesSelectionAndOwnedFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		output, err := executeCommand("target", "disable", fixture.identity.TargetID)
+		output, err := executeCommand("adapter", "disable", fixture.identity.TargetID)
 		if err != nil {
 			t.Fatalf("disable target: %v\n%s", err, output)
 		}
@@ -496,7 +496,7 @@ func TestTargetDisablePreservesSelectionAndOwnedFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		output, err = executeCommand("target", "disable", fixture.identity.TargetID)
+		output, err = executeCommand("adapter", "disable", fixture.identity.TargetID)
 		if err != nil {
 			t.Fatalf("repeat disable: %v\n%s", err, output)
 		}
@@ -524,7 +524,7 @@ func TestTargetDisablePreservesSelectionAndOwnedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		fixture.userConfigBytes = configBytes
-		output, err := executeCommand("target", "disable", fixture.identity.TargetID)
+		output, err := executeCommand("adapter", "disable", fixture.identity.TargetID)
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()+output), "rename") {
 			t.Fatalf("last legacy target error = %v\n%s", err, output)
 		}
@@ -575,7 +575,7 @@ func TestTargetApprovalForChangedRootKeepsOldInstallation(t *testing.T) {
 	}
 
 	stdout, stderr, err := executeTargetApprovalAtTerminal(
-		t, "yes\n", nil, "target", "approve", fixture.identity.TargetID,
+		t, "yes\n", nil, "adapter", "trust", fixture.identity.TargetID,
 	)
 	if err != nil {
 		t.Fatalf("approve changed root: %v\n%s%s", err, stdout, stderr)
@@ -663,7 +663,7 @@ func TestTargetVerifyRunsOnlyNamedCheck(t *testing.T) {
 	packageTreeBefore := snapshotTargetStateTree(t, filepath.Join(fixture.stateRoot, "packages"))
 
 	output, err := executeCommand(
-		"target", "verify", "invented-app.mod/sample", "--installation", installationID,
+		"resource", "verify", "invented-app.mod/sample", "--installation", installationID,
 	)
 	if err != nil {
 		t.Fatalf("verify installed place package: %v\n%s", err, output)
@@ -735,10 +735,10 @@ func TestTargetVerifyRejectsMalformedScopedKind(t *testing.T) {
 		"invented-app.mod/.",
 	} {
 		_, err := executeCommand(
-			"target", "verify", locator, "--installation", strings.Repeat("a", 64),
+			"resource", "verify", locator, "--installation", strings.Repeat("a", 64),
 		)
 		if err == nil ||
-			!strings.Contains(err.Error(), "target.place.package-invalid: expected <target-id>.<local-kind>/<name>") {
+			!strings.Contains(err.Error(), "target.place.package-invalid: expected <adapter-id>.<local-kind>/<name>") {
 			t.Errorf("target verify %q error = %v, want scoped kind display format diagnostic", locator, err)
 		}
 	}
@@ -750,7 +750,7 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 		return
 	}
 	fixture, binding, marker, _, _, _ := newInstalledTargetVerificationFixture(t)
-	if output, err := executeCommand("target", "enable", fixture.identity.TargetID); err != nil {
+	if output, err := executeCommand("adapter", "enable", fixture.identity.TargetID); err != nil {
 		t.Fatalf("enable installed target: %v\n%s", err, output)
 	}
 	baseline, err := executeCommand("status")
@@ -793,10 +793,10 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 	}
 
 	stdout, stderr, approveErr := executeTargetApprovalAtTerminal(
-		t, "yes\n", nil, "target", "approve", fixture.identity.TargetID,
+		t, "yes\n", nil, "adapter", "trust", fixture.identity.TargetID,
 	)
 	if approveErr == nil || !strings.Contains(approveErr.Error(), "target.approval.root-alias") ||
-		strings.Contains(stderr, "Type yes to approve:") {
+		strings.Contains(stderr, "Type yes to trust:") {
 		t.Errorf("case-variant approval = %v\nstdout=%q\nstderr=%q", approveErr, stdout, stderr)
 	}
 	assertUnchanged("approval")
@@ -816,7 +816,7 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 	assertUnchanged("status")
 
 	verifyOutput, verifyErr := executeCommand(
-		"target", "verify", "invented-app.mod/sample", "--installation",
+		"resource", "verify", "invented-app.mod/sample", "--installation",
 		expectedTargetInstallationID(binding),
 	)
 	verifyDiagnostics := verifyOutput
@@ -832,7 +832,7 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 	stateHomeAlias := testutil.SameFileCaseVariant(t, filepath.Dir(fixture.stateRoot))
 	t.Setenv("XDG_STATE_HOME", stateHomeAlias)
 	stdout, stderr, retireErr := executeTargetApprovalAtTerminal(
-		t, "yes\n", nil, "target", "retire", installationID,
+		t, "yes\n", nil, "adapter", "retire", installationID,
 	)
 	retireDiagnostics := stdout + stderr
 	if retireErr != nil {
@@ -855,7 +855,7 @@ func TestTargetVerifyDoesNotRunVersionProbe(t *testing.T) {
 		t, []byte(targetVerifyProfileYAML), false, 0, true,
 	)
 	output, err := executeCommand(
-		"target", "verify", "invented-app.mod/sample",
+		"resource", "verify", "invented-app.mod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "check\n" {
@@ -892,7 +892,7 @@ func TestTargetVerifyRecordsHostVersionStatus(t *testing.T) {
 	}
 	fixture, binding, marker, _, _, _ := newInstalledTargetVerificationFixtureWithProbe(t)
 	output, err := executeCommand(
-		"target", "verify", "invented-app.mod/sample",
+		"resource", "verify", "invented-app.mod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if data, readErr := os.ReadFile(marker); readErr != nil || string(data) != "version\ncheck\n" {
@@ -1006,7 +1006,7 @@ func TestTargetVerifyRefusesHerdrThemeWithoutConfiguredCheck(t *testing.T) {
 		t.Fatalf("unmanaged neighbour bytes = %q, %v", afterNeighbour, err)
 	}
 	output, err := executeCommand(
-		"target", "verify", "herdr-app.theme/midnight-theme",
+		"resource", "verify", "herdr-app.theme/midnight-theme",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if err == nil || !strings.Contains(err.Error(), "target.place.check-unavailable") ||
@@ -1030,7 +1030,7 @@ func TestTargetVerifyRefusesDrift(t *testing.T) {
 			t.Fatal(err)
 		}
 		output, err := executeCommand(
-			"target", "verify", "invented-app.mod/sample",
+			"resource", "verify", "invented-app.mod/sample",
 			"--installation", strings.Repeat("0", 64),
 		)
 		if err == nil || !strings.Contains(err.Error(), "target.place.installation-unavailable") || strings.Contains(output, "Verified") {
@@ -1058,7 +1058,7 @@ func TestTargetVerifyRefusesDrift(t *testing.T) {
 			t.Fatal(err)
 		}
 		output, err := executeCommand(
-			"target", "verify", "invented-app.mod/sample",
+			"resource", "verify", "invented-app.mod/sample",
 			"--installation", expectedTargetInstallationID(binding),
 		)
 		if err == nil || !strings.Contains(err.Error(), "target.place.drift") ||
@@ -1092,7 +1092,7 @@ func TestTargetVerifyRefusesChangedApprovedExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	output, err := executeCommand(
-		"target", "verify", "invented-app.mod/sample",
+		"resource", "verify", "invented-app.mod/sample",
 		"--installation", expectedTargetInstallationID(binding),
 	)
 	if err == nil || !strings.Contains(err.Error(), "target.approval.executable-mismatch") ||
@@ -1167,7 +1167,7 @@ func TestStatusReportsPlaceVerificationAndFileDrift(t *testing.T) {
 	}
 
 	verifyOutput, err := executeCommand(
-		"target", "verify", "invented-app.mod/sample",
+		"resource", "verify", "invented-app.mod/sample",
 		"--installation", pipeline.PlaceInstallationID(binding),
 	)
 	if err == nil || !strings.Contains(err.Error(), "target.place.check-failed") ||
@@ -1675,7 +1675,7 @@ type targetApprovalPromptWriter struct {
 
 func (w targetApprovalPromptWriter) Write(p []byte) (int, error) {
 	n, err := w.output.Write(p)
-	if w.prompt != nil && (strings.Contains(string(p), "Type yes to approve:") || strings.Contains(string(p), "Type yes to retire:")) {
+	if w.prompt != nil && (strings.Contains(string(p), "Type yes to trust:") || strings.Contains(string(p), "Type yes to retire:")) {
 		w.prompt()
 	}
 	return n, err

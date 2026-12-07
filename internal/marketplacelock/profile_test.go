@@ -25,7 +25,7 @@ import (
 )
 
 func TestResolveLocksExplicitTargetProfileAndPlaceMetadata(t *testing.T) {
-	profileBytes := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	profileBytes := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -43,7 +43,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 		t.Fatalf("validate profile identity: %v", err)
 	}
 	coordinate := store.ResourceCoordinate{
-		Marketplace: "mp", Registry: "src", Kind: "target-profile", Name: identity.TargetID,
+		Marketplace: "mp", Registry: "src", Kind: "adapter", Name: identity.TargetID,
 	}
 	projection, err := inspection.BuildTargetProfile(
 		coordinate, identity, profileBytes, 1,
@@ -104,7 +104,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 	}
 
 	var profileContentRequests, profileRevisionRequests, packageRevisionRequests, archiveRequests, unknownRequests atomic.Int32
-	revisionPath := "/api/v1/resources/src/target-profile/" + identity.TargetID + "/revisions/" + profileDigest
+	revisionPath := "/api/v1/resources/src/adapter/" + identity.TargetID + "/revisions/" + profileDigest
 	inspectionPath := revisionPath + "/inspection"
 	contentPath := inspectionPath + "/content"
 	packageRevisionPath := "/api/v1/resources/src/invented-app%2Fmod/sample/revisions/" + packageDigest
@@ -115,7 +115,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}
 		case "/api/v1/registries/tools":
 			_ = json.NewEncoder(w).Encode(mpapi.RegistryDTO{
 				ID: "src", Slug: "tools", Origins: []string{"https://git.example.com/tools"},
-				Ref: "main", Roots: []store.RegistryRoot{{Path: "profiles"}},
+				Ref: "main", Roots: []store.RegistryRoot{{Path: "adapters"}},
 				Acquisition: store.AcquisitionMirror, Listed: true,
 			})
 		case revisionPath:
@@ -155,7 +155,7 @@ sources:
 resources:
   hosted:
     include:
-      - tools/target-profile/invented-app: {revision: %s}
+      - tools/adapter/invented-app: {revision: %s}
       - tools/invented-app.mod/sample: {revision: %s}
 `, server.URL, profileDigest, packageDigest)
 	if err := os.WriteFile(userConfigPath, []byte(userConfig), 0o600); err != nil {
@@ -179,7 +179,7 @@ resources:
 	var sawProfile, sawPackage bool
 	for _, request := range sources[0].Requests {
 		switch request.Kind {
-		case "target-profile":
+		case "adapter":
 			sawProfile = request.Registry == "tools" && request.Name == identity.TargetID && request.Options.Revision == profileDigest
 		case "invented-app/mod":
 			sawPackage = request.Registry == "tools" && request.Name == "sample" && request.Options.Revision == packageDigest
@@ -207,14 +207,14 @@ resources:
 		t.Fatalf("locked resources = %#v, want one virtual profile and one scoped package", market.Resources)
 	}
 	wantProfile := lockfile.MarketplaceResourceLock{
-		RegistryName: "tools", RegistryID: "src", Kind: "target-profile", Name: identity.TargetID,
+		RegistryName: "tools", RegistryID: "src", Kind: "adapter", Name: identity.TargetID,
 		Revision: profileDigest, ContentDigest: lockfile.Digest(profileDigest),
 		ProfileIdentity: &identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	}
 	var profileRecord, packageRecord *lockfile.MarketplaceResourceLock
 	for i := range market.Resources {
 		switch market.Resources[i].Kind {
-		case "target-profile":
+		case "adapter":
 			profileRecord = &market.Resources[i]
 		case "invented-app/mod":
 			packageRecord = &market.Resources[i]

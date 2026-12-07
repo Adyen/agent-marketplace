@@ -63,7 +63,7 @@ type LoadedPackage struct {
 }
 
 type packageSidecar struct {
-	TargetID      string               `yaml:"target_id"`
+	TargetID      string               `yaml:"adapter_id"`
 	Kind          string               `yaml:"kind"`
 	Name          string               `yaml:"name"`
 	Files         []packageFileMapping `yaml:"files"`
@@ -157,7 +157,7 @@ func LoadPackage(registry *fsboundary.Dir, kind, name string, profileBytes []byt
 	if slices.Contains(profile.Host.Shipped[localKind], name) {
 		return LoadedPackage{}, fmt.Errorf("marketplace.package.shipped-name: package %q is shipped by target %s", name, targetID)
 	}
-	pkg, err := registry.OpenPath(path.Join("packages", targetID, localKind, name))
+	pkg, err := registry.OpenPath(path.Join("resources", targetID, localKind, name))
 	if err != nil {
 		return LoadedPackage{}, fmt.Errorf("%s: open exact package: %w", packageInvalidCode, err)
 	}
@@ -470,7 +470,7 @@ func decodePackageSidecar(data []byte) (packageSidecar, error) {
 }
 
 func validatePackageSidecarScalars(root *yaml.Node) error {
-	for _, field := range []string{"target_id", "kind", "name"} {
+	for _, field := range []string{"adapter_id", "kind", "name"} {
 		if !isYAMLStringScalar(mappingValue(root, field)) {
 			return fmt.Errorf("%s: %s must be a string scalar", packageSidecarInvalidCode, field)
 		}
@@ -539,7 +539,7 @@ func rejectPackageAuthorityKeys(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			switch node.Content[i].Value {
-			case "host_package_identity", "assessment", "assessment_digest", "profile_identity", "profile_digest":
+			case "host_package_identity", "assessment", "assessment_digest", "profile_identity", "profile_digest", "adapter_identity", "adapter_digest":
 				return fmt.Errorf("%s: sidecar contains reserved authority key", packageAuthorityForbiddenCode)
 			}
 			if err := rejectPackageAuthorityKeys(node.Content[i+1]); err != nil {

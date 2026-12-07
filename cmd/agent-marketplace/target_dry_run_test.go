@@ -30,8 +30,8 @@ type targetDryRunFileState struct {
 	link    string
 }
 
-const targetDryRunManifestYAML = `apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+const targetDryRunManifestYAML = `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/mod
 name: sample-links
 mappings:
@@ -66,9 +66,9 @@ func TestTargetDryRunOutputModes(t *testing.T) {
 	text := string(stdout)
 	for _, want := range []string{
 		"Status: VALID\n",
-		`Profile: "invented-app"`,
-		"Profile revision: ",
-		`Package: "invented-app"`,
+		`Adapter: "invented-app"`,
+		"Adapter revision: ",
+		`Resource: "invented-app"`,
 		`"mods/sample-links/main.js" -> "mods/sample-links/main.js"`,
 		"Fragments: none",
 		`"README.md" ("display")`,
@@ -86,8 +86,8 @@ func TestTargetDryRunOutputModes(t *testing.T) {
 	}
 	revisionLine := ""
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "Profile revision: ") {
-			revisionLine = strings.TrimPrefix(line, "Profile revision: ")
+		if strings.HasPrefix(line, "Adapter revision: ") {
+			revisionLine = strings.TrimPrefix(line, "Adapter revision: ")
 			break
 		}
 	}
@@ -183,7 +183,7 @@ func TestTargetDryRunReportsLocalImport(t *testing.T) {
 		`requires: ["invented-app/mod:sample-tabs"]`,
 		`requires:
     - "invented-app/mod:sample-tabs"
-    - {kind: other-app/mod, name: sample-tabs, registry: sample-registry, path: profiles/shared}`,
+    - {kind: other-app/mod, name: sample-tabs, registry: sample-registry, path: adapters/shared}`,
 		1,
 	)
 	manifest = strings.Replace(
@@ -247,7 +247,7 @@ func TestTargetDryRunReportsLocalImport(t *testing.T) {
 	if len(report.Requirements) != 2 ||
 		report.Requirements[0].Ref != "invented-app/mod:sample-tabs" ||
 		report.Requirements[0].Status != "unmet" ||
-		report.Requirements[1].Ref != `other-app/mod:sample-tabs [registry="sample-registry", path="profiles/shared"]` ||
+		report.Requirements[1].Ref != `other-app/mod:sample-tabs [registry="sample-registry", path="adapters/shared"]` ||
 		report.Requirements[1].Status != "unmet" {
 		t.Fatalf("requirements = %#v", report.Requirements)
 	}
@@ -281,11 +281,11 @@ func TestTargetDryRunRefusesInvalidImports(t *testing.T) {
 			"requires: [\"invented-app/mod:sample-tabs\"]", "requires: [*display]", 1), nil, "import.yaml"},
 		{"merge key", nil, strings.Replace(valid, "metadata:\n", "metadata:\n  <<: {manual_setup: [merged]}\n", 1), nil, "import.yaml"},
 		{"unknown field", nil, strings.Replace(valid, "name: sample-links\n", "name: sample-links\nunexpected: true\n", 1), nil, "unexpected"},
-		{"invalid API version", nil, strings.Replace(valid, "agent-marketplace.io/target-import/v1", "agent-marketplace.io/target-import/v2", 1), nil, "apiVersion"},
+		{"invalid API version", nil, strings.Replace(valid, "agent-marketplace.io/resource-import/v1", "agent-marketplace.io/target-import/v2", 1), nil, "apiVersion"},
 		{"malformed mapping value", nil, strings.Replace(valid, "destination_path: mods/sample-links/main.js", "destination_path: 8", 1), nil, "destination_path"},
 		{"second YAML document", nil, valid + "---\nname: another\n", nil, "import.yaml"},
-		{"invalid target ID", nil, strings.Replace(valid, "target_id: invented-app", "target_id: Invented-App", 1), nil, "target_id"},
-		{"mismatched target ID", nil, strings.Replace(valid, "target_id: invented-app", "target_id: other-app", 1), nil, "target_id"},
+		{"invalid target ID", nil, strings.Replace(valid, "adapter_id: invented-app", "adapter_id: Invented-App", 1), nil, "adapter_id"},
+		{"mismatched target ID", nil, strings.Replace(valid, "adapter_id: invented-app", "adapter_id: other-app", 1), nil, "adapter_id"},
 		{"mismatched scoped kind", nil, strings.Replace(valid, "kind: invented-app/mod", "kind: other-app/mod", 1), nil, "kind"},
 		{"invalid name", nil, strings.Replace(valid, "name: sample-links", "name: ../sample-links", 1), nil, "name"},
 		{"traversal source", nil, strings.Replace(valid, "source_path: mods/sample-links/main.js", "source_path: ../outside.js", 1), nil, "../outside.js"},
@@ -624,8 +624,8 @@ func TestTargetDryRunDestinationPreview(t *testing.T) {
 			t.Fatalf("seed owned place package: %v", err)
 		}
 
-		fixture := newTargetDryRunFixture(t, owned.profileBytes, `apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+		fixture := newTargetDryRunFixture(t, owned.profileBytes, `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/mod
 name: sample
 mappings:
@@ -728,8 +728,8 @@ func TestTargetDryRunReportsFragmentOnlyAggregateImport(t *testing.T) {
 		"aggregates: {keys: {file: keys.json, format: json, fragment: keys.json, containers: [global, \"mod:*\"], on_edit: cede}}\nkinds: {mod: {deliver: place, into: [mods/]}, shortcuts: {deliver: place, aggregates: [keys]}}",
 		1,
 	))
-	manifest := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/shortcuts
 name: sample-shortcuts
 fragments:
@@ -833,8 +833,8 @@ func executeTargetDryRunOutputMode(
 	jsonOutput bool,
 ) ([]byte, []byte, error) {
 	args := []string{
-		"target", "dry-run",
-		"--profile", fixture.profile,
+		"resource", "validate",
+		"--adapter", fixture.profile,
 		"--source", fixture.source,
 		"--import", fixture.manifest,
 	}
@@ -946,8 +946,8 @@ func TestTargetDryRunUsesBuiltInHerdrProfileAndRefusesUnownedCollision(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: herdr-app
+	manifest := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: herdr-app
 kind: herdr-app/mod
 name: pane-switcher
 mappings:
@@ -1012,8 +1012,8 @@ func TestTargetDryRunHerdrRelativeHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: herdr-app
+	manifest := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: herdr-app
 kind: herdr-app/mod
 name: link-opener
 mappings:

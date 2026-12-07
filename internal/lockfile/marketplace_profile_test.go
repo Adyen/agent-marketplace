@@ -20,13 +20,13 @@ marketplaces:
     resources:
       - registry_name: tools
         registry_id: tools-id
-        kind: target-profile
+        kind: adapter
         name: invented-app
         revision: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
         content_digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
         acquisition: mirror
-        profile_identity:
-          target_id: invented-app
+        adapter_identity:
+          adapter_id: invented-app
           source_id: 'marketplace:https%3A%2F%2Fmarket.example#market-id/tools-id/profiles'
           revision_digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 `
@@ -45,7 +45,7 @@ func TestMarketplaceVirtualProfileLock(t *testing.T) {
 		SourceID:       "marketplace:https%3A%2F%2Fmarket.example#market-id/tools-id/profiles",
 		RevisionDigest: sha256d,
 	}
-	if *resource.ProfileIdentity != wantIdentity || resource.Kind != "target-profile" || resource.HostPackageIdentity != nil ||
+	if *resource.ProfileIdentity != wantIdentity || resource.Kind != "adapter" || resource.HostPackageIdentity != nil ||
 		resource.AssessmentDigest != "" || resource.ArchiveDigest != "" {
 		t.Fatalf("decoded virtual profile resource = %#v", resource)
 	}
@@ -54,10 +54,10 @@ func TestMarketplaceVirtualProfileLock(t *testing.T) {
 		t.Fatalf("Encode virtual profile lock: %v", err)
 	}
 	for _, field := range []string{
-		"kind: target-profile",
+		"kind: adapter",
 		"name: invented-app",
-		"profile_identity:",
-		"target_id: invented-app",
+		"adapter_identity:",
+		"adapter_id: invented-app",
 		"source_id: marketplace:https%3A%2F%2Fmarket.example#market-id/tools-id/profiles",
 		"revision_digest: " + sha256d,
 	} {
@@ -83,7 +83,7 @@ func TestMarketplaceVirtualProfileLock(t *testing.T) {
 	}{
 		{
 			name:    "missing identity",
-			fixture: strings.SplitN(virtualProfileLockYAML, "        profile_identity:\n", 2)[0],
+			fixture: strings.SplitN(virtualProfileLockYAML, "        adapter_identity:\n", 2)[0],
 			code:    CodeInvalidDocument,
 		},
 		{
@@ -118,7 +118,7 @@ func TestMarketplaceVirtualProfileLock(t *testing.T) {
 		},
 		{
 			name:    "identity on legacy resource",
-			fixture: strings.Replace(virtualProfileLockYAML, "kind: target-profile", "kind: skill", 1),
+			fixture: strings.Replace(virtualProfileLockYAML, "kind: adapter", "kind: skill", 1),
 			code:    CodeInvalidDocument,
 		},
 		{

@@ -7,7 +7,7 @@ import (
 	"sort"
 )
 
-const herdrAppProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const herdrAppProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: herdr-app
 label: Herdr App
 platforms: [macos, linux]

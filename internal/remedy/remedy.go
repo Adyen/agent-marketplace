@@ -199,7 +199,7 @@ func preapprovalScopeHint(ctx hintContext) string {
 	if ctx.Scope == "organization" {
 		action = "Ask your administrator to remove"
 	}
-	return action + " target_preapprovals from " + file + ". Any preapproval must be granted only in the organization root configuration. Then run `agent-marketplace doctor` to check the fix."
+	return action + " adapter_pretrusts from " + file + ". Any pre-trust must be granted only in the organization root configuration. Then run `agent-marketplace doctor` to check the fix."
 }
 
 func versionRefusalHint(ctx hintContext) string {

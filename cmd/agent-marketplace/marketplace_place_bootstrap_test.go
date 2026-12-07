@@ -27,8 +27,8 @@ func TestProspectiveMarketplacePlaceLocksRefuseMismatchedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	withPackage := strings.Replace(string(userConfig),
-		"resources:\n  hosted: [tools/target-profile/invented-app]",
-		"resources:\n  hosted:\n    include:\n      - tools/target-profile/invented-app\n      - tools/invented-app.mod/sample: {revision: "+packageDigest+"}",
+		"resources:\n  hosted: [tools/adapter/invented-app]",
+		"resources:\n  hosted:\n    include:\n      - tools/adapter/invented-app\n      - tools/invented-app.mod/sample: {revision: "+packageDigest+"}",
 		1,
 	)
 	if withPackage == string(userConfig) {
@@ -98,7 +98,7 @@ func TestProspectiveMarketplacePlaceLocksRefuseMismatchedProfile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mismatchedBinding := binding
-			mismatchedBinding.ProfileIdentity.SourceID = "git:https%3A%2F%2Fexample.org%2Fother@main#profiles%2Finvented-app.yaml"
+			mismatchedBinding.ProfileIdentity.SourceID = "git:https%3A%2F%2Fexample.org%2Fother@main#adapters%2Finvented-app.yaml"
 			mismatchedBinding.ProfileIdentity.RevisionDigest = tc.digest
 			mismatchedBinding.ProfileDigest = tc.digest
 			if err := mismatchedBinding.ProfileIdentity.Validate(); err != nil {
@@ -177,8 +177,8 @@ func TestSyncRefusesAmbiguousOrUnsupportedPlaceProfiles(t *testing.T) {
 			if test.name == "ambiguous" {
 				configBytes = bytes.Replace(
 					configBytes,
-					[]byte("hosted: [tools/target-profile/invented-app]"),
-					[]byte("hosted: [tools/target-profile/invented-app, bundled/target-profile/invented-app]"),
+					[]byte("hosted: [tools/adapter/invented-app]"),
+					[]byte("hosted: [tools/adapter/invented-app, bundled/adapter/invented-app]"),
 					1,
 				)
 			} else {
@@ -202,7 +202,7 @@ func TestSyncRefusesAmbiguousOrUnsupportedPlaceProfiles(t *testing.T) {
 			if test.name == "ambiguous" {
 				profileIndex := -1
 				for i := range market.Resources {
-					if market.Resources[i].Kind == "target-profile" &&
+					if market.Resources[i].Kind == "adapter" &&
 						market.Resources[i].Name == fixture.identity.TargetID {
 						profileIndex = i
 						break

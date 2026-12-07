@@ -49,12 +49,12 @@ func TestResolveDirectPlacePackagesRetainsAggregateMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	packageRoot := filepath.Join(root, "packages", "herdr-app", "shortcuts", "review-shortcuts")
+	packageRoot := filepath.Join(root, "resources", "herdr-app", "shortcuts", "review-shortcuts")
 	if err := os.MkdirAll(filepath.Join(packageRoot, "payload"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(packageRoot, "agent-marketplace.yaml"), []byte(
-		`{target_id: herdr-app, kind: herdr-app/shortcuts, name: review-shortcuts, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		`{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: review-shortcuts, fragments: [{aggregate: keys, source_path: keys.json}]}`,
 	), 0o644); err != nil {
 		t.Fatal(err)
 	}

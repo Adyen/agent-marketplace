@@ -39,7 +39,7 @@ func TestHerdrAppSourceShapesAndShippedNameRefusal(t *testing.T) {
 	}{
 		{
 			name: "pane-switcher", kind: "herdr-app/mod",
-			manifest: `target_id: herdr-app
+			manifest: `adapter_id: herdr-app
 kind: herdr-app/mod
 name: pane-switcher
 files:
@@ -53,7 +53,7 @@ metadata:
 		},
 		{
 			name: "workspace-bundle", kind: "herdr-app/layout",
-			manifest: `target_id: herdr-app
+			manifest: `adapter_id: herdr-app
 kind: herdr-app/layout
 name: workspace-bundle
 files:
@@ -75,7 +75,7 @@ metadata:
 		},
 		{
 			name: "midnight-theme", kind: "herdr-app/theme",
-			manifest: `target_id: herdr-app
+			manifest: `adapter_id: herdr-app
 kind: herdr-app/theme
 name: midnight-theme
 files:
@@ -109,7 +109,7 @@ files:
 	}
 
 	root = t.TempDir()
-	undeclared := `target_id: herdr-app
+	undeclared := `adapter_id: herdr-app
 kind: herdr-app/theme
 name: midnight-theme
 files:
@@ -133,7 +133,7 @@ func TestKnownIncompletePackagesRequireCurationRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	raw := `target_id: herdr-app
+	raw := `adapter_id: herdr-app
 kind: herdr-app/mod
 name: link-opener
 files:
@@ -160,7 +160,7 @@ files:
 	}
 
 	root = t.TempDir()
-	layout := `target_id: herdr-app
+	layout := `adapter_id: herdr-app
 kind: herdr-app/layout
 name: queue-board
 files:
@@ -222,7 +222,7 @@ files:
 
 func writeHerdrIngestPackage(t *testing.T, root, kind, name, manifest string, payload map[string]string) {
 	t.Helper()
-	packageRoot := filepath.Join(root, "packages", filepath.FromSlash(kind), name)
+	packageRoot := filepath.Join(root, "resources", filepath.FromSlash(kind), name)
 	if err := os.MkdirAll(filepath.Join(packageRoot, "payload"), 0o755); err != nil {
 		t.Fatal(err)
 	}

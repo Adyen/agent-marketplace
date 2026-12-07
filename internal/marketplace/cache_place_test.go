@@ -170,7 +170,7 @@ func TestCacheGarbageCollectRetainsLockedPlaceArchives(t *testing.T) {
 		LockArchiveDigest: archiveDigest, LockAssessmentDigest: assessmentDigest, LockHostPackageIdentity: *binding,
 	}
 	profilePin := config.MarketplaceResourcePin{
-		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "target-profile", Name: "invented-app",
+		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "adapter", Name: "invented-app",
 		Revision: identity.RevisionDigest, Digest: identity.RevisionDigest, Acquisition: config.MarketplaceAcquisitionMirror, Direct: true,
 		LockProfileIdentity: identity,
 	}
@@ -184,7 +184,7 @@ func TestCacheGarbageCollectRetainsLockedPlaceArchives(t *testing.T) {
 		AssessmentDigest: lockfile.Digest(assessmentDigest), Acquisition: lockfile.MarketplaceAcquisitionMirror, HostPackageIdentity: binding,
 	}
 	profileLock := lockfile.MarketplaceResourceLock{
-		RegistryName: "tools", RegistryID: "tools-id", Kind: "target-profile", Name: "invented-app",
+		RegistryName: "tools", RegistryID: "tools-id", Kind: "adapter", Name: "invented-app",
 		Revision: identity.RevisionDigest, ContentDigest: lockfile.Digest(identity.RevisionDigest),
 		Acquisition: lockfile.MarketplaceAcquisitionMirror, ProfileIdentity: &identity,
 	}

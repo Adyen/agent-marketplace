@@ -95,7 +95,7 @@ func TestV4OrganizationPlacePreapprovals(t *testing.T) {
 		{name: "unknown executable field", data: placePreapprovalTestYAML(fmt.Sprintf(
 			`{canonical_path: "/usr/bin/invented-app", sha256: %s, unexpected: true}`, placePreapprovalExecutableDigest,
 		), "[initial-load]"), wantEntry: true},
-		{name: "null list", data: "apiVersion: agent-marketplace/v4\ntarget_preapprovals: null\n"},
+		{name: "null list", data: "apiVersion: agent-marketplace/v4\nadapter_pretrusts: null\n"},
 		{name: "duplicate roles", data: placePreapprovalTestYAML(
 			fmt.Sprintf(`{canonical_path: "/usr/bin/invented-app", sha256: %s}`, placePreapprovalExecutableDigest),
 			"[initial-load, initial-load]",
@@ -123,19 +123,19 @@ func TestV4OrganizationPlacePreapprovalsScope(t *testing.T) {
 		t.Helper()
 		requirePlacePreapprovalError(t, err, "v4.target-preapprovals-scope")
 		hint := remedy.For(err, "sync")
-		if !strings.HasPrefix(hint, action+" target_preapprovals from ") || !strings.Contains(hint, location) || !strings.Contains(hint, "only in the organization root configuration") {
+		if !strings.HasPrefix(hint, action+" adapter_pretrusts from ") || !strings.Contains(hint, location) || !strings.Contains(hint, "only in the organization root configuration") {
 			t.Fatalf("scope remediation = %q, want removal from %s and organization-root-only grant guidance", hint, location)
 		}
 	}
-	fragment := []byte("target_preapprovals: []\n")
+	fragment := []byte("adapter_pretrusts: []\n")
 	if _, err := parseV4Document(fragment, "included.yaml", false, organizationLayer); err == nil {
-		t.Fatal("organization include accepted target_preapprovals")
+		t.Fatal("organization include accepted adapter_pretrusts")
 	} else {
 		checkScopeError(t, err, "Ask your administrator to remove", "included.yaml:1")
 	}
 	for _, kind := range []layerKind{userLayer, repoLayer, localLayer} {
 		t.Run(kind.name(), func(t *testing.T) {
-			data := []byte("apiVersion: agent-marketplace/v4\ntarget_preapprovals: []\n")
+			data := []byte("apiVersion: agent-marketplace/v4\nadapter_pretrusts: []\n")
 			_, err := readRootLayerIntent("authored.yaml", data, kind)
 			checkScopeError(t, err, "Remove", "authored.yaml:2")
 		})
@@ -144,10 +144,10 @@ func TestV4OrganizationPlacePreapprovalsScope(t *testing.T) {
 
 func placePreapprovalTestYAML(executable, roles string) string {
 	return fmt.Sprintf(`apiVersion: agent-marketplace/v4
-target_preapprovals:
+adapter_pretrusts:
   - os: linux
-    target_id: invented-app
-    profile_digest: %s
+    adapter_id: invented-app
+    adapter_digest: %s
     canonical_root: /home/alice/.config/invented-app
     canonical_state_root: /home/alice/.local/state/agent-marketplace
     executable: %s

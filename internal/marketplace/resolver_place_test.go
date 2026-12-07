@@ -43,7 +43,7 @@ func TestResolvePlacePackagesUsesExactOfflineEvidence(t *testing.T) {
 		LockHostPackageIdentity: *locked.HostPackageIdentity,
 	}
 	profilePin := config.MarketplaceResourcePin{
-		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "target-profile", Name: identity.TargetID,
+		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "adapter", Name: identity.TargetID,
 		Revision: identity.RevisionDigest, Digest: identity.RevisionDigest, Acquisition: config.MarketplaceAcquisitionMirror,
 		Direct: true, LockProfileIdentity: identity,
 	}

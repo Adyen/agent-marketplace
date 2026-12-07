@@ -32,14 +32,14 @@ func TestTargetApproveUsesDirectPlacePackages(t *testing.T) {
 			}
 			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			source := filepath.Join(home, "place-source")
-			writeDirectPlaceSourceFile(t, source, "packages/herdr-app/mod/night-light/agent-marketplace.yaml", `target_id: herdr-app
+			writeDirectPlaceSourceFile(t, source, "resources/herdr-app/mod/night-light/agent-marketplace.yaml", `adapter_id: herdr-app
 kind: herdr-app/mod
 name: night-light
 files:
   - source_path: guide.md
     destination_path: mods/night-light/guide.md
 `)
-			writeDirectPlaceSourceFile(t, source, "packages/herdr-app/mod/night-light/payload/guide.md", "night light\n")
+			writeDirectPlaceSourceFile(t, source, "resources/herdr-app/mod/night-light/payload/guide.md", "night light\n")
 			if sourceKind == "git" {
 				for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
 					t.Setenv(key, "")
@@ -75,7 +75,7 @@ resources:
 					t.Fatalf("lock direct Git source: %v\n%s", err, output)
 				}
 			}
-			output, err := executeCommandAtTerminal(t, "yes\n", "target", "approve", "herdr-app")
+			output, err := executeCommandAtTerminal(t, "yes\n", "adapter", "trust", "herdr-app")
 			if err != nil {
 				t.Fatalf("approve selected direct-source package profile: %v\n%s", err, output)
 			}

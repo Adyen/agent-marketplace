@@ -436,8 +436,8 @@ export function normalizeInspectionManifest(input: unknown, expected?: ExpectedR
   return { schema_version: 'v1', coordinate, revision_digest: revision, primary_path: primaryPath, files }
 }
 
-function inspectionPrimaryPath(kind: Exclude<ResourceKind, 'target-profile'>): InspectionManifest['primary_path'] {
-  if (isScopedResourceKind(kind)) return 'PLACE-PACKAGE.json'
+function inspectionPrimaryPath(kind: Exclude<ResourceKind, 'adapter'>): InspectionManifest['primary_path'] {
+  if (isScopedResourceKind(kind)) return 'ADAPTER-RESOURCE.json'
   switch (kind) {
     case 'skill': return 'SKILL.md'
     case 'command': return 'COMMAND.md'
@@ -449,7 +449,7 @@ function inspectionPrimaryPath(kind: Exclude<ResourceKind, 'target-profile'>): I
   }
 }
 
-function inspectionPrimaryMediaPolicy(kind: Exclude<ResourceKind, 'target-profile'>): [string, InspectionFile['inspection_class']] {
+function inspectionPrimaryMediaPolicy(kind: Exclude<ResourceKind, 'adapter'>): [string, InspectionFile['inspection_class']] {
   if (isScopedResourceKind(kind)) return ['application/json', 'text']
   switch (kind) {
     case 'skill':

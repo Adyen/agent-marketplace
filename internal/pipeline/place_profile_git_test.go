@@ -26,7 +26,7 @@ func TestLockedGitPlaceProfileReaderUsesPinnedCommit(t *testing.T) {
 	other := newPlaceGitRepo(t)
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	repo := newPlaceGitRepo(t)
-	profilePath := filepath.Join(repo, "profiles", "invented-app.yaml")
+	profilePath := filepath.Join(repo, "adapters", "invented-app.yaml")
 	if err := os.MkdirAll(filepath.Dir(profilePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestLockedGitPlaceProfileReaderUsesPinnedCommit(t *testing.T) {
 	if err := os.WriteFile(profilePath, first, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	placeFixtureGit(t, repo, "add", "profiles/invented-app.yaml")
+	placeFixtureGit(t, repo, "add", "adapters/invented-app.yaml")
 	placeFixtureGit(t, repo, "commit", "-m", "add profile")
 	firstCommit := gitCommitForTest(t, repo)
 
@@ -42,7 +42,7 @@ func TestLockedGitPlaceProfileReaderUsesPinnedCommit(t *testing.T) {
 	if err := os.WriteFile(profilePath, second, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	placeFixtureGit(t, repo, "add", "profiles/invented-app.yaml")
+	placeFixtureGit(t, repo, "add", "adapters/invented-app.yaml")
 	placeFixtureGit(t, repo, "commit", "-m", "change profile")
 
 	canonicalRepo, err := filepath.EvalSymlinks(repo)
@@ -55,7 +55,7 @@ func TestLockedGitPlaceProfileReaderUsesPinnedCommit(t *testing.T) {
 		t.Fatalf("canonicalize local repo URL: %v", err)
 	}
 	ref := "refs/heads/main"
-	root := "profiles/invented-app.yaml"
+	root := "adapters/invented-app.yaml"
 	commit, err := lockfile.ParseGitOID("sha1:" + firstCommit)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestLockedGitPlaceProfileReaderUsesPinnedCommit(t *testing.T) {
 	entry.Resources = append([]config.MarketplaceResourcePin(nil), entry.Resources...)
 	for i := range entry.Resources {
 		switch entry.Resources[i].Kind {
-		case "target-profile":
+		case "adapter":
 			entry.Resources[i].LockProfileIdentity = identity
 		case "invented-app/mod":
 			binding := entry.Resources[i].LockHostPackageIdentity
@@ -159,7 +159,7 @@ func TestLockedGitPlaceProfileReaderUsesPinnedCommit(t *testing.T) {
 		t.Fatalf("wrong profile digest error = %v", err)
 	}
 
-	targetPath := filepath.Join(repo, "profiles", "target.yaml")
+	targetPath := filepath.Join(repo, "adapters", "target.yaml")
 	if err := os.WriteFile(targetPath, first, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ type deployedPlaceGitProfileFixture struct {
 func newDeployedGitPlaceProfileFixture(t *testing.T) deployedPlaceGitProfileFixture {
 	t.Helper()
 	repo := newPlaceGitRepo(t)
-	root := "profiles/invented-app.yaml"
+	root := "adapters/invented-app.yaml"
 	profilePath := filepath.Join(repo, filepath.FromSlash(root))
 	if err := os.MkdirAll(filepath.Dir(profilePath), 0o755); err != nil {
 		t.Fatal(err)

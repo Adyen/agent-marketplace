@@ -14,7 +14,7 @@ func TestPlaceTargetsPackagesAndDetails(t *testing.T) {
 		width: 80, height: 24,
 		placeView: pipeline.DeployedPlaceView{
 			Targets: []pipeline.PlaceTargetView{{
-				TargetID: "herdr-app", Enabled: true, ApprovalStatus: "approved",
+				TargetID: "herdr-app", Enabled: true, ApprovalStatus: "trusted",
 				CanonicalRoot: "/tmp/herdr-app", InstallationID: "install-1", ProfileRevision: "profile-1",
 			}},
 			Packages: []pipeline.PlaceStatusRow{
@@ -54,7 +54,7 @@ func TestPlaceTargetsPackagesAndDetails(t *testing.T) {
 	m.rebuildFlatItems()
 	list := strings.Join(strings.Fields(ansi.Strip(renderList(m, 24))), " ")
 	for _, want := range []string{
-		"Place targets", "herdr-app", "enabled", "approved", "pane-switcher",
+		"Adapters", "herdr-app", "enabled", "trusted", "pane-switcher",
 		"passed", "manual setup pending", "workspace-bundle", "unmet prerequisite",
 		"midnight-theme", "not-configured", "helper-preview", "verification failed", "unowned collision",
 	} {
@@ -75,8 +75,8 @@ func TestPlaceTargetsPackagesAndDetails(t *testing.T) {
 	m.enterDetailPane()
 	targetDetail := strings.Join(strings.Fields(ansi.Strip(m.detailViewport.View())), " ")
 	for _, want := range []string{
-		"target: herdr-app", "approval: approved", "canonical root: /tmp/herdr-app",
-		"installation: install-1", "profile revision: profile-1",
+		"adapter: herdr-app", "trust: trusted", "canonical root: /tmp/herdr-app",
+		"installation: install-1", "adapter revision: profile-1",
 	} {
 		if !strings.Contains(targetDetail, want) {
 			t.Errorf("target detail is missing %q:\n%s", want, targetDetail)

@@ -23,7 +23,7 @@ export const KIND_ICONS: Partial<Record<ResourceKind, string>> = {
 }
 
 export function kindLabel(kind: ResourceKind): string {
-  if (kind === 'target-profile') return 'Target profile'
+  if (kind === 'adapter') return 'Adapter'
   if (isScopedResourceKind(kind)) return kind.replace('/', ' ')
   return KIND_LABELS[kind] ?? kind
 }

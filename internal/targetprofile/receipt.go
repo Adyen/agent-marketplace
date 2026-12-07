@@ -40,9 +40,9 @@ type approvalReceiptState struct {
 type approvalReceipt struct {
 	SchemaVersion   int                  `json:"schema_version"`
 	OS              string               `json:"os"`
-	TargetID        string               `json:"target_id"`
-	ProfileDigest   string               `json:"profile_digest"`
-	ProfileSourceID string               `json:"profile_source_id"`
+	TargetID        string               `json:"adapter_id"`
+	ProfileDigest   string               `json:"adapter_digest"`
+	ProfileSourceID string               `json:"adapter_source_id"`
 	CanonicalRoot   string               `json:"canonical_root"`
 	UsedOverride    bool                 `json:"used_override"`
 	StateStore      approvalReceiptState `json:"state_store"`

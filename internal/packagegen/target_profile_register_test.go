@@ -103,7 +103,7 @@ func TestRegisterGenerationRetainedByInventoryReferences(t *testing.T) {
 		t.Fatalf("generation referenced by two installations was collected: %v (removed %v)", err, removed)
 	}
 
-	pendingProfile := []byte(`apiVersion: agent-marketplace.io/target-profile/v1
+	pendingProfile := []byte(`apiVersion: agent-marketplace.io/adapter/v1
 id: register-app
 label: Register fixture
 platforms: [macos, linux]

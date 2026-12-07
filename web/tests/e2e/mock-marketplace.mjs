@@ -191,7 +191,7 @@ const server = createServer((request, response) => {
 
   const url = new URL(request.url || '/', `http://127.0.0.1:${port}`)
   const parts = url.pathname.split('/').filter(Boolean).map(decodeSegment)
-  const allowPlace = request.headers['x-agent-marketplace-features'] === 'target-profile-place-v1'
+  const allowPlace = request.headers['x-agent-marketplace-features'] === 'adapter-place-v1'
   if (url.pathname === '/.well-known/agent-marketplace.json') return sendJson(response, 200, wellKnown)
   if (parts.join('/') === 'api/v1/search') return sendJson(response, 200, search(url, allowPlace))
   if (parts.join('/') === 'api/v1/instance') return sendJson(response, 200, { id: 'e2e-operator', name: 'E2E Marketplace', canonical_url: landingFixtures?.canonical_url ?? appOrigin, version: 'v4.0.0-e2e' })
@@ -229,8 +229,8 @@ const server = createServer((request, response) => {
           schema_version: 'v1',
           coordinate: { marketplace: 'e2e-marketplace', registry: scopedTheme.registry_id, kind: scopedTheme.kind, name: scopedTheme.name },
           revision_digest: requestedRevision,
-          primary_path: 'PLACE-PACKAGE.json',
-          files: [{ path: 'PLACE-PACKAGE.json', content_digest: scopedThemeContentDigest, media_type: 'application/json', size: Buffer.byteLength(scopedThemeContent), inspection_class: 'text' }],
+          primary_path: 'ADAPTER-RESOURCE.json',
+          files: [{ path: 'ADAPTER-RESOURCE.json', content_digest: scopedThemeContentDigest, media_type: 'application/json', size: Buffer.byteLength(scopedThemeContent), inspection_class: 'text' }],
         })
       }
       if (parts[9] === 'content') {

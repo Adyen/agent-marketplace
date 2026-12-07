@@ -75,7 +75,7 @@ func testHostedPlaceOrder(t *testing.T, keepServerLive bool) {
 	}
 	registry := store.Registry{
 		ID: registryID, Slug: "tools", Ref: "main", Origins: []string{"https://git.example.com/tools"},
-		Roots:       []store.RegistryRoot{{Path: "profiles", SourceHarness: "factory"}},
+		Roots:       []store.RegistryRoot{{Path: "adapters", SourceHarness: "factory"}},
 		Acquisition: store.AcquisitionMirror, Listed: true, License: "MIT",
 		CreatedAt: time.Unix(1, 0).UTC(), UpdatedAt: time.Unix(1, 0).UTC(),
 	}
@@ -107,7 +107,7 @@ func testHostedPlaceOrder(t *testing.T, keepServerLive bool) {
 	}
 
 	profileCoordinate := store.ResourceCoordinate{
-		Marketplace: marketplaceID, Registry: registryID, Kind: "target-profile", Name: fixture.identity.TargetID,
+		Marketplace: marketplaceID, Registry: registryID, Kind: "adapter", Name: fixture.identity.TargetID,
 	}
 	profileProjection, err := inspection.BuildTargetProfile(
 		profileCoordinate, fixture.identity, fixture.profileBytes, 1,
@@ -203,7 +203,7 @@ sources:
 resources:
   hosted:
     include:
-      - tools/target-profile/invented-app: {revision: %s}
+      - tools/adapter/invented-app: {revision: %s}
       - tools/%s/%s: {revision: %s}
       - tools/%s/%s: {revision: %s}
 `, endpoint, fixture.identity.RevisionDigest, "invented-app.layout", layoutName, layoutDigest,
@@ -293,7 +293,7 @@ sources:
 resources:
   hosted:
     include:
-      - tools/target-profile/invented-app: {revision: %s}
+      - tools/adapter/invented-app: {revision: %s}
 `, endpoint, fixture.identity.RevisionDigest)
 	if err := os.WriteFile(fixture.userConfig, []byte(profileOnlyConfig), 0o600); err != nil {
 		t.Fatalf("write profile-only hosted configuration: %v", err)
@@ -450,7 +450,7 @@ func publishHostedPlaceFixture(
 		})
 		occurrences = append(occurrences, store.ResourceOccurrence{
 			Coordinate: revision.Coordinate, ContentDigest: revision.ContentDigest,
-			Commit: commit, SourcePath: "profiles/" + revision.Coordinate.Name,
+			Commit: commit, SourcePath: "adapters/" + revision.Coordinate.Name,
 		})
 	}
 	payload, digest, err := marketplaceartifact.CanonicalRegistryRevisionPayload(revisionManifest)

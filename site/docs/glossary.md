@@ -184,7 +184,7 @@ An application extension (such as a Herdr App mod, layout, theme, or shortcut fr
 
 ## Target profile
 
-A strict YAML specification (`agent-marketplace.io/target-profile/v1`) that defines one application's allowed target roots, package kinds, shared aggregate files, shipped built-in names, and optional host commands. See [Target profiles](./explanation/target-profiles.md) and the [target profiles reference](./reference/target-profiles.md).
+A strict YAML specification (`agent-marketplace.io/adapter/v1`) that defines one application's allowed target roots, package kinds, shared aggregate files, shipped built-in names, and optional host commands. See [Target profiles](./explanation/target-profiles.md) and the [target profiles reference](./reference/target-profiles.md).
 
 ## Terminal
 

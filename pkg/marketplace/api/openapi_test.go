@@ -630,7 +630,7 @@ func TestOpenAPIDeclaresPublishedEvidenceOnResourceResponses(t *testing.T) {
 	}
 	targetProfile := options[2].(map[string]any)
 	if targetProfile["type"] != "string" ||
-		!sameAnyStrings(targetProfile["enum"].([]any), []string{"target-profile"}) {
+		!sameAnyStrings(targetProfile["enum"].([]any), []string{"adapter"}) {
 		t.Fatalf("ResourceListItem.kind target-profile alternative = %#v", targetProfile)
 	}
 	if !compiled.MatchString("herdr-app/mod") || !slices.Contains(ordinaryKinds, any("skill")) {

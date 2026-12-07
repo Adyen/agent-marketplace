@@ -13,9 +13,9 @@ func TestTargetProfileIdentity(t *testing.T) {
 		want Source
 	}{
 		{"builtin", "builtin:agent-marketplace", Source{Kind: "builtin", Origin: "agent-marketplace"}},
-		{"marketplace", "marketplace:https%3A%2F%2Fmp.example#mp-1/curated/profiles", Source{Kind: "marketplace", Origin: "https://mp.example", InstanceID: "mp-1", RegistryID: "curated", Root: "profiles"}},
-		{"git", "git:https%3A%2F%2Fgit.example%2Fteam%2Fprofiles@refs%2Fheads%2Fmain#profiles%2Fherdr-app", Source{Kind: "git", Origin: "https://git.example/team/profiles", Ref: "refs/heads/main", Root: "profiles/herdr-app"}},
-		{"directory", "directory:%2Fsrv%2Fprofiles%2Fherdr-app", Source{Kind: "directory", Root: "/srv/profiles/herdr-app"}},
+		{"marketplace", "marketplace:https%3A%2F%2Fmp.example#mp-1/curated/adapters", Source{Kind: "marketplace", Origin: "https://mp.example", InstanceID: "mp-1", RegistryID: "curated", Root: "adapters"}},
+		{"git", "git:https%3A%2F%2Fgit.example%2Fteam%2Fprofiles@refs%2Fheads%2Fmain#adapters%2Fherdr-app", Source{Kind: "git", Origin: "https://git.example/team/profiles", Ref: "refs/heads/main", Root: "adapters/herdr-app"}},
+		{"directory", "directory:%2Fsrv%2Fadapters%2Fherdr-app", Source{Kind: "directory", Root: "/srv/adapters/herdr-app"}},
 		{"percent data is decoded once", "git:https%3A%2F%2Fgit.example%2Fteam%2Fprofiles@main#profiles%252Falias", Source{Kind: "git", Origin: "https://git.example/team/profiles", Ref: "main", Root: "profiles%2Falias"}},
 	}
 	for _, tt := range tests {
@@ -37,7 +37,7 @@ func TestTargetProfileIdentity(t *testing.T) {
 		"git:https%3A%2F%2Fgit.example%2Fteam%2Fprofiles.git@main#profiles",
 		"git:https%3A%2F%2Fgit.example%2Fteam%2Fprofiles@main#profiles%2F..%2Foutside",
 		"git:https%3A%2F%2Fgit.example%2Fteam%2Fprofiles@main#profiles%2Fbad%0Apath",
-		"directory:/srv/profiles/herdr-app",
+		"directory:/srv/adapters/herdr-app",
 		"directory:%252Ftmp%252Fprofiles",
 		"marketplace:https%3A%2F%2Fmp.example#mp-1/curated/",
 		"unknown:source",
@@ -59,7 +59,7 @@ func TestTargetProfileIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
 	}
-	wantJSON := `{"target_id":"herdr-app","source_id":"builtin:agent-marketplace","revision_digest":"` + validDigest + `"}`
+	wantJSON := `{"adapter_id":"herdr-app","source_id":"builtin:agent-marketplace","revision_digest":"` + validDigest + `"}`
 	if string(encoded) != wantJSON {
 		t.Fatalf("json.Marshal() = %s, want %s", encoded, wantJSON)
 	}

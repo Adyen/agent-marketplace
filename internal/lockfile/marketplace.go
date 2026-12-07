@@ -77,11 +77,11 @@ func normalizeMarketplace(mp *MarketplaceLock, index int, scope Scope) error {
 		if identity := resource.ProfileIdentity; identity != nil {
 			profileSource, err := targetprofile.ParseSourceID(identity.SourceID)
 			if err != nil {
-				return coded(CodeInvalidDocument, "marketplaces[%d].resources[%d].profile_identity.source_id: %w", index, j, err)
+				return coded(CodeInvalidDocument, "marketplaces[%d].resources[%d].adapter_identity.source_id: %w", index, j, err)
 			}
 			if profileSource.Kind == "marketplace" &&
 				(profileSource.Origin != mp.URL || profileSource.InstanceID != mp.InstanceID || profileSource.RegistryID != resource.RegistryID) {
-				return coded(CodeInvalidDocument, "marketplaces[%d].resources[%d].profile_identity.source_id Marketplace endpoint, instance, or registry does not match the lock", index, j)
+				return coded(CodeInvalidDocument, "marketplaces[%d].resources[%d].adapter_identity.source_id Marketplace endpoint, instance, or registry does not match the lock", index, j)
 			}
 		}
 		if boundID, exists := bindings[resource.RegistryName]; !exists {
@@ -206,32 +206,32 @@ func normalizeMarketplaceResource(resource *MarketplaceResourceLock, index, j in
 	}
 	if virtualProfile {
 		if resource.ProfileIdentity == nil {
-			return coded(CodeInvalidDocument, "%s is required for target-profile resources", field("profile_identity"))
+			return coded(CodeInvalidDocument, "%s is required for adapter resources", field("adapter_identity"))
 		}
 		if err := resource.ProfileIdentity.Validate(); err != nil {
-			return coded(CodeInvalidDocument, "%s: %w", field("profile_identity"), err)
+			return coded(CodeInvalidDocument, "%s: %w", field("adapter_identity"), err)
 		}
 		if resource.ProfileIdentity.TargetID != resource.Name {
-			return coded(CodeInvalidDocument, "%s target_id must equal %s", field("profile_identity"), field("name"))
+			return coded(CodeInvalidDocument, "%s adapter_id must equal %s", field("adapter_identity"), field("name"))
 		}
 		if resource.ProfileIdentity.RevisionDigest != string(resource.ContentDigest) {
-			return coded(CodeInvalidDocument, "%s revision_digest must equal %s", field("profile_identity"), field("content_digest"))
+			return coded(CodeInvalidDocument, "%s revision_digest must equal %s", field("adapter_identity"), field("content_digest"))
 		}
 		if resource.Revision != string(resource.ContentDigest) {
-			return coded(CodeInvalidDocument, "%s must equal %s for target-profile resources", field("revision"), field("content_digest"))
+			return coded(CodeInvalidDocument, "%s must equal %s for adapter resources", field("revision"), field("content_digest"))
 		}
 		if resource.Acquisition != MarketplaceAcquisitionMirror {
-			return coded(CodeInvalidDocument, "%s target-profile resources require mirror acquisition", field("acquisition"))
+			return coded(CodeInvalidDocument, "%s adapter resources require mirror acquisition", field("acquisition"))
 		}
 		if resource.ArchiveDigest != "" || resource.CollectionManifestDigest != "" ||
 			resource.RegistryCommit != "" || resource.RegistryManifestDigest != "" || resource.SourcePath != "" ||
 			len(resource.SelectedBy) != 0 {
-			return coded(CodeInvalidDocument, "%s target-profile resources forbid archive, collection, occurrence, and selection fields", field("kind"))
+			return coded(CodeInvalidDocument, "%s adapter resources forbid archive, collection, occurrence, and selection fields", field("kind"))
 		}
 		return nil
 	}
 	if resource.ProfileIdentity != nil {
-		return coded(CodeInvalidDocument, "%s is only valid for target-profile resources", field("profile_identity"))
+		return coded(CodeInvalidDocument, "%s is only valid for adapter resources", field("adapter_identity"))
 	}
 	collection := resource.Kind == api.KindCollection
 	switch resource.Acquisition {

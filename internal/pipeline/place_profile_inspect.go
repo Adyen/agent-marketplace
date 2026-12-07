@@ -13,13 +13,65 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type PlaceProfileInspection struct {
 	targetprofile.Identity
-	Enabled  bool                   `json:"enabled"`
-	Approval string                 `json:"approval"`
-	Profile  *targetprofile.Profile `json:"profile,omitempty"`
+	Enabled       bool                   `json:"enabled"`
+	Approval      string                 `json:"approval"`
+	SelectedCount int                    `json:"selected_count"`
+	Profile       *targetprofile.Profile `json:"profile,omitempty"`
+}
+
+func countSelectedPlaceResources(merged *config.Config) map[string]map[string]int {
+	counts := make(map[string]map[string]int)
+	if merged == nil {
+		return counts
+	}
+	seen := make(map[string]struct{})
+	add := func(targetID, localKind, name string) {
+		key := targetID + "\x00" + localKind + "\x00" + name
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		if counts[targetID] == nil {
+			counts[targetID] = make(map[string]int)
+		}
+		counts[targetID][localKind]++
+	}
+	for _, entry := range merged.Marketplaces {
+		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
+			continue
+		}
+		for _, res := range entry.Resources {
+			if targetID, localKind, ok := nameutil.SplitPlaceKind(res.Kind); ok {
+				add(targetID, localKind, res.Name)
+			}
+		}
+	}
+	for _, entry := range merged.Registries {
+		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
+			continue
+		}
+		for _, req := range entry.V4PlaceRequests {
+			targetID, localKind, ok := nameutil.SplitPlaceKind(req.Kind)
+			if !ok || resolver.DirectPlaceRequestExcluded(entry, req, merged.Registries) {
+				continue
+			}
+			add(targetID, localKind, req.Name)
+		}
+	}
+	return counts
+}
+
+func totalSelectedForAdapter(byKind map[string]int) int {
+	total := 0
+	for _, n := range byKind {
+		total += n
+	}
+	return total
 }
 
 func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([]PlaceProfileInspection, error) {
@@ -66,8 +118,14 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 		enabled[targetID] = true
 	}
 
+	selectedCounts := countSelectedPlaceResources(effective.Merged)
+
 	if selector != "" {
-		return inspectOnePlaceProfile(ctx, selector, selected, enabled, reader, environment)
+		inspections, err := inspectOnePlaceProfile(ctx, selector, selected, enabled, reader, environment)
+		if err == nil && len(inspections) > 0 {
+			inspections[0].SelectedCount = totalSelectedForAdapter(selectedCounts[inspections[0].TargetID])
+		}
+		return inspections, err
 	}
 
 	identities := make([]targetprofile.Identity, 0, len(selected)+len(targetprofile.BuiltinProfileIDs()))
@@ -104,9 +162,10 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 			}
 			inspection = PlaceProfileInspection{
 				Identity: identity, Enabled: selected[identity.TargetID] == identity && enabled[identity.TargetID],
-				Approval: "profile-unavailable",
+				Approval: "adapter-unavailable",
 			}
 		}
+		inspection.SelectedCount = totalSelectedForAdapter(selectedCounts[identity.TargetID])
 		inspection.Profile = nil
 		inspections = append(inspections, inspection)
 	}
@@ -168,10 +227,10 @@ func loadPlaceProfileInspection(
 	}
 	inspection.Profile = &profile
 	if configured {
-		inspection.Approval = "pending-approval"
+		inspection.Approval = "pending-trust"
 		if binding, bindErr := resolvePlaceApprovalBinding(profile, identity, environment); bindErr == nil {
 			if err := targetprofile.RequireApproval(binding); err == nil {
-				inspection.Approval = "approved"
+				inspection.Approval = "trusted"
 			}
 		}
 	}
@@ -205,5 +264,5 @@ func shippedPlaceProfileIdentity(targetID string) (targetprofile.Identity, bool,
 }
 
 func targetProfileNotFound(targetID string) error {
-	return fmt.Errorf("target.profile.not-found: no matching target profile was found for %q", targetID)
+	return fmt.Errorf("target.profile.not-found: no matching adapter was found for %q", targetID)
 }

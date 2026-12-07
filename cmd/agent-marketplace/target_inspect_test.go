@@ -51,7 +51,7 @@ func TestTargetProfileInspection(t *testing.T) {
 	}
 	digest := sha256.Sum256(raw)
 	revision := "sha256:" + hex.EncodeToString(digest[:])
-	humanList, err := executeCommand("target", "list")
+	humanList, err := executeCommand("adapter", "list")
 	if err != nil {
 		t.Fatalf("target list: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestTargetProfileInspection(t *testing.T) {
 		}
 	}
 
-	listJSON, err := executeCommand("target", "list", "--json")
+	listJSON, err := executeCommand("adapter", "list", "--json")
 	if err != nil {
 		t.Fatalf("target list --json: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestTargetProfileInspection(t *testing.T) {
 		t.Error("target list JSON includes profile definitions")
 	}
 
-	humanShow, err := executeCommand("target", "show", "herdr-app")
+	humanShow, err := executeCommand("adapter", "show", "herdr-app")
 	if err != nil {
 		t.Fatalf("target show herdr-app: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestTargetProfileInspection(t *testing.T) {
 			t.Errorf("human target show omits %q:\n%s", expected, humanShow)
 		}
 	}
-	builtinJSON, err := executeCommand("target", "show", "builtin:herdr-app", "--json")
+	builtinJSON, err := executeCommand("adapter", "show", "builtin:herdr-app", "--json")
 	if err != nil {
 		t.Fatalf("target show builtin:herdr-app --json: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestTargetProfileInspection(t *testing.T) {
 	}
 
 	for _, targetID := range []string{"missing-app", ""} {
-		_, err = executeCommand("target", "show", targetID)
+		_, err = executeCommand("adapter", "show", targetID)
 		if err == nil || !strings.Contains(err.Error(), "target.profile.not-found") {
 			t.Fatalf("unknown target error for %q = %v; want target.profile.not-found", targetID, err)
 		}
@@ -152,7 +152,7 @@ resources:
 	runGit(t, repo, "init", "--object-format=sha1", "--initial-branch=main")
 	withWorkingDir(t, repo)
 
-	out, err := executeCommand("target", "list")
+	out, err := executeCommand("adapter", "list")
 	if err != nil {
 		t.Fatalf("target list with absent org lock: %v", err)
 	}
@@ -160,7 +160,7 @@ resources:
 		t.Fatalf("target list omits herdr-app:\n%s", out)
 	}
 
-	showOut, err := executeCommand("target", "show", "herdr-app")
+	showOut, err := executeCommand("adapter", "show", "herdr-app")
 	if err != nil {
 		t.Fatalf("target show herdr-app with absent org lock: %v", err)
 	}
@@ -194,15 +194,15 @@ func TestTargetProfileInspectionUsesOnlyLocalEvidence(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	missingCacheJSON, err := executeCommand("target", "list", "--json")
+	missingCacheJSON, err := executeCommand("adapter", "list", "--json")
 	if err != nil {
 		t.Fatalf("target list on cache miss: %v", err)
 	}
 	missingCacheProfile := findTargetProfileInspection(t, decodeTargetProfileList(t, missingCacheJSON), fixture.identity)
-	if missingCacheProfile.Approval != "profile-unavailable" || missingCacheProfile.Profile != nil {
+	if missingCacheProfile.Approval != "adapter-unavailable" || missingCacheProfile.Profile != nil {
 		t.Fatalf("cache-miss list record = %#v", missingCacheProfile)
 	}
-	_, err = executeCommand("target", "show", fixture.identity.TargetID)
+	_, err = executeCommand("adapter", "show", fixture.identity.TargetID)
 	if err == nil || strings.Contains(err.Error(), "target.profile.not-found") {
 		t.Fatalf("show on configured cache miss = %v; want configured read error", err)
 	}
@@ -236,7 +236,7 @@ func TestTargetProfileInspectionUsesOnlyLocalEvidence(t *testing.T) {
 	}
 	cacheBefore := snapshotTargetDryRunTree(t, cache.CacheDir())
 
-	listJSON, err := executeCommand("target", "list", "--json")
+	listJSON, err := executeCommand("adapter", "list", "--json")
 	if err != nil {
 		t.Fatalf("target list with cached profile: %v", err)
 	}
@@ -244,15 +244,15 @@ func TestTargetProfileInspectionUsesOnlyLocalEvidence(t *testing.T) {
 	builtin := findTargetProfileInspection(t, rows, builtinIdentity)
 	configured := findTargetProfileInspection(t, rows, fixture.identity)
 	if builtin.Enabled || builtin.Approval != "not-selected" ||
-		!configured.Enabled || configured.Approval != "approved" || configured.Profile != nil {
+		!configured.Enabled || configured.Approval != "trusted" || configured.Profile != nil {
 		t.Fatalf("list statuses for shadowed built-in/configured profile = %#v / %#v", builtin, configured)
 	}
-	showJSON, err := executeCommand("target", "show", fixture.identity.TargetID, "--json")
+	showJSON, err := executeCommand("adapter", "show", fixture.identity.TargetID, "--json")
 	if err != nil {
 		t.Fatalf("target show configured profile: %v", err)
 	}
 	show := decodeTargetProfileShow(t, showJSON)
-	if show.Identity != fixture.identity || show.Approval != "approved" || show.Profile == nil ||
+	if show.Identity != fixture.identity || show.Approval != "trusted" || show.Profile == nil ||
 		show.Profile.Label != "Invented App" || show.Profile.Roots.User.Override != "INVENTED_APP_HOME" {
 		t.Fatalf("configured show = %#v", show)
 	}
@@ -262,12 +262,12 @@ func TestTargetProfileInspectionUsesOnlyLocalEvidence(t *testing.T) {
 	if err := os.WriteFile(fixture.userConfig, fixture.userConfigBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	disabledJSON, err := executeCommand("target", "show", fixture.identity.TargetID, "--json")
+	disabledJSON, err := executeCommand("adapter", "show", fixture.identity.TargetID, "--json")
 	if err != nil {
 		t.Fatalf("target show disabled profile: %v", err)
 	}
 	disabled := decodeTargetProfileShow(t, disabledJSON)
-	if disabled.Identity != fixture.identity || disabled.Enabled || disabled.Approval != "approved" {
+	if disabled.Identity != fixture.identity || disabled.Enabled || disabled.Approval != "trusted" {
 		t.Fatalf("disabled configured show = %#v; want same identity, disabled, approved", disabled)
 	}
 	if _, err := os.Stat(sentinel); !errors.Is(err, os.ErrNotExist) {

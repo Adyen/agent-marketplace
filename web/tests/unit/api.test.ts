@@ -274,7 +274,7 @@ describe('Marketplace API URL handling', () => {
     const revision = `sha256:${'f'.repeat(64)}`
     const scoped = { registry: 'registry', kind: 'herdr-app/theme', name: 'midnight-theme' } as const
     const ordinary = { registry: 'registry', kind: 'skill', name: 'review' } as const
-    const makeManifest = (coordinate = scoped as typeof scoped | typeof ordinary, primaryPath = 'PLACE-PACKAGE.json') => ({
+    const makeManifest = (coordinate = scoped as typeof scoped | typeof ordinary, primaryPath = 'ADAPTER-RESOURCE.json') => ({
       schema_version: 'v1', coordinate: { marketplace: 'marketplace', ...coordinate }, revision_digest: revision, primary_path: primaryPath,
       files: [{ path: primaryPath, content_digest: revision, media_type: 'application/json', size: 25, inspection_class: 'text' }],
     })
@@ -282,7 +282,7 @@ describe('Marketplace API URL handling', () => {
     const expected = { ...scoped, contentDigest: revision }
 
     it.each([
-      ['a target profile', { coordinate: { ...manifest.coordinate, kind: 'target-profile' } }, /inspection kind is unsupported/],
+      ['a target profile', { coordinate: { ...manifest.coordinate, kind: 'adapter' } }, /inspection kind is unsupported/],
       ['a noncanonical primary path', { primary_path: 'SKILL.md', files: [{ ...manifest.files[0], path: 'SKILL.md' }] }, /inspection primary path is invalid/],
       ['a noncanonical primary media type', { files: [{ ...manifest.files[0], media_type: 'text/markdown' }] }, /primary media policy is not canonical/],
       ['a different scoped kind', { coordinate: { ...manifest.coordinate, kind: 'herdr-app/mod' } }, /coordinate.kind does not match/],
@@ -303,11 +303,11 @@ describe('Marketplace API URL handling', () => {
       }
       const api = createMarketplaceApi(fetcher, '/api/v1')
       for (const { registry, kind, name } of [scoped, ordinary]) {
-        await expect(api.getResourceInspection(registry, kind, name, revision)).resolves.toMatchObject({ coordinate: { kind, name }, primary_path: kind === 'skill' ? 'SKILL.md' : 'PLACE-PACKAGE.json' })
+        await expect(api.getResourceInspection(registry, kind, name, revision)).resolves.toMatchObject({ coordinate: { kind, name }, primary_path: kind === 'skill' ? 'SKILL.md' : 'ADAPTER-RESOURCE.json' })
         await api.getResourceInspectionContent(registry, kind, name, revision)
         await api.getResourceInspectionFile(registry, kind, name, revision, revision)
       }
-      const feature = { 'X-Agent-Marketplace-Features': 'target-profile-place-v1' }
+      const feature = { 'X-Agent-Marketplace-Features': 'adapter-place-v1' }
       expect(calls.map(({ options }) => options?.headers)).toEqual([feature, feature, feature, undefined, undefined, undefined])
     })
   })

@@ -900,8 +900,8 @@ func TestPreviewLocalPlaceImportReportsOnlyNewAggregateClaims(t *testing.T) {
 		[]byte(`{"global":{"binding":{"key":"alt+x"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := []byte(`apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/shortcuts
 name: sample-shortcuts
 fragments:
@@ -1195,8 +1195,8 @@ func TestPreviewLocalPlaceImportScopesMalformedAggregateRefusal(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(source, "guide.md"), []byte("replacement\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		manifest := []byte(`apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+		manifest := []byte(`apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/mod
 name: ` + name + `
 mappings:

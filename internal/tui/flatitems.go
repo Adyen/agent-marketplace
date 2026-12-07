@@ -54,7 +54,7 @@ func (m *Model) rebuildFlatItems() {
 		folded := m.currentFoldState()
 		m.flatItems = append(m.flatItems, flatItem{
 			Kind: flatSection, SectionPath: "place:targets",
-			SectionTitle: "Place targets", SectionCount: len(placeRows),
+			SectionTitle: "Adapters", SectionCount: len(placeRows),
 			Collapsed: folded["place:targets"],
 		})
 		if !folded["place:targets"] {

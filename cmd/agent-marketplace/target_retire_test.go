@@ -29,14 +29,14 @@ func TestTargetRetireRequiresTerminal(t *testing.T) {
 		run  func() (string, error)
 	}{
 		{name: "non-terminal", run: func() (string, error) {
-			return executeCommand("target", "retire", id)
+			return executeCommand("adapter", "retire", id)
 		}},
 		{name: "yes", run: func() (string, error) {
-			_, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "target", "retire", id, "--yes")
+			_, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "adapter", "retire", id, "--yes")
 			return stderr, err
 		}},
 		{name: "explicit false yes", run: func() (string, error) {
-			_, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "target", "retire", id, "--yes=false")
+			_, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "adapter", "retire", id, "--yes=false")
 			return stderr, err
 		}},
 	} {
@@ -132,7 +132,7 @@ func TestTargetRetirePreservesEditedAndUnownedFiles(t *testing.T) {
 	}
 	stdout, stderr, retireErr := executeTargetApprovalAtTerminal(t, "yes\n", func() {
 		t.Setenv("INVENTED_APP_HOME", newRoot)
-	}, "target", "retire", pipeline.PlaceInstallationID(binding))
+	}, "adapter", "retire", pipeline.PlaceInstallationID(binding))
 	if retireErr != nil {
 		t.Fatalf("retire recorded installation: %v\nstdout=%s\nstderr=%s", retireErr, stdout, stderr)
 	}
@@ -208,7 +208,7 @@ func TestTargetRetireRefusesStateRootReplacementAfterPrompt(t *testing.T) {
 		if err := os.WriteFile(newRecordPath, originalRecord, 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}, "target", "retire", pipeline.PlaceInstallationID(binding))
+	}, "adapter", "retire", pipeline.PlaceInstallationID(binding))
 	if retireErr == nil || !strings.Contains(retireErr.Error(), "target.place.retirement-context-changed") || stdout != "" {
 		t.Fatalf("replacement state root retirement = %v, stdout=%q, stderr=%q", retireErr, stdout, stderr)
 	}

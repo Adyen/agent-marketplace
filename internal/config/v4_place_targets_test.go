@@ -309,7 +309,7 @@ func v4PlaceTargetConfig(targets string, selectProfile bool) string {
 		"apiVersion: agent-marketplace/v4\n",
 		"apiVersion: agent-marketplace/v4\ntargets: "+targets+"\n", 1)
 	if selectProfile {
-		config += "      - tools/target-profile/invented-app\n"
+		config += "      - tools/adapter/invented-app\n"
 	}
 	return config
 }

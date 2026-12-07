@@ -47,7 +47,7 @@ func TestAcquireTargetProfileVerifiesExactEvidence(t *testing.T) {
 		t.Fatalf("validate profile identity: %v", err)
 	}
 	coordinate := store.ResourceCoordinate{
-		Marketplace: "mp", Registry: "reg", Kind: "target-profile", Name: identity.TargetID,
+		Marketplace: "mp", Registry: "reg", Kind: "adapter", Name: identity.TargetID,
 	}
 	base, err := buildTargetProfileAcquisitionResponse(t, coordinate, identity, profileBytes)
 	if err != nil {
@@ -57,7 +57,7 @@ func TestAcquireTargetProfileVerifiesExactEvidence(t *testing.T) {
 	var current atomic.Pointer[targetProfileAcquisitionResponse]
 	current.Store(base)
 	var counts targetProfileAcquisitionCounts
-	revisionPath := "/api/v1/resources/reg/target-profile/invented-app/revisions/" + string(identity.RevisionDigest)
+	revisionPath := "/api/v1/resources/reg/adapter/invented-app/revisions/" + string(identity.RevisionDigest)
 	manifestPath := revisionPath + "/inspection"
 	bodyPath := manifestPath + "/content"
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

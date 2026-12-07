@@ -14,7 +14,7 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 		want    map[string]string
 	}{
 		{"      herdr-app: builtin:herdr-app\n", map[string]string{"herdr-app": "builtin:herdr-app"}},
-		{"      invented-app: profiles/invented-app.yaml\n", map[string]string{"invented-app": "profiles/invented-app.yaml"}},
+		{"      invented-app: adapters/invented-app.yaml\n", map[string]string{"invented-app": "adapters/invented-app.yaml"}},
 	} {
 		cfg, err := ParseConfig(targetProfileAssessmentConfig(tc.binding))
 		if err != nil {
@@ -32,12 +32,12 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 		binding, target string
 	}{
 		{"      invented-app: \"\"\n", "invented-app"},
-		{"      \"Invalid/ID\": profiles/profile.yaml\n", "Invalid/ID"},
+		{"      \"Invalid/ID\": adapters/profile.yaml\n", "Invalid/ID"},
 		{"      invented-app: builtin:invented-app\n", "invented-app"},
 	} {
 		_, err := ParseConfig(targetProfileAssessmentConfig(tc.binding))
 		if err == nil || !strings.Contains(err.Error(), `registry "src-test"`) ||
-			!strings.Contains(err.Error(), `target "`+tc.target+`"`) {
+			!strings.Contains(err.Error(), `adapter "`+tc.target+`"`) {
 			t.Fatalf("ParseConfig() error = %v, want registry and target diagnostic", err)
 		}
 	}
@@ -47,5 +47,5 @@ func targetProfileAssessmentConfig(binding string) []byte {
 	raw := validConfigYAML()
 	const marker = "    ref: main\n"
 	return []byte(strings.Replace(raw, marker,
-		marker+"    target_profile_assessments:\n"+binding, 1))
+		marker+"    adapter_assessments:\n"+binding, 1))
 }

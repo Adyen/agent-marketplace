@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -20,7 +21,7 @@ import (
 
 type targetApprovalDisplay struct {
 	OS                 string                          `json:"os"`
-	Profile            targetprofile.Identity          `json:"profile"`
+	Adapter            targetprofile.Identity          `json:"adapter"`
 	CanonicalRoot      string                          `json:"canonical_root"`
 	CanonicalStateRoot string                          `json:"canonical_state_root"`
 	StateRootKey       string                          `json:"state_root_key"`
@@ -33,6 +34,7 @@ type targetApprovalDisplay struct {
 
 type targetApprovalResult struct {
 	Status  string                `json:"status"`
+	Enabled bool                  `json:"enabled,omitempty"`
 	Binding targetApprovalDisplay `json:"binding"`
 }
 
@@ -42,30 +44,37 @@ func writeTargetJSON(out io.Writer, value any) error {
 	return enc.Encode(value)
 }
 
-func newTargetCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "target", Short: "Manage target-profile selection and approval"}
+func newAdapterCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "adapter", Short: "Manage adapter selection, trust, and installations"}
 	cmd.AddCommand(
-		newTargetListCmd(),
-		newTargetShowCmd(),
-		newTargetApproveCmd(),
-		newTargetToggleCmd("enable"),
-		newTargetToggleCmd("disable"),
-		newTargetVerifyCmd(),
-		newTargetRetireCmd(),
-		newTargetDryRunCmd(),
-		newTargetPackCmd(),
+		newAdapterListCmd(),
+		newAdapterShowCmd(),
+		newAdapterTrustCmd(),
+		newAdapterToggleCmd("enable"),
+		newAdapterToggleCmd("disable"),
+		newAdapterRetireCmd(),
+	)
+	return cmd
+}
+
+func newResourceCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "resource", Short: "Validate, pack, and verify adapter resources"}
+	cmd.AddCommand(
+		newResourceValidateCmd(),
+		newResourcePackCmd(),
+		newResourceVerifyCmd(),
 	)
 	return cmd
 }
 
 func targetConfirmationInput(cmd *cobra.Command, action string) (io.Reader, error) {
 	if cmd.Flags().Changed("yes") {
-		return nil, fmt.Errorf("target.confirmation-required: --yes is not supported for target %s", action)
+		return nil, fmt.Errorf("target.confirmation-required: --yes is not supported for adapter %s", action)
 	}
 	in := cmd.InOrStdin()
 	file, ok := in.(*os.File)
 	if !ok || !isTerminal(file.Fd()) {
-		return nil, fmt.Errorf("target.confirmation-required: target %s requires a terminal", action)
+		return nil, fmt.Errorf("target.confirmation-required: adapter %s requires a terminal", action)
 	}
 	return in, nil
 }
@@ -81,14 +90,14 @@ func confirmTargetLine(in io.Reader, action string) error {
 	return nil
 }
 
-func newTargetToggleCmd(action string) *cobra.Command {
+func newAdapterToggleCmd(action string) *cobra.Command {
 	enable := action == "enable"
-	short := "Disable a target profile in user config"
+	short := "Disable an adapter in user config"
 	if enable {
-		short = "Enable a target profile in user config"
+		short = "Enable an adapter in user config"
 	}
 	return &cobra.Command{
-		Use:   action + " <target-id>",
+		Use:   action + " <adapter-id>",
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -105,22 +114,24 @@ func newTargetToggleCmd(action string) *cobra.Command {
 				state = "enabled"
 			}
 			if !changed {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Target %s already %s.\n", args[0], state)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Adapter %s already %s.\n", args[0], state)
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Target %s %s in user config.\n", args[0], state)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Adapter %s %s in user config.\n", args[0], state)
 			return err
 		},
 	}
 }
 
-func newTargetApproveCmd() *cobra.Command {
+func newAdapterTrustCmd() *cobra.Command {
+	var enableAfter bool
+	var jsonOutput bool
 	cmd := &cobra.Command{
-		Use:   "approve <target-id>",
-		Short: "Approve a target profile root and host commands",
+		Use:   "trust <adapter-id>",
+		Short: "Grant trust for an adapter's directory and host commands",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			in, err := targetConfirmationInput(cmd, "approval")
+			in, err := targetConfirmationInput(cmd, "trust")
 			if err != nil {
 				return err
 			}
@@ -128,52 +139,227 @@ func newTargetApproveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			before, err := pipeline.PrepareDeployedPlaceApproval(cmd.Context(), ws, args[0])
+			preview, err := pipeline.PrepareDeployedPlaceTrust(cmd.Context(), ws, args[0])
 			if err != nil {
 				return err
 			}
-			display := approvalDisplay(before)
-			presentation, err := json.MarshalIndent(display, "", "  ")
-			if err != nil {
-				return fmt.Errorf("encode approval binding: %w", err)
-			}
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Approval binding (no host commands will run; approval does not enable the target):\n%s\nType yes to approve: ", presentation); err != nil {
+			if _, err := io.WriteString(cmd.ErrOrStderr(), formatAdapterTrustPrompt(preview, enableAfter)); err != nil {
 				return err
 			}
-			if err := confirmTargetLine(in, "approval"); err != nil {
+			if err := confirmTargetLine(in, "trust"); err != nil {
 				return err
 			}
 			current, err := pipeline.PrepareDeployedPlaceApproval(cmd.Context(), ws, args[0])
 			if err != nil {
 				return err
 			}
-			if err := before.Match(current); err != nil {
+			if err := preview.Binding.Match(current); err != nil {
 				return fmt.Errorf("target.approval.context-changed: %w", err)
 			}
 			if err := cmd.Context().Err(); err != nil {
-				return fmt.Errorf("target.confirmation-required: approval interrupted: %w", err)
+				return fmt.Errorf("target.confirmation-required: trust interrupted: %w", err)
 			}
 			if err := targetprofile.RecordApproval(current); err != nil {
 				return err
 			}
-			result := targetApprovalResult{Status: "approved", Binding: approvalDisplay(current)}
-			if jsonOutput, _ := cmd.Flags().GetBool("json"); jsonOutput {
+			if enableAfter {
+				if _, err := pipeline.SetDeployedPlaceTargetEnabled(cmd.Context(), ws, args[0], true); err != nil {
+					return err
+				}
+			}
+			result := targetApprovalResult{Status: "trusted", Enabled: enableAfter, Binding: approvalDisplay(current)}
+			if jsonOutput {
 				return writeTargetJSON(cmd.OutOrStdout(), result)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Target %s approval recorded; future installation ID for this approved root: %s. This does not enable or install the target.\n",
-				current.Profile.TargetID, pipeline.PlaceInstallationID(current))
+			installID := pipeline.PlaceInstallationID(current)
+			if enableAfter {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(),
+					"Trusted and enabled %s (installation %s).\nNext:\n  agent-marketplace sync\n",
+					terminalSafeText(current.Profile.TargetID), installID)
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(),
+				"Trusted %s (installation %s).\nNext:\n  agent-marketplace adapter enable %s\n  agent-marketplace sync\n",
+				terminalSafeText(current.Profile.TargetID), installID, terminalSafeText(current.Profile.TargetID))
 			return err
 		},
 	}
 	cmd.Flags().Bool("yes", false, "Skip confirmation (not supported)")
 	_ = cmd.Flags().MarkHidden("yes")
-	cmd.Flags().Bool("json", false, "Print the approval result as JSON")
+	cmd.Flags().BoolVar(&enableAfter, "enable", false, "Also enable the adapter in user config after trusting")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print the trust result as JSON")
 	return cmd
 }
 
-func newTargetRetireCmd() *cobra.Command {
+func formatAdapterTrustPrompt(preview pipeline.DeployedPlaceTrustPreview, enableAfter bool) string {
+	b := preview.Binding
+	p := preview.Profile
+	var out strings.Builder
+
+	label := terminalSafeText(p.Label)
+	id := terminalSafeText(b.Profile.TargetID)
+	if label != "" && label != id {
+		fmt.Fprintf(&out, "Trust adapter: %s (%s)\n", label, id)
+	} else {
+		fmt.Fprintf(&out, "Trust adapter: %s\n", id)
+	}
+	fmt.Fprintf(&out, "  Adapter:     %s (%s)\n", terminalSafeText(b.Profile.SourceID), shortDigest(b.Profile.RevisionDigest))
+	fmt.Fprintf(&out, "  Target dir:  %s\n", terminalSafeText(b.CanonicalRoot))
+	if writePaths := adapterWriteSummary(p); len(writePaths) > 0 {
+		fmt.Fprintf(&out, "  May write:   %s\n", strings.Join(writePaths, ", "))
+	} else {
+		out.WriteString("  May write:   (none)\n")
+	}
+	if len(b.CommandRoles) == 0 {
+		out.WriteString("  May run:     none (no host commands)\n")
+	} else {
+		fmt.Fprintf(&out, "  May run:     %s (%s)\n",
+			terminalSafeText(b.Executable.CanonicalPath), shortDigest(b.Executable.SHA256))
+		for _, role := range b.CommandRoles {
+			fmt.Fprintf(&out, "                 %s: %s\n", terminalSafeText(role), terminalSafeText(describeAdapterCommandRole(p, role)))
+		}
+	}
+	fmt.Fprintf(&out, "  Selected:    %s\n", formatSelectedResourcesSummary(preview.SelectedKinds))
+	if enableAfter {
+		fmt.Fprintf(&out, "\nNothing runs or installs yet; confirming grants trust and enables %s in user config.\nType yes to trust: ", id)
+	} else {
+		out.WriteString("\nNothing runs or writes yet; trust only grants permission for this root and binary.\nType yes to trust: ")
+	}
+	return out.String()
+}
+
+func shortDigest(digest string) string {
+	if rest, ok := strings.CutPrefix(digest, "sha256:"); ok && len(rest) > 12 {
+		return "sha256:" + rest[:12] + "..."
+	}
+	return digest
+}
+
+func adapterWriteSummary(p targetprofile.Profile) []string {
+	seen := make(map[string]struct{})
+	var paths []string
+	add := func(v string) {
+		v = terminalSafeText(v)
+		if v == "" {
+			return
+		}
+		if _, ok := seen[v]; ok {
+			return
+		}
+		seen[v] = struct{}{}
+		paths = append(paths, v)
+	}
+	kindNames := make([]string, 0, len(p.Kinds))
+	for k := range p.Kinds {
+		kindNames = append(kindNames, k)
+	}
+	sort.Strings(kindNames)
+	for _, k := range kindNames {
+		kind := p.Kinds[k]
+		for _, dir := range kind.Into {
+			add(dir)
+		}
+		for _, sf := range kind.SupportFiles {
+			add(sf)
+		}
+	}
+	aggNames := make([]string, 0, len(p.Aggregates))
+	for a := range p.Aggregates {
+		aggNames = append(aggNames, a)
+	}
+	sort.Strings(aggNames)
+	for _, a := range aggNames {
+		add(p.Aggregates[a].File)
+	}
+	return paths
+}
+
+func describeAdapterCommandRole(p targetprofile.Profile, role string) string {
+	exe := p.Host.Executable
+	if exe == "" {
+		exe = "<host>"
+	}
+	if role == "version_probe" && p.Host.VersionProbe != nil {
+		return strings.TrimSpace(exe + " " + strings.Join(p.Host.VersionProbe.Argv, " "))
+	}
+	if check, ok := p.Checks[role]; ok {
+		args := make([]string, len(check.Argv))
+		subjectDisplay := "<name>"
+		if check.Subject.Under != "" {
+			subjectDisplay = check.Subject.Under + "/<name>"
+		}
+		for i, a := range check.Argv {
+			if a == "{subject}" {
+				args[i] = subjectDisplay
+			} else {
+				args[i] = a
+			}
+		}
+		return strings.TrimSpace(exe + " " + strings.Join(args, " "))
+	}
+	kindNames := make([]string, 0, len(p.Kinds))
+	for k := range p.Kinds {
+		kindNames = append(kindNames, k)
+	}
+	sort.Strings(kindNames)
+	for _, k := range kindNames {
+		kind := p.Kinds[k]
+		if kind.Deliver != "register" {
+			continue
+		}
+		switch role {
+		case "inventory":
+			if len(kind.Inventory.Command) > 0 {
+				return strings.TrimSpace(exe + " " + strings.Join(kind.Inventory.Command, " "))
+			}
+		case "register":
+			if len(kind.Register) > 0 {
+				return strings.TrimSpace(exe + " " + strings.Join(kind.Register, " "))
+			}
+		case "unregister":
+			if len(kind.Unregister) > 0 {
+				return strings.TrimSpace(exe + " " + strings.Join(kind.Unregister, " "))
+			}
+		}
+	}
+	return role
+}
+
+func formatSelectedResourcesSummary(byKind map[string]int) string {
+	if len(byKind) == 0 {
+		return "0 resources"
+	}
+	total := 0
+	kinds := make([]string, 0, len(byKind))
+	for k, n := range byKind {
+		if n > 0 {
+			total += n
+			kinds = append(kinds, k)
+		}
+	}
+	if total == 0 {
+		return "0 resources"
+	}
+	sort.Strings(kinds)
+	parts := make([]string, 0, len(kinds))
+	for _, k := range kinds {
+		n := byKind[k]
+		label := k
+		if n != 1 && !strings.HasSuffix(label, "s") {
+			label += "s"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", n, terminalSafeText(label)))
+	}
+	noun := "resources"
+	if total == 1 {
+		noun = "resource"
+	}
+	return fmt.Sprintf("%d %s (%s)", total, noun, strings.Join(parts, ", "))
+}
+
+func newAdapterRetireCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "retire <installation-id>",
+		Use:   "retire <adapter-id-or-installation-id>",
 		Short: "Remove owned files and aggregate entries for an installation",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -234,7 +420,7 @@ func newTargetRetireCmd() *cobra.Command {
 
 func confirmTargetRetirement(cmd *cobra.Command, in io.Reader, preview pipeline.PlaceRetirementPreview) error {
 	if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
-		"Retire installation %s for target %s at %q (state %q)?\nRemove:\n%s\nCede:\n%s\n%sType yes to retire: ",
+		"Retire installation %s for adapter %s at %q (state %q)?\nRemove:\n%s\nCede:\n%s\n%sType yes to retire: ",
 		preview.InstallationID, preview.TargetID, preview.CanonicalRoot, preview.StateRoot,
 		formatRetirementPaths(preview.Remove), formatRetirementPaths(preview.Ceded),
 		retirementEntryPreview(preview.RemoveEntries)); err != nil {
@@ -268,10 +454,10 @@ func formatRetirementEntries(entries []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func newTargetVerifyCmd() *cobra.Command {
+func newResourceVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify " + nameutil.PlaceKindDisplayFormat + "/<name>",
-		Short: "Run the approved verification check for an installed target package",
+		Short: "Run the trusted verification check for an installed adapter resource",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kindToken, name, hasSeparator := strings.Cut(args[0], "/")
@@ -283,9 +469,6 @@ func newTargetVerifyCmd() *cobra.Command {
 				return fmt.Errorf("target.place.package-invalid: expected %s/<name>", nameutil.PlaceKindDisplayFormat)
 			}
 			installationID, _ := cmd.Flags().GetString("installation")
-			if installationID == "" {
-				return fmt.Errorf("target.place.installation-unavailable: --installation is required")
-			}
 			ws, err := discoverSyncWorkspace()
 			if err != nil {
 				return err
@@ -299,8 +482,7 @@ func newTargetVerifyCmd() *cobra.Command {
 			return verifyErr
 		},
 	}
-	cmd.Flags().String("installation", "", "Current approved-root installation ID")
-	_ = cmd.MarkFlagRequired("installation")
+	cmd.Flags().String("installation", "", "Optional trusted-root installation ID (inferred when omitted)")
 	return cmd
 }
 
@@ -310,7 +492,7 @@ func writePlaceVerificationResult(out io.Writer, kind, name string, result owner
 		version = result.HostVersion + " (" + result.HostVersionStatus + ")"
 	}
 	_, err := fmt.Fprintf(out,
-		"Verified %s/%s with check %s: %s (package %s, profile %s, generation %s, host version %s, evidence %s).\n",
+		"Verified %s/%s with check %s: %s (resource %s, adapter %s, generation %s, host version %s, evidence %s).\n",
 		nameutil.FormatPlaceKindDisplay(kind), name, result.Check, result.Outcome,
 		result.Binding.PackageContentDigest, result.Binding.ProfileIdentity.RevisionDigest,
 		result.GenerationKey, version, result.EvidenceSource,
@@ -320,7 +502,7 @@ func writePlaceVerificationResult(out io.Writer, kind, name string, result owner
 
 func approvalDisplay(binding targetprofile.ApprovalBinding) targetApprovalDisplay {
 	return targetApprovalDisplay{
-		OS: binding.OS, Profile: binding.Profile, CanonicalRoot: binding.CanonicalRoot,
+		OS: binding.OS, Adapter: binding.Profile, CanonicalRoot: binding.CanonicalRoot,
 		CanonicalStateRoot: binding.CanonicalStateRoot, StateRootKey: binding.StateRootKey,
 		UsedOverride: binding.UsedOverride, CommandRoles: binding.CommandRoles,
 		Executable: binding.Executable, NoExecution: len(binding.CommandRoles) == 0,

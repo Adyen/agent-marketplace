@@ -17,12 +17,12 @@ type PlacePackageEvidence struct {
 
 func FormatPlacePackageEvidence(e PlacePackageEvidence) []string {
 	lines := []string{
-		"target: " + e.TargetID,
-		"approval: " + e.ApprovalStatus,
+		"adapter: " + e.TargetID,
+		"trust: " + e.ApprovalStatus,
 		"canonical root: " + e.CanonicalRoot,
 		"installation: " + e.InstallationID,
-		"profile revision: " + e.ProfileRevision,
-		"package revision: " + e.PackageRevision,
+		"adapter revision: " + e.ProfileRevision,
+		"resource revision: " + e.PackageRevision,
 		"placement: " + e.Placement,
 	}
 	if e.CheckName == "" {
@@ -50,7 +50,7 @@ func FormatPlacePackageEvidence(e PlacePackageEvidence) []string {
 		lines = append(lines, "unmet requires: none")
 	} else {
 		lines = append(lines, "unmet requires: "+strings.Join(e.UnmetRequires, ", "))
-		lines = append(lines, "remediation: install the required package with agent-marketplace")
+		lines = append(lines, "remediation: install the required resource with agent-marketplace")
 	}
 	if len(e.Drift) == 0 {
 		lines = append(lines, "file drift: none")

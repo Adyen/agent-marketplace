@@ -18,7 +18,7 @@ import (
 // PlaceRetirementPreview is the safe, read-only summary shown before retirement.
 type PlaceRetirementPreview struct {
 	InstallationID string   `json:"installation_id"`
-	TargetID       string   `json:"target_id"`
+	TargetID       string   `json:"adapter_id"`
 	CanonicalRoot  string   `json:"canonical_root"`
 	StateRoot      string   `json:"state_root"`
 	Remove         []string `json:"remove"`
@@ -56,11 +56,27 @@ func validPlaceInstallationID(value string) bool {
 	return len(value) == 64 && nameutil.IsCanonicalSHA256Digest("sha256:"+value)
 }
 
+func matchPlaceRetirementSelector(selector, stateRoot string) (func(root, target string) bool, error) {
+	if validPlaceInstallationID(selector) {
+		return func(root, target string) bool {
+			return placeInstallationID(target, root, stateRoot) == selector
+		}, nil
+	}
+	if nameutil.IsTargetIdentifier(selector) {
+		return func(_, target string) bool {
+			return target == selector
+		}, nil
+	}
+	return nil, fmt.Errorf("invalid installation ID or adapter ID")
+}
+
 // PreparePlaceRetirement plans retirement from the current XDG ownership store.
 func PreparePlaceRetirement(ctx context.Context, installationID string) (PreparedPlaceRetirement, error) {
-	if !validPlaceInstallationID(installationID) {
-		return PreparedPlaceRetirement{}, fmt.Errorf("target.place.installation-unavailable: invalid installation ID")
+	matcher, matchErr := matchPlaceRetirementSelector(installationID, "")
+	if matchErr != nil {
+		return PreparedPlaceRetirement{}, fmt.Errorf("target.place.installation-unavailable: %w", matchErr)
 	}
+	_ = matcher
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return PreparedPlaceRetirement{}, err
@@ -75,12 +91,12 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 	}
 	defer func() { _ = stateRootPin.Close() }()
 	stateIdentity := stateRootPin.Identity()
-	rootPath, targetID, err := ownership.FindPlaceInstallation(ctx, stateRoot, func(root, target string) bool {
-		return placeInstallationID(target, root, stateRoot) == installationID
-	})
+	matcher, _ = matchPlaceRetirementSelector(installationID, stateRoot)
+	rootPath, targetID, err := ownership.FindPlaceInstallation(ctx, stateRoot, matcher)
 	if err != nil {
 		return PreparedPlaceRetirement{}, err
 	}
+	resolvedID := placeInstallationID(targetID, rootPath, stateRoot)
 	root, err := openCanonicalPlaceSyncRoot(rootPath)
 	if err != nil {
 		return PreparedPlaceRetirement{}, fmt.Errorf("target.place.installation-unavailable: open recorded root: %w", err)
@@ -98,7 +114,7 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 	if err != nil {
 		return PreparedPlaceRetirement{}, err
 	}
-	if placeInstallationID(targetID, root.Path(), stateRoot) != installationID {
+	if placeInstallationID(targetID, root.Path(), stateRoot) != resolvedID {
 		return PreparedPlaceRetirement{}, fmt.Errorf("target.place.installation-unavailable: installation changed during lookup")
 	}
 	planned, err := planPlaceRetirement(ctx, root, projection, targetID)
@@ -125,7 +141,7 @@ func PreparePlaceRetirement(ctx context.Context, installationID string) (Prepare
 	ceded := append(append([]string(nil), planned.Ceded...), planned.AggregateCeded...)
 	sort.Strings(ceded)
 	preview := PlaceRetirementPreview{
-		InstallationID: installationID, TargetID: targetID,
+		InstallationID: resolvedID, TargetID: targetID,
 		CanonicalRoot: root.Path(), StateRoot: stateRoot,
 		Remove: remove, Ceded: ceded, RemoveEntries: removeEntries,
 	}

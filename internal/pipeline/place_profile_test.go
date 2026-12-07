@@ -25,7 +25,7 @@ func TestDeployedPlaceProfileReaderUsesExactHostedCache(t *testing.T) {
 		t.Fatalf("parse hosted profile fixture: %v", err)
 	}
 	pin := config.MarketplaceResourcePin{
-		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "target-profile", Name: identity.TargetID,
+		RegistryID: "tools-id", RegistrySlug: "tools", Kind: "adapter", Name: identity.TargetID,
 		Revision: identity.RevisionDigest, Digest: identity.RevisionDigest,
 		Acquisition: config.MarketplaceAcquisitionMirror, Direct: true, LockProfileIdentity: identity,
 	}
@@ -85,7 +85,7 @@ func TestDeployedPlaceProfileReaderUsesExactHostedCache(t *testing.T) {
 
 	excluded := *cfg
 	excluded.MarketplaceExclusions = []config.MarketplaceExclusion{{
-		URL: entry.URL, Locator: "tools/target-profile/" + identity.TargetID, Source: config.UserPersonal,
+		URL: entry.URL, Locator: "tools/adapter/" + identity.TargetID, Source: config.UserPersonal,
 	}}
 	if _, err := deployedPlaceProfileReader(config.Intent{}, evidence, &excluded, cache)(
 		context.Background(), identity, resolver.MarketplaceResolveModeCachedNoFetch,

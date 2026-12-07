@@ -15,6 +15,32 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
+// DeployedPlaceTrustPreview holds the resolved trust binding, parsed adapter
+// definition, and selected resource counts for interactive confirmation.
+type DeployedPlaceTrustPreview struct {
+	Binding       targetprofile.ApprovalBinding
+	Profile       targetprofile.Profile
+	SelectedKinds map[string]int
+}
+
+// PrepareDeployedPlaceTrust resolves trust details for an already selected,
+// deployed adapter using cached bytes only.
+func PrepareDeployedPlaceTrust(ctx context.Context, ws Workspace, targetID string) (DeployedPlaceTrustPreview, error) {
+	prepared, err := loadDeployedPlaceApproval(ctx, ws, targetID)
+	if err != nil {
+		return DeployedPlaceTrustPreview{}, err
+	}
+	profile, err := targetprofile.Parse(prepared.raw, prepared.binding.Profile)
+	if err != nil {
+		return DeployedPlaceTrustPreview{}, err
+	}
+	return DeployedPlaceTrustPreview{
+		Binding:       prepared.binding,
+		Profile:       profile,
+		SelectedKinds: prepared.selectedKinds,
+	}, nil
+}
+
 // PrepareDeployedPlaceApproval resolves approval for an already selected,
 // deployed profile using cached bytes only. The target and state roots must
 // already exist; this function does not fetch locks or profile artifacts.
@@ -27,10 +53,11 @@ func PrepareDeployedPlaceApproval(ctx context.Context, ws Workspace, targetID st
 }
 
 type deployedPlaceApproval struct {
-	binding     targetprofile.ApprovalBinding
-	environment targetprofile.ApprovalEnvironment
-	raw         []byte
-	reads       []dependencytxn.ReadAssertion
+	binding       targetprofile.ApprovalBinding
+	environment   targetprofile.ApprovalEnvironment
+	raw           []byte
+	reads         []dependencytxn.ReadAssertion
+	selectedKinds map[string]int
 }
 
 func loadDeployedPlaceApproval(ctx context.Context, ws Workspace, targetID string) (deployedPlaceApproval, error) {
@@ -73,7 +100,8 @@ func loadDeployedPlaceApproval(ctx context.Context, ws Workspace, targetID strin
 	if err != nil {
 		return deployedPlaceApproval{}, err
 	}
-	return deployedPlaceApproval{binding: binding, environment: environment, raw: raw, reads: reads}, nil
+	selectedByAdapter := countSelectedPlaceResources(effective.Merged)
+	return deployedPlaceApproval{binding: binding, environment: environment, raw: raw, reads: reads, selectedKinds: selectedByAdapter[targetID]}, nil
 }
 
 // PlaceInstallationID identifies a target root independently of profile and package revisions.

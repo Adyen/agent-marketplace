@@ -1,6 +1,6 @@
-# Serve your first target package
+# Serve your first resource package
 
-In this tutorial, you publish a small Herdr App mod from a temporary Git registry, index it in a local Marketplace with `target_profile_assessments`, and read the published package over the Marketplace HTTP API. The registry, database, and blob store stay inside one temporary directory.
+In this tutorial, you publish a small Herdr App mod from a temporary Git registry, index it in a local Marketplace with `adapter_assessments`, and read the published package over the Marketplace HTTP API. The registry, database, and blob store stay inside one temporary directory.
 
 ## Before you begin
 
@@ -28,16 +28,16 @@ Create a bare repository for the local HTTP server and a working clone for the p
 git init --bare registry.git
 git init -b main registry
 git -C registry remote add origin "$TUTORIAL_ROOT/registry.git"
-mkdir -p registry/packages/herdr-app/mod/hello/payload registry/skills/catalogue
-cat > registry/packages/herdr-app/mod/hello/agent-marketplace.yaml <<'EOF'
-target_id: herdr-app
+mkdir -p registry/resources/herdr-app/mod/hello/payload registry/skills/catalogue
+cat > registry/resources/herdr-app/mod/hello/agent-marketplace.yaml <<'EOF'
+adapter_id: herdr-app
 kind: herdr-app/mod
 name: hello
 files:
   - source_path: guide.md
     destination_path: mods/hello/guide.md
 EOF
-cat > registry/packages/herdr-app/mod/hello/payload/guide.md <<'EOF'
+cat > registry/resources/herdr-app/mod/hello/payload/guide.md <<'EOF'
 This mod was indexed by a local Marketplace.
 EOF
 cat > registry/skills/catalogue/SKILL.md <<'EOF'
@@ -71,7 +71,7 @@ The `curl` command exits with status `0` once the registry is reachable.
 
 ## 3. Configure the local Marketplace
 
-Write `marketplace.yaml` with its own SQLite database, blob directory, and `target_profile_assessments` entry. Because the registry uses the built-in `herdr-app` profile, you do not need to compute a profile digest or add a per-package override:
+Write `marketplace.yaml` with its own SQLite database, blob directory, and `adapter_assessments` entry. Because the registry uses the built-in `herdr-app` profile, you do not need to compute a profile digest or add a per-package override:
 
 ```bash
 cat > marketplace.yaml <<EOF
@@ -102,7 +102,7 @@ registries:
     roots:
       - path: .
         source_harness: claude
-    target_profile_assessments:
+    adapter_assessments:
       herdr-app: builtin:herdr-app
 EOF
 ```
@@ -142,7 +142,7 @@ Expected output:
 Request the published package with the target-package feature header:
 
 ```bash
-curl -i -H 'X-Agent-Marketplace-Features: target-profile-place-v1' \
+curl -i -H 'X-Agent-Marketplace-Features: adapter-place-v1' \
   'http://127.0.0.1:8080/api/v1/resources/target-packages/herdr-app%2Fmod/hello'
 ```
 
@@ -159,8 +159,8 @@ cd "$TUTORIAL_ORIGINAL_DIR" && rm -rf "$TUTORIAL_ROOT"
 
 ## Next steps
 
-Now that you have indexed and served a target package, you can:
+Now that you have indexed and served a resource package, you can:
 
-- Configure registry-relative profiles, exact digest bindings, and per-package overrides: [Marketplace operator configuration reference](../reference/marketplace-operator-configuration.md#registriestarget_profile_assessments)
+- Configure registry-relative profiles, exact digest bindings, and per-package overrides: [Marketplace operator configuration reference](../reference/marketplace-operator-configuration.md#registriesadapter_assessments)
 - Look up the target profile and curated package schemas: [Target profiles reference](../reference/target-profiles.md)
 - Read how target profiles work end to end: [Target profiles explanation](../explanation/target-profiles.md)

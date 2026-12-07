@@ -45,11 +45,11 @@ sources:
 resources:
   first:
     include:
-      - tools/target-profile/first-app: {revision: %s}
+      - tools/adapter/first-app: {revision: %s}
       - tools/collection/bundle: {revision: %s}
   second:
     include:
-      - tools/target-profile/invented-app: {revision: %s}
+      - tools/adapter/invented-app: {revision: %s}
       - tools/collection/bundle: {revision: %s}
 `, first.endpoint, second.endpoint, a.identity.RevisionDigest, first.manifestDigest, b.identity.RevisionDigest, second.manifestDigest)
 	write := func(path, data string, mode os.FileMode) {

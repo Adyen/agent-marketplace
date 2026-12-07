@@ -19,7 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const importManifestVersion = "agent-marketplace.io/target-import/v1"
+const importManifestVersion = "agent-marketplace.io/resource-import/v1"
 
 type ImportError struct {
 	Code        string
@@ -58,7 +58,7 @@ type ImportExcludedFile struct {
 
 type importManifest struct {
 	APIVersion   string           `yaml:"apiVersion"`
-	TargetID     string           `yaml:"target_id"`
+	TargetID     string           `yaml:"adapter_id"`
 	Kind         string           `yaml:"kind"`
 	Name         string           `yaml:"name"`
 	Mappings     []ImportMapping  `yaml:"mappings"`
@@ -92,7 +92,7 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		return ImportedPackage{}, err
 	}
 	if !nameutil.IsTargetIdentifier(manifest.TargetID) {
-		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.target_id", nil)
+		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.adapter_id", nil)
 	}
 	if !nameutil.IsPlacePackageName(manifest.Name) {
 		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.name", nil)
@@ -106,7 +106,7 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		return ImportedPackage{}, importFailure("target.import.profile-invalid", "profile", err)
 	}
 	if identity.TargetID != manifest.TargetID {
-		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.target_id", nil)
+		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.adapter_id", nil)
 	}
 	localTarget, localKind, scoped := nameutil.SplitPlaceKind(manifest.Kind)
 	if !scoped || localTarget != manifest.TargetID {
@@ -319,7 +319,7 @@ func decodeImportManifest(data []byte) (importManifest, error) {
 	if err := inspectImportYAML(root); err != nil {
 		return importManifest{}, importFailure("target.import.manifest-invalid", "manifest", err)
 	}
-	for _, field := range []string{"apiVersion", "target_id", "kind", "name"} {
+	for _, field := range []string{"apiVersion", "adapter_id", "kind", "name"} {
 		if !isYAMLStringScalar(mappingValue(root, field)) {
 			return importManifest{}, importFailure("target.import.manifest-invalid", "manifest."+field, errors.New("field must be a string"))
 		}

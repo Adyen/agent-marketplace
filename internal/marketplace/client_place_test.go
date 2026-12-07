@@ -18,7 +18,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
-const placeAcquireProfileYAML = `apiVersion: agent-marketplace.io/target-profile/v1
+const placeAcquireProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: invented-app
 label: Invented App
 platforms: [macos, linux]
@@ -63,7 +63,7 @@ func TestAcquirePlacePackageRequiresExactProfileBeforeArchive(t *testing.T) {
 		case revisionPath:
 			revisionRequests.Add(1)
 			values := r.Header.Values("X-Agent-Marketplace-Features")
-			if len(values) != 1 || values[0] != "target-profile-place-v1" {
+			if len(values) != 1 || values[0] != "adapter-place-v1" {
 				t.Errorf("resource feature header = %q", values)
 			}
 			w.Header().Set("Content-Type", "application/json")

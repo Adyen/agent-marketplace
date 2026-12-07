@@ -21,7 +21,7 @@ type HostPackageAssessmentProfile struct {
 	RegistryID      string                 `yaml:"registry_id"`
 	Kind            string                 `yaml:"kind"`
 	Name            string                 `yaml:"name"`
-	ProfileIdentity targetprofile.Identity `yaml:"profile_identity"`
+	ProfileIdentity targetprofile.Identity `yaml:"adapter_identity"`
 }
 
 // TargetProfileAssessmentsFor returns the target defaults configured for one exact registry ID.
@@ -37,7 +37,7 @@ func (cfg Config) TargetProfileAssessmentsFor(registryID string) map[string]stri
 func validateTargetProfileAssessments(registry Registry) []error {
 	var errs []error
 	for _, targetID := range slices.Sorted(maps.Keys(registry.TargetProfileAssessments)) {
-		field := fmt.Sprintf("registry %q target %q target_profile_assessments", registry.ID, targetID)
+		field := fmt.Sprintf("registry %q adapter %q adapter_assessments", registry.ID, targetID)
 		if !nameutil.IsTargetIdentifier(targetID) {
 			errs = append(errs, fmt.Errorf("%s: invalid target identifier", field))
 		}
@@ -73,7 +73,7 @@ func (cfg Config) AssessmentProfileFor(registryID, kind, name string) (targetpro
 			return targetprofile.Identity{}, errors.Join(errs...)
 		}
 		if found {
-			return targetprofile.Identity{}, fmt.Errorf("%s: host_package_assessment_profiles[%d] duplicates coordinate %s/%s/%s",
+			return targetprofile.Identity{}, fmt.Errorf("%s: host_resource_assessment_adapters[%d] duplicates coordinate %s/%s/%s",
 				profileDuplicateCode, i, registryID, kind, name)
 		}
 		identity = profile.ProfileIdentity
@@ -92,7 +92,7 @@ func validateHostPackageAssessmentProfiles(profiles []HostPackageAssessmentProfi
 		errs = append(errs, validateHostPackageAssessmentProfile(i, profile)...)
 		coordinate := [3]string{profile.RegistryID, profile.Kind, profile.Name}
 		if _, ok := seen[coordinate]; ok {
-			errs = append(errs, fmt.Errorf("host_package_assessment_profiles[%d]: duplicate exact coordinate", i))
+			errs = append(errs, fmt.Errorf("host_resource_assessment_adapters[%d]: duplicate exact coordinate", i))
 		}
 		seen[coordinate] = struct{}{}
 	}
@@ -100,7 +100,7 @@ func validateHostPackageAssessmentProfiles(profiles []HostPackageAssessmentProfi
 }
 
 func validateHostPackageAssessmentProfile(index int, profile HostPackageAssessmentProfile) []error {
-	field := fmt.Sprintf("host_package_assessment_profiles[%d]", index)
+	field := fmt.Sprintf("host_resource_assessment_adapters[%d]", index)
 	var errs []error
 	if err := nameutil.ValidateSegment(profile.RegistryID); err != nil {
 		errs = append(errs, fmt.Errorf("%s.registry_id %w", field, err))
@@ -109,13 +109,13 @@ func validateHostPackageAssessmentProfile(index int, profile HostPackageAssessme
 	if !scoped {
 		errs = append(errs, fmt.Errorf("%s.kind must be target-scoped", field))
 	} else if targetID != profile.ProfileIdentity.TargetID {
-		errs = append(errs, fmt.Errorf("%s.profile_identity.target_id must match kind target", field))
+		errs = append(errs, fmt.Errorf("%s.adapter_identity.adapter_id must match kind adapter", field))
 	}
 	if !nameutil.IsPlacePackageName(profile.Name) {
 		errs = append(errs, fmt.Errorf("%s.name is not a valid place package name", field))
 	}
 	if err := profile.ProfileIdentity.Validate(); err != nil {
-		errs = append(errs, fmt.Errorf("%s.profile_identity: %w", field, err))
+		errs = append(errs, fmt.Errorf("%s.adapter_identity: %w", field, err))
 	}
 	return errs
 }

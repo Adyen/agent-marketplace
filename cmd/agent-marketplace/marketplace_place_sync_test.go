@@ -55,7 +55,7 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 	}
 
 	profileCoordinate := store.ResourceCoordinate{
-		Marketplace: "market-id", Registry: "tools-id", Kind: "target-profile", Name: fixture.identity.TargetID,
+		Marketplace: "market-id", Registry: "tools-id", Kind: "adapter", Name: fixture.identity.TargetID,
 	}
 	profileProjection, err := inspection.BuildTargetProfile(
 		profileCoordinate, fixture.identity, fixture.profileBytes, 1,
@@ -87,7 +87,7 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 		inspection.Digest(placeholder),
 	)
 
-	profileRevisionPath := "/api/v1/resources/tools-id/target-profile/" + fixture.identity.TargetID +
+	profileRevisionPath := "/api/v1/resources/tools-id/adapter/" + fixture.identity.TargetID +
 		"/revisions/" + fixture.identity.RevisionDigest
 	profileInspectionPath := profileRevisionPath + "/inspection"
 	profileContentPath := profileInspectionPath + "/content"
@@ -107,7 +107,7 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(mpapi.RegistryDTO{
 				ID: "tools-id", Slug: "tools", Origins: []string{"https://git.example.com/tools"},
-				Ref: "main", Roots: []store.RegistryRoot{{Path: "profiles"}},
+				Ref: "main", Roots: []store.RegistryRoot{{Path: "adapters"}},
 				Acquisition: store.AcquisitionMirror, Listed: true,
 			})
 		case profileRevisionPath:
@@ -149,7 +149,7 @@ sources:
 resources:
   hosted:
     include:
-      - tools/target-profile/invented-app: {revision: %s}
+      - tools/adapter/invented-app: {revision: %s}
       - tools/invented-app.mod/sample: {revision: %s}
 `, server.URL, fixture.identity.RevisionDigest, packageDigest)
 	if err := os.WriteFile(fixture.userConfig, []byte(userConfig), 0o600); err != nil {
@@ -203,7 +203,7 @@ resources:
 		assertTargetStateTreeUnchanged(t, stateBefore, fixture.stateRoot)
 	})
 
-	_, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "target", "approve", fixture.identity.TargetID)
+	_, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil, "adapter", "trust", fixture.identity.TargetID)
 	if err != nil {
 		t.Fatalf("approve hosted target: %v\n%s", err, stderr)
 	}
@@ -305,11 +305,11 @@ func writeHostedOrganizationPreapproval(
 	}
 	path := filepath.Join(fixture.home, "organization.yaml")
 	var data strings.Builder
-	data.WriteString("apiVersion: agent-marketplace/v4\ntarget_preapprovals:\n")
+	data.WriteString("apiVersion: agent-marketplace/v4\nadapter_pretrusts:\n")
 	for _, canonicalStateRoot := range canonicalStateRoots {
 		fmt.Fprintf(&data, `  - os: %q
-    target_id: %q
-    profile_digest: %q
+    adapter_id: %q
+    adapter_digest: %q
     canonical_root: %q
     canonical_state_root: %q
     executable: no-execution
@@ -590,7 +590,7 @@ func assertHostedInstallationUnavailableAtChangedStateRoot(
 	assertUnchanged()
 
 	stdout, stderr, err := executeTargetApprovalAtTerminal(
-		t, "yes\n", nil, "target", "retire", installationID,
+		t, "yes\n", nil, "adapter", "retire", installationID,
 	)
 	retireDiagnostics := stdout + stderr
 	if err != nil {
@@ -638,7 +638,7 @@ func assertHostedSyncRefusesProfileMismatch(
 	var profileRecord *lockfile.MarketplaceResourceLock
 	for i := range document.Marketplaces[0].Resources {
 		record := &document.Marketplaces[0].Resources[i]
-		if record.Kind == "target-profile" && record.Name == fixture.identity.TargetID {
+		if record.Kind == "adapter" && record.Name == fixture.identity.TargetID {
 			profileRecord = record
 			break
 		}
@@ -839,7 +839,7 @@ func assertHostedLifecycleLock(
 		t.Fatalf("bootstrapped Marketplace lock = %+v", market)
 	}
 	profileWant := lockfile.MarketplaceResourceLock{
-		RegistryName: "tools", RegistryID: "tools-id", Kind: "target-profile", Name: identity.TargetID,
+		RegistryName: "tools", RegistryID: "tools-id", Kind: "adapter", Name: identity.TargetID,
 		Revision: identity.RevisionDigest, ContentDigest: lockfile.Digest(identity.RevisionDigest),
 		ProfileIdentity: &identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	}
@@ -852,7 +852,7 @@ func assertHostedLifecycleLock(
 	var profileLock, packageLock *lockfile.MarketplaceResourceLock
 	for i := range market.Resources {
 		switch market.Resources[i].Kind {
-		case "target-profile":
+		case "adapter":
 			profileLock = &market.Resources[i]
 		case "invented-app/mod":
 			packageLock = &market.Resources[i]

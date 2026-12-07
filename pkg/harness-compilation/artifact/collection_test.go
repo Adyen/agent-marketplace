@@ -51,7 +51,7 @@ func TestCollectionManifestScopedLeafRoundTrip(t *testing.T) {
 			m.Members[0].Kind = "test-host%2Fmod"
 		}},
 		{name: "virtual target profile", mutate: func(m *CollectionManifest) {
-			m.Members[0].Kind = "target-profile"
+			m.Members[0].Kind = "adapter"
 		}},
 		{name: "bad scoped member name", mutate: func(m *CollectionManifest) {
 			m.Members[0].Name = "Sample"

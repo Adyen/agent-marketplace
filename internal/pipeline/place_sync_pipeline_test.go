@@ -117,14 +117,14 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}`,
 	if err := os.WriteFile(filepath.Join(gitFixture.repo, filepath.FromSlash(gitFixture.root)), gitFixture.profile, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gitSkill := filepath.Join(gitFixture.repo, "profiles", "skills", "machine-control", "SKILL.md")
+	gitSkill := filepath.Join(gitFixture.repo, "adapters", "skills", "machine-control", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(gitSkill), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(gitSkill, []byte("---\nname: machine-control\ndescription: git source control\n---\n# Machine Control\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	placeFixtureGit(t, gitFixture.repo, "add", gitFixture.root, "profiles/skills")
+	placeFixtureGit(t, gitFixture.repo, "add", gitFixture.root, "adapters/skills")
 	placeFixtureGit(t, gitFixture.repo, "commit", "-m", "add a valid source root")
 	lockedCommit, err := lockfile.ParseGitOID("sha1:" + gitCommitForTest(t, gitFixture.repo))
 	if err != nil {
@@ -257,7 +257,7 @@ kinds: {mod: {deliver: place, into: [mods/], verify: initial-load}}`,
 	defer peer.Close()
 
 	profileLock := lockfile.MarketplaceResourceLock{
-		RegistryName: "tools", RegistryID: "tools-id", Kind: "target-profile", Name: gitFixture.identity.TargetID,
+		RegistryName: "tools", RegistryID: "tools-id", Kind: "adapter", Name: gitFixture.identity.TargetID,
 		Revision: gitFixture.identity.RevisionDigest, ContentDigest: lockfile.Digest(gitFixture.identity.RevisionDigest),
 		ProfileIdentity: &gitFixture.identity, Acquisition: lockfile.MarketplaceAcquisitionMirror,
 	}
@@ -301,7 +301,7 @@ sources:
   profile:
     git: %q
     ref: %q
-    path: profiles
+    path: adapters
     source_harness: factory
   hosted:
     marketplace: %q
@@ -309,7 +309,7 @@ resources:
   profile: [skill/machine-control]
   hosted:
     include:
-      - tools/target-profile/invented-app
+      - tools/adapter/invented-app
       - tools/invented-app.mod/sample
 `, gitFixture.rawURL, gitFixture.ref, peer.URL)
 	repoConfig := fmt.Sprintf(`apiVersion: agent-marketplace/v4
@@ -475,10 +475,10 @@ resources:
 		grantOpts := opts
 		grantOpts.EffectiveOpts.OrganizationPath = org
 		grant := fmt.Sprintf(`apiVersion: agent-marketplace/v4
-target_preapprovals:
+adapter_pretrusts:
   - os: %q
-    target_id: %q
-    profile_digest: %q
+    adapter_id: %q
+    adapter_digest: %q
     canonical_root: %q
     canonical_state_root: %q
     executable: {canonical_path: %q, sha256: %q}
@@ -936,13 +936,13 @@ func deployedPlaceTestGitRoot(t *testing.T, ctx context.Context, fixture deploye
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, release, err := cache.LeaseExactGitReadOnlyWithRootContext(ctx, fixture.origin, oid, "profiles")
+	snapshot, release, err := cache.LeaseExactGitReadOnlyWithRootContext(ctx, fixture.origin, oid, "adapters")
 	if err != nil {
 		t.Fatalf("open warmed exact Git snapshot: %v", err)
 	}
 	defer release()
 	built, err := sourcerevision.BuildWithContext(ctx, sourcerevision.Input{
-		SnapshotRoot: snapshot, RootPath: "profiles", SourceHarness: "factory",
+		SnapshotRoot: snapshot, RootPath: "adapters", SourceHarness: "factory",
 		RevisionSchema: lockfile.CurrentRevisionSchema,
 	})
 	if err != nil {
@@ -950,7 +950,7 @@ func deployedPlaceTestGitRoot(t *testing.T, ctx context.Context, fixture deploye
 	}
 	projection := built.Projection()
 	root := lockfile.GitRoot{
-		Path: "profiles", SourceHarness: projection.SourceHarness, RevisionSchema: projection.RevisionSchema,
+		Path: "adapters", SourceHarness: projection.SourceHarness, RevisionSchema: projection.RevisionSchema,
 		RevisionDigest: lockfile.Digest(projection.RevisionDigest),
 	}
 	for _, resource := range projection.Resources {

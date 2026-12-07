@@ -1594,14 +1594,14 @@ components:
         registry_slug:
           type: string
         kind:
-          description: Scoped Place kinds and target-profile are returned only with X-Agent-Marketplace-Features set to target-profile-place-v1.
+          description: Scoped Place kinds and adapter are returned only with X-Agent-Marketplace-Features set to adapter-place-v1.
           oneOf:
             - type: string
               enum: [skill, command, subagent, hook, mcpserver, collection]
             - type: string
               pattern: "^[a-z][a-z0-9-]{0,63}/[a-z][a-z0-9-]{0,63}$"
             - type: string
-              enum: [target-profile]
+              enum: [adapter]
         name:
           type: string
         revision:
@@ -1889,7 +1889,7 @@ components:
         revision_digest:
           type: string
           pattern: "^sha256:[0-9a-f]{64}$"
-        primary_path: { type: string, enum: [SKILL.md, COMMAND.md, AGENT.md, HOOK.md, .mcp.json, COLLECTION.json, PLACE-PACKAGE.json] }
+        primary_path: { type: string, enum: [SKILL.md, COMMAND.md, AGENT.md, HOOK.md, .mcp.json, COLLECTION.json, ADAPTER-RESOURCE.json] }
         files:
           type: array
           items: { $ref: "#/components/schemas/InspectionFile" }

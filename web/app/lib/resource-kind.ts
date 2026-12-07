@@ -10,5 +10,5 @@ export function isBaseResourceKind(value: string): value is typeof RESOURCE_KIND
 }
 
 export function isResourceKind(value: string): value is ResourceKind {
-  return isBaseResourceKind(value) || value === 'target-profile' || isScopedResourceKind(value)
+  return isBaseResourceKind(value) || value === 'adapter' || isScopedResourceKind(value)
 }

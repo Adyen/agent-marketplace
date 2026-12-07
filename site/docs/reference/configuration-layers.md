@@ -41,7 +41,7 @@ The organization file accepts a `logging` block, but the CLI configures logging 
 
 ### Target harnesses
 
-The CLI picks a top-level target list for each selecting layer.
+The CLI picks a top-level adapter list for each selecting layer.
 
 Resources selected by the repository or personal-local file use:
 
@@ -57,7 +57,7 @@ Resources selected by the user or organization file use:
 
 A repository's list therefore never narrows what your user or organization configuration installs: running `sync` or `deinit` inside a repository that targets only `claude` keeps your user and organization resources for every harness your user or organization list names. A collection's members use the list of the layer that selected the collection. When the two lists differ, `status` shows both under `TARGET HARNESS SET`.
 
-Lists are not combined across layers. A resource group's `harnesses` list intersects with its scope's target list, so it can narrow the targets for that group but cannot add a target that is not already selected.
+Lists are not combined across layers. A resource group's `harnesses` list intersects with its scope's adapter list, so it can narrow the targets for that group but cannot add a target that is not already selected.
 
 `targets:` may replace `harnesses:` anywhere above. An authored `targets: []` in the user file counts as a declared empty list: it selects no machine targets and no other layer replaces it. See the [`harnesses` reference](configuration.md#harnesses).
 

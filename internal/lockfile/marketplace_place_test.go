@@ -23,9 +23,9 @@ func TestPlaceMarketplaceLockBinding(t *testing.T) {
 		"host_package_identity:\n",
 		"package_content_digest: " + sha256a,
 		"delivery_mapping_digest: " + sha256c,
-		"profile_digest: " + sha256d,
-		"profile_identity:\n",
-		"target_id: invented-app\n",
+		"adapter_digest: " + sha256d,
+		"adapter_identity:\n",
+		"adapter_id: invented-app\n",
 		"source_id: builtin:agent-marketplace\n",
 		"revision_digest: " + sha256d,
 	} {
@@ -105,7 +105,7 @@ func TestPlaceMarketplaceLockBinding(t *testing.T) {
 		},
 		{
 			name:    "wrong profile target",
-			fixture: strings.Replace(string(fixture), "target_id: invented-app", "target_id: other-app", 1),
+			fixture: strings.Replace(string(fixture), "adapter_id: invented-app", "adapter_id: other-app", 1),
 			message: "host_package_identity",
 		},
 		{
@@ -167,9 +167,9 @@ func placeMarketplaceLockFixture(t *testing.T, scope Scope) []byte {
         host_package_identity:
           package_content_digest: ` + sha256a + `
           delivery_mapping_digest: ` + sha256c + `
-          profile_digest: ` + sha256d + `
-          profile_identity:
-            target_id: invented-app
+          adapter_digest: ` + sha256d + `
+          adapter_identity:
+            adapter_id: invented-app
             source_id: builtin:agent-marketplace
             revision_digest: ` + sha256d + `
 `},

@@ -38,7 +38,7 @@ func TestTargetDryRunCuratedPackage(t *testing.T) {
     - "invented-app/mod:sample-tabs"
     - {kind: invented-app/mod, name: sample-menu, registry: community, path: mods/sample-menu}
 `
-	sidecar := `target_id: invented-app
+	sidecar := `adapter_id: invented-app
 kind: invented-app/mod
 name: sample-links
 files:
@@ -58,9 +58,9 @@ metadata:
 	refreshTargetDryRunSnapshot(t, &fixture)
 
 	stdout, stderr, err := executeTargetAuthorCommand(
-		"target", "dry-run",
-		"--profile", fixture.profile,
-		"--package", packageDir,
+		"resource", "validate",
+		"--adapter", fixture.profile,
+		"--resource", packageDir,
 		"--destination", fixture.destination,
 		"--json",
 	)
@@ -95,7 +95,7 @@ metadata:
 	writeTargetDryRunFile(t, filepath.Join(invalidDir, "agent-marketplace.yaml"),
 		[]byte(strings.Replace(sidecar, "name: sample-links", "name: other-package", 1)), 0o644)
 	stdout, stderr, err = executeTargetAuthorCommand(
-		"target", "dry-run", "--profile", fixture.profile, "--package", invalidDir, "--json",
+		"resource", "validate", "--adapter", fixture.profile, "--resource", invalidDir, "--json",
 	)
 	if err == nil {
 		t.Fatal("invalid curated package was accepted")
@@ -107,8 +107,8 @@ metadata:
 	}
 
 	stdout, stderr, err = executeTargetAuthorCommand(
-		"target", "dry-run",
-		"--profile", fixture.profile, "--package", packageDir,
+		"resource", "validate",
+		"--adapter", fixture.profile, "--resource", packageDir,
 		"--source", fixture.source, "--import", fixture.manifest, "--json",
 	)
 	if err == nil {
@@ -124,10 +124,10 @@ metadata:
 		args []string
 		code string
 	}{
-		{args: []string{"--package", "", "--source", fixture.source, "--import", fixture.manifest}, code: "target.import.mode-conflict"},
-		{args: []string{"--package", ""}, code: "target.import.package-invalid"},
+		{args: []string{"--resource", "", "--source", fixture.source, "--import", fixture.manifest}, code: "target.import.mode-conflict"},
+		{args: []string{"--resource", ""}, code: "target.import.package-invalid"},
 	} {
-		args := append([]string{"target", "dry-run", "--profile", fixture.profile, "--json"}, test.args...)
+		args := append([]string{"resource", "validate", "--adapter", fixture.profile, "--json"}, test.args...)
 		stdout, stderr, err = executeTargetAuthorCommand(args...)
 		if err == nil || json.Unmarshal(stdout, &report) != nil ||
 			report.Status != "refused" || len(report.Diagnostics) != 1 ||
@@ -140,7 +140,7 @@ metadata:
 	t.Run("malformed requirement", func(t *testing.T) {
 		writeTargetDryRunFile(t, filepath.Join(packageDir, "agent-marketplace.yaml"), []byte(strings.Replace(sidecar, validRequirements, "  requires: [123]\n", 1)), 0o644)
 		refreshTargetDryRunSnapshot(t, &fixture)
-		stdout, stderr, err := executeTargetAuthorCommand("target", "dry-run", "--profile", fixture.profile, "--package", packageDir, "--json")
+		stdout, stderr, err := executeTargetAuthorCommand("resource", "validate", "--adapter", fixture.profile, "--resource", packageDir, "--json")
 		var report targetDryRunReport
 		if err == nil || json.Unmarshal(stdout, &report) != nil || report.Status != "refused" || len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != "target.import.package-invalid" || !strings.Contains(report.Diagnostics[0].Message, "metadata.requires") {
 			t.Fatalf("invalid requirement report = %#v, %v\nstdout:\n%s\nstderr:\n%s", report, err, stdout, stderr)
@@ -158,8 +158,8 @@ func TestTargetPackRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: herdr-app
+	manifest := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: herdr-app
 kind: herdr-app/mod
 name: sample-links
 mappings:
@@ -187,7 +187,7 @@ metadata:
 	if err != nil {
 		t.Fatalf("target pack failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 	}
-	packageDir := filepath.Join(out, "packages", "herdr-app", "mod", "sample-links")
+	packageDir := filepath.Join(out, "resources", "herdr-app", "mod", "sample-links")
 	for rel, want := range map[string][]byte{
 		"payload/mods/sample-links/main.js":  mainBytes,
 		"payload/mods/sample-links/mod.json": modBytes,
@@ -212,9 +212,9 @@ metadata:
 	}
 
 	stdout, stderr, err = executeTargetAuthorCommand(
-		"target", "dry-run",
-		"--profile", "builtin:herdr-app",
-		"--package", packageDir,
+		"resource", "validate",
+		"--adapter", "builtin:herdr-app",
+		"--resource", packageDir,
 		"--json",
 	)
 	if err != nil {
@@ -238,8 +238,8 @@ func TestTargetPackRegisterIdentity(t *testing.T) {
 	if isolateCommandTest(t) {
 		return
 	}
-	manifest := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: invented-app
+	manifest := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: invented-app
 kind: invented-app/extension
 name: sample-extension
 mappings:
@@ -264,9 +264,9 @@ mappings:
 	if err != nil {
 		t.Fatalf("valid registration package failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 	}
-	packageDir := filepath.Join(out, "packages", "invented-app", "extension", "sample-extension")
+	packageDir := filepath.Join(out, "resources", "invented-app", "extension", "sample-extension")
 	stdout, stderr, err = executeTargetAuthorCommand(
-		"target", "dry-run", "--profile", fixture.profile, "--package", packageDir, "--json",
+		"resource", "validate", "--adapter", fixture.profile, "--resource", packageDir, "--json",
 	)
 	var report targetDryRunReport
 	if err != nil || json.Unmarshal(stdout, &report) != nil || report.Status != "valid" {
@@ -283,8 +283,8 @@ func TestTargetPackRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := `apiVersion: agent-marketplace.io/target-import/v1
-target_id: herdr-app
+	manifest := `apiVersion: agent-marketplace.io/resource-import/v1
+adapter_id: herdr-app
 kind: herdr-app/mod
 name: sample-links
 mappings:
@@ -382,7 +382,7 @@ mappings:
 	}
 
 	existingOut := filepath.Join(fixture.root, "existing-output")
-	existingPackage := filepath.Join(existingOut, "packages", "herdr-app", "mod", "sample-links")
+	existingPackage := filepath.Join(existingOut, "resources", "herdr-app", "mod", "sample-links")
 	if err := os.MkdirAll(existingPackage, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -405,10 +405,10 @@ mappings:
 	externalBytes := []byte("external data\n")
 	writeTargetDryRunFile(t, filepath.Join(external, "keep.txt"), externalBytes, 0o644)
 	linkedOut := filepath.Join(fixture.root, "linked-output")
-	if err := os.MkdirAll(filepath.Join(linkedOut, "packages"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(linkedOut, "resources"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(external, filepath.Join(linkedOut, "packages", "herdr-app")); err != nil {
+	if err := os.Symlink(external, filepath.Join(linkedOut, "resources", "herdr-app")); err != nil {
 		t.Fatal(err)
 	}
 	beforeExternal := snapshotTargetDryRunTree(t, external)
@@ -447,7 +447,7 @@ func executeTargetPack(fixture targetDryRunFixture, manifest, out string) ([]byt
 
 func executeTargetPackWithProfile(fixture targetDryRunFixture, profile, manifest, out string) ([]byte, []byte, error) {
 	return executeTargetAuthorCommand(
-		"target", "pack", "--profile", profile,
+		"resource", "pack", "--adapter", profile,
 		"--source", fixture.source, "--import", manifest, "--out", out,
 	)
 }

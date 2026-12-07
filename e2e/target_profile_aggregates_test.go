@@ -43,22 +43,22 @@ func TestTargetProfileAggregatePublicGate(t *testing.T) {
 	}
 	profilePath := "-herdr-app.yaml"
 	packages := map[string]string{
-		"packages/herdr-app/mod/sample/agent-marketplace.yaml":          `{target_id: herdr-app, kind: herdr-app/mod, name: sample, files: [{source_path: guide.md, destination_path: mods/sample/guide.md}], fragments: [{aggregate: keys, source_path: keys.json}]}`,
-		"packages/herdr-app/mod/sample/payload/guide.md":                "shared mod package\n",
-		"packages/herdr-app/mod/sample/payload/keys.json":               `{"mod:sample":{"mod-key":{"key":"alt+m"}}}`,
-		"packages/herdr-app/icons/sample/agent-marketplace.yaml":        `{target_id: herdr-app, kind: herdr-app/icons, name: sample, files: [{source_path: icon.svg, destination_path: icons/sample.svg}], fragments: [{aggregate: programs, source_path: programs.json}]}`,
-		"packages/herdr-app/icons/sample/payload/icon.svg":              "<svg/>\n",
-		"packages/herdr-app/icons/sample/payload/programs.json":         `{"programs":{"sample-icon":{"icon":"icons/sample.svg"}}}`,
-		"packages/herdr-app/shortcuts/quick/agent-marketplace.yaml":     `{target_id: herdr-app, kind: herdr-app/shortcuts, name: quick, fragments: [{aggregate: keys, source_path: keys.json}]}`,
-		"packages/herdr-app/shortcuts/quick/payload/keys.json":          `{"global":{"shortcut":{"key":"alt+s"}}}`,
-		"packages/herdr-app/shortcuts/collision/agent-marketplace.yaml": `{target_id: herdr-app, kind: herdr-app/shortcuts, name: collision, fragments: [{aggregate: keys, source_path: keys.json}]}`,
-		"packages/herdr-app/shortcuts/collision/payload/keys.json":      `{"global":{"user":{"key":"alt+u"}}}`,
-		"packages/herdr-app/shortcuts/extra/agent-marketplace.yaml":     `{target_id: herdr-app, kind: herdr-app/shortcuts, name: extra, fragments: [{aggregate: keys, source_path: keys.json}]}`,
-		"packages/herdr-app/shortcuts/extra/payload/keys.json":          `{"global":{"extra":{"key":"alt+e"}}}`,
-		"packages/herdr-app/shortcuts/cross-a/agent-marketplace.yaml":   `{target_id: herdr-app, kind: herdr-app/shortcuts, name: cross-a, fragments: [{aggregate: keys, source_path: keys.json}]}`,
-		"packages/herdr-app/shortcuts/cross-a/payload/keys.json":        `{"global":{"cross":{"key":"alt+a"}}}`,
-		"packages/herdr-app/shortcuts/cross-b/agent-marketplace.yaml":   `{target_id: herdr-app, kind: herdr-app/shortcuts, name: cross-b, fragments: [{aggregate: keys, source_path: keys.json}]}`,
-		"packages/herdr-app/shortcuts/cross-b/payload/keys.json":        `{"global":{"cross":{"key":"alt+b"}}}`,
+		"resources/herdr-app/mod/sample/agent-marketplace.yaml":          `{adapter_id: herdr-app, kind: herdr-app/mod, name: sample, files: [{source_path: guide.md, destination_path: mods/sample/guide.md}], fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		"resources/herdr-app/mod/sample/payload/guide.md":                "shared mod package\n",
+		"resources/herdr-app/mod/sample/payload/keys.json":               `{"mod:sample":{"mod-key":{"key":"alt+m"}}}`,
+		"resources/herdr-app/icons/sample/agent-marketplace.yaml":        `{adapter_id: herdr-app, kind: herdr-app/icons, name: sample, files: [{source_path: icon.svg, destination_path: icons/sample.svg}], fragments: [{aggregate: programs, source_path: programs.json}]}`,
+		"resources/herdr-app/icons/sample/payload/icon.svg":              "<svg/>\n",
+		"resources/herdr-app/icons/sample/payload/programs.json":         `{"programs":{"sample-icon":{"icon":"icons/sample.svg"}}}`,
+		"resources/herdr-app/shortcuts/quick/agent-marketplace.yaml":     `{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: quick, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		"resources/herdr-app/shortcuts/quick/payload/keys.json":          `{"global":{"shortcut":{"key":"alt+s"}}}`,
+		"resources/herdr-app/shortcuts/collision/agent-marketplace.yaml": `{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: collision, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		"resources/herdr-app/shortcuts/collision/payload/keys.json":      `{"global":{"user":{"key":"alt+u"}}}`,
+		"resources/herdr-app/shortcuts/extra/agent-marketplace.yaml":     `{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: extra, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		"resources/herdr-app/shortcuts/extra/payload/keys.json":          `{"global":{"extra":{"key":"alt+e"}}}`,
+		"resources/herdr-app/shortcuts/cross-a/agent-marketplace.yaml":   `{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: cross-a, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		"resources/herdr-app/shortcuts/cross-a/payload/keys.json":        `{"global":{"cross":{"key":"alt+a"}}}`,
+		"resources/herdr-app/shortcuts/cross-b/agent-marketplace.yaml":   `{adapter_id: herdr-app, kind: herdr-app/shortcuts, name: cross-b, fragments: [{aggregate: keys, source_path: keys.json}]}`,
+		"resources/herdr-app/shortcuts/cross-b/payload/keys.json":        `{"global":{"cross":{"key":"alt+b"}}}`,
 	}
 	repoFiles := map[string]string{profilePath: strings.TrimSuffix(string(profileBytes), "\n")}
 	for path, content := range packages {
@@ -83,7 +83,7 @@ func TestTargetProfileAggregatePublicGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var assessmentProfiles strings.Builder
-	assessmentProfiles.WriteString("\nhost_package_assessment_profiles:\n")
+	assessmentProfiles.WriteString("\nhost_resource_assessment_adapters:\n")
 	for _, coordinate := range [][2]string{
 		{"herdr-app/mod", "sample"},
 		{"herdr-app/icons", "sample"},
@@ -96,8 +96,8 @@ func TestTargetProfileAggregatePublicGate(t *testing.T) {
 		fmt.Fprintf(&assessmentProfiles, `  - registry_id: aggregate-source-id
     kind: %s
     name: %s
-    profile_identity:
-      target_id: herdr-app
+    adapter_identity:
+      adapter_id: herdr-app
       source_id: %q
       revision_digest: %q
 `, coordinate[0], coordinate[1], profileSourceID, profileRevision)
@@ -133,7 +133,7 @@ func TestTargetProfileAggregatePublicGate(t *testing.T) {
 	}
 	writeConsumer := func() {
 		var includes strings.Builder
-		fmt.Fprintf(&includes, "      - aggregate-source/target-profile/herdr-app: {revision: %q}\n", profileRevision)
+		fmt.Fprintf(&includes, "      - aggregate-source/adapter/herdr-app: {revision: %q}\n", profileRevision)
 		fmt.Fprintf(&includes, "      - aggregate-source/herdr-app.mod/sample: {revision: %q}\n", digests["herdr-app/mod/sample"])
 		fmt.Fprintf(&includes, "      - aggregate-source/herdr-app.icons/sample: {revision: %q}\n", digests["herdr-app/icons/sample"])
 		for _, name := range []string{"quick", "collision", "extra", "cross-a", "cross-b"} {
@@ -180,7 +180,7 @@ resources:
 		"HERDR_APP_HOME": targetRoot,
 		"PATH":           strings.Join([]string{binDir, env.path}, string(os.PathListSeparator)),
 	}
-	approval := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "herdr-app", "--json")
+	approval := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "herdr-app", "--json")
 	var approvalResult struct {
 		Status  string `json:"status"`
 		Binding struct {
@@ -188,10 +188,10 @@ resources:
 		} `json:"binding"`
 	}
 	if err := json.Unmarshal(approval, &approvalResult); err != nil ||
-		approvalResult.Status != "approved" || len(approvalResult.Binding.InstallationID) != 64 {
+		approvalResult.Status != "trusted" || len(approvalResult.Binding.InstallationID) != 64 {
 		t.Fatalf("target approval = %s, %v", approval, err)
 	}
-	enable := env.RunAMWithEnv(commandEnv, "target", "enable", "herdr-app")
+	enable := env.RunAMWithEnv(commandEnv, "adapter", "enable", "herdr-app")
 	if enable.ExitCode != 0 {
 		t.Fatalf("enable Herdr profile failed:\n%s", enable.Combined)
 	}
@@ -518,7 +518,7 @@ resources:
 	}, "ceded aggregate state")
 
 	retired, retirementPrompt := runTargetPlaceConfirmationWithOutput(t, env, commandEnv,
-		"target", "retire", approvalResult.Binding.InstallationID)
+		"adapter", "retire", approvalResult.Binding.InstallationID)
 	retirementEntries := `"keys.json/global/extra", "keys.json/mod:sample/mod-key", "programs.json/programs/sample-icon"`
 	prompt := strings.ReplaceAll(string(retirementPrompt), "\r\n", "\n")
 	if !strings.Contains(string(retired), "Retired "+approvalResult.Binding.InstallationID) ||
@@ -551,11 +551,11 @@ resources:
 			t.Fatalf("retirement left %s/%s/%s on disk", removed.file, removed.container, removed.key)
 		}
 	}
-	reapproval := runTargetPlaceConfirmation(t, env, commandEnv, "target", "approve", "herdr-app", "--json")
+	reapproval := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "herdr-app", "--json")
 	if !json.Valid(reapproval) {
 		t.Fatalf("re-approval returned invalid JSON: %s", reapproval)
 	}
-	enableAgain := env.RunAMWithEnv(commandEnv, "target", "enable", "herdr-app")
+	enableAgain := env.RunAMWithEnv(commandEnv, "adapter", "enable", "herdr-app")
 	if enableAgain.ExitCode != 0 {
 		t.Fatalf("re-enable Herdr profile failed:\n%s", enableAgain.Combined)
 	}
