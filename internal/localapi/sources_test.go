@@ -97,6 +97,10 @@ func newMarketplaceEndpointTestServer(t *testing.T, pathPrefix, instanceID, cano
 	return fixture
 }
 
+func (fixture *marketplaceEndpointTestServer) failNextStatus(status int) {
+	fixture.nextStatus.Store(int32(status))
+}
+
 type marketplaceSourceFixture struct {
 	home, userConfigPath, fragmentPath, organizationPath string
 	repoConfigPath, localConfigPath, lockPath, statePath string

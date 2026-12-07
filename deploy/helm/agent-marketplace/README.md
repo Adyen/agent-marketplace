@@ -300,6 +300,7 @@ Every entry in `prometheusRule.alerts` accepts `enabled` (default `true`), `for`
 | `prometheusRule.alerts.workerDown` | `10m` | `critical` | — |
 | `prometheusRule.alerts.workerObservationsStalled` | `15m` | `critical` | `window: 1h` |
 | `prometheusRule.alerts.registryProbeFailing` | `5m` | `warning` | `threshold: 3` consecutive probes |
+| `prometheusRule.alerts.registryRefreshFailing` | `5m` | `warning` | `threshold: 2` consecutive refreshes |
 | `prometheusRule.alerts.registryObservationStale` | `10m` | `warning` | `staleAfterSeconds: 5400` |
 | `prometheusRule.alerts.registryIndexStale` | `30m` | `warning` | `staleAfterSeconds: 93600` |
 | `prometheusRule.alerts.registryNeverIndexed` | `2h` | `warning` | — |
@@ -309,6 +310,8 @@ Every entry in `prometheusRule.alerts` accepts `enabled` (default `true`), `for`
 | `prometheusRule.alerts.hostBudgetDelaysSustained` | `2h` | `info` | `window: 15m` |
 
 The observation-staleness default is three times the operator configuration's default `refresh.interval` of 30 minutes. The index-staleness default allows the 24-hour reconciliation plus two hours of margin. Adjust these values when changing the corresponding refresh cadence. Alert meanings and first response steps are in [Alert on metrics](../../../site/docs/how-to/operator/reindex-and-monitor.md#alert-on-metrics).
+
+`AgentMarketplaceWorkerObservationsStalled` fires only when both source observations and registry refreshes stay flat while an index exists. Database-managed workers emit refresh metrics, so this alert stays clear while managed refreshes advance. `AgentMarketplaceRegistryRefreshFailing` identifies the registry whose consecutive-failure gauge has reached `registryRefreshFailing.threshold`.
 
 ## Upgrade from the combined site profile
 
