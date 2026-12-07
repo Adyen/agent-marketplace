@@ -115,7 +115,7 @@ func TestResolveExactGitRefWithHintContext(t *testing.T) {
 
 	initialOID := resolveExactGitRefForTest(t, canonical, repo, "main")
 
-	// Unchanged ref should resolve via ls-remote without calling git fetch.
+	// Unchanged local ref should resolve directly in pure Go with zero git subprocesses.
 	beforeFetch := count("fetch")
 	beforeLsRemote := count("ls-remote")
 	got, err := ResolveExactGitRefWithHintContext(context.Background(), canonical, repo, "main", initialOID)
@@ -125,8 +125,8 @@ func TestResolveExactGitRefWithHintContext(t *testing.T) {
 	if got.String() != initialOID.String() {
 		t.Fatalf("got %s, want %s", got, initialOID)
 	}
-	if gotLs := count("ls-remote") - beforeLsRemote; gotLs != 1 {
-		t.Fatalf("ls-remote calls = %d, want 1", gotLs)
+	if gotLs := count("ls-remote") - beforeLsRemote; gotLs != 0 {
+		t.Fatalf("ls-remote calls on local unchanged ref = %d, want 0", gotLs)
 	}
 	if gotFetch := count("fetch") - beforeFetch; gotFetch != 0 {
 		t.Fatalf("fetch calls on unchanged ref = %d, want 0", gotFetch)

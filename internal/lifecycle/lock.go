@@ -1685,24 +1685,9 @@ func acquireLockedRegistryJob(ctx context.Context, job registryAcquireJob) (Acqu
 			if err != nil {
 				return AcquiredRegistry{}, fmt.Errorf("resolve exact Git ref %s@%s: %w", job.group.canonical, job.group.ref, err)
 			}
-			if resolved.String() == existingOID.String() {
-				if projected, matches := lockfile.ProjectGitRoots(job.existing.Roots, job.rootRequirements); matches {
-					currentSchema := true
-					for _, root := range projected {
-						if root.RevisionSchema != lockfile.CurrentRevisionSchema {
-							currentSchema = false
-							break
-						}
-					}
-					if currentSchema {
-						reused := *job.existing
-						reused.Roots = projected
-						return AcquiredRegistry{Registry: reused, OID: resolved}, nil
-					}
-				}
-			}
-			// The ref resolved to a different commit or needs root rebuild:
-			// reuse the already-resolved commit OID without fetching again.
+			// Reuse the already-resolved commit OID without fetching again,
+			// while still rebuilding the source revision manifest once so
+			// explicit `lock --upgrade` / `update` regenerates stale manifests.
 			commit, err := lockfile.ParseGitOID(resolved.String())
 			if err != nil {
 				return AcquiredRegistry{}, err

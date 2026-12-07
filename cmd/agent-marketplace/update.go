@@ -76,6 +76,19 @@ func runUpdate(ctx context.Context, out io.Writer, bump, verbose, dryRun, includ
 	if err != nil {
 		return err
 	}
+	noTargets := targets == nil || (targets.Registry == "" && targets.Ref == "" && targets.Path == "" && targets.Kind == "" && len(targets.Names) == 0)
+	depTxnDir, _ := lifecycle.DependencyStateDir()
+	if !bump && !dryRun && !includeDiff && noTargets && syncFastPathAllowed(ctx) {
+		if stamp, hit := pipeline.CheckUpdateConvergence(ctx, pipeline.ConvergenceCheckOptions{
+			Workspace:           ws,
+			Version:             version,
+			DepTxnDir:           depTxnDir,
+			RequireGlobalConfig: false,
+			AllowMachineBackup:  true,
+		}, selected); hit {
+			return writeUpdateOutput(out, &pipeline.UpdateResult{UpdatedRegistries: stamp.RegistryCount}, false, verbose)
+		}
+	}
 	var preseed []pipeline.StagedLockEdit
 	if dryRun {
 		// A preview checks for pending dependency work without replay and
@@ -178,6 +191,15 @@ func runUpdate(ctx context.Context, out io.Writer, bump, verbose, dryRun, includ
 		}
 	} else if err := writeUpdateOutput(out, result, bump, verbose); err != nil {
 		return err
+	}
+	if updateErr == nil && !dryRun && result != nil && result.SyncResult != nil && len(warnings) == 0 && syncFastPathAllowed(ctx) {
+		pipeline.SaveSyncConvergence(pipeline.ConvergenceSaveInput{
+			Workspace:    ws,
+			Version:      version,
+			DepTxnDir:    depTxnDir,
+			SyncResult:   *result.SyncResult,
+			LockMetadata: result.SyncResult.LockMetadata,
+		})
 	}
 	return updateErr
 }

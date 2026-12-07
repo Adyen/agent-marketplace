@@ -115,6 +115,10 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 		// A fresh --mirror clone already fetched every remote branch ref; skip
 		// a redundant immediate second fetch when ref resolves directly there.
 		if justCloned && !strings.HasPrefix(ref, "refs/") {
+			if localHex, ok := resolveLocalGitDirRefCommit(store, "refs/heads/"+ref); ok {
+				oid, err = ParseGitOID(format + ":" + localHex)
+				return err
+			}
 			if raw, revErr := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", "refs/heads/"+ref+"^{commit}"); revErr == nil && raw != "" {
 				oid, err = ParseGitOID(format + ":" + raw)
 				return err
@@ -146,17 +150,41 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 // lightweight ls-remote check when hintOID is already known so unchanged refs
 // avoid fetching objects or acquiring the object-store lock. Any mismatch,
 // ambiguity, or error falls back to ResolveExactGitRefWithContext.
+// ResolveExactGitRefWithHintContext resolves ref against fetchURL, checking
+// local file:// repositories directly and using a lightweight ls-remote check
+// for remote repositories when hintOID is already known so unchanged refs avoid
+// fetching objects or acquiring the object-store lock. Any mismatch, ambiguity,
+// or error falls back to ResolveExactGitRefWithContext.
 func ResolveExactGitRefWithHintContext(ctx context.Context, canonicalSource, fetchURL, ref string, hintOID GitOID) (GitOID, error) {
 	if err := ctx.Err(); err != nil {
 		return GitOID{}, err
 	}
 	if validateGitOID(hintOID) == nil && validateExactGitInputs(canonicalSource, fetchURL) == nil && validateGitRef(ref) == nil {
+		if localHex, ok := ResolveLocalFileRefCommit(fetchURL, ref); ok {
+			if localHex == hintOID.Hex() {
+				slog.Debug("resolved exact git ref (unchanged via local ref)", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", hintOID.Algorithm())
+				return hintOID, nil
+			}
+			// Local ref moved; fall straight through to full fetch without extra ls-remote.
+			return ResolveExactGitRefWithContext(ctx, canonicalSource, fetchURL, ref)
+		}
 		if matched, ok := lsRemoteMatchesCommitOID(ctx, fetchURL, ref, hintOID.Hex()); ok && matched {
 			slog.Debug("resolved exact git ref (unchanged via ls-remote)", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", hintOID.Algorithm())
 			return hintOID, nil
 		}
 	}
 	return ResolveExactGitRefWithContext(ctx, canonicalSource, fetchURL, ref)
+}
+
+// RemoteRefMatchesCommitOID reports whether fetchURL's ref currently resolves
+// unambiguously to wantHex. Local file:// URLs are resolved in pure Go without
+// spawning git; remote URLs use a single lightweight git ls-remote check.
+func RemoteRefMatchesCommitOID(ctx context.Context, fetchURL, ref, wantHex string) bool {
+	if localHex, ok := ResolveLocalFileRefCommit(fetchURL, ref); ok {
+		return localHex == wantHex
+	}
+	matched, ok := lsRemoteMatchesCommitOID(ctx, fetchURL, ref, wantHex)
+	return ok && matched
 }
 
 func lsRemoteMatchesCommitOID(ctx context.Context, fetchURL, ref, wantHex string) (bool, bool) {
@@ -806,13 +834,7 @@ func sanitizeExactGitConfig(ctx context.Context, repo string) error {
 	if info, err := os.Lstat(filepath.Join(repo, ".git")); err == nil && info.IsDir() {
 		bare = false
 	}
-	if state, ok := readExactGitLocalState(repo, bare); ok {
-		// A canonical repository-local config has no origin and only
-		// allowlisted keys; the only remaining cleanup is FETCH_HEAD at its
-		// known location.
-		if err := os.Remove(filepath.Join(state.gitDir, "FETCH_HEAD")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove repository metadata %s: %w", "FETCH_HEAD", err)
-		}
+	if sanitizeCanonicalExactGitConfigLocal(repo, bare) {
 		return nil
 	}
 	output, err := exactGitBytesWithContext(ctx, repo, "config", "--local", "--name-only", "--list")
@@ -1443,6 +1465,13 @@ func exactGitSnapshotPath(canonicalSource string, oid GitOID) string {
 
 func exactGitSnapshotPathForRoot(canonicalSource string, oid GitOID, root string) string {
 	return filepath.Join(exactGitRoot(), "snapshots", snapshotKeyForRoot(canonicalSource, oid, root))
+}
+
+// AvailableExactGitSnapshotPath returns the on-disk snapshot directory path
+// currently holding (canonicalSource, oid, root), preferring a root-scoped
+// snapshot and falling back to a whole-repository snapshot.
+func AvailableExactGitSnapshotPath(canonicalSource string, oid GitOID, root string) (string, error) {
+	return availableExactGitSnapshotPath(canonicalSource, oid, root)
 }
 
 func sourceKey(canonicalSource string) string {
