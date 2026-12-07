@@ -111,5 +111,7 @@ The command previews the recorded root, the files it will remove, and the files 
 - [Deploy your first target package](../tutorials/deploy-your-first-target-package.md)
 - [How to install from a hosted Marketplace](./install-from-a-marketplace.md)
 - [How to troubleshoot sync drift](./troubleshoot-sync-drift.md)
+- [Explanation: Target profiles](../explanation/target-profiles.md)
+- [Reference: Target profiles](../reference/target-profiles.md)
 - [Reference: Command line](../reference/cli.md#target)
 - [Reference: Configuration layers](../reference/configuration-layers.md)

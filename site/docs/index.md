@@ -18,6 +18,8 @@ The [user-journey map](./explanation/user-journeys.md) follows a resource from f
 |---|---|
 | Install one skill from Git, end to end, on Claude Code | [Tutorial: install your first skill](./tutorials/install-your-first-skill.md) |
 | Find and install your first skill from an online Marketplace | [Tutorial: install your first Marketplace skill](./tutorials/install-your-first-marketplace-skill.md) |
+| Approve, deploy, and verify a Herdr App target package | [Tutorial: deploy your first target package](./tutorials/deploy-your-first-target-package.md) |
+| Deploy a place target from Git, a local folder, or a Marketplace | [Approve and deploy a place target](./how-to/approve-and-deploy-a-place-target.md) |
 | Read a resource's content and security findings, or inspect an older revision | [Browse and inspect Marketplace resources](./how-to/browse-marketplace-resources.md) |
 | Add agent-marketplace to a repository the team shares | [Adopt in a repository](./how-to/adopt-agent-marketplace-in-a-repository.md) |
 | Make CI prove every clone gets the same files | [Keep resources reproducible](./how-to/keep-resources-reproducible.md) |
@@ -43,6 +45,7 @@ You maintain a Git repository of skills that other people install.
 | Goal | Read |
 |---|---|
 | Create a registry from nothing and install from it | [Tutorial: create your first registry](./tutorials/create-your-first-registry.md) |
+| Validate and pack a target package for a registry | [Tutorial: validate your first target package](./tutorials/validate-your-first-target-package.md) |
 | Add a skill or command | [Add a resource to a registry](./how-to/author/add-a-resource-to-a-registry.md) |
 | Ship a hook that runs a script | [Publish a hook with support files](./how-to/author/publish-a-hook-with-support-files.md) |
 | Make resources discoverable by tag and licensed | [Declare tags and a license](./how-to/author/declare-tags-and-licenses.md) |
@@ -60,6 +63,7 @@ You run the hosted service that indexes and curates registries for an organizati
 |---|---|
 | See the whole thing working on your laptop | [Tutorial: run a local Marketplace](./tutorials/run-a-local-marketplace.md) |
 | Add a registry from the admin panel for the first time | [Tutorial: add your first registry](./tutorials/add-your-first-marketplace-registry.md) |
+| Index and serve a target package over the Marketplace API | [Tutorial: serve your first target package](./tutorials/serve-your-first-target-package.md) |
 | Deploy it for real | [Deploy a production Marketplace](./how-to/operator/deploy-a-production-marketplace.md) · [Test locally with Compose](./how-to/operator/test-locally-with-compose.md) · [Configure a reverse proxy](./how-to/operator/configure-a-reverse-proxy.md) |
 | Review submissions and policy in a browser | [Enable and use the admin panel](./how-to/operator/enable-and-use-the-admin-panel.md) |
 | Index a registry that needs credentials | [Connect a private registry](./how-to/operator/connect-a-private-registry.md) |
@@ -74,7 +78,7 @@ Exact descriptions of commands, files, and fields.
 
 - CLI: [command line](./reference/cli.md) · [TUI](./reference/tui.md) · [environment variables](./reference/environment-variables.md) · [diagnostics](./reference/diagnostics.md) · [logging](./reference/logging.md) · [telemetry](./reference/telemetry.md)
 - Consumer files: [repository configuration](./reference/configuration.md) · [configuration layers](./reference/configuration-layers.md) · [lockfiles](./reference/lockfiles.md) · [filesystem layout](./reference/filesystem-layout.md) · [harnesses and output paths](./reference/harnesses-and-output-paths.md)
-- Registry files: [registry layout](./reference/registry-layout.md) · [resource metadata](./reference/resource-metadata.md) · [resource prerequisites](./reference/resource-prerequisites.md) · [collections](./reference/collections.md) · [hook and tool names](./reference/hook-and-tool-names.md)
+- Registry files: [registry layout](./reference/registry-layout.md) · [resource metadata](./reference/resource-metadata.md) · [resource prerequisites](./reference/resource-prerequisites.md) · [collections](./reference/collections.md) · [target profiles](./reference/target-profiles.md) · [hook and tool names](./reference/hook-and-tool-names.md)
 - Marketplace: [operator configuration](./reference/marketplace-operator-configuration.md) · [HTTP API](./reference/marketplace-http-api.md) · [health and metrics](./reference/marketplace-health-and-metrics.md) · [resource locators](./reference/marketplace-resource-locators.md)
 
 ## Explanation
@@ -82,5 +86,5 @@ Exact descriptions of commands, files, and fields.
 Why it works this way.
 
 - Start here: [user journeys](./explanation/user-journeys.md) · [how agent-marketplace works](./explanation/how-agent-marketplace-works.md) · [sources and resources](./explanation/sources-and-resources.md) · [plugins and package formats](./explanation/plugins-and-package-formats.md) · [compared with APM and skills.sh](./explanation/compared-with-other-tools.md)
-- Core model: [scopes, selection, and precedence](./explanation/scopes-selection-and-precedence.md) · [native harness materialization](./explanation/native-harness-materialization.md) · [reproducibility and lockfiles](./explanation/reproducibility-and-lockfiles.md) · [shared configuration ownership](./explanation/shared-configuration-ownership.md)
+- Core model: [scopes, selection, and precedence](./explanation/scopes-selection-and-precedence.md) · [native harness materialization](./explanation/native-harness-materialization.md) · [reproducibility and lockfiles](./explanation/reproducibility-and-lockfiles.md) · [shared configuration ownership](./explanation/shared-configuration-ownership.md) · [target profiles](./explanation/target-profiles.md)
 - Marketplace and privacy: [Git registries and hosted Marketplaces](./explanation/git-registries-and-hosted-marketplaces.md) · [Marketplace architecture](./explanation/marketplace-architecture.md) · [Marketplace trust model](./explanation/marketplace-trust-model.md) · [telemetry and privacy](./explanation/telemetry-and-privacy.md)
