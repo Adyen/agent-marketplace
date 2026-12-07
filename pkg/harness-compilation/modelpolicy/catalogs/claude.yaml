@@ -1,7 +1,7 @@
 schema: 1
 harness: claude
 evidence:
-  checked: "2026-10-19"
+  checked: "2026-12-07"
   refs:
     - https://code.claude.com/docs/en/sub-agents.md
     - https://code.claude.com/docs/en/skills.md
@@ -65,6 +65,14 @@ models:
       max: {effort: max}
   anthropic/claude-sonnet-5-5:
     model: claude-sonnet-5-5
+    reasoning:
+      low: {effort: low}
+      medium: {effort: medium}
+      high: {effort: high}
+      xhigh: {effort: xhigh}
+      max: {effort: max}
+  anthropic/claude-fable-5.2:
+    model: claude-fable-5-2
     reasoning:
       low: {effort: low}
       medium: {effort: medium}

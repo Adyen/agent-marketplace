@@ -381,3 +381,199 @@
   effort: low
   want_model: nemotron-3.5-super
   losses: [model.reasoning-omitted]
+
+- name: December claude claude-fable-5-2
+  source: factory
+  target: claude
+  model: claude-fable-5.2
+  effort: max
+  want_model: claude-fable-5-2
+  want_effort: max
+
+- name: December codex gpt-6.2-astra
+  source: claude
+  target: codex
+  model: openai/gpt-6.2-astra
+  effort: ultra
+  want_model: gpt-6.2-astra
+  want_effort: ultra
+
+- name: December codex gpt-6.2-sol
+  source: claude
+  target: codex
+  model: openai/gpt-6.2-sol
+  effort: ultra
+  want_model: gpt-6.2-sol
+  want_effort: ultra
+
+- name: December factory beam-1.0
+  source: claude
+  target: factory
+  model: reflection/beam-1.0
+  effort: medium
+  want_model: beam-1.0
+  want_effort: medium
+
+- name: December factory claude-fable-5.2
+  source: claude
+  target: factory
+  model: anthropic/claude-fable-5.2
+  effort: medium
+  want_model: claude-fable-5.2
+  want_effort: medium
+
+- name: December factory ergo-1.0
+  source: claude
+  target: factory
+  model: amazon/ergo-1.0
+  effort: medium
+  want_model: ergo-1.0
+  want_effort: medium
+
+- name: December factory gemini-4-argon
+  source: claude
+  target: factory
+  model: google/gemini-4-argon
+  effort: medium
+  want_model: gemini-4-argon
+  want_effort: medium
+
+- name: December factory gemini-4-carbon
+  source: claude
+  target: factory
+  model: google/gemini-4-carbon
+  effort: medium
+  want_model: gemini-4-carbon
+  want_effort: medium
+
+- name: December factory gemini-4-hydrogen
+  source: claude
+  target: factory
+  model: google/gemini-4-hydrogen
+  effort: medium
+  want_model: gemini-4-hydrogen
+  want_effort: medium
+
+- name: December factory gemini-4-neon
+  source: claude
+  target: factory
+  model: google/gemini-4-neon
+  effort: medium
+  want_model: gemini-4-neon
+  want_effort: medium
+
+- name: December factory gpt-6.1-terra
+  source: claude
+  target: factory
+  model: openai/gpt-6.1-terra
+  effort: medium
+  want_model: gpt-6.1-terra
+  want_effort: medium
+
+- name: December factory gpt-6.2-astra
+  source: claude
+  target: factory
+  model: openai/gpt-6.2-astra
+  effort: medium
+  want_model: gpt-6.2-astra
+  want_effort: medium
+
+- name: December factory gpt-6.2-astra-fast
+  source: claude
+  target: factory
+  model: openai/gpt-6.2-astra-fast
+  effort: medium
+  want_model: gpt-6.2-astra-fast
+  want_effort: medium
+
+- name: December factory gpt-6.2-astra-ultrafast
+  source: claude
+  target: factory
+  model: openai/gpt-6.2-astra-ultrafast
+  effort: medium
+  want_model: gpt-6.2-astra-ultrafast
+  want_effort: medium
+
+- name: December factory gpt-6.2-sol
+  source: claude
+  target: factory
+  model: openai/gpt-6.2-sol
+  effort: medium
+  want_model: gpt-6.2-sol
+  want_effort: medium
+
+- name: December factory gpt-6.2-sol-fast
+  source: claude
+  target: factory
+  model: openai/gpt-6.2-sol-fast
+  effort: medium
+  want_model: gpt-6.2-sol-fast
+  want_effort: medium
+
+- name: December factory gpt-6.2-sol-ultrafast
+  source: claude
+  target: factory
+  model: openai/gpt-6.2-sol-ultrafast
+  effort: medium
+  want_model: gpt-6.2-sol-ultrafast
+  want_effort: medium
+
+- name: December factory kimi-k3.1-pro
+  source: claude
+  target: factory
+  model: moonshot/kimi-k3.1-pro
+  effort: high
+  want_model: kimi-k3.1-pro
+  want_effort: high
+
+- name: December factory muse-spark-1.2
+  source: claude
+  target: factory
+  model: meta/muse-spark-1.2
+  effort: medium
+  want_model: muse-spark-1.2
+  want_effort: medium
+
+- name: December factory muse-spark-1.3
+  source: claude
+  target: factory
+  model: meta/muse-spark-1.3
+  effort: medium
+  want_model: muse-spark-1.3
+  want_effort: medium
+
+- name: December gemini gemma-4-26b-a4b-it
+  source: claude
+  target: gemini
+  model: google/gemma-4-26b-a4b-it
+  want_model: gemma-4-26b-a4b-it
+
+- name: December gemini gemma-4-31b-it
+  source: claude
+  target: gemini
+  model: google/gemma-4-31b-it
+  want_model: gemma-4-31b-it
+
+- name: December Fable preserves identity but drops Factory max
+  source: claude
+  target: factory
+  model: claude-fable-5-2
+  effort: max
+  want_model: claude-fable-5.2
+  losses: [model.reasoning-omitted]
+
+- name: December Kimi does not approximate unsupported medium
+  source: claude
+  target: factory
+  model: moonshot/kimi-k3.1-pro
+  effort: medium
+  want_model: kimi-k3.1-pro
+  losses: [model.reasoning-omitted]
+
+- name: December Factory ultrafast ID does not fall back to base Codex model
+  source: factory
+  target: codex
+  model: gpt-6.2-sol-ultrafast
+  effort: high
+  want_effort: high
+  losses: [model.unresolved]
