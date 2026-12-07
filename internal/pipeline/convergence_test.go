@@ -2,13 +2,17 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/cache"
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
 )
 
 func TestConvergenceStampCodecRoundTripAndCorruptRejection(t *testing.T) {
@@ -212,15 +216,49 @@ func TestConvergenceCheckAndUpdateUpstreamDetection(t *testing.T) {
 		t.Fatalf("logging env change unexpectedly invalidated convergence")
 	}
 
-	// Non-logging env var change MUST invalidate.
-	t.Setenv("CODEX_HOME", filepath.Join(root, "other-codex"))
-	if _, hit := CheckSyncConvergence(opts); hit {
-		t.Fatalf("CODEX_HOME change did not invalidate convergence")
+	// Non-logging env var changes (including OpenCode & Git common dir) MUST invalidate.
+	for _, kv := range [][2]string{
+		{"CODEX_HOME", filepath.Join(root, "other-codex")},
+		{"OPENCODE_CONFIG_DIR", filepath.Join(root, "other-opencode")},
+		{"OPENCODE_CONFIG", filepath.Join(root, "other-opencode.json")},
+		{"GIT_COMMON_DIR", filepath.Join(root, "other-common-git")},
+	} {
+		orig, had := os.LookupEnv(kv[0])
+		t.Setenv(kv[0], kv[1])
+		if _, hit := CheckSyncConvergence(opts); hit {
+			t.Fatalf("%s change did not invalidate convergence", kv[0])
+		}
+		if had {
+			_ = os.Setenv(kv[0], orig)
+		} else {
+			_ = os.Unsetenv(kv[0])
+		}
 	}
-	t.Setenv("CODEX_HOME", "")
-	// Restore original env by updating stamp env hash for the upstream push test.
+	// Restore original env by updating stamp env hash for remaining checks.
 	stamp.EnvHash = currentEnvFingerprint()
 	if err := os.WriteFile(stampPath, encodeConvergenceStamp(stamp), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Insecure stamp file permissions MUST fail closed.
+	if err := os.Chmod(stampPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, hit := CheckSyncConvergence(opts); hit {
+		t.Fatalf("CheckSyncConvergence accepted world-readable 0644 stamp file")
+	}
+	if err := os.Chmod(stampPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Insecure stamp directory permissions MUST fail closed.
+	if err := os.Chmod(filepath.Dir(stampPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, hit := CheckSyncConvergence(opts); hit {
+		t.Fatalf("CheckSyncConvergence accepted 0755 stamp directory")
+	}
+	if err := os.Chmod(filepath.Dir(stampPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -233,5 +271,65 @@ func TestConvergenceCheckAndUpdateUpstreamDetection(t *testing.T) {
 	runGit(work, "push", bare, "main")
 	if _, hit := CheckUpdateConvergence(context.Background(), opts, nil); hit {
 		t.Fatalf("CheckUpdateConvergence hit after upstream commit was pushed")
+	}
+}
+
+func TestSaveSyncConvergenceRejectsUnlockedRegistryAndPreStateDrift(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	repo := filepath.Join(root, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+	ws, err := WorkspaceForRoots(repo, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stampPath, err := convergenceStampPath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(repo, ".agents", "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("apiVersion: agent-marketplace/v4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// H1: An unlocked registry (present in MergedCfg.Registries without
+	// matching LockMetadata) must refuse to write a convergence stamp.
+	SaveSyncConvergence(ConvergenceSaveInput{
+		Workspace: ws,
+		Version:   "test",
+		DepTxnDir: filepath.Join(home, ".local", "state", "agent-marketplace"),
+		SyncResult: SyncResult{
+			ResolveResult: ResolveResult{
+				MergedCfg: &config.Config{
+					Registries: []config.RegistryEntry{
+						{URL: "https://example.invalid/locked.git", Ref: "main"},
+						{URL: "https://example.invalid/unlocked-org.git", Ref: "main"},
+					},
+				},
+				Resolved: make([]resolver.ResolvedArtifact, 1),
+			},
+			Report: &materialize.Report{},
+		},
+		LockMetadata: []LockMetadata{
+			{URL: "https://example.invalid/locked", Ref: "main", Commit: "sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		},
+	})
+	if _, err := os.Lstat(stampPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected unlocked registry to refuse saving stamp, got err=%v", err)
+	}
+
+	// M1: Concurrent pre-state edit during sync must refuse to write a stamp.
+	preState := CaptureConvergencePreState(ws)
+	if err := os.WriteFile(cfgPath, []byte("apiVersion: agent-marketplace/v4\n# edited mid-sync\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verifyWatches(preState) {
+		t.Fatalf("expected preState verification to detect mid-sync config edit")
 	}
 }

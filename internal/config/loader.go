@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/processstart"
 )
@@ -51,6 +53,12 @@ func probeGitRootLocal(dir, markerRoot string) (string, bool, bool) {
 	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" || os.Getenv("GIT_CEILING_DIRECTORIES") != "" {
 		return "", false, false
 	}
+	// If dir traverses a symlink, fall back to git rev-parse so symlinked
+	// directories into another repo resolve identically to git.
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil || filepath.Clean(resolvedDir) != filepath.Clean(dir) {
+		return "", false, false
+	}
 	if markerRoot == "" {
 		// No .git marker in any ancestor. If dir is not inside a bare repo
 		// (no HEAD file), it cannot be inside a Git worktree.
@@ -67,6 +75,18 @@ func probeGitRootLocal(dir, markerRoot string) (string, bool, bool) {
 	info, err := os.Lstat(gitDir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", false, false
+	}
+	// Require ownership by the current effective UID on Unix so git's
+	// safe.directory check is never bypassed for foreign-owned repos.
+	if runtime.GOOS != "windows" {
+		id, idErr := fsboundary.FileInfoIdentity(info)
+		if idErr != nil {
+			return "", false, false
+		}
+		euid := os.Geteuid()
+		if euid < 0 || uint64(euid) != uint64(id.UID) {
+			return "", false, false
+		}
 	}
 	if objInfo, err := os.Lstat(filepath.Join(gitDir, "objects")); err != nil || !objInfo.IsDir() {
 		return "", false, false
@@ -97,10 +117,19 @@ func probeGitRootLocal(dir, markerRoot string) (string, bool, bool) {
 	}
 	if cfgBytes, err := os.ReadFile(filepath.Join(gitDir, "config")); err == nil {
 		lower := strings.ToLower(string(cfgBytes))
-		if strings.Contains(lower, "bare") || strings.Contains(lower, "worktree") {
-			// Fall back to git rev-parse when bare=true or core.worktree might override.
-			if strings.Contains(lower, "bare = true") || strings.Contains(lower, "bare=true") || strings.Contains(lower, "worktree") {
-				return "", false, false
+		if strings.Contains(lower, "[include") || strings.Contains(lower, "worktree") {
+			return "", false, false
+		}
+		for _, line := range strings.Split(lower, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "bare") {
+				rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "bare"))
+				if rest == "" || strings.HasPrefix(rest, "=") {
+					val := strings.TrimSpace(strings.TrimPrefix(rest, "="))
+					if val != "false" && val != "0" && val != "no" && val != "off" {
+						return "", false, false
+					}
+				}
 			}
 		}
 	}

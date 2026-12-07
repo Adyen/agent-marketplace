@@ -145,7 +145,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 			Version:             version,
 			DepTxnDir:           depTxnDir,
 			RequireGlobalConfig: !offline && !locked,
-			AllowMachineBackup:  noBackup || locked,
+			AllowMachineBackup:  noBackup,
 		}); hit {
 			style := newSyncOutputStyle(out)
 			return writeSyncSummary(out, style, 0, 0, 0, 0)
@@ -217,6 +217,10 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 		MarketplaceRevocationPolicy:           marketplacePolicy,
 		MarketplaceLockEvidenceStrict:         locked,
 		MarketplaceReportArchiveEvidenceDrift: !locked && !offline,
+	}
+	var convPreState []pipeline.ConvergenceWatch
+	if !locked && !offline && syncFastPathAllowed(ctx) {
+		convPreState = pipeline.CaptureConvergencePreState(ws)
 	}
 	syncResult := pipeline.Sync(ctx, resolveOpts)
 	syncResult.Warnings = append(lockWarnings, syncResult.Warnings...)
@@ -442,12 +446,13 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	}
 
 	if len(errs) == 0 {
-		if syncFastPathAllowed(ctx) {
+		if !locked && !offline && syncFastPathAllowed(ctx) {
 			pipeline.SaveSyncConvergence(pipeline.ConvergenceSaveInput{
 				Workspace:           ws,
 				Version:             version,
 				DepTxnDir:           depTxnDir,
-				GlobalConfigEnsured: !offline && !locked,
+				GlobalConfigEnsured: true,
+				PreState:            convPreState,
 				SyncResult:          syncResult,
 				LockMetadata:        lockMetadata,
 			})

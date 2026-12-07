@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/processstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -112,16 +113,25 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 				return fmt.Errorf("query git object format: %w", err)
 			}
 		}
-		// A fresh --mirror clone already fetched every remote branch ref; skip
-		// a redundant immediate second fetch when ref resolves directly there.
+		// A fresh --mirror clone already fetched every remote ref; skip a
+		// redundant immediate second fetch when ref resolves unambiguously as
+		// a branch (and no same-named tag exists, since git prefers tags).
 		if justCloned && !strings.HasPrefix(ref, "refs/") {
-			if localHex, ok := resolveLocalGitDirRefCommit(store, "refs/heads/"+ref); ok {
-				oid, err = ParseGitOID(format + ":" + localHex)
-				return err
+			_, hasTag := resolveLocalGitDirRefCommit(store, "refs/tags/"+ref)
+			if !hasTag {
+				if _, revErr := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", "refs/tags/"+ref); revErr == nil {
+					hasTag = true
+				}
 			}
-			if raw, revErr := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", "refs/heads/"+ref+"^{commit}"); revErr == nil && raw != "" {
-				oid, err = ParseGitOID(format + ":" + raw)
-				return err
+			if !hasTag {
+				if localHex, ok := resolveLocalGitDirRefCommit(store, "refs/heads/"+ref); ok {
+					oid, err = ParseGitOID(format + ":" + localHex)
+					return err
+				}
+				if raw, revErr := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", "refs/heads/"+ref+"^{commit}"); revErr == nil && raw != "" {
+					oid, err = ParseGitOID(format + ":" + raw)
+					return err
+				}
 			}
 		}
 		const resolvedRef = "refs/agent-marketplace/resolved"
@@ -194,8 +204,27 @@ func lsRemoteMatchesCommitOID(ctx context.Context, fetchURL, ref, wantHex string
 	} else {
 		patterns = []string{"refs/heads/" + ref, "refs/tags/" + ref, "refs/tags/" + ref + "^{}"}
 	}
-	args := append([]string{"ls-remote", "--", fetchURL}, patterns...)
-	output, err := exactGitBytesWithContext(ctx, "", args...)
+	env, _, err := gitAuthEnvironment(ctx, "", gitEnv(), fetchURL)
+	if err != nil {
+		return false, false
+	}
+	env, publicSource, err := gitCredentialEnvironment(env, fetchURL)
+	if err != nil {
+		return false, false
+	}
+	cmdArgs := []string{
+		"-c", "protocol.ext.allow=never",
+		"-c", "protocol.remote.allow=never",
+		"-c", "protocol.file.allow=always",
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null",
+		"ls-remote", "--", publicSource,
+	}
+	cmdArgs = append(cmdArgs, patterns...)
+	cmd := processstart.Detached(ctx, "git", cmdArgs...)
+	cmd.Dir = os.TempDir()
+	cmd.Env = env
+	output, err := cmd.Output()
 	if err != nil {
 		return false, false
 	}

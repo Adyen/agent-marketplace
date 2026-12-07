@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -168,5 +169,70 @@ func TestResolveExactGitRefWithHintContext(t *testing.T) {
 	}
 	if gotFetch := count("fetch") - beforeFetch; gotFetch == 0 {
 		t.Fatalf("expected fallback fetch on changed ref")
+	}
+}
+
+func TestResolveExactGitRefFreshClonePrefersTagLikeGit(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	bare := filepath.Join(root, "origin.git")
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+
+	runGit := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_GLOBAL="+os.DevNull,
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(work, "init", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(work, "add", ".")
+	runGit(work, "-c", "commit.gpgsign=false", "commit", "-m", "v1")
+	runGit(work, "tag", "v2")
+	tagCommit := runGit(work, "rev-parse", "HEAD")
+
+	// Also create a branch named "v2" pointing to a different commit.
+	runGit(work, "checkout", "-b", "v2")
+	if err := os.WriteFile(filepath.Join(work, "f.txt"), []byte("branch-v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(work, "add", ".")
+	runGit(work, "-c", "commit.gpgsign=false", "commit", "-m", "branch v2")
+	branchCommit := runGit(work, "rev-parse", "HEAD")
+	if branchCommit == tagCommit {
+		t.Fatal("expected distinct branch and tag commits")
+	}
+	runGit(root, "clone", "--bare", work, bare)
+
+	fetchURL := "file://" + filepath.ToSlash(bare)
+	first, err := ResolveExactGitRefWithContext(context.Background(), fetchURL, fetchURL, "v2")
+	if err != nil {
+		t.Fatalf("first ResolveExactGitRefWithContext: %v", err)
+	}
+	second, err := ResolveExactGitRefWithContext(context.Background(), fetchURL, fetchURL, "v2")
+	if err != nil {
+		t.Fatalf("second ResolveExactGitRefWithContext: %v", err)
+	}
+	if first.String() != second.String() {
+		t.Fatalf("fresh clone resolved %s, subsequent fetch resolved %s", first, second)
 	}
 }

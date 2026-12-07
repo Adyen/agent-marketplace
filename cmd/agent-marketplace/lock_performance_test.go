@@ -202,6 +202,21 @@ func testSyncWarmLockVerifiesSnapshotOnce(t *testing.T, alias bool) {
 	}
 	lockPath := filepath.Join(repo, ".agents", "lock.yaml")
 	before, _ := readLifecycleLock(t, lockPath)
+	// Append a benign comment to each snapshot's .git/config so this test
+	// exercises the full warm git ls-tree + ingest path (bypassing both the
+	// convergence stamp and the canonical local tree reader) and proves each
+	// runs exactly once.
+	snapsDir := filepath.Join(cache.CacheDir(), "exact-git", "snapshots")
+	if entries, readErr := os.ReadDir(snapsDir); readErr == nil {
+		for _, e := range entries {
+			cfgPath := filepath.Join(snapsDir, e.Name(), ".git", "config")
+			if raw, cfgErr := os.ReadFile(cfgPath); cfgErr == nil {
+				if err := os.WriteFile(cfgPath, append(raw, []byte("# warm-verify-once\n")...), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
 	bin := instrumentSyncGit(t, "printf '%s\\n' \"$*\" >> \"$AM_TEST_GIT_LOG\"\n")
 	log := filepath.Join(bin, "invocations")
 	ingestLog := filepath.Join(bin, "sync.log")
@@ -219,11 +234,11 @@ func testSyncWarmLockVerifiesSnapshotOnce(t *testing.T, alias bool) {
 		t.Fatal("warm sync rewrote lock")
 	}
 	calls, err := os.ReadFile(log)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		t.Fatal(err)
 	}
-	if count := strings.Count(string(calls), "ls-tree"); count > 1 {
-		t.Errorf("warm sync verified the tracked tree %d times, want at most once\n%s", count, calls)
+	if count := strings.Count(string(calls), "ls-tree"); count != 1 {
+		t.Errorf("warm sync verified the tracked tree %d times, want once\n%s", count, calls)
 	}
 	if strings.Contains(string(calls), "fetch") || strings.Contains(string(calls), "clone") {
 		t.Errorf("warm sync accessed its origin:\n%s", calls)
@@ -232,8 +247,8 @@ func testSyncWarmLockVerifiesSnapshotOnce(t *testing.T, alias bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := strings.Count(string(ingests), `"msg":"harness ingest start"`); count > 1 {
-		t.Errorf("warm sync ingested the source %d times, want at most once", count)
+	if count := strings.Count(string(ingests), `"msg":"harness ingest start"`); count != 1 {
+		t.Errorf("warm sync ingested the source %d times, want once", count)
 	}
 	listing, err := executeCommand("list")
 	if err != nil || strings.Contains(listing, "out of sync") || !strings.Contains(listing, "review") {

@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,6 +78,7 @@ type ConvergenceSaveInput struct {
 	Version             string
 	DepTxnDir           string
 	GlobalConfigEnsured bool
+	PreState            []ConvergenceWatch
 	SyncResult          SyncResult
 	LockMetadata        []LockMetadata
 }
@@ -93,9 +93,97 @@ type ConvergenceCheckOptions struct {
 }
 
 func convergenceStampPath(ws Workspace) (string, error) {
-	key := sha256.Sum256([]byte(ws.RepoRoot() + "\x00" + ws.LocalConfigDir() + "\x00" + os.Getenv("HOME") + "\x00" + os.Getenv("XDG_CACHE_HOME") + "\x00" + os.Getenv("XDG_STATE_HOME")))
-	dir := filepath.Join(os.TempDir(), "agent-marketplace-convergence-"+strconv.Itoa(os.Geteuid()))
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", errors.New("resolve user home directory")
+	}
+	key := sha256.Sum256([]byte(ws.RepoRoot() + "\x00" + ws.LocalConfigDir() + "\x00" + os.Getenv("XDG_CACHE_HOME") + "\x00" + os.Getenv("XDG_STATE_HOME")))
+	dir := filepath.Join(home, ".agent-marketplace", "convergence")
 	return filepath.Join(dir, hex.EncodeToString(key[:])+".bin"), nil
+}
+
+func checkPrivateOwner(info fs.FileInfo) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	id, err := fsboundary.FileInfoIdentity(info)
+	if err != nil {
+		return false
+	}
+	euid := os.Geteuid()
+	return euid >= 0 && uint64(euid) == uint64(id.UID)
+}
+
+func verifyPrivateConvergenceDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	if info.Mode().Perm() != 0o700 {
+		return false
+	}
+	return checkPrivateOwner(info)
+}
+
+func readPrivateConvergenceFile(path string) ([]byte, bool) {
+	if !verifyPrivateConvergenceDir(filepath.Dir(path)) {
+		return nil, false
+	}
+	linfo, err := os.Lstat(path)
+	if err != nil || !linfo.Mode().IsRegular() {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxConvergenceSize {
+		return nil, false
+	}
+	if info.Mode().Perm() != 0o600 || !checkPrivateOwner(info) {
+		return nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxConvergenceSize+1))
+	if err != nil || len(raw) == 0 || len(raw) > maxConvergenceSize {
+		return nil, false
+	}
+	return raw, true
+}
+
+// CaptureConvergencePreState snapshots the workspace's primary config, lock,
+// and coordination paths before a sync or update runs so SaveSyncConvergence
+// refuses to persist a stamp if any input changed concurrently during execution.
+func CaptureConvergencePreState(ws Workspace) []ConvergenceWatch {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	repoRoot := ws.RepoRoot()
+	localDir := ws.LocalConfigDir()
+	var paths []string
+	addLock := func(cfgPath string) {
+		if cfgPath == "" {
+			return
+		}
+		paths = append(paths, cfgPath)
+		if lp, lErr := lockfile.PathForConfig(cfgPath); lErr == nil {
+			paths = append(paths, lp)
+		}
+	}
+	addLock(config.OrganizationConfigPath())
+	addLock(filepath.Join(homeDir, ".agents", "config.yaml"))
+	addLock(config.ProjectConfigPath(repoRoot))
+	addLock(filepath.Join(localDir, ".agents", "config.local.yaml"))
+	paths = append(paths, filepath.Join(localDir, ".gitignore"))
+	watches := make([]ConvergenceWatch, 0, len(paths))
+	for _, p := range paths {
+		if w, ok := statWatch(p); ok {
+			watches = append(watches, w)
+		}
+	}
+	return watches
 }
 
 func currentBinaryFingerprint() (string, fsboundary.Identity, bool) {
@@ -122,9 +210,15 @@ func currentEnvFingerprint() [32]byte {
 		"XDG_CONFIG_HOME",
 		"CODEX_HOME",
 		"CLAUDE_CONFIG_DIR",
+		"OPENCODE_CONFIG",
+		"OPENCODE_CONFIG_DIR",
 		"GIT_DIR",
+		"GIT_COMMON_DIR",
 		"GIT_WORK_TREE",
 		"GIT_CEILING_DIRECTORIES",
+		"GIT_CONFIG_SYSTEM",
+		"GIT_CONFIG_NOSYSTEM",
+		"GIT_ASKPASS",
 	}
 	var pairs []string
 	for _, k := range keys {
@@ -204,8 +298,8 @@ func CheckSyncConvergence(opts ConvergenceCheckOptions) (*ConvergenceStamp, bool
 	if err != nil {
 		return nil, false
 	}
-	raw, err := os.ReadFile(stampPath)
-	if err != nil || len(raw) == 0 || len(raw) > maxConvergenceSize {
+	raw, ok := readPrivateConvergenceFile(stampPath)
+	if !ok {
 		return nil, false
 	}
 	stamp, ok := decodeConvergenceStamp(raw)
@@ -410,11 +504,17 @@ func SaveSyncConvergence(input ConvergenceSaveInput) {
 		addPath(p)
 	}
 
+	// Reject saving if any pre-sync input changed concurrently while syncing.
+	if len(input.PreState) > 0 && !verifyWatches(input.PreState) {
+		return
+	}
+
 	// 2. Materialization manifests and ownership state directory.
 	addPath(filepath.Join(repoRoot, ".agents", "materialization-manifest.yaml"))
 	addPath(filepath.Join(homeDir, ".agents", "materialization-manifest.yaml"))
+	addPath(filepath.Join(homeDir, ".agent-marketplace", "materialization-manifest.yaml"))
 	stateHome := os.Getenv("XDG_STATE_HOME")
-	if stateHome == "" {
+	if !filepath.IsAbs(stateHome) {
 		stateHome = filepath.Join(homeDir, ".local", "state")
 	}
 	ownershipDir := filepath.Join(stateHome, "agent-marketplace", "ownership")
@@ -438,6 +538,17 @@ func SaveSyncConvergence(input ConvergenceSaveInput) {
 			canonical = config.NormalizeGitURL(reg.URL)
 		}
 		fetchByKey[canonical+"\x00"+reg.Ref] = reg.URL
+	}
+	lockedKeys := make(map[string]struct{}, len(input.LockMetadata))
+	for _, meta := range input.LockMetadata {
+		lockedKeys[meta.URL+"\x00"+meta.Ref] = struct{}{}
+	}
+	// Every configured registry must be backed by an exact lock (reject unlocked
+	// mutable sources such as organization Git sources without an org lock).
+	for key := range fetchByKey {
+		if _, ok := lockedKeys[key]; !ok {
+			return
+		}
 	}
 	seenRefs := make(map[string]struct{}, len(input.LockMetadata))
 	var lockedRefs []ConvergenceGitRef
@@ -494,6 +605,48 @@ func SaveSyncConvergence(input ConvergenceSaveInput) {
 	cleanRepoRoot := filepath.Clean(repoRoot)
 	cleanHomeDir := filepath.Clean(homeDir)
 	seenCacheTrees := make(map[string]struct{})
+	watchLinkOrTree := func(p string) bool {
+		info, stErr := os.Lstat(p)
+		if errors.Is(stErr, fs.ErrNotExist) {
+			addPath(p)
+			return true
+		}
+		if stErr != nil {
+			return false
+		}
+		addPath(p)
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, linkErr := os.Readlink(p)
+			if linkErr != nil {
+				return false
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(p), target)
+			}
+			target = filepath.Clean(target)
+			if _, done := seenCacheTrees[target]; !done {
+				seenCacheTrees[target] = struct{}{}
+				if tInfo, tErr := os.Lstat(target); tErr == nil && tInfo.IsDir() {
+					if !walkTree(target, false) {
+						return false
+					}
+				} else {
+					addPath(target)
+				}
+			}
+		} else if info.IsDir() {
+			if !walkTree(p, false) {
+				return false
+			}
+		}
+		return true
+	}
+	isMachineRoot := func(dir string) bool {
+		if rel, err := filepath.Rel(cleanRepoRoot, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+		return true
+	}
 	for _, tr := range sr.Report.TargetReports() {
 		outDir := filepath.Clean(tr.OutDir)
 		if outDir == "" {
@@ -508,6 +661,34 @@ func SaveSyncConvergence(input ConvergenceSaveInput) {
 			}
 			continue
 		}
+		if isMachineRoot(outDir) {
+			// Avoid walking unrelated user session/project trees under
+			// machine harness homes (~/.claude, ~/.factory, $CODEX_HOME).
+			// Watch the root dir, managed resource subdirectories, and exact
+			// written/skipped entries.
+			addPath(outDir)
+			for _, sub := range []string{"skills", "commands", "agents", "rules"} {
+				subPath := filepath.Join(outDir, sub)
+				if info, stErr := os.Lstat(subPath); stErr == nil && info.IsDir() {
+					if !walkTree(subPath, false) {
+						return
+					}
+				} else {
+					addPath(subPath)
+				}
+			}
+			for _, name := range tr.Written {
+				if !watchLinkOrTree(filepath.Join(outDir, name)) {
+					return
+				}
+			}
+			for _, name := range tr.Skipped {
+				if !watchLinkOrTree(filepath.Join(outDir, name)) {
+					return
+				}
+			}
+			continue
+		}
 		addPath(outDir)
 		entries, readErr := os.ReadDir(outDir)
 		if errors.Is(readErr, fs.ErrNotExist) {
@@ -517,32 +698,8 @@ func SaveSyncConvergence(input ConvergenceSaveInput) {
 			return
 		}
 		for _, entry := range entries {
-			entryPath := filepath.Join(outDir, entry.Name())
-			addPath(entryPath)
-			typ := entry.Type()
-			if typ&os.ModeSymlink != 0 {
-				target, linkErr := os.Readlink(entryPath)
-				if linkErr != nil {
-					return
-				}
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(outDir, target)
-				}
-				target = filepath.Clean(target)
-				if _, done := seenCacheTrees[target]; !done {
-					seenCacheTrees[target] = struct{}{}
-					if info, stErr := os.Lstat(target); stErr == nil && info.IsDir() {
-						if !walkTree(target, false) {
-							return
-						}
-					} else {
-						addPath(target)
-					}
-				}
-			} else if typ.IsDir() {
-				if !walkTree(entryPath, false) {
-					return
-				}
+			if !watchLinkOrTree(filepath.Join(outDir, entry.Name())) {
+				return
 			}
 		}
 	}
@@ -587,11 +744,19 @@ func SaveSyncConvergence(input ConvergenceSaveInput) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
+	if !verifyPrivateConvergenceDir(dir) {
+		return
+	}
 	tmp, err := os.CreateTemp(dir, ".conv-*")
 	if err != nil {
 		return
 	}
 	tmpName := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
 	_, wErr := tmp.Write(encoded)
 	cErr := tmp.Close()
 	if wErr != nil || cErr != nil {

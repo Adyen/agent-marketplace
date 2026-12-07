@@ -84,7 +84,7 @@ func runUpdate(ctx context.Context, out io.Writer, bump, verbose, dryRun, includ
 			Version:             version,
 			DepTxnDir:           depTxnDir,
 			RequireGlobalConfig: false,
-			AllowMachineBackup:  true,
+			AllowMachineBackup:  false,
 		}, selected); hit {
 			return writeUpdateOutput(out, &pipeline.UpdateResult{UpdatedRegistries: stamp.RegistryCount}, false, verbose)
 		}
@@ -149,6 +149,10 @@ func runUpdate(ctx context.Context, out io.Writer, bump, verbose, dryRun, includ
 	if localDir != "" && localDir != repoRoot {
 		opts.LocalConfigDir = localDir
 	}
+	var convPreState []pipeline.ConvergenceWatch
+	if !dryRun && syncFastPathAllowed(ctx) {
+		convPreState = pipeline.CaptureConvergencePreState(ws)
+	}
 	result, updateErr := pipeline.Update(ctx, opts)
 	var committed *pipeline.DependencyCommittedSyncError
 	publishedSyncFailure := errors.As(updateErr, &committed)
@@ -197,6 +201,7 @@ func runUpdate(ctx context.Context, out io.Writer, bump, verbose, dryRun, includ
 			Workspace:    ws,
 			Version:      version,
 			DepTxnDir:    depTxnDir,
+			PreState:     convPreState,
 			SyncResult:   *result.SyncResult,
 			LockMetadata: result.SyncResult.LockMetadata,
 		})
