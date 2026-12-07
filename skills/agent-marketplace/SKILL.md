@@ -2,17 +2,21 @@
 name: agent-marketplace
 description: >
   How to use the agent-marketplace CLI to install shared AI agent resources
-  from Git, directory, or hosted Marketplace sources and materialize them into
-  native harness layouts. Use when setting up a repo, writing
-  `.agents/config.yaml`, installing/removing skills, commands, subagents,
-  hooks, MCP servers, or collections, checking sync drift, updating locks,
-  preparing pre-upgrade configuration conversion, or repairing shared harness
-  config ownership.
+  and desktop target-profile packages (such as Herdr App mods, layouts, themes,
+  icons, or shortcuts) from Git, directory, or hosted Marketplace sources. Use
+  when setting up a repo, writing `.agents/config.yaml` or
+  `~/.agents/config.yaml`, installing/removing skills, commands, subagents,
+  hooks, MCP servers, collections, or Herdr mods, approving, enabling,
+  verifying, or retiring target profiles, checking sync drift, updating locks,
+  preparing pre-upgrade configuration conversion, or repairing shared config
+  ownership.
 metadata:
   tags:
     - cli
     - skills
     - setup
+    - target-profiles
+    - herdr-app
 ---
 
 # agent-marketplace
@@ -226,6 +230,8 @@ agent-marketplace update [--scope S] [--registry URL]   # advance Git locks, the
 agent-marketplace lock [--check|--upgrade] [--scope S]
 agent-marketplace doctor [--repair [--yes]]
 agent-marketplace gc --dry-run         # cache cleanup sees only the current repo
+agent-marketplace target list|show|approve|enable|disable|verify|retire
+agent-marketplace target dry-run|pack  # validate/pack target packages (see target-package-authoring)
 agent-marketplace backup create|list|restore --target <harness>
 agent-marketplace deinit               # remove managed artifacts and cache
 ```
@@ -253,6 +259,18 @@ previews exact adoption matches, evidence-backed orphans, and value conflicts.
 `--yes` adopts byte-identical matches only; removing an orphan or replacing a
 conflict always needs an interactive per-entry confirmation. Off a terminal,
 `--repair` without `--yes` only previews.
+
+## Target profiles (desktop app extensions)
+
+For installing, adopting, approving, enabling, verifying, retiring, or
+troubleshooting target-profile packages — such as **Herdr App (`herdr-app`)
+mods, layouts, themes, icons, or shortcuts**, or migrating existing
+`hp.py`/`herdr-plugins` mods and clearing unmanaged collisions — read
+[`references/target-profiles.md`](references/target-profiles.md).
+
+For creating, splitting, validating, or packing new target packages (or
+authoring a custom `target-profile/v1` YAML), use the
+**`target-package-authoring`** skill instead.
 
 ## Hosted Marketplaces
 

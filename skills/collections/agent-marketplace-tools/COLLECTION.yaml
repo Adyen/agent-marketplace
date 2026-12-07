@@ -9,3 +9,5 @@ resources:
     name: agent-marketplace-development
   - kind: skill
     name: registry-authoring
+  - kind: skill
+    name: target-package-authoring
