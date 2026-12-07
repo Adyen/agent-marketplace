@@ -577,3 +577,87 @@
   effort: high
   want_effort: high
   losses: [model.unresolved]
+
+- name: December devin claude-fable-5.2
+  source: claude
+  target: devin
+  model: claude-fable-5-2
+  effort: high
+  want_model: claude-fable-5-2-high
+
+- name: December devin gpt-6.2-astra
+  source: codex
+  target: devin
+  model: gpt-6.2-astra
+  effort: medium
+  want_model: gpt-6-2-astra-medium
+
+- name: December devin gpt-6.2-sol
+  source: codex
+  target: devin
+  model: gpt-6.2-sol
+  effort: xhigh
+  want_model: gpt-6-2-sol-xhigh
+
+- name: December devin gpt-6.1-terra
+  source: codex
+  target: devin
+  model: gpt-6.1-terra
+  effort: max
+  want_model: gpt-6-1-terra-max
+
+- name: December devin gemini-4-carbon
+  source: factory
+  target: devin
+  model: gemini-4-carbon
+  effort: medium
+  want_model: gemini-4-carbon-medium
+
+- name: December devin gemini-4-hydrogen
+  source: factory
+  target: devin
+  model: gemini-4-hydrogen
+  effort: high
+  want_model: gemini-4-hydrogen-high
+
+- name: December devin gemini-4-neon
+  source: factory
+  target: devin
+  model: gemini-4-neon
+  effort: high
+  want_model: gemini-4-neon-high
+
+- name: December devin kimi-k3.1-pro
+  source: factory
+  target: devin
+  model: kimi-k3.1-pro
+  effort: high
+  want_model: kimi-k3-1-pro-high
+
+- name: December devin swe-2.1
+  source: claude
+  target: devin
+  model: cognition/swe-2.1
+  effort: max
+  want_model: swe-2-1-max
+
+- name: December Devin uses the model family slug without explicit effort
+  source: codex
+  target: devin
+  model: gpt-6.2-astra
+  want_model: gpt-6.2-astra
+
+- name: December Devin omits unlisted Fable max without replacing the model
+  source: claude
+  target: devin
+  model: claude-fable-5-2
+  effort: max
+  want_model: claude-fable-5.2
+  losses: [model.reasoning-omitted]
+
+- name: December Devin Sol xhigh converts back to Codex
+  source: devin
+  target: codex
+  model: gpt-6-2-sol-xhigh
+  want_model: gpt-6.2-sol
+  want_effort: xhigh
