@@ -178,6 +178,7 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
             { text: 'Resource prerequisites', link: `${docsPath}reference/resource-prerequisites` },
             { text: 'Collections', link: `${docsPath}reference/collections` },
             { text: 'Plugin support', link: `${docsPath}reference/plugin-support` },
+            { text: 'Target profiles', link: `${docsPath}reference/target-profiles` },
             { text: 'Hook and tool names', link: `${docsPath}reference/hook-and-tool-names` }
           ]
         },
@@ -215,7 +216,8 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
             { text: 'Native harness materialization', link: `${docsPath}explanation/native-harness-materialization` },
             { text: 'Reproducibility and lockfiles', link: `${docsPath}explanation/reproducibility-and-lockfiles` },
             { text: 'How upstream changes reach consumers', link: `${docsPath}explanation/how-upstream-changes-reach-consumers` },
-            { text: 'Shared configuration ownership', link: `${docsPath}explanation/shared-configuration-ownership` }
+            { text: 'Shared configuration ownership', link: `${docsPath}explanation/shared-configuration-ownership` },
+            { text: 'Target profiles', link: `${docsPath}explanation/target-profiles` }
           ]
         },
         {

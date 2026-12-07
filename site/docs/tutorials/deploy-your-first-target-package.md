@@ -1,25 +1,31 @@
 # Deploy your first target package
 
-This tutorial selects a target-profile package from a local directory, deploys it through the normal place-target lifecycle, and verifies the installed generation. The package is not sent through harness compilation. The same package layout works in a Git source; Git is pinned to an exact commit by the v2 acquisition lock.
+In this tutorial, you create a small local Herdr App mod, select it in your user configuration, approve your local Herdr App folder interactively, enable the target, sync and verify the package, and retire the installation cleanly.
 
 ## Before you begin
 
 You need:
 
-- `agent-marketplace` on your `PATH`;
-- an existing v4 user configuration at `~/.agents/config.yaml`;
-- the target application's supported host executable on your `PATH`; and
-- the Herdr App target directory. Create `~/.config/herdr-app` on macOS. On Linux, create `$XDG_CONFIG_HOME/herdr-app` when `XDG_CONFIG_HOME` is absolute, or `~/.config/herdr-app` otherwise.
+- `agent-marketplace` on your `PATH`, on macOS or Linux. See [Install](../install.md).
+- An existing v4 user configuration at `~/.agents/config.yaml`.
+- The `herdr-app` executable on your `PATH`.
+- An existing Herdr App configuration directory: `~/.config/herdr-app` on macOS, or `$XDG_CONFIG_HOME/herdr-app` on Linux (falling back to `~/.config/herdr-app` when `XDG_CONFIG_HOME` is unset).
 
-The example uses the built-in `herdr-app` profile. A package for another target also needs that target's profile file and must select `target-profile/<target-id>`.
-If the macOS default goes through a symlink, such as a symlinked `~/.config`, approval refuses it with `target.approval.root-alias`. Set `HERDR_APP_HOME` to the absolute, canonical path of the existing target directory instead. That path must be strictly below your canonical home or XDG config directory. If it is outside both, it cannot be approved. Keep `HERDR_APP_HOME` set for the remaining steps if you use it.
-
-## 1. Create a package source
-
-Create the package sidecar and payload:
+Confirm the CLI is ready and create the Herdr App directory if it does not exist yet:
 
 ```bash
-SOURCE="$(pwd)/target-packages"
+agent-marketplace --version
+mkdir -p ~/.config/herdr-app
+```
+
+If `~/.config` is a symlink on your machine, approval refuses it with `target.approval.root-alias`. Set `HERDR_APP_HOME` to the canonical path of the target directory (strictly below your canonical home or XDG config directory) and keep it set for the remaining steps.
+
+## 1. Create a local package source
+
+Create a temporary package directory with an `agent-marketplace.yaml` sidecar and a `payload/` folder:
+
+```bash
+SOURCE="$(mktemp -d)"
 mkdir -p "$SOURCE/packages/herdr-app/mod/night-light/payload"
 cat > "$SOURCE/packages/herdr-app/mod/night-light/agent-marketplace.yaml" <<'EOF'
 target_id: herdr-app
@@ -32,15 +38,16 @@ EOF
 cat > "$SOURCE/packages/herdr-app/mod/night-light/payload/guide.md" <<'EOF'
 # Night light
 
-The night-light package is installed by agent-marketplace.
+Installed by agent-marketplace.
 EOF
+printf '%s\n' "$SOURCE"
 ```
 
-The sidecar's `kind` uses the structured form `herdr-app/mod`. User-facing v4 locators use the display form `herdr-app.mod`.
+Note the printed path for Step 2. Notice that the sidecar's `kind` uses the slash form (`herdr-app/mod`), while user-facing configuration locators use the dot form (`herdr-app.mod`).
 
-## 2. Select the local package
+## 2. Select the package in user configuration
 
-Merge only these entries into the existing `sources:` and `resources:` maps in `~/.agents/config.yaml`. Keep the existing `targets:` or `harnesses:` list and its other entries. Leave `herdr-app` disabled until you approve it:
+Merge these entries into the existing `sources:` and `resources:` maps in `~/.agents/config.yaml`. Keep your existing `harnesses:` or `targets:` list and leave `herdr-app` out of it until you approve the target. Replace `/absolute/path/to/target-packages` with the path printed in Step 1:
 
 ```yaml
 sources:
@@ -52,43 +59,126 @@ resources:
       - herdr-app.mod/night-light
 ```
 
-Replace the example directory with the absolute path printed by `printf '%s\n' "$SOURCE"`. Target-profile selections are machine-scope, so a user configuration must not use a repository-relative directory path.
-
-Run sync once to validate the source and configuration:
+Run `sync` once to validate the configuration:
 
 ```bash
 agent-marketplace sync
 ```
 
-This does not deploy the package while the target is disabled. Local directory sources are read live and have no Git acquisition lock. For Git, publish the same directory structure in a repository and configure `git` with a fixed `ref`; sync records the exact commit in the v2 acquisition lock and reads the package only from that snapshot.
+Expected output includes `Errors 0`, and nothing is written to `~/.config/herdr-app` while `herdr-app` is disabled. Because this selection uses the built-in `herdr-app` profile and a local directory, no acquisition lock is created.
 
-## 3. Approve and enable the target
+## 3. Approve, enable, and sync the target
+
+Approve the `herdr-app` target interactively in a terminal:
 
 ```bash
 agent-marketplace target approve herdr-app
+```
+
+The command prints the exact approval binding (OS, profile digest, canonical target root, state root, command roles, executable digest, and future `installation_id`) and asks for confirmation:
+
+```text
+Approval binding (no host commands will run; approval does not enable the target):
+{
+  ...
+  "installation_id": "<installation-id>"
+}
+Type yes to approve:
+```
+
+Type `yes` and press Enter. Expected output:
+
+```text
+Target herdr-app approval recorded; future installation ID for this approved root: <installation-id>. This does not enable or install the target.
+```
+
+Copy `<installation-id>` for Steps 4 and 5.
+
+Now enable `herdr-app` and run `sync`:
+
+```bash
 agent-marketplace target enable herdr-app
 agent-marketplace sync
 ```
 
-Approval displays the profile and canonical target-root binding and requires typing `yes` in a terminal. Copy the installation ID from that output. `sync` places only selected packages whose profile is approved, then records ownership and runs the profile's approved initial-load check. Existing unowned destination files are refused rather than overwritten.
+Expected output from `target enable`:
 
-For a non-built-in profile, put `profiles/example-app.yaml` in the same Git or directory source and add both `target-profile/example-app` and a package such as `example-app.mod/sample` to its resource group. Editing a local profile changes its identity and requires a new approval.
+```text
+Target herdr-app enabled in user config.
+```
 
-## 4. Check and verify
+Expected output from `sync` includes:
+
+```text
+Place delivery: herdr-app: 1 changed path(s)
+```
+
+Notice that `sync` placed `mods/night-light/guide.md` under your Herdr App folder without running any upstream installer, recorded ownership under `$XDG_STATE_HOME/agent-marketplace`, and ran the profile's `initial-load` check.
+
+## 4. Check drift and verify the installation
+
+Confirm that the installation is in sync and run the profile's verification check on demand, replacing `<installation-id>` with the ID from Step 3:
 
 ```bash
 agent-marketplace sync --check
 agent-marketplace target verify herdr-app.mod/night-light --installation "<installation-id>"
 ```
 
-The check is read-only. Verification runs the selected profile check for the already-installed package; it does not install or repair files. If the local package payload changes, a later `sync` reads the live content and updates only files the ownership record still proves are managed.
+`sync --check` exits with status `0` without writing files. `target verify` runs only the profile's approved check for the installed package and prints a one-line summary:
 
-To remove the installation, retire the recorded ID in a terminal:
+```text
+Verified herdr-app/mod/night-light with check initial-load: pass (package sha256:..., profile sha256:..., generation ..., host version ... (verified), evidence target-verify).
+```
+
+If your local `herdr-app` version falls outside the profile's verified range or the check fails, `target verify` reports `fail` and exits with status `1` without changing installed files.
+
+## 5. Disable and retire the installation
+
+Disable `herdr-app` first so a later `sync` does not reinstall the package:
+
+```bash
+agent-marketplace target disable herdr-app
+```
+
+Expected output:
+
+```text
+Target herdr-app disabled in user config.
+```
+
+Retire the recorded installation in a terminal:
 
 ```bash
 agent-marketplace target retire "<installation-id>"
 ```
 
-Retirement removes only unchanged owned files and preserves unowned or edited bytes. The selection and local source remain configured, so disable the target first if you do not want a later sync to install it again.
+The command previews every file it will remove or cede and asks you to confirm:
 
-For the full lifecycle and hosted Marketplace example, see [How to approve and deploy a place target](../how-to/approve-and-deploy-a-place-target.md).
+```text
+Retire installation <installation-id> for target herdr-app at "..." (state "...")?
+Remove:
+mods/night-light/guide.md
+Cede:
+(none)
+Type yes to retire:
+```
+
+Type `yes` and press Enter. Expected output:
+
+```text
+Retired <installation-id>. Removed: mods/night-light/guide.md. Ceded: (none).
+```
+
+Notice that retirement removes only unchanged owned files and leaves unowned or edited files untouched. Clean up the temporary package directory and remove the `local-apps` entries from `~/.agents/config.yaml`:
+
+```bash
+rm -rf "$SOURCE"
+```
+
+## Next steps
+
+Now that you have approved, deployed, verified, and retired a local target package, you can:
+
+- Deploy from a Git source, custom profile, or hosted Marketplace: [How to approve and deploy a place target](../how-to/approve-and-deploy-a-place-target.md)
+- Understand how approval, ownership, aggregates, and verification fit together: [Target profiles](../explanation/target-profiles.md)
+- Look up every `target` subcommand and flag: [Command line: `target`](../reference/cli.md#target)

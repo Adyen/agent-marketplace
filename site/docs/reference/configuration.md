@@ -140,6 +140,7 @@ Unknown top-level fields are rejected.
 | `telemetry` | mapping | no | Machine telemetry policy: `level`, `endpoint`, `community_reporting`, `retention_policy`, `ca_file`, `allow_insecure`, `headers`. See the [telemetry reference](telemetry.md). Organization and user files only. |
 | `materialization` | mapping | no | Whether generated resources are symlinks or regular files: `mode` and `targets`. See [Materialization](#materialization). |
 | `requires` | mapping | no | Opt-in resource-requirement expansion: `expand` (boolean, default `false`). See [Requirement expansion](resource-prerequisites.md#requirement-expansion). |
+| `target_preapprovals` | list of mappings | no | Organization-root-only exact preapprovals for target-profile bindings. See [Organization target preapprovals](target-profiles.md#organization-target-preapprovals). |
 
 `harnesses`, `allowed_registries`, and `allowed_marketplaces` must be lists of strings. Allowlist entries must compile as regular expressions. `requires.expand` must be a boolean; any other value fails strict validation.
 
@@ -276,7 +277,7 @@ For a Marketplace group with `all: true` or non-empty `tags`, `registries` must 
 
 ## Resource locators and options
 
-A locator names one resource. Git and directory sources use `<kind>/<name>`. Marketplace sources use `<registry-slug>/<kind>/<name>`, because one endpoint serves many registries. The built-in kinds are `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, and `plugin`. Marketplace place packages use `<registry-slug>/<target-id>.<local-kind>/<name>`, for example `tools/herdr-app.mod/pane-switcher`; their structured kind is `<target-id>/<local-kind>`. `plugin/<name>` selects a plugin package from a Git or directory source that declares `format`; the plugin's members are not separately selectable. A locator in the wrong shape for its source fails with `v4.locator`.
+A locator names one resource. Git and directory sources use `<kind>/<name>`. Marketplace sources use `<registry-slug>/<kind>/<name>`, because one endpoint serves many registries. The built-in kinds are `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, and `plugin`. Target-profile selections are machine-scope only: Git and directory sources use `target-profile/<target-id>` and `<target-id>.<local-kind>/<name>` (for example `herdr-app.mod/night-light`), while Marketplace sources use `<registry-slug>/target-profile/<target-id>` and `<registry-slug>/<target-id>.<local-kind>/<name>`. Their structured kind is `<target-id>/<local-kind>`. `plugin/<name>` selects a plugin package from a Git or directory source that declares `format`; the plugin's members are not separately selectable. A locator in the wrong shape for its source fails with `v4.locator`.
 
 Each `include` item is a locator string, a mapping with one locator key and an options mapping, or a structured plugin entry `{kind: plugin, name: <name>}` for plugin names the locator grammar cannot carry:
 
