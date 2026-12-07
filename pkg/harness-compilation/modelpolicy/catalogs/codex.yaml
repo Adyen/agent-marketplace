@@ -1,7 +1,7 @@
 schema: 1
 harness: codex
 evidence:
-  checked: "2026-10-28"
+  checked: "2026-12-07"
   refs:
     - https://developers.openai.com/codex/subagents.md
     - https://developers.openai.com/codex/models.md
@@ -9,6 +9,7 @@ evidence:
     - https://developers.openai.com/api/docs/models/gpt-6.1-sol.md
     - https://developers.openai.com/api/docs/models/gpt-6-luna.md
     - https://developers.openai.com/api/docs/models/gpt-6.1-terra.md
+    - https://github.com/openai/codex/blob/474d0572d3bd0ae6f75a88d350a17180ca628e74/codex-rs/models-manager/models.json
 surfaces:
   subagent:
     model_field: model
@@ -67,3 +68,21 @@ models:
       high: {effort: high}
       xhigh: {effort: xhigh}
       max: {effort: max}
+  openai/gpt-6.2-astra:
+    model: gpt-6.2-astra
+    reasoning:
+      low: {effort: low}
+      medium: {effort: medium}
+      high: {effort: high}
+      xhigh: {effort: xhigh}
+      max: {effort: max}
+      ultra: {effort: ultra}
+  openai/gpt-6.2-sol:
+    model: gpt-6.2-sol
+    reasoning:
+      low: {effort: low}
+      medium: {effort: medium}
+      high: {effort: high}
+      xhigh: {effort: xhigh}
+      max: {effort: max}
+      ultra: {effort: ultra}

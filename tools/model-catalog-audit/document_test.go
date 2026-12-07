@@ -289,6 +289,7 @@ func TestEveryCatalogEvidenceRefIsBound(t *testing.T) {
 	}
 	pinnedRevision := regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/[^?#]+$`)
 	wantUnmonitored := []string{
+		"modelpolicy/codex pinned https://github.com/openai/codex/blob/474d0572d3bd0ae6f75a88d350a17180ca628e74/codex-rs/models-manager/models.json",
 		"modelpolicy/gemini pinned https://github.com/google-gemini/gemini-cli/blob/cfbcaa8df13ea4610bb379b377b56d62980c0032/packages/core/src/agents/agentLoader.ts",
 		"modelpolicy/opencode repository docs/harness-validation/opencode.md",
 		"modelpolicy/windsurf repository pkg/harness-compilation/field-matrix.md",
