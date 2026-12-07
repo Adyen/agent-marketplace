@@ -127,6 +127,7 @@ archive and its placeholder are published instead.
 - **WHEN** a publication stages that resource
 - **THEN** the newly built archive digest MUST be used
 - **AND** the existing archive-digest repair scenario MUST apply
+
 ### Requirement: Publication indexes resource prerequisites
 
 Publication SHALL record, for every skill, command, and subagent revision, the prerequisites declared in its `metadata.requires` in declaration order, using the same prerequisite syntax and malformed-declaration handling as catalog discovery. A malformed declaration MUST NOT fail publication. Hook, MCP server, and collection revisions SHALL record no prerequisites. A revision published before prerequisite indexing SHALL remain unindexed until a later publication of the same content records its prerequisites, and an unindexed revision MUST NOT be reported as having no prerequisites. A later publication that records different prerequisites for an already indexed revision MUST be rejected as conflicting immutable metadata. Recorded `registry` and `path` hints MUST be credential-redacted before storage.
@@ -157,3 +158,13 @@ Publication SHALL record, for every skill, command, and subagent revision, the p
 
 - **WHEN** a published prerequisite has a credential-bearing registry or path hint
 - **THEN** the stored hint MUST be credential-redacted
+
+### Requirement: Unsupported external collection members do not block publication
+
+Mirror registry ingest SHALL omit a collection whose member targets an external registry or ref, and any collection that includes it, without fetching the external target. It SHALL emit a structured warning and a non-fatal catalog diagnostic identifying each omitted collection. Independent resources and collections SHALL remain publishable. A revision with no remaining resources after these omissions MUST NOT replace the previous publication.
+
+#### Scenario: Reindex publishes valid content beside an unsupported external member
+
+- **WHEN** a mirror registry reindex includes a collection with an external registry or ref member and a collection that includes it
+- **THEN** reindex SHALL publish independent valid skills and collections but not either affected collection
+- **AND** each omitted collection SHALL be named in the warning and catalog diagnostic
