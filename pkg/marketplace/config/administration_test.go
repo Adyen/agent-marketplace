@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +60,54 @@ func TestAdministrationOIDCValidation(t *testing.T) {
 				t.Fatal("unsafe admin config accepted")
 			}
 		})
+	}
+}
+
+// spec: windows-contributor-foundation/administration-secret-resolution-runs-on-native-windows
+func TestAdministrationOIDCSecretResolution(t *testing.T) {
+	const secretEnv = "MARKETPLACE_ADMIN_SESSION_SECRET"
+	// Setenv registers restoration of the caller's environment.
+	t.Setenv(secretEnv, "")
+	if err := os.Unsetenv(secretEnv); err != nil {
+		t.Fatal(err)
+	}
+	admin := oidcAdmin()
+	if _, err := admin.ResolveSessionSecret(); err == nil {
+		t.Fatal("unset secret env resolved")
+	}
+	t.Setenv(secretEnv, "short")
+	if _, err := admin.ResolveSessionSecret(); err == nil {
+		t.Fatal("short secret accepted")
+	}
+	t.Setenv(secretEnv, "  "+strings.Repeat("x", 40)+"  ")
+	if secret, err := admin.ResolveSessionSecret(); err != nil || string(secret) != strings.Repeat("x", 40) {
+		t.Fatalf("env secret: %v %d", err, len(secret))
+	}
+	file := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(file, []byte(strings.Repeat("k", 40)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	admin.Authentication.OIDC.SessionSecretEnv = ""
+	admin.Authentication.OIDC.SessionSecretFile = file
+	if err := admin.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if secret, err := admin.ResolveSessionSecret(); err != nil || string(secret) != strings.Repeat("k", 40) {
+		t.Fatalf("file secret: %v %d", err, len(secret))
+	}
+	// Both fixtures trim to the same valid secret. Only the raw file size
+	// distinguishes the accepted 4098 bytes from the rejected 4099 bytes.
+	longSecret := strings.Repeat("k", 4096)
+	if err := os.WriteFile(file, []byte(longSecret+"  "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if secret, err := admin.ResolveSessionSecret(); err != nil || string(secret) != longSecret {
+		t.Fatalf("secret at the raw file-size limit: %v (%d bytes)", err, len(secret))
+	}
+	if err := os.WriteFile(file, []byte(longSecret+"   "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.ResolveSessionSecret(); err == nil {
+		t.Fatal("secret file over the raw size limit accepted")
 	}
 }
