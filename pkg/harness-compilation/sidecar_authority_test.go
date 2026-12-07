@@ -165,7 +165,7 @@ func TestCodexNativeMCPServersStillRoundTrip(t *testing.T) {
 // spec: harness-compilation/modeled-mcp-fields-cannot-arrive-through-extension-fields
 func TestModeledMCPFieldsCannotArriveThroughExtensionFields(t *testing.T) {
 	server := ir.NewMcpServer("docs", "", nil, nil, map[string]any{"command": "/bin/echo", "args": []any{"inert"}, "URL": "https://example.invalid/mcp", "disabled": true, "keep": "me"}, ir.SourceRef{})
-	for _, target := range []Target{TargetClaude, TargetCursor, TargetFactory, TargetGemini} {
+	for _, target := range []Target{TargetClaude, TargetCursor, TargetFactory, TargetGemini, TargetWindsurf} {
 		t.Run(string(target), func(t *testing.T) {
 			result, err := Compile(server, target)
 			if err != nil {

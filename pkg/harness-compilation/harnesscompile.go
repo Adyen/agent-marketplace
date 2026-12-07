@@ -1836,9 +1836,6 @@ func compileOptions(cfg *config) []compile.Option {
 	if cfg.modelOverride != nil {
 		copts = append(copts, compile.WithModelOverride(cfg.modelOverride))
 	}
-	if cfg.toolOverride != nil {
-		copts = append(copts, compile.WithToolOverride(cfg.toolOverride))
-	}
 	if cfg.pluginRoot != "" {
 		copts = append(copts, compile.WithPluginRoot(cfg.pluginRoot))
 	}
@@ -1862,7 +1859,6 @@ type Option func(*config)
 
 type config struct {
 	modelOverride            map[string]string
-	toolOverride             map[string]string
 	pluginRoot               string
 	nativeHookGenerationRoot string
 	managedByField           string

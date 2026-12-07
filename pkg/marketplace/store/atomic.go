@@ -144,12 +144,6 @@ func PublishRegistryRevision(ctx context.Context, meta MetadataStore, blobs Blob
 	})
 }
 
-// ResourceRevisionPublication groups a single resource revision with its archive blob.
-type ResourceRevisionPublication struct {
-	Revision     ResourceRevision
-	ArchiveBytes []byte
-}
-
 func validateRegistryRevisionPublication(req RegistryRevisionPublication) error {
 	for _, rev := range req.Resources {
 		if rev.Coordinate.Kind == "collection" && rev.ArchiveDigest != "" {

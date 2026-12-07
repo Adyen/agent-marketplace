@@ -9,7 +9,7 @@ import (
 
 // maxCachedStatements bounds the prepared read statements a store keeps. Query
 // text whose shape depends on the request must not go through the cache (see
-// [Store.uncached]); past the bound, further text runs unprepared.
+// sqlstore.Base.uncached); past the bound, further text runs unprepared.
 const maxCachedStatements = 256
 
 // stmtCache prepares each distinct read query once. SQLite plans a statement
