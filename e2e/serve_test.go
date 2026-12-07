@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,12 +24,19 @@ func newServeReindexEnv(t *testing.T) *Env {
 
 func newServeReindexEnvWithURL(t *testing.T) (*Env, string) {
 	t.Helper()
+	return newServeReindexEnvWithFiles(t, nil)
+}
+
+func newServeReindexEnvWithFiles(t *testing.T, extraFiles map[string]string) (*Env, string) {
+	t.Helper()
 	env := newEnv(t)
 	env.InitGitRepo()
 
-	env.CreateBareRepo("serve-reg", map[string]string{
+	files := map[string]string{
 		".agents/skills/review/SKILL.md": "---\nname: review\ndescription: Review code carefully\nlicense: MIT\n---\n\n# review\n",
-	})
+	}
+	maps.Copy(files, extraFiles)
+	env.CreateBareRepo("serve-reg", files)
 	gitServer := newGitHTTPServer(t, env.repos)
 	t.Cleanup(gitServer.Close)
 	regURL := gitServer.URL + "/serve-reg.git"
@@ -95,6 +103,39 @@ func TestServeReindex(t *testing.T) {
 
 	env.AssertFileExists("/workspace/marketplace.db")
 	env.AssertFileExists("/workspace/blobs")
+}
+
+// spec: marketplace-publication/reindex-publishes-valid-content-beside-an-unsupported-external-member
+func TestServeReindexSkipsExternalCollections(t *testing.T) {
+	env, _ := newServeReindexEnvWithFiles(t, map[string]string{
+		".agents/collections/external-registry/COLLECTION.yaml": "name: external-registry\nresources:\n  - name: review\n    registry: https://example.invalid/other.git\n",
+		".agents/collections/external-ref/COLLECTION.yaml":      "name: external-ref\nresources:\n  - name: review\n    ref: another-branch\n",
+		".agents/collections/parent/COLLECTION.yaml":            "name: parent\nincludes:\n  - name: external-registry\n",
+		".agents/collections/local/COLLECTION.yaml":             "name: local\nresources:\n  - name: review\n",
+	})
+
+	r := env.RunAM("--debug", "serve", "reindex", "--config", "marketplace.yaml", "serve-source")
+	if r.ExitCode != 0 {
+		t.Fatalf("serve reindex exited %d:\n%s", r.ExitCode, r.Combined)
+	}
+
+	metadata := openServeMetadata(t, env)
+	defer func() { _ = metadata.Close() }()
+	coordinate := store.ResourceCoordinate{Marketplace: "e2e-serve-mp", Registry: "src-serve", Kind: "skill", Name: "review"}
+	if _, err := metadata.GetLatestResourceRevision(t.Context(), coordinate); err != nil {
+		t.Fatalf("load independent skill revision: %v", err)
+	}
+	coordinate.Kind, coordinate.Name = "collection", "local"
+	if _, err := metadata.GetLatestResourceRevision(t.Context(), coordinate); err != nil {
+		t.Fatalf("load independent collection revision: %v", err)
+	}
+	for _, name := range []string{"external-registry", "external-ref", "parent"} {
+		coordinate.Name = name
+		if _, err := metadata.GetLatestResourceRevision(t.Context(), coordinate); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("collection %s: got %v, want not found", name, err)
+		}
+		env.AssertOutputContains(r, "code=marketplace.ingest.invalid-collection registry=src-serve collection="+name)
+	}
 }
 
 func TestServeReindexRecursivelyIngestsParentRoot(t *testing.T) {

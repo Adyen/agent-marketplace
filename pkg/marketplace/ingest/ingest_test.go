@@ -692,6 +692,74 @@ resources:
 	}
 }
 
+// spec: marketplace-publication/reindex-publishes-valid-content-beside-an-unsupported-external-member
+func TestBuildRegistryRevisionSkipsExternalCollection(t *testing.T) {
+	repoDir := createIngestRepo(t)
+	externalDir := filepath.Join(repoDir, ".agents", "collections", "external")
+	if err := os.MkdirAll(externalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(externalDir, "COLLECTION.yaml"), []byte(`name: external
+resources:
+  - name: review
+    ref: other
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAllIngestRepo(t, repoDir, "external collection member")
+
+	source := store.Registry{ID: "src-test", Slug: "example-source", Ref: "main", Origins: []string{"file://" + repoDir}, Acquisition: store.AcquisitionMirror, License: "MIT", Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}}
+	rev, err := BuildRegistryRevision(context.Background(), testConfig(t, repoDir), "mp-test", source, repoDir, mustRepoCommit(t, repoDir))
+	if err != nil {
+		t.Fatalf("BuildRegistryRevision: %v", err)
+	}
+	foundDiagnostic := false
+	for _, diagnostic := range rev.Diagnostics {
+		if diagnostic.Root == ".agents" &&
+			diagnostic.Code == "marketplace.ingest.invalid-collection" &&
+			strings.Contains(diagnostic.Message, "external") &&
+			!diagnostic.Error {
+			foundDiagnostic = true
+		}
+	}
+	if !foundDiagnostic {
+		t.Fatalf("missing non-fatal external collection diagnostic: %#v", rev.Diagnostics)
+	}
+}
+
+func TestBuildRegistryRevisionWithOnlyExternalCollectionsReturnsNoValidResources(t *testing.T) {
+	repoDir := createIngestRepo(t)
+	skillPath := filepath.Join(repoDir, ".agents", "skills", "review", "SKILL.md")
+	if err := os.Remove(skillPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Dir(skillPath)); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(repoDir, ".agents", ".factory-plugin")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(`{"name":"fixture","skills":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	collectionPath := filepath.Join(repoDir, ".agents", "collections", "defaults", "COLLECTION.yaml")
+	if err := os.WriteFile(collectionPath, []byte(`name: defaults
+resources:
+  - name: review
+    ref: other
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAllIngestRepo(t, repoDir, "only external collection")
+
+	source := store.Registry{ID: "src-test", Slug: "example-source", Ref: "main", Origins: []string{"file://" + repoDir}, Acquisition: store.AcquisitionMirror, License: "MIT", Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}}
+	_, err := BuildRegistryRevision(context.Background(), testConfig(t, repoDir), "mp-test", source, repoDir, mustRepoCommit(t, repoDir))
+	if !errors.Is(err, ErrNoValidResources) {
+		t.Fatalf("BuildRegistryRevision error = %v, want %v", err, ErrNoValidResources)
+	}
+}
+
 func TestBuildRegistryRevisionRejectsNestedCollectionCycle(t *testing.T) {
 	repoDir := createIngestRepo(t)
 	baseDir := filepath.Join(repoDir, ".agents", "collections", "base")

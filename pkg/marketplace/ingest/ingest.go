@@ -43,6 +43,8 @@ import (
 
 var ErrNoValidResources = errors.New("catalog error: no valid resources remain after skipping malformed resources; previous publication is preserved")
 
+var errExternalCollectionMember = errors.New("references external registry/ref which is not supported")
+
 // revisionRequires encodes a resource's declared prerequisites as canonical
 // JSON in declaration order, credential-redacting registry and path hints.
 // Hooks, MCP servers and collections record an empty list.
@@ -389,7 +391,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				effectiveRef = c.SourceRef
 			}
 			if effectiveRegistry != origin || effectiveRef != registry.Ref {
-				return artifact.BuildResult{}, nil, fmt.Errorf("collection %q member %q references external registry/ref which is not supported", name, m.Name)
+				return artifact.BuildResult{}, nil, fmt.Errorf("collection %q member %q %w", name, m.Name, errExternalCollectionMember)
 			}
 			if memberKind == hccir.KindCollection {
 				if err := resolveChild(m.Name, nil); err != nil {
@@ -471,8 +473,23 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			slog.Warn("skipping collection for non-mirror registry", "registry", registry.ID, "collection", entry.Name, "acquisition", registry.Acquisition)
 			continue
 		}
+		collectionRoot := store.RegistryRoot{}
+		if collection, ok := entry.Resource.(*hccir.Collection); ok {
+			collectionRoot.Path = collection.SourcePath
+		}
 		r, _, err := resolveCollection(entry.Name, make(map[string]bool))
 		if err != nil {
+			if errors.Is(err, errExternalCollectionMember) {
+				if err := ctx.Err(); err != nil {
+					return rev, err
+				}
+				const code = "marketplace.ingest.invalid-collection"
+				message := fmt.Sprintf("Skipped collection %q: %v", entry.Name, err)
+				slog.Warn("skipping invalid collection", "code", code, "registry", registry.ID, "collection", entry.Name, "reason", err)
+				rev.Diagnostics = append(rev.Diagnostics, RootDiagnostic{Root: collectionRoot.Path, Code: code, Message: message})
+				skippedResources = true
+				continue
+			}
 			if errors.Is(err, ErrHookSupportUnsafe) || strings.Contains(err.Error(), "rejected") {
 				slog.Warn("skipping collection without publishable leaves", "registry", registry.ID, "collection", entry.Name, "err", err)
 				continue
@@ -480,10 +497,6 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			return rev, fmt.Errorf("resolve collection %q: %w", entry.Name, err)
 		}
 		body, support := inspectionInput(entry.Resource, r, nil)
-		collectionRoot := store.RegistryRoot{}
-		if collection, ok := entry.Resource.(*hccir.Collection); ok {
-			collectionRoot.Path = collection.SourcePath
-		}
 		processedResults = append(processedResults, processed{entry: entry, root: collectionRoot, sourcePath: collectionPaths[entry.Name], result: r, inspectionBody: body, inspectionSupport: support})
 	}
 
