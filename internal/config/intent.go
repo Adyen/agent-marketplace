@@ -329,6 +329,24 @@ func (l LayerIntent) bind(doc *lockfile.Document) (*Config, error) {
 	return l.v4.toLegacyConfig(kind, doc, v4AuthoredBinding)
 }
 
+func (l LayerIntent) hasMarketplacePlaceRequests() bool {
+	return l.v4.hasMarketplacePlaceRequests() || l.rootTree.hasMarketplacePlaceRequests()
+}
+
+func (l LayerIntent) bindAllowAbsentMarketplaceLock(doc *lockfile.Document) (*Config, error) {
+	if l.v4 == nil {
+		return nil, nil
+	}
+	kind := layerForIntentSource(l.Source)
+	if l.rootTree != nil {
+		if _, err := l.rootTree.toLegacyConfig(kind, doc, v4AllowAbsentMarketplaceLockBinding); err != nil {
+			return nil, err
+		}
+		return l.v4.toLegacyConfig(kind, doc, v4AllowAbsentMarketplaceLockBinding)
+	}
+	return l.v4.toLegacyConfig(kind, doc, v4AllowAbsentMarketplaceLockBinding)
+}
+
 func (l LayerIntent) deployedLock(overlays map[string][]byte) (*lockfile.Document, error) {
 	if !l.NeedsMarketplaceLock() {
 		return nil, nil
@@ -723,13 +741,21 @@ func validateEnabledPlaceIntent(intent *Intent) {
 	}
 }
 
-func bindLayerResult(li LayerIntent, ev Evidence, source Source) LayerResult {
+func bindLayerResult(li LayerIntent, ev Evidence, source Source, allowAbsentOrgMarketplaceLock bool) LayerResult {
 	lr := LayerResult{Source: li.Source, Path: li.Path, Reads: li.Reads, Sources: li.Sources()}
 	lr.Errors = append(lr.Errors, li.errors...)
 	lr.Errors = append(lr.Errors, ev.errors[source]...)
 	lr.Reads = append(lr.Reads, ev.reads[source]...)
 	if li.Present() && len(li.errors) == 0 && len(ev.errors[source]) == 0 {
-		cfg, err := li.bind(ev.Locks[source])
+		var (
+			cfg *Config
+			err error
+		)
+		if allowAbsentOrgMarketplaceLock && source == Organization && ev.Locks[source] == nil && !li.hasMarketplacePlaceRequests() {
+			cfg, err = li.bindAllowAbsentMarketplaceLock(ev.Locks[source])
+		} else {
+			cfg, err = li.bind(ev.Locks[source])
+		}
 		if err != nil {
 			lr.Errors = append(lr.Errors, err)
 		} else if source == RepoPersonal {
@@ -742,14 +768,18 @@ func bindLayerResult(li LayerIntent, ev Evidence, source Source) LayerResult {
 }
 
 func bindLayers(intent Intent, ev Evidence) EffectiveConfig {
+	return bindLayersWithOptions(intent, ev, false)
+}
+
+func bindLayersWithOptions(intent Intent, ev Evidence, allowAbsentOrgMarketplaceLock bool) EffectiveConfig {
 	ec := EffectiveConfig{Diagnostics: intent.Diagnostics}
 	ec.Errors = intent.Errors[:len(intent.Errors):len(intent.Errors)]
 	ec.Warnings = intent.Warnings[:len(intent.Warnings):len(intent.Warnings)]
 
-	ec.Organization = bindLayerResult(intent.Layers[Organization], ev, Organization)
-	ec.User = bindLayerResult(intent.Layers[UserPersonal], ev, UserPersonal)
-	ec.Repo = bindLayerResult(intent.Layers[RepoCommitted], ev, RepoCommitted)
-	ec.LocalLayer = bindLayerResult(intent.Layers[RepoPersonal], ev, RepoPersonal)
+	ec.Organization = bindLayerResult(intent.Layers[Organization], ev, Organization, allowAbsentOrgMarketplaceLock)
+	ec.User = bindLayerResult(intent.Layers[UserPersonal], ev, UserPersonal, false)
+	ec.Repo = bindLayerResult(intent.Layers[RepoCommitted], ev, RepoCommitted, false)
+	ec.LocalLayer = bindLayerResult(intent.Layers[RepoPersonal], ev, RepoPersonal, false)
 	ec.Local = ec.LocalLayer.Local
 	return ec
 }
@@ -923,4 +953,14 @@ func validateBoundMarketplaceEntries(entries []MarketplaceEntry) []error {
 
 func Bind(intent Intent, ev Evidence) EffectiveConfig {
 	return finishBind(intent, ev, bindLayers(intent, ev))
+}
+
+// BindDeployedPlace binds intent against deployed lock evidence for offline
+// target-profile inspection and place-target operations. When the organization
+// layer intentionally deploys no acquisition lock and none of its Marketplace
+// sources request target profiles or place packages, organization policy,
+// targets, allowlists, and non-Marketplace sources are still bound while its
+// non-place Marketplace resources remain unacquired.
+func BindDeployedPlace(intent Intent, ev Evidence) EffectiveConfig {
+	return finishBind(intent, ev, bindLayersWithOptions(intent, ev, true))
 }

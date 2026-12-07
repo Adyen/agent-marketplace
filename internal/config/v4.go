@@ -2392,7 +2392,23 @@ const (
 	v4ExactBinding v4BindingMode = iota
 	v4AuthoredBinding
 	v4RootProjectionBinding
+	v4AllowAbsentMarketplaceLockBinding
 )
+
+func (c *V4Config) hasMarketplacePlaceRequests() bool {
+	if c == nil {
+		return false
+	}
+	for name, src := range c.Sources {
+		if src.Kind != V4SourceMarketplace {
+			continue
+		}
+		if len(v4PlaceRequests(c.Groups[name])) > 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, modes ...v4BindingMode) (result *Config, resultErr error) {
 	defer func() {
@@ -2454,9 +2470,10 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 			lockByEndpoint[mp.URL] = mp
 		}
 	}
+	allowAbsentLock := mode == v4AllowAbsentMarketplaceLockBinding && lockDoc == nil
 	for _, name := range names {
 		src := c.Sources[name]
-		if !c.AcquiresMarketplace(name) || mode != v4ExactBinding && c.marketplaceRegistrationOnly(name) {
+		if !c.AcquiresMarketplace(name) || mode != v4ExactBinding && c.marketplaceRegistrationOnly(name) || allowAbsentLock {
 			continue
 		}
 		if lockDoc == nil {
@@ -2490,7 +2507,7 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 				continue
 			}
 			locked, present := lockByEndpoint[src.CanonicalURL]
-			if !present && c.marketplaceRegistrationOnly(name) {
+			if !present && (c.marketplaceRegistrationOnly(name) || allowAbsentLock) {
 				out.Marketplaces = append(out.Marketplaces, MarketplaceEntry{URL: src.CanonicalURL, Alias: name, Source: sourceForLayer(kind)})
 				continue
 			}

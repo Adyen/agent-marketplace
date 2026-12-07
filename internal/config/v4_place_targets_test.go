@@ -225,6 +225,85 @@ func TestV4MachinePlaceTargetSeparation(t *testing.T) {
 	})
 }
 
+func TestBindDeployedPlaceAbsentOrganizationLock(t *testing.T) {
+	orgNonPlaceYAML := `apiVersion: agent-marketplace/v4
+sources:
+  orgmp:
+    marketplace: https://org.example
+allowed_marketplaces:
+  - '^https://org\.example$'
+resources:
+  orgmp:
+    include:
+      - awesome-ai/collection/default
+`
+	t.Run("binds organization policy when org Marketplace has no place requests and no lock", func(t *testing.T) {
+		fixture := newV4OnlyFixture(t)
+		v4OnlyWriteFixture(t, fixture.paths[Organization], orgNonPlaceYAML)
+		intent := ReadIntent(t.Context(), LoadEffectiveOptions{RepoRoot: fixture.repo})
+		if len(intent.Errors) != 0 {
+			t.Fatalf("ReadIntent errors = %v", intent.Errors)
+		}
+
+		strict := Bind(intent, Evidence{})
+		if !strings.Contains(strings.Join(errorStrings(strict.Errors), "\n"), v4MarketplaceLockRequiredCode) {
+			t.Fatalf("strict Bind errors = %v, want %s", strict.Errors, v4MarketplaceLockRequiredCode)
+		}
+
+		effective := BindDeployedPlace(intent, Evidence{})
+		if len(effective.Errors) != 0 {
+			t.Fatalf("BindDeployedPlace errors = %v", effective.Errors)
+		}
+		if !slices.Equal(effective.AllowedMarketplaces, []string{`^https://org\.example$`}) {
+			t.Fatalf("AllowedMarketplaces = %v, want org allowlist preserved", effective.AllowedMarketplaces)
+		}
+	})
+
+	t.Run("enforces organization marketplace allowlist against user sources", func(t *testing.T) {
+		fixture := newV4OnlyFixture(t)
+		v4OnlyWriteFixture(t, fixture.paths[Organization], orgNonPlaceYAML)
+		v4OnlyWriteFixture(t, fixture.paths[UserPersonal], `apiVersion: agent-marketplace/v4
+sources:
+  blocked:
+    marketplace: https://blocked.example
+`)
+		intent := ReadIntent(t.Context(), LoadEffectiveOptions{RepoRoot: fixture.repo})
+		if len(intent.Errors) != 0 {
+			t.Fatalf("ReadIntent errors = %v", intent.Errors)
+		}
+		effective := BindDeployedPlace(intent, Evidence{})
+		if len(effective.Errors) == 0 {
+			t.Fatal("BindDeployedPlace errors = nil, want organization allowed_marketplaces refusal")
+		}
+	})
+
+	t.Run("still refuses absent organization lock when org selects a Marketplace place profile", func(t *testing.T) {
+		fixture := newV4OnlyFixture(t)
+		v4OnlyWriteFixture(t, fixture.paths[Organization], v4PlaceTargetConfig("[invented-app]", true))
+		intent := ReadIntent(t.Context(), LoadEffectiveOptions{RepoRoot: fixture.repo})
+		if len(intent.Errors) != 0 {
+			t.Fatalf("ReadIntent errors = %v", intent.Errors)
+		}
+		effective := BindDeployedPlace(intent, Evidence{})
+		if !strings.Contains(strings.Join(errorStrings(effective.Errors), "\n"), v4MarketplaceLockRequiredCode) {
+			t.Fatalf("BindDeployedPlace errors = %v, want %s", effective.Errors, v4MarketplaceLockRequiredCode)
+		}
+	})
+
+	t.Run("still refuses absent user Marketplace lock", func(t *testing.T) {
+		fixture := newV4OnlyFixture(t)
+		v4OnlyWriteFixture(t, fixture.paths[UserPersonal], orgNonPlaceYAML)
+		intent := ReadIntent(t.Context(), LoadEffectiveOptions{RepoRoot: fixture.repo})
+		if len(intent.Errors) != 0 {
+			t.Fatalf("ReadIntent errors = %v", intent.Errors)
+		}
+		effective := BindDeployedPlace(intent, Evidence{})
+		if !strings.Contains(strings.Join(errorStrings(effective.Errors), "\n"), v4MarketplaceLockRequiredCode) {
+			t.Fatalf("BindDeployedPlace errors = %v, want %s", effective.Errors, v4MarketplaceLockRequiredCode)
+		}
+	})
+}
+
 func v4PlaceTargetConfig(targets string, selectProfile bool) string {
 	config := strings.Replace(v4PlaceMarketplaceYAML,
 		"apiVersion: agent-marketplace/v4\n",

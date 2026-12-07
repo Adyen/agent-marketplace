@@ -72,7 +72,7 @@ func ValidateProspectivePlaceLocks(ctx context.Context, intent config.Intent, lo
 	if err != nil {
 		return nil, err
 	}
-	effective := config.Bind(intent, evidence)
+	effective := config.BindDeployedPlace(intent, evidence)
 	if len(effective.Errors) > 0 {
 		return nil, errors.Join(effective.Errors...)
 	}

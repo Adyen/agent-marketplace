@@ -115,6 +115,61 @@ func TestTargetProfileInspection(t *testing.T) {
 	assertTargetInspectionPathsAbsent(t, home, repo, logPath)
 }
 
+func TestTargetProfileInspectionWithAbsentOrganizationLock(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	logPath := filepath.Join(home, "agent-marketplace.log")
+	t.Setenv("AGENT_MARKETPLACE_LOG_FILE", logPath)
+
+	orgPath := filepath.Join(home, "organization.yaml")
+	orgYAML := `apiVersion: agent-marketplace/v4
+sources:
+  orgmp:
+    marketplace: https://marketplace.example
+allowed_marketplaces:
+  - '^https://marketplace\.example$'
+resources:
+  orgmp:
+    include:
+      - awesome-ai/collection/default
+`
+	if err := os.WriteFile(orgPath, []byte(orgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.SetTestOrganizationConfigPath(t, orgPath)
+
+	repo := filepath.Join(home, "workspace")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init", "--object-format=sha1", "--initial-branch=main")
+	withWorkingDir(t, repo)
+
+	out, err := executeCommand("target", "list")
+	if err != nil {
+		t.Fatalf("target list with absent org lock: %v", err)
+	}
+	if !strings.Contains(out, "herdr-app") {
+		t.Fatalf("target list omits herdr-app:\n%s", out)
+	}
+
+	showOut, err := executeCommand("target", "show", "herdr-app")
+	if err != nil {
+		t.Fatalf("target show herdr-app with absent org lock: %v", err)
+	}
+	if !strings.Contains(showOut, "HERDR_APP_HOME") {
+		t.Fatalf("target show omits HERDR_APP_HOME:\n%s", showOut)
+	}
+	assertTargetInspectionPathsAbsent(t, home, repo, logPath)
+}
+
 // spec: target-profile-inspection/target-list-shows-built-in-and-loaded-profiles-offline
 func TestTargetProfileInspectionUsesOnlyLocalEvidence(t *testing.T) {
 	if isolateCommandTest(t) {

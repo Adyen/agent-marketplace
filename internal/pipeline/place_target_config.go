@@ -34,7 +34,7 @@ func SetDeployedPlaceTargetEnabled(ctx context.Context, ws Workspace, targetID s
 	if err != nil {
 		return false, err
 	}
-	effective := config.Bind(intent, evidence)
+	effective := config.BindDeployedPlace(intent, evidence)
 	if len(effective.Errors) > 0 {
 		return false, errors.Join(effective.Errors...)
 	}
@@ -80,7 +80,7 @@ func SetDeployedPlaceTargetEnabled(ctx context.Context, ws Workspace, targetID s
 	if len(candidate.Errors) > 0 {
 		return false, errors.Join(candidate.Errors...)
 	}
-	candidateEffective := config.Bind(candidate, evidence)
+	candidateEffective := config.BindDeployedPlace(candidate, evidence)
 	if len(candidateEffective.Errors) > 0 {
 		return false, errors.Join(candidateEffective.Errors...)
 	}

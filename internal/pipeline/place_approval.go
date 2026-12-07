@@ -57,7 +57,7 @@ func loadDeployedPlaceApproval(ctx context.Context, ws Workspace, targetID strin
 	if err != nil {
 		return deployedPlaceApproval{}, err
 	}
-	effective := config.Bind(intent, evidence)
+	effective := config.BindDeployedPlace(intent, evidence)
 	if len(effective.Errors) > 0 {
 		return deployedPlaceApproval{}, errors.Join(effective.Errors...)
 	}
