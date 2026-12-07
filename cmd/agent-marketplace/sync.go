@@ -319,7 +319,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	}
 
 	// Print actionable hint when no skills are selected but registries are configured
-	if resolvedCount == 0 && mergedCfg != nil && len(mergedCfg.Registries) > 0 {
+	if resolvedCount == 0 && len(syncResult.PlaceSync.Committed) == 0 && len(syncResult.PlaceSync.Pending) == 0 && mergedCfg != nil && len(mergedCfg.Registries) > 0 {
 		if _, err := fmt.Fprintln(out); err != nil {
 			return err
 		}

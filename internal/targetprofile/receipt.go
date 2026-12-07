@@ -73,7 +73,7 @@ func recordApproval(binding ApprovalBinding, authority string) error {
 	if err != nil {
 		return err
 	}
-	state, err := openApprovalStateRoot(binding)
+	state, err := openApprovalStateRoot(binding, true)
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func RequireApproval(binding ApprovalBinding) error {
 	if err != nil {
 		return err
 	}
-	state, err := openApprovalStateRoot(binding)
+	state, err := openApprovalStateRoot(binding, false)
 	if err != nil {
 		return err
 	}
@@ -259,7 +259,7 @@ func approvalRootsOverlap(a, b string) bool {
 	return within(a, b) || within(b, a)
 }
 
-func openApprovalStateRoot(binding ApprovalBinding) (*fsboundary.Dir, error) {
+func openApprovalStateRoot(binding ApprovalBinding, createStateRoot bool) (*fsboundary.Dir, error) {
 	root, err := fsboundary.OpenDir(binding.CanonicalRoot)
 	if err != nil || root.Path() != binding.CanonicalRoot {
 		if root != nil {
@@ -268,6 +268,13 @@ func openApprovalStateRoot(binding ApprovalBinding) (*fsboundary.Dir, error) {
 		return nil, fmt.Errorf("target.approval.root-invalid: target root is not canonical and available")
 	}
 	_ = root.Close()
+	if createStateRoot {
+		if _, statErr := os.Lstat(binding.CanonicalStateRoot); errors.Is(statErr, os.ErrNotExist) {
+			if mkErr := os.MkdirAll(binding.CanonicalStateRoot, 0o700); mkErr != nil {
+				return nil, fmt.Errorf("target.approval.state-root-invalid: create state root: %w", mkErr)
+			}
+		}
+	}
 	state, err := fsboundary.OpenDir(binding.CanonicalStateRoot)
 	if err != nil || state.Path() != binding.CanonicalStateRoot {
 		if state != nil {

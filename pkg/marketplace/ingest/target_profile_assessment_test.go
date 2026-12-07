@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,6 +56,33 @@ func TestTargetProfileAssessmentBindings(t *testing.T) {
 		if identities := packageAssessmentIdentities(t, got); len(identities) != 1 ||
 			identities["invented-app/mod/one"] != explicit {
 			t.Fatalf("explicit assessment identities = %#v, want override %#v", identities, explicit)
+		}
+	})
+
+	t.Run("pure target-package registry without coding-agent skills", func(t *testing.T) {
+		pureRepo := createIngestRepo(t)
+		if err := os.RemoveAll(filepath.Join(pureRepo, ".agents")); err != nil {
+			t.Fatalf("remove .agents: %v", err)
+		}
+		writeAssessmentProfileFile(t, filepath.Join(pureRepo, "profiles", "invented-app.yaml"), []byte(checkoutProfileYAML))
+		writeAssessmentBindingPackage(t, pureRepo, "invented-app", "mod", "solo")
+		commitAllIngestRepo(t, pureRepo, "pure target package registry")
+		pureCommit, err := repoCommit(pureRepo)
+		if err != nil {
+			t.Fatalf("repo commit: %v", err)
+		}
+		pureReg := store.Registry{
+			ID: "src-test", Slug: "example-source", Ref: "main", Origins: []string{checkoutProfileOrigin},
+			Acquisition: store.AcquisitionMirror, License: "MIT",
+			Roots: []store.RegistryRoot{{Path: ".", SourceHarness: "claude"}},
+		}
+		got, err := BuildRegistryRevision(t.Context(), cfg, "mp-test", pureReg, pureRepo, pureCommit)
+		if err != nil {
+			t.Fatalf("BuildRegistryRevision() on pure target-package registry: %v", err)
+		}
+		if identities := packageAssessmentIdentities(t, got); len(identities) != 1 ||
+			identities["invented-app/mod/solo"] != wantIdentity {
+			t.Fatalf("pure registry assessment identities = %#v, want solo bound to %#v", identities, wantIdentity)
 		}
 	})
 

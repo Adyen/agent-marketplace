@@ -55,6 +55,9 @@ func TestTargetProfileInspection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("target list: %v", err)
 	}
+	if strings.Contains(humanList, "INFO ") {
+		t.Errorf("human target list leaked INFO logs:\n%s", humanList)
+	}
 	for _, expected := range []string{"herdr-app", builtinID.SourceID, revision} {
 		if !strings.Contains(humanList, expected) {
 			t.Errorf("human target list omits %q:\n%s", expected, humanList)

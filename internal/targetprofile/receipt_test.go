@@ -291,3 +291,27 @@ func TestApprovalReceiptSeparatesCanonicalRoots(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordApprovalCreatesMissingStateRoot(t *testing.T) {
+	fixture := newApprovalTestFixture(t, []byte(validProfileYAML))
+	if err := os.RemoveAll(fixture.stateRoot); err != nil {
+		t.Fatal(err)
+	}
+	binding := resolveApprovalTest(t, fixture.profile, fixture.identity, fixture.env)
+	if err := RequireApproval(binding); err == nil {
+		t.Fatal("RequireApproval succeeded when state root did not exist")
+	}
+	if _, err := os.Lstat(fixture.stateRoot); !os.IsNotExist(err) {
+		t.Fatalf("RequireApproval created missing state root: err=%v", err)
+	}
+	if err := RecordApproval(binding); err != nil {
+		t.Fatalf("RecordApproval with missing state root: %v", err)
+	}
+	info, err := os.Stat(fixture.stateRoot)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("created state root mode = %v, err = %v; want 0700 dir", info, err)
+	}
+	if err := RequireApproval(binding); err != nil {
+		t.Fatalf("RequireApproval after RecordApproval: %v", err)
+	}
+}

@@ -83,9 +83,14 @@ func confirmTargetLine(in io.Reader, action string) error {
 
 func newTargetToggleCmd(action string) *cobra.Command {
 	enable := action == "enable"
+	short := "Disable a target profile in user config"
+	if enable {
+		short = "Enable a target profile in user config"
+	}
 	return &cobra.Command{
-		Use:  action + " <target-id>",
-		Args: cobra.ExactArgs(1),
+		Use:   action + " <target-id>",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws, err := discoverSyncWorkspace()
 			if err != nil {
@@ -111,8 +116,9 @@ func newTargetToggleCmd(action string) *cobra.Command {
 
 func newTargetApproveCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:  "approve <target-id>",
-		Args: cobra.ExactArgs(1),
+		Use:   "approve <target-id>",
+		Short: "Approve a target profile root and host commands",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in, err := targetConfirmationInput(cmd, "approval")
 			if err != nil {
@@ -167,8 +173,9 @@ func newTargetApproveCmd() *cobra.Command {
 
 func newTargetRetireCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:  "retire <installation-id>",
-		Args: cobra.ExactArgs(1),
+		Use:   "retire <installation-id>",
+		Short: "Remove owned files and aggregate entries for an installation",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in, err := targetConfirmationInput(cmd, "retirement")
 			if err != nil {
@@ -263,8 +270,9 @@ func formatRetirementEntries(entries []string) string {
 
 func newTargetVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:  "verify " + nameutil.PlaceKindDisplayFormat + "/<name>",
-		Args: cobra.ExactArgs(1),
+		Use:   "verify " + nameutil.PlaceKindDisplayFormat + "/<name>",
+		Short: "Run the approved verification check for an installed target package",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			kindToken, name, hasSeparator := strings.Cut(args[0], "/")
 			if !hasSeparator || strings.Contains(name, "/") {

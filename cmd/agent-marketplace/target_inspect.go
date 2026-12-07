@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"text/tabwriter"
 
@@ -12,7 +14,11 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 )
 
-func skipTargetInspectionStartup(*cobra.Command, []string) error {
+func skipTargetInspectionStartup(cmd *cobra.Command, _ []string) error {
+	debug, _ := cmd.Flags().GetBool("debug")
+	if !debug {
+		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
 	return nil
 }
 

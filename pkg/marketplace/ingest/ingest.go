@@ -161,6 +161,16 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	unavailableHooks := make(map[string]bool)
 	skippedResources := false
 
+	hasPlaceAssessments := len(cfg.TargetProfileAssessmentsFor(string(registry.ID))) > 0
+	if !hasPlaceAssessments {
+		for _, selection := range cfg.HostPackageAssessmentProfiles {
+			if selection.RegistryID == string(registry.ID) {
+				hasPlaceAssessments = true
+				break
+			}
+		}
+	}
+	var deferredRootErr error
 	for _, root := range registry.Roots {
 		rootDir := filepath.Join(dir, filepath.Clean(root.Path))
 		rel, err := filepath.Rel(dir, rootDir)
@@ -176,6 +186,12 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 
 		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin)
 		if err != nil {
+			if hasPlaceAssessments && !fsboundary.IsSourceRefusal(err) {
+				if deferredRootErr == nil {
+					deferredRootErr = fmt.Errorf("load catalog at %q: %w", root.Path, err)
+				}
+				continue
+			}
 			return rev, fmt.Errorf("load catalog at %q: %w", root.Path, err)
 		}
 		for i, d := range diagnostics {
@@ -625,6 +641,9 @@ func BuildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				return rev, err
 			}
 		}
+	}
+	if deferredRootErr != nil && len(profilePins) == 0 {
+		return rev, deferredRootErr
 	}
 
 	var manifest artifact.RegistryRevisionManifest
