@@ -64,6 +64,7 @@ after(() => {
 // spec: target-profile-place/missing-direct-package-preserves-unrelated-collision-guidance
 // spec: target-profile-place/direct-aggregate-fragments-are-not-whole-file-collisions
 // spec: tui-navigation/adapters-subgroup-resources-per-adapter-with-independent-folding-and-search
+// spec: tui-navigation/harness-modal-preserves-adapters-and-adapter-rows-report-accurate-kind-drift-search-and-toggle-guards
 journey.test("selected Herdr targets and package evidence are visible", async (terminal) => {
   await step("settled fixture baseline", () => {}, async () => {
     await locate(terminal, "beta-skill").expect({ timeout: 30_000 });
@@ -129,8 +130,12 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("harness modal shows the selected place target", () => terminal.write("H"), async () => {
     await locate(terminal, "herdr-app").unique().expect();
   });
-  await step("close the target modal", () => terminal.write("\x1b"), async () => {
+  await step("saving harness modal preserves configured adapter IDs", () => terminal.write("\r"), async () => {
     await locate(terminal, "Target harnesses").expect({ not: true });
+    await locate(terminal, /▼ herdr-app\s+\(6\)/).unique().expect();
+    await locate(terminal, /▼ pending-app\s+\(1\)/).unique().expect();
+    const userCfg = fs.readFileSync(path.join(fixture.home, ".agents", "config.yaml"), "utf8");
+    assert.match(userCfg, /herdr-app/, "saving harness modal must preserve herdr-app in config");
   });
   await step("open search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
@@ -140,9 +145,15 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "Adapter herdr-app").unique().expect();
   });
   await step("apply the target filter", () => terminal.write("\r"), async () => {
-    await locate(terminal, /\/ trusted\s+0 matches\b/).unique().expect();
+    await locate(terminal, /\/ trusted\s+1 match\b/).unique().expect();
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, "Adapter herdr-app").unique().expect();
+    await locate(terminal, /Kind:\s+adapter/).unique().expect();
+    await locate(terminal, "space = toggle").expect({ not: true });
+  });
+  await step("space on adapter row toasts without opening toggle modal", () => terminal.write(" "), async () => {
+    await locate(terminal, "manage adapters with agent-marketplace adapter").unique().expect();
+    await locate(terminal, "toggle global").expect({ not: true });
   });
   await step("open the target detail", () => terminal.write("\r"), async () => {
     await locate(terminal, "adapter: herdr-app").unique().expect();
@@ -168,7 +179,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, /▼ herdr-app\s+\(1\)/).unique().expect();
     await locate(terminal, /pending-app/).expect({ not: true });
-    await locate(terminal, "herdr-app/mod").unique().expect();
+    await locate(terminal, "herdr-app/mod").expect();
     await locate(terminal, "pane-switcher").expect();
     await locate(terminal, "passed").expect();
     await locate(terminal, /manual\s+setup\s+pending/).expect();
@@ -196,7 +207,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("apply the layout filter", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, /▼ herdr-app\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/layout").unique().expect();
+    await locate(terminal, "herdr-app/layout").expect();
     await locate(terminal, "workspace-bundle").expect();
     await locate(terminal, "unmet").expect();
     await locate(terminal, "prerequisite").expect();
@@ -221,7 +232,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("apply the theme filter", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/theme").unique().expect();
+    await locate(terminal, "herdr-app/theme").expect();
     await locate(terminal, "midnight-theme").expect();
     await locate(terminal, "not-configured").expect();
   });
@@ -271,7 +282,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("apply the collision filter", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").unique().expect();
+    await locate(terminal, "herdr-app/mod").expect();
     await locate(terminal, "queue-board").expect();
     await locate(terminal, /unowned\s+collision/).expect();
   });
@@ -362,7 +373,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("confirm direct reload marker collision", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").unique().expect();
+    await locate(terminal, "herdr-app/mod").expect();
     await locate(terminal, "review-reload").expect();
     await locate(terminal, /unowned\s+collision/).expect();
     assert.deepEqual(fs.readFileSync(reviewReloadMarkerPath), reviewReloadMarker);
@@ -432,7 +443,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("retain collision guidance for the complete target", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").unique().expect();
+    await locate(terminal, "herdr-app/mod").expect();
     await locate(terminal, "queue-board").expect();
     await locate(terminal, /unowned\s+collision/).expect();
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);

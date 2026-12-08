@@ -98,17 +98,25 @@ func placePackageViewKey(targetID, kind, name string) string {
 func placeRowSearchText(r row) string {
 	if r.PlaceTarget != nil {
 		target := r.PlaceTarget
-		return strings.Join([]string{target.TargetID, target.ApprovalStatus, "enabled"}, " ")
+		state := "disabled"
+		if target.Enabled {
+			state = "enabled"
+		}
+		return strings.Join([]string{"adapter", target.TargetID, target.ApprovalStatus, state}, " ")
 	}
 	if r.PlacePackage == nil {
 		return ""
 	}
 	pkg := r.PlacePackage
-	return strings.Join([]string{
+	parts := []string{
 		pkg.TargetID, pkg.Kind, pkg.Name, pkg.Verification,
 		strings.Join(pkg.ManualSetup, " "), strings.Join(pkg.UnmetRequires, " "),
 		placePackageListStatus(pkg, r.PlaceCollisions),
-	}, " ")
+	}
+	if len(pkg.Drift) > 0 {
+		parts = append(parts, "drift", "drifted", strings.Join(pkg.Drift, " "))
+	}
+	return strings.Join(parts, " ")
 }
 
 func placePackageListStatus(pkg *pipeline.PlaceStatusRow, collisions []pipeline.PlaceCollision) string {
@@ -123,6 +131,9 @@ func placePackageListStatus(pkg *pipeline.PlaceStatusRow, collisions []pipeline.
 		status = append(status, "verification failed")
 	} else if pkg.Verification == "passed" {
 		status = append(status, "passed")
+	}
+	if len(pkg.Drift) > 0 {
+		status = append(status, "drifted")
 	}
 	if len(pkg.ManualSetup) > 0 {
 		status = append(status, "manual setup pending")
@@ -157,11 +168,11 @@ func placeRowGlyph(r row) string {
 	if r.PlacePackage == nil {
 		return " "
 	}
-	if len(r.PlaceCollisions) > 0 || r.PlacePackage.Verification == "not-configured" {
-		return "!"
-	}
 	if r.PlacePackage.Verification == "failed" {
 		return "✗"
+	}
+	if len(r.PlaceCollisions) > 0 || len(r.PlacePackage.Drift) > 0 || r.PlacePackage.Verification == "not-configured" {
+		return "!"
 	}
 	if r.PlacePackage.Verification == "passed" {
 		return "●"

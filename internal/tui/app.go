@@ -1453,6 +1453,11 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 		}
 		// Space on a section header: open the confirmed bulk toggle modal.
 		if path, ok := m.selectedSectionPath(); ok {
+			if strings.HasPrefix(path, "place:") {
+				return m, func() tea.Msg {
+					return toastMsg{text: "manage adapters with agent-marketplace adapter", duration: 2 * time.Second}
+				}
+			}
 			if m.configInvalid {
 				return m, invalidConfigToastCmd()
 			}
@@ -1482,6 +1487,11 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 			return m, invalidConfigToastCmd()
 		}
 		if path, ok := m.selectedSectionPath(); ok {
+			if strings.HasPrefix(path, "place:") {
+				return m, func() tea.Msg {
+					return toastMsg{text: "manage adapters with agent-marketplace adapter", duration: 2 * time.Second}
+				}
+			}
 			m.openBulkModal(path)
 		}
 		return m, nil
@@ -1740,6 +1750,7 @@ const (
 	toggleMarketplaceBlocked  = session.RowToggleMarketplaceBlocked
 	toggleRequired            = session.RowToggleRequired
 	toggleCollectionOnly      = session.RowToggleCollectionOnly
+	togglePlaceManaged        = session.RowTogglePlaceManaged
 )
 
 func (m Model) rowToggleEligibility(r row) toggleDenial {
@@ -1768,6 +1779,11 @@ func (m Model) applyRowSpaceEligibility(r row) (tea.Model, tea.Cmd) {
 			return m, toast("collection-selected Marketplace items must be toggled through their collection")
 		}
 		return m, toast("collection-selected resources must be toggled through their collection")
+	case togglePlaceManaged:
+		if r.PlaceTarget != nil {
+			return m, toast("manage adapters with agent-marketplace adapter")
+		}
+		return m, toast("manage adapter resources in config")
 	}
 	m.pane = paneToggleModal
 	m.modalSkill = r
@@ -2174,7 +2190,7 @@ func (m Model) searchRowVisible() bool {
 // renderSearchRow shows the focused search input, or the applied filter as
 // a chip, followed by the local match count and how to change it.
 func renderSearchRow(m Model) string {
-	count := len(m.filteredRows)
+	count := len(m.filteredRows) + len(m.filteredPlaceRows())
 	matches := fmt.Sprintf("%d matches", count)
 	if count == 1 {
 		matches = "1 match"

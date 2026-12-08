@@ -268,7 +268,7 @@ func runHarnessSaveCmd(repoRoot string, scope harnessScope, harnesses []string) 
 			path = config.ProjectConfigPath(repoRoot)
 		}
 		if err == nil {
-			err = config.SetHarnessesInConfig(path, harnesses)
+			err = config.SetHarnessesPreservingAdapters(path, harnesses)
 		}
 		return harnessWrittenMsg{scopeLabel: scope.label(), err: err}
 	}

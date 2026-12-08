@@ -165,3 +165,43 @@ func SetHarnessesInConfig(configPath string, harnesses []string) error {
 	slog.Debug("target list updated in config", "config_path", configPath, "targets", len(harnesses))
 	return nil
 }
+
+// SetHarnessesPreservingAdapters updates the compiler harnesses in configPath
+// while retaining any non-harness adapter IDs already listed in its targets or
+// harnesses sequence.
+func SetHarnessesPreservingAdapters(configPath string, harnesses []string) error {
+	if isLocalConfigPath(configPath) {
+		return fmt.Errorf("harnesses cannot be set in repository personal config %q", configPath)
+	}
+	merged := append([]string(nil), harnesses...)
+	if doc, _, err := readOrInitConfig(configPath); err == nil {
+		if root, err := ensureDocumentMapping(doc); err == nil {
+			targetsNode, harnessesNode := findMappingValue(root, "targets"), findMappingValue(root, "harnesses")
+			var seq *yaml.Node
+			switch {
+			case targetsNode != nil && harnessesNode == nil && targetsNode.Kind == yaml.SequenceNode:
+				seq = targetsNode
+			case harnessesNode != nil && targetsNode == nil && harnessesNode.Kind == yaml.SequenceNode:
+				seq = harnessesNode
+			}
+			if seq != nil {
+				seen := make(map[string]bool, len(merged))
+				for _, h := range merged {
+					seen[strings.TrimSpace(h)] = true
+				}
+				for _, item := range seq.Content {
+					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+						continue
+					}
+					v := strings.TrimSpace(item.Value)
+					if v == "" || IsSupportedHarness(v) || seen[v] {
+						continue
+					}
+					seen[v] = true
+					merged = append(merged, v)
+				}
+			}
+		}
+	}
+	return SetHarnessesInConfig(configPath, merged)
+}

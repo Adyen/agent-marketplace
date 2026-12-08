@@ -219,6 +219,103 @@ func TestPlaceAdapterSubgroupsFoldAndSearch(t *testing.T) {
 	}
 }
 
+// spec: tui-navigation/harness-modal-preserves-adapters-and-adapter-rows-report-accurate-kind-drift-search-and-toggle-guards
+func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
+	m := Model{
+		width: 80, height: 24,
+		placeView: pipeline.DeployedPlaceView{
+			Targets: []pipeline.PlaceTargetView{
+				{
+					TargetID: "herdr-app", Enabled: true, ApprovalStatus: "trusted",
+					CanonicalRoot: "/tmp/herdr-app", InstallationID: "install-1", ProfileRevision: "profile-1",
+				},
+				{
+					TargetID: "quiet-app", Enabled: false, ApprovalStatus: "trusted",
+					CanonicalRoot: "/tmp/quiet-app", InstallationID: "install-2", ProfileRevision: "profile-2",
+				},
+			},
+			Packages: []pipeline.PlaceStatusRow{
+				{
+					TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "pane-switcher",
+					Placement: "placed", ProfileRevision: "profile-1", PackageRevision: "package-1",
+					Verification: "passed", Verified: true,
+					Drift: []string{"mods/pane-switcher/jsconfig.json"},
+				},
+			},
+		},
+	}
+	m.rebuildFlatItems()
+
+	// Preview pane reports accurate Kind (never "skill"), Drift, and omits "space = toggle".
+	selectPlaceRow(t, &m, "herdr-app", true)
+	adapterPreview := ansi.Strip(renderDetail(m))
+	if !strings.Contains(adapterPreview, "adapter") || strings.Contains(adapterPreview, "Kind:   skill") {
+		t.Fatalf("adapter preview should show Kind adapter, not skill:\n%s", adapterPreview)
+	}
+	if strings.Contains(adapterPreview, "space = toggle") {
+		t.Fatalf("adapter preview should not advertise space = toggle:\n%s", adapterPreview)
+	}
+
+	selectPlaceRow(t, &m, "pane-switcher", false)
+	modRow := m.flatItems[m.cursor].Row
+	if placeRowGlyph(modRow) != "!" || !strings.Contains(placePackageListStatus(modRow.PlacePackage, nil), "drifted") {
+		t.Fatalf("drifted mod should show ! glyph and drifted status, got %q / %q",
+			placeRowGlyph(modRow), placePackageListStatus(modRow.PlacePackage, nil))
+	}
+	modPreview := ansi.Strip(renderDetail(m))
+	for _, want := range []string{"herdr-app/mod", "drifted", "mods/pane-switcher/jsconfig.json"} {
+		if !strings.Contains(modPreview, want) {
+			t.Fatalf("drifted mod preview missing %q:\n%s", want, modPreview)
+		}
+	}
+	if strings.Contains(modPreview, "space = toggle") {
+		t.Fatalf("mod preview should not advertise space = toggle:\n%s", modPreview)
+	}
+
+	// Space on adapter row, mod row, and Adapters section header must not open toggle/bulk modals.
+	nextModel, cmd := m.dispatchAction(actionToggle)
+	next := nextModel.(Model)
+	if next.pane != paneList || cmd == nil {
+		t.Fatalf("Space on mod row should stay on paneList with toast, got pane=%v cmd=%v", next.pane, cmd)
+	}
+	m.cursor = 0 // Adapters section header
+	nextModel, cmd = m.dispatchAction(actionToggle)
+	next = nextModel.(Model)
+	if next.pane != paneList || cmd == nil {
+		t.Fatalf("Space on Adapters section should stay on paneList with toast, got pane=%v cmd=%v", next.pane, cmd)
+	}
+
+	// Search text matches "disabled" only for disabled adapters, "adapter", and "drift",
+	// and renderSearchRow counts matched adapter rows.
+	m.filter = "disabled"
+	m.recomputeView()
+	if got := ansi.Strip(renderSearchRow(m)); !strings.Contains(got, "1 match") {
+		t.Fatalf("search 'disabled' should report 1 match, got %q", got)
+	}
+	if len(m.filteredPlaceRows()) != 1 || m.filteredPlaceRows()[0].PlaceTarget.TargetID != "quiet-app" {
+		t.Fatalf("search 'disabled' matched %+v, want only quiet-app", m.filteredPlaceRows())
+	}
+
+	m.filter = "drift"
+	m.recomputeView()
+	if got := ansi.Strip(renderSearchRow(m)); !strings.Contains(got, "1 match") {
+		t.Fatalf("search 'drift' should report 1 match, got %q", got)
+	}
+
+	m.filter = "adapter herdr-app"
+	m.recomputeView()
+	if len(m.filteredPlaceRows()) != 1 || m.filteredPlaceRows()[0].PlaceTarget.TargetID != "herdr-app" {
+		t.Fatalf("search 'adapter herdr-app' matched %+v, want herdr-app", m.filteredPlaceRows())
+	}
+
+	// Wrapped continuation lines preserve leading indentation.
+	wrapped := wrapFlatItemLine("    ! Adapter pending-app · enabled · pending-trust", 34)
+	lines := strings.Split(wrapped, "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[1], "    ") {
+		t.Fatalf("wrapped continuation line should preserve 4-space indent:\n%q", wrapped)
+	}
+}
+
 func selectPlaceRow(t *testing.T, m *Model, name string, target bool) {
 	t.Helper()
 	for i, item := range m.flatItems {

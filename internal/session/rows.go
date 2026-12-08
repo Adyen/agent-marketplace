@@ -255,6 +255,12 @@ func (r *Row) HasWordWithPrefix(term string) bool {
 // KindLabel is the row's kind label; a malformed row reports the kind its
 // failed load was for.
 func (r Row) KindLabel() string {
+	if r.PlaceTarget != nil {
+		return "adapter"
+	}
+	if r.PlacePackage != nil && r.PlacePackage.Kind != "" {
+		return r.PlacePackage.Kind
+	}
 	if r.IsMalformed && r.MalformedKind != "" {
 		return r.MalformedKind
 	}
@@ -279,6 +285,8 @@ func (r Row) Status() rowStatus {
 		status := r.PlaceTarget.ApprovalStatus
 		if r.PlaceTarget.Enabled {
 			status = "enabled, " + status
+		} else {
+			status = "disabled, " + status
 		}
 		return rowStatus{"[*]", "●", status}
 	}
@@ -286,16 +294,30 @@ func (r Row) Status() rowStatus {
 		if len(r.PlaceCollisions) > 0 {
 			return rowStatus{"[!]", "✗", "unowned destination collision"}
 		}
+		drifted := len(r.PlacePackage.Drift) > 0
+		driftSuffix := ""
+		if drifted {
+			driftSuffix = ", drifted"
+		}
 		switch r.PlacePackage.Verification {
 		case "passed":
+			if drifted {
+				return rowStatus{"[!]", "⚠", "verified check passed" + driftSuffix}
+			}
 			return rowStatus{"[*]", "●", "verified check passed"}
 		case "not-configured":
-			return rowStatus{"[!]", "⚠", "verification not-configured"}
+			return rowStatus{"[!]", "⚠", "verification not-configured" + driftSuffix}
 		case "failed":
-			return rowStatus{"[x]", "✗", "verification failed"}
+			return rowStatus{"[x]", "✗", "verification failed" + driftSuffix}
 		case "verification-pending":
+			if drifted {
+				return rowStatus{"[!]", "⚠", "verification pending" + driftSuffix}
+			}
 			return rowStatus{"[*]", "◐", "verification pending"}
 		default:
+			if drifted {
+				return rowStatus{"[!]", "⚠", "placed; verification unknown" + driftSuffix}
+			}
 			return rowStatus{"[*]", "◐", "placed; verification unknown"}
 		}
 	}

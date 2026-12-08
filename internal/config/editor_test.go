@@ -732,3 +732,28 @@ func TestLayerEditorEnsureRegistryMatchesDirectorySource(t *testing.T) {
 		t.Fatalf("directory source/selection = %#v, %v", cfg, err)
 	}
 }
+
+// spec: tui-navigation/harness-modal-preserves-adapters-and-adapter-rows-report-accurate-kind-drift-search-and-toggle-guards
+func TestSetHarnessesPreservingAdaptersKeepsAdapterTargets(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	configPath, err := GlobalConfigPath()
+	if err != nil {
+		t.Fatalf("GlobalConfigPath: %v", err)
+	}
+	mustMkdirAll(t, filepath.Dir(configPath))
+	mustWriteFile(t, configPath, []byte("apiVersion: agent-marketplace/v4\nharnesses:\n  - factory\n  - herdr-app\n  - pending-app\n"))
+
+	if err := SetHarnessesPreservingAdapters(configPath, []string{"factory", "cursor"}); err != nil {
+		t.Fatalf("SetHarnessesPreservingAdapters: %v", err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{"factory", "cursor", "herdr-app", "pending-app"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("expected %q to remain in config after harness save:\n%s", want, content)
+		}
+	}
+}

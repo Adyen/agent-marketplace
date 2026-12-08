@@ -37,19 +37,24 @@ func (m *Model) currentFoldState() map[string]bool {
 // rebuildFlatItems recomputes m.flatItems from m.filteredRows and the fold
 // state. Search folds live in a per-query map, so the user's persisted fold
 // state is untouched and restored as soon as the filter clears.
+func (m Model) filteredPlaceRows() []row {
+	placeRows := m.placeRows()
+	if m.filter == "" {
+		return placeRows
+	}
+	query := strings.ToLower(strings.TrimSpace(m.filter))
+	filtered := placeRows[:0]
+	for _, r := range placeRows {
+		if strings.Contains(strings.ToLower(placeRowSearchText(r)), query) {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
+}
+
 func (m *Model) rebuildFlatItems() {
 	m.flatItems = buildGroupedTreeWithRows(m.filteredRows, m.rows, m.viewSettings, m.currentFoldState())
-	placeRows := m.placeRows()
-	if m.filter != "" {
-		query := strings.ToLower(strings.TrimSpace(m.filter))
-		filtered := placeRows[:0]
-		for _, r := range placeRows {
-			if strings.Contains(strings.ToLower(placeRowSearchText(r)), query) {
-				filtered = append(filtered, r)
-			}
-		}
-		placeRows = filtered
-	}
+	placeRows := m.filteredPlaceRows()
 	if len(placeRows) > 0 {
 		folded := m.currentFoldState()
 		m.flatItems = append(m.flatItems, flatItem{

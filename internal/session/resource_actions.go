@@ -24,6 +24,7 @@ const (
 	RowToggleMarketplaceBlocked
 	RowToggleRequired
 	RowToggleCollectionOnly
+	RowTogglePlaceManaged
 )
 
 // rowToggleEligibility evaluates the shared toggle guards against the
@@ -42,6 +43,8 @@ func RowToggleEligibility(r Row, busy, configInvalid bool) RowToggleDenial {
 // hints can follow what the row supports regardless of transient states.
 func RowToggleDenialFor(r Row) RowToggleDenial {
 	switch {
+	case r.PlaceTarget != nil || r.PlacePackage != nil:
+		return RowTogglePlaceManaged
 	case r.IsMalformed:
 		return RowToggleMalformed
 	case r.PendingVerification:
