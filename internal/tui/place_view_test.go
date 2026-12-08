@@ -119,6 +119,106 @@ func TestPlaceTargetsPackagesAndDetails(t *testing.T) {
 	}
 }
 
+// spec: tui-navigation/adapters-subgroup-resources-per-adapter-with-independent-folding-and-search
+func TestPlaceAdapterSubgroupsFoldAndSearch(t *testing.T) {
+	m := Model{
+		width: 80, height: 24,
+		placeView: pipeline.DeployedPlaceView{
+			Targets: []pipeline.PlaceTargetView{
+				{
+					TargetID: "herdr-app", Enabled: true, ApprovalStatus: "trusted",
+					CanonicalRoot: "/tmp/herdr-app", InstallationID: "install-1", ProfileRevision: "profile-1",
+				},
+				{
+					TargetID: "pending-app", Enabled: true, ApprovalStatus: "pending-trust",
+					CanonicalRoot: "/tmp/pending-app", ProfileRevision: "profile-2",
+				},
+			},
+			Packages: []pipeline.PlaceStatusRow{
+				{
+					TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "pane-switcher",
+					Placement: "placed", ProfileRevision: "profile-1", PackageRevision: "package-1",
+					Verification: "passed", Verified: true, RuntimeEvidence: "not exercised",
+				},
+				{
+					TargetID: "herdr-app", Kind: "herdr-app/theme", Name: "midnight-theme",
+					Placement: "placed", ProfileRevision: "profile-1", PackageRevision: "package-2",
+					Verification: "not-configured", RuntimeEvidence: "not exercised",
+				},
+			},
+		},
+	}
+	m.rebuildFlatItems()
+
+	// Expect: Adapters (4) -> herdr-app (3) -> 3 rows at Depth 2 -> pending-app (1) -> 1 row at Depth 2.
+	if len(m.flatItems) != 7 {
+		t.Fatalf("len(flatItems) = %d, want 7: %#v", len(m.flatItems), m.flatItems)
+	}
+	if m.flatItems[0].Kind != flatSection || m.flatItems[0].SectionPath != "place:targets" ||
+		m.flatItems[0].SectionTitle != "Adapters" || m.flatItems[0].SectionCount != 4 || m.flatItems[0].SectionDepth != 0 {
+		t.Fatalf("top Adapters section = %+v", m.flatItems[0])
+	}
+	if m.flatItems[1].Kind != flatSection || m.flatItems[1].SectionPath != "place:target:herdr-app" ||
+		m.flatItems[1].SectionTitle != "herdr-app" || m.flatItems[1].SectionCount != 3 || m.flatItems[1].SectionDepth != 1 {
+		t.Fatalf("herdr-app subgroup = %+v", m.flatItems[1])
+	}
+	for _, idx := range []int{2, 3, 4} {
+		if m.flatItems[idx].Kind != flatArtifact || m.flatItems[idx].Depth != 2 {
+			t.Fatalf("herdr-app child[%d] = %+v, want flatArtifact at Depth 2", idx, m.flatItems[idx])
+		}
+	}
+	if m.flatItems[5].Kind != flatSection || m.flatItems[5].SectionPath != "place:target:pending-app" ||
+		m.flatItems[5].SectionTitle != "pending-app" || m.flatItems[5].SectionCount != 1 || m.flatItems[5].SectionDepth != 1 {
+		t.Fatalf("pending-app subgroup = %+v", m.flatItems[5])
+	}
+	if m.flatItems[6].Kind != flatArtifact || m.flatItems[6].Depth != 2 || m.flatItems[6].Row.PlaceTarget == nil || m.flatItems[6].Row.PlaceTarget.TargetID != "pending-app" {
+		t.Fatalf("pending-app child = %+v, want pending-app target row at Depth 2", m.flatItems[6])
+	}
+
+	// Folding a resource inside herdr-app with setFoldAtCursor(true) collapses only herdr-app
+	// and leaves pending-app expanded.
+	selectPlaceRow(t, &m, "pane-switcher", false)
+	m.setFoldAtCursor(true)
+	m.rebuildFlatItems()
+	if m.cursor != 1 || m.flatItems[m.cursor].SectionPath != "place:target:herdr-app" || !m.flatItems[m.cursor].Collapsed {
+		t.Fatalf("after collapsing herdr-app: cursor=%d item=%+v", m.cursor, m.flatItems[m.cursor])
+	}
+	if len(m.flatItems) != 4 {
+		t.Fatalf("len(flatItems) with herdr-app folded = %d, want 4 (Adapters, folded herdr-app, pending-app, pending-app row)", len(m.flatItems))
+	}
+	if m.flatItems[2].SectionPath != "place:target:pending-app" || m.flatItems[2].Collapsed {
+		t.Fatalf("sibling pending-app subgroup unexpectedly changed: %+v", m.flatItems[2])
+	}
+
+	// Search filters per-adapter subgroups and keeps pre-search fold state untouched when cleared.
+	m.filter = "pane-switcher"
+	m.recomputeView()
+	if len(m.flatItems) != 3 {
+		t.Fatalf("filtered flatItems = %d, want 3 (Adapters, herdr-app, pane-switcher)", len(m.flatItems))
+	}
+	if m.flatItems[0].SectionCount != 1 || m.flatItems[1].SectionPath != "place:target:herdr-app" || m.flatItems[1].SectionCount != 1 {
+		t.Fatalf("filtered section counts = top:%+v sub:%+v", m.flatItems[0], m.flatItems[1])
+	}
+	if m.flatItems[2].Row.Artifact.Name != "pane-switcher" {
+		t.Fatalf("filtered row = %+v, want pane-switcher", m.flatItems[2])
+	}
+
+	// Clearing search restores the user's pre-search fold state (herdr-app still folded).
+	m.filter = ""
+	m.recomputeView()
+	if len(m.flatItems) != 4 || !m.flatItems[1].Collapsed {
+		t.Fatalf("clearing search did not restore pre-search fold state: len=%d item1=%+v", len(m.flatItems), m.flatItems[1])
+	}
+
+	// Collapsing top-level Adapters hides all adapter subgroups and rows.
+	m.cursor = 0
+	m.toggleFoldAtCursor()
+	m.rebuildFlatItems()
+	if len(m.flatItems) != 1 || !m.flatItems[0].Collapsed {
+		t.Fatalf("collapsing Adapters left %d items: %+v", len(m.flatItems), m.flatItems)
+	}
+}
+
 func selectPlaceRow(t *testing.T, m *Model, name string, target bool) {
 	t.Helper()
 	for i, item := range m.flatItems {

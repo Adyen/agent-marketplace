@@ -58,8 +58,18 @@ func (m *Model) rebuildFlatItems() {
 			Collapsed: folded["place:targets"],
 		})
 		if !folded["place:targets"] {
-			for _, r := range placeRows {
-				m.flatItems = append(m.flatItems, flatItem{Kind: flatArtifact, Row: r, Depth: 1})
+			for _, group := range groupPlaceRowsByAdapter(placeRows) {
+				groupPath := "place:target:" + group.targetID
+				m.flatItems = append(m.flatItems, flatItem{
+					Kind: flatSection, SectionPath: groupPath,
+					SectionTitle: group.targetID, SectionCount: len(group.rows),
+					SectionDepth: 1, Collapsed: folded[groupPath],
+				})
+				if !folded[groupPath] {
+					for _, r := range group.rows {
+						m.flatItems = append(m.flatItems, flatItem{Kind: flatArtifact, Row: r, Depth: 2})
+					}
+				}
 			}
 		}
 	}

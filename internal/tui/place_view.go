@@ -57,6 +57,40 @@ func (m Model) placeRows() []row {
 	return rows
 }
 
+type placeAdapterGroup struct {
+	targetID string
+	rows     []row
+}
+
+func placeRowTargetID(r row) string {
+	if r.PlaceTarget != nil {
+		return r.PlaceTarget.TargetID
+	}
+	if r.PlacePackage != nil {
+		return r.PlacePackage.TargetID
+	}
+	return ""
+}
+
+func groupPlaceRowsByAdapter(rows []row) []placeAdapterGroup {
+	var groups []placeAdapterGroup
+	indexByTarget := make(map[string]int)
+	for _, r := range rows {
+		targetID := placeRowTargetID(r)
+		if targetID == "" {
+			continue
+		}
+		idx, ok := indexByTarget[targetID]
+		if !ok {
+			idx = len(groups)
+			indexByTarget[targetID] = idx
+			groups = append(groups, placeAdapterGroup{targetID: targetID})
+		}
+		groups[idx].rows = append(groups[idx].rows, r)
+	}
+	return groups
+}
+
 func placePackageViewKey(targetID, kind, name string) string {
 	return targetID + "\x00" + kind + "\x00" + name
 }
