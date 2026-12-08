@@ -342,6 +342,27 @@ first render.
 - **THEN** the second run produces no visible difference in the committed images
 - **AND** every committed image is named by the capture manifest
 
+### Requirement: Resource detail separates reports from Marketplace policy
+
+The resource detail Security tab MUST show the Marketplace policy outcome separately from individually attributed tool reports. Each report MUST identify the tool, available version, findings, and known coverage status. The page MUST NOT turn an advisory score, recommendation, failure, or missing report into a Marketplace verdict.
+
+#### Scenario: Readers can compare tool reports
+
+- **WHEN** the resource detail contains built-in findings and a partial advisory report with findings
+- **THEN** the Security tab MUST show each tool's findings under its own name, label the advisory report partial, and preserve the Marketplace policy outcome
+- **AND** existing built-in source-range navigation MUST remain usable
+
+#### Scenario: Legacy or unavailable SkillSpector reports are not shown as clean
+
+- **WHEN** a skill's assessment has no SkillSpector result or records a failed attempt
+- **THEN** the Security tab MUST retain the built-in report and distinguish the absence of a scan result from a failed scan
+- **AND** neither state MUST be represented as no findings
+
+#### Scenario: Non-skill resources retain their applicable analysis
+
+- **WHEN** a reader opens the Security tab of a non-skill resource with only built-in findings
+- **THEN** the tab MUST show its Marketplace analysis without claiming that SkillSpector analyzed it
+
 ### Requirement: Resource prerequisite presentation
 
 When the latest resource detail response includes `requires`, the resource page SHALL show a "Requires" list in response order. Each entry SHALL show its kind and name and exactly one badge: `resolved` when the entry includes `resolved`, linking to that resource's latest page; `external` when `resolved` is absent and a `registry` hint is present; and `unresolved` otherwise. An empty `requires` array SHALL state that the resource declares no requirements. Registry-authored hint text SHALL render as plain text and MUST NOT produce markup or links. When `required_by` is present, the page SHALL show a "Required by" list linking each dependent to its latest resource page, and an empty array SHALL show "none". When `requires` is present and `required_by` is absent, the page SHALL state that dependents are unknown because some revisions are not yet indexed. When `requires` is absent, neither section SHALL be shown and existing page behavior SHALL remain unchanged.
@@ -393,3 +414,14 @@ Marketplace browse and resource detail views for host target packages SHALL disp
 #### Scenario: Unverified kind or assessment warning stays visible in Marketplace web UI
 - **WHEN** a published host package has no configured host check (such as `herdr-app/theme`) or carries an assessment warning (such as an executable script finding)
 - **THEN** the Marketplace web UI displays the unverified/not-configured check state and the published security finding without collapsing them into a passing status
+
+### Requirement: Long resource relationship lists stay navigable
+
+The latest resource page MUST NOT reject a valid prerequisite or dependent list because it exceeds the number of rows the page can render at once. A long list SHALL show one page of entries at a time, state the displayed range and total, and provide controls to reach every entry in response order. Paging one list MUST NOT change the other list or the prerequisite count in the installation note. Repeated prerequisite declarations MUST remain separate entries.
+
+#### Scenario: Long relationship lists remain complete and reachable
+
+- **WHEN** the latest detail response contains more valid prerequisites and dependents than fit on one page of each list
+- **THEN** the page MUST render the first page of each list and state each displayed range and total
+- **AND** the user MUST be able to page either list independently and reach its last entry
+- **AND** the installation note, when shown, MUST count all prerequisite entries

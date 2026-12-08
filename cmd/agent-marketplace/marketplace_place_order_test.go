@@ -16,6 +16,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
@@ -320,11 +321,11 @@ func runHostedPlacePipelineSync(t *testing.T, fixture targetApprovalFixture, off
 	t.Helper()
 	ctx := context.Background()
 	workspace := mustTargetWorkspace(t, fixture)
-	mode := lockMode{}
+	mode := lifecycle.LockMode{}
 	if offline {
-		mode = lockMode{offline: true, locked: true}
+		mode = lifecycle.LockMode{Offline: true, Locked: true}
 	}
-	exactOption, _, lease, err := prepareRuntimeLocks(ctx, workspace.RepoRoot(), workspace.LocalConfigDir(), mode)
+	exactOption, _, lease, err := lifecycle.PrepareRuntimeLocks(ctx, workspace.RepoRoot(), workspace.LocalConfigDir(), mode)
 	if err != nil {
 		t.Fatalf("prepare exact locks for offline=%t: %v", offline, err)
 	}

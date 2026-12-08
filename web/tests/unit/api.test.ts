@@ -215,6 +215,28 @@ describe('Marketplace API URL handling', () => {
     expect(() => normalizeResourceRevision(mismatched)).toThrow(/assessment.content_digest does not match/)
   })
 
+  // spec: marketplace-web-ui/readers-can-compare-tool-reports
+  it('retains advisory reports when normalizing exact resource revisions', () => {
+    const digest = 'sha256:' + 'a'.repeat(64)
+    const base = revisionPayload(digest)
+    const advisoryReports = [{
+      tool: 'skillspector',
+      version: '2.13.6',
+      status: 'partial',
+      findings: [{ code: 'SC4', severity: 'high', summary: 'Dependency risk detected.', path: 'support/requirements.txt' }],
+    }]
+
+    const normalized = normalizeResourceRevision({
+      ...base,
+      assessment: { ...base.assessment, advisory_reports: advisoryReports },
+    })
+    expect(normalized.assessment.advisory_reports).toEqual(advisoryReports)
+    expect(() => normalizeResourceRevision({
+      ...base,
+      assessment: { ...base.assessment, advisory_reports: [{ ...advisoryReports[0], status: 'unknown' }] },
+    })).toThrow(/assessment\.advisory_reports\[0\]\.status is unsupported/)
+  })
+
   it('accepts the analyzer finding budget and rejects larger responses', () => {
     const digest = 'sha256:' + 'a'.repeat(64)
     const base = revisionPayload(digest)
@@ -430,19 +452,27 @@ describe('resource revision prerequisites', () => {
   it.each([
     ['an unsupported requirement kind', { requires: [{ kind: 'collection', name: 'bundle' }] }, /requires\[0\]\.kind is unsupported/],
     ['a requirement without a name', { requires: [{ kind: 'skill' }] }, /requires\[0\]\.name/],
-    ['a non-array requires value', { requires: 'lint' }, /requires must be a bounded array/],
-    ['a non-array required_by value', { required_by: 'lint' }, /required_by must be a bounded array/],
+    ['a non-array requires value', { requires: 'lint' }, /requires must be an array/],
+    ['a non-array required_by value', { required_by: 'lint' }, /required_by must be an array/],
     ['a resolved relation without a registry', { requires: [{ kind: 'skill', name: 'lint', resolved: { kind: 'skill', name: 'lint' } }] }, /requires\[0\]\.resolved\.registry/],
     ['a dependent without a kind', { required_by: [{ registry: 'team-tools', name: 'bundle' }] }, /required_by\[0\]\.kind/],
   ])('rejects %s', (_label, overrides, error) => {
     expect(() => normalizeResourceRevision(revisionPayload(digest, overrides))).toThrow(error)
   })
 
-  it('rejects prerequisite arrays beyond the bound', () => {
-    const entry = { kind: 'skill', name: 'lint' }
-    const overBound = Array.from({ length: MAX_RESOURCE_REQUIREMENTS + 1 }, () => entry)
-    expect(normalizeResourceRevision(revisionPayload(digest, { requires: Array.from({ length: MAX_RESOURCE_REQUIREMENTS }, () => entry) })).requires).toHaveLength(MAX_RESOURCE_REQUIREMENTS)
-    expect(() => normalizeResourceRevision(revisionPayload(digest, { requires: overBound }))).toThrow(/requires must be a bounded array of at most 256 entries/)
-    expect(() => normalizeResourceRevision(revisionPayload(digest, { required_by: overBound }))).toThrow(/required_by must be a bounded array of at most 256 entries/)
+  it('normalizes complete prerequisite and dependent lists beyond the former client cap', () => {
+    const requirements = Array.from({ length: 257 }, (_, index) => ({ kind: 'skill', name: `required-${index}` }))
+    const requiredBy = Array.from({ length: 257 }, (_, index) => ({ registry: `registry-${index}`, kind: 'skill', name: `dependent-${index}` }))
+    const normalized256 = normalizeResourceRevision(revisionPayload(digest, { requires: requirements.slice(0, 256), required_by: requiredBy.slice(0, 256) }))
+    expect(normalized256.requires).toHaveLength(256)
+    expect(normalized256.required_by).toHaveLength(256)
+    const normalized = normalizeResourceRevision(revisionPayload(digest, { requires: requirements, required_by: requiredBy }))
+    expect(normalized.requires).toHaveLength(257)
+    expect(normalized.required_by).toHaveLength(257)
+
+    const malformedRequirement = [...requirements, { kind: 'collection', name: 'unsupported' }]
+    const malformedDependent = [...requiredBy, { registry: 'registry-last', kind: 'unsupported', name: 'invalid' }]
+    expect(() => normalizeResourceRevision(revisionPayload(digest, { requires: malformedRequirement }))).toThrow(/requires\[257\]\.kind is unsupported/)
+    expect(() => normalizeResourceRevision(revisionPayload(digest, { required_by: malformedDependent }))).toThrow(/required_by\[257\]\.kind is unsupported/)
   })
 })

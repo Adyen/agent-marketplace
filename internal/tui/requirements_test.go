@@ -15,6 +15,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
@@ -331,16 +332,16 @@ func newRequiresFixture(t *testing.T, expand bool, resources string, extra ...ma
 	if err := os.WriteFile(projectPath, []byte(project), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	originalOrg, originalGlobal := loadOrgConfig, loadGlobalConfig
-	originalRepo, originalLocal := loadRepoConfig, loadLocalConfig
+	originalOrg, originalGlobal := session.LoadOrgConfig, session.LoadGlobalConfig
+	originalRepo, originalLocal := session.LoadRepoConfig, session.LoadLocalConfig
 	t.Cleanup(func() {
-		loadOrgConfig, loadGlobalConfig = originalOrg, originalGlobal
-		loadRepoConfig, loadLocalConfig = originalRepo, originalLocal
+		session.LoadOrgConfig, session.LoadGlobalConfig = originalOrg, originalGlobal
+		session.LoadRepoConfig, session.LoadLocalConfig = originalRepo, originalLocal
 	})
-	loadOrgConfig = func() (*config.Config, error) { return nil, nil }
-	loadGlobalConfig = func() (*config.Config, error) { return nil, nil }
-	loadRepoConfig = func() (*config.Config, error) { return config.LoadConfigFromPath(projectPath) }
-	loadLocalConfig = func(string) (*config.LocalConfig, error) { return nil, nil }
+	session.LoadOrgConfig = func() (*config.Config, error) { return nil, nil }
+	session.LoadGlobalConfig = func() (*config.Config, error) { return nil, nil }
+	session.LoadRepoConfig = func() (*config.Config, error) { return config.LoadConfigFromPath(projectPath) }
+	session.LoadLocalConfig = func(string) (*config.LocalConfig, error) { return nil, nil }
 
 	workspace, err := pipeline.NewWorkspace(repo, "")
 	if err != nil {

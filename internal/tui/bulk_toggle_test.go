@@ -18,6 +18,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 )
@@ -150,6 +151,42 @@ func TestBulkEligibilityMatchesSingleRowGuards(t *testing.T) {
 			}
 			if tc.reason != "" && !strings.HasPrefix(got, tc.reason) {
 				t.Fatalf("skip reason = %q, want prefix %q", got, tc.reason)
+			}
+		})
+	}
+}
+
+// spec: tui-interactions/filtered-folded-descendants-and-skipped-rows
+func TestBulkExcludeRequiresConfiguredSourceForLocalOverrides(t *testing.T) {
+	f := newBulkFixture(t)
+	cases := []struct {
+		name       string
+		row        row
+		wantScope  scope
+		wantReason string
+	}{
+		{name: "source-free", row: mkRow("source-free", withProject), wantReason: "local overrides require a configured source"},
+		{name: "whitespace source", row: mkRow("whitespace", withProject, withRegistry(" \t ", "blank")), wantReason: "local overrides require a configured source"},
+		{name: "relative directory", row: mkRow("relative", withProject, withRegistry("./registry", "registry")), wantScope: scopeLocalExclude},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newViewModel(t, []row{tc.row})
+			m.workspace = f.workspace
+			m.bulkModal = bulkModalState{sectionPath: "status:enabled", scope: scopeLocalExclude, scopeSet: true, direction: bulkDirDisable}
+
+			acts, reasons, err := m.evaluateBulkActions(m.bulkModal)
+			if err != nil {
+				t.Fatalf("evaluate local exclusion batch: %v", err)
+			}
+			if tc.wantReason != "" {
+				if len(acts) != 0 || reasons[tc.wantReason] != 1 {
+					t.Fatalf("source-free exclusion = acts=%+v skips=%v, want one configured-source skip", acts, reasons)
+				}
+				return
+			}
+			if len(acts) != 1 || acts[0].scope != tc.wantScope || len(reasons) != 0 {
+				t.Fatalf("relative directory exclusion = acts=%+v skips=%v, want scope %v", acts, reasons, tc.wantScope)
 			}
 		})
 	}
@@ -313,7 +350,7 @@ func TestBulkSubmitRefusesWhileOperationBusy(t *testing.T) {
 	}
 	mi, cmd := m.Update(keyNamed("enter"))
 	m = mi.(Model)
-	if m.operations.active == nil || m.operations.active.id != op {
+	if m.operations.Active == nil || m.operations.Active.ID != op {
 		t.Fatalf("busy submit replaced the active operation")
 	}
 	if mutations != 0 {
@@ -342,10 +379,10 @@ func TestStaleBulkCompletionRejected(t *testing.T) {
 	}
 	m.recordOperationFailure(operationTargets, diagnosticMutation, fmt.Errorf("sentinel diagnostic"))
 	beforeLen := len(m.flatItems)
-	beforeDiags := len(m.diagnostics.all())
+	beforeDiags := len(m.diagnostics.All())
 	mi, cmd := m.Update(configWrittenMsg{operation: stale, skillName: "x", enabled: false})
 	m = mi.(Model)
-	if m.operations.active == nil || m.operations.active.id != newer {
+	if m.operations.Active == nil || m.operations.Active.ID != newer {
 		t.Fatalf("stale completion disturbed the active operation")
 	}
 	if m.pendingToggleReload != 0 {
@@ -354,7 +391,7 @@ func TestStaleBulkCompletionRejected(t *testing.T) {
 	if len(m.flatItems) != beforeLen {
 		t.Fatalf("stale completion changed the view")
 	}
-	if len(m.diagnostics.all()) != beforeDiags {
+	if len(m.diagnostics.All()) != beforeDiags {
 		t.Fatalf("stale completion changed diagnostics")
 	}
 	if cmd != nil {
@@ -403,16 +440,16 @@ func newBulkFixture(t *testing.T) *bulkFixture {
 	if err := os.WriteFile(projectPath, []byte(project), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	originalOrg, originalGlobal := loadOrgConfig, loadGlobalConfig
-	originalRepo, originalLocal := loadRepoConfig, loadLocalConfig
+	originalOrg, originalGlobal := session.LoadOrgConfig, session.LoadGlobalConfig
+	originalRepo, originalLocal := session.LoadRepoConfig, session.LoadLocalConfig
 	t.Cleanup(func() {
-		loadOrgConfig, loadGlobalConfig = originalOrg, originalGlobal
-		loadRepoConfig, loadLocalConfig = originalRepo, originalLocal
+		session.LoadOrgConfig, session.LoadGlobalConfig = originalOrg, originalGlobal
+		session.LoadRepoConfig, session.LoadLocalConfig = originalRepo, originalLocal
 	})
-	loadOrgConfig = func() (*config.Config, error) { return nil, nil }
-	loadGlobalConfig = func() (*config.Config, error) { return nil, nil }
-	loadRepoConfig = func() (*config.Config, error) { return config.LoadConfigFromPath(projectPath) }
-	loadLocalConfig = func(string) (*config.LocalConfig, error) { return nil, nil }
+	session.LoadOrgConfig = func() (*config.Config, error) { return nil, nil }
+	session.LoadGlobalConfig = func() (*config.Config, error) { return nil, nil }
+	session.LoadRepoConfig = func() (*config.Config, error) { return config.LoadConfigFromPath(projectPath) }
+	session.LoadLocalConfig = func(string) (*config.LocalConfig, error) { return nil, nil }
 
 	workspace, err := pipeline.NewWorkspace(repo, "")
 	if err != nil {
@@ -443,6 +480,144 @@ func (f *bulkFixture) projectEnableActions(t *testing.T) []toggleAction {
 		t.Fatalf("expected 2 eligible project actions, got %d", len(acts))
 	}
 	return acts
+}
+
+// spec: tui-interactions/atomic-batch-success-and-failure
+func TestBulkGlobalCombinesSelectionAndOrganizationExclusionAtomically(t *testing.T) {
+	for _, userExclusionFirst := range []bool{false, true} {
+		name := "selection-first"
+		if userExclusionFirst {
+			name = "user-exclusion-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newBulkFixture(t)
+			userPath, err := config.GlobalConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			regular := f.snap.rows[0]
+			if err := os.MkdirAll(filepath.Dir(userPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			userConfig := fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  fixture:\n    directory: %s\nresources:\n  fixture:\n    include:\n      - skill/%s\n", regular.RegistryURL, regular.Artifact.Name)
+			if err := os.WriteFile(userPath, []byte(userConfig), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			regular.EnabledGlobal = true
+			regular.IsAvailable = false
+			org := mkRow("org-review", withGlobal)
+			org.Artifact.IsMarketplace = true
+			org.Artifact.Source = config.Organization
+			org.MarketplaceSelections = map[config.Source]marketplaceSelection{
+				config.Organization: {
+					Entry: config.MarketplaceEntry{URL: "https://market.example", Source: config.Organization},
+					Pin:   config.MarketplaceResourcePin{RegistrySlug: "tools", Kind: "skill", Name: "org-review"},
+				},
+			}
+			m := newViewModel(t, []row{regular, org})
+			m.workspace = f.workspace
+			m.bulkModal = bulkModalState{sectionPath: "status:enabled", scope: scopeGlobal, scopeSet: true, direction: bulkDirDisable}
+
+			acts, reasons, err := m.evaluateBulkActions(m.bulkModal)
+			if err != nil {
+				t.Fatalf("evaluate global batch: %v", err)
+			}
+			if len(acts) != 2 {
+				t.Fatalf("global key must include both the ordinary selection and optional organization exclusion, acts=%+v skips=%v", acts, reasons)
+			}
+			if (acts[0].scope == scopeUserExclude) != userExclusionFirst {
+				acts[0], acts[1] = acts[1], acts[0]
+			}
+			msg, ok := runBulkDependencyToggle(context.Background(), f.workspace, acts, f.mutate())().(configWrittenMsg)
+			if !ok || msg.err != nil {
+				t.Fatalf("mixed global batch = %#v", msg)
+			}
+			if f.mutations != 1 || f.reconciles != 1 {
+				t.Fatalf("mixed global batch must publish in one mutation and reconcile, got %d/%d", f.mutations, f.reconciles)
+			}
+			updated, err := config.LoadConfigFromPath(userPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			foundSelectionExclude := false
+			for _, entry := range updated.Registries {
+				if entry.URL == regular.RegistryURL && containsString(entry.Skills.Exclude, regular.Artifact.Name) {
+					foundSelectionExclude = true
+				}
+			}
+			if !foundSelectionExclude {
+				t.Fatalf("ordinary global selection was not disabled: %#v", updated.Registries)
+			}
+			if len(updated.MarketplaceExclusions) != 1 || updated.MarketplaceExclusions[0].Locator != "tools/skill/org-review" {
+				t.Fatalf("optional organization default was not excluded in the same user config: %#v", updated.MarketplaceExclusions)
+			}
+			assertNoConfigStaging(t)
+		})
+	}
+}
+
+// spec: tui-interactions/local-key-disables-and-restores-a-project-committed-resource-locally
+func TestBulkLocalKeyUsesEligibleLocalExclusion(t *testing.T) {
+	f := newBulkFixture(t)
+	selected := f.snap.rows[0]
+	project := fmt.Sprintf("apiVersion: agent-marketplace/v4\nharnesses: [devin]\nsources:\n  local:\n    directory: %q\nresources:\n  local:\n    include:\n      - skill/%s\n", selected.RegistryURL, selected.Artifact.Name)
+	if err := os.WriteFile(f.projectPath, []byte(project), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := readSnapshot(context.Background(), f.repo, f.home, catalogLoadRefresh)
+	if len(snapshot.errs) > 0 {
+		t.Fatalf("snapshot errors: %v", snapshot.errs)
+	}
+	m := newViewModel(t, snapshot.rows)
+	m.workspace = f.workspace
+	m.bulkModal = bulkModalState{sectionPath: classifyStatus(snapshot.rows[0]).path(), scope: scopeLocal, scopeSet: true, direction: bulkDirDisable}
+	acts, reasons, err := m.evaluateBulkActions(m.bulkModal)
+	if err != nil {
+		t.Fatalf("evaluate local batch: %v", err)
+	}
+	if len(acts) != 1 || acts[0].scope != scopeLocalExclude || !acts[0].enable {
+		t.Fatalf("local key must exclude the enabled project resource, acts=%+v skips=%v", acts, reasons)
+	}
+	msg, ok := runBulkDependencyToggle(context.Background(), f.workspace, acts, f.mutate())().(configWrittenMsg)
+	if !ok || msg.err != nil {
+		t.Fatalf("local batch = %#v", msg)
+	}
+	local, err := config.LoadLocalConfigFromPath(config.LocalConfigPath(f.repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	excluded := false
+	for _, entry := range local.Registries {
+		if entry.URL == selected.RegistryURL {
+			excluded = containsString(entry.Skills.Exclude, selected.Artifact.Name)
+		}
+	}
+	if !excluded {
+		t.Fatalf("local key did not exclude the project resource: %#v", local.Registries)
+	}
+	if got, err := os.ReadFile(f.projectPath); err != nil || string(got) != project {
+		t.Fatalf("local bulk action changed project config: %v\n%s", err, got)
+	}
+
+	pin := mkRow("market-review", withProject)
+	pin.Artifact.IsMarketplace = true
+	pin.Artifact.Source = config.RepoCommitted
+	pin.MarketplaceSelections = map[config.Source]marketplaceSelection{
+		config.RepoCommitted: {
+			Entry: config.MarketplaceEntry{URL: "https://market.example", Source: config.RepoCommitted},
+			Pin:   config.MarketplaceResourcePin{RegistrySlug: "tools", Kind: "skill", Name: "market-review", Direct: true},
+		},
+	}
+	m = newViewModel(t, []row{pin})
+	m.workspace = f.workspace
+	m.bulkModal = bulkModalState{sectionPath: classifyStatus(pin).path(), scope: scopeLocal, scopeSet: true, direction: bulkDirEnable}
+	acts, reasons, err = m.evaluateBulkActions(m.bulkModal)
+	if err != nil {
+		t.Fatalf("evaluate project Marketplace local install: %v", err)
+	}
+	if len(acts) != 1 || acts[0].scope != scopeLocal || !acts[0].enable {
+		t.Fatalf("local key must keep project Marketplace installation scope, acts=%+v skips=%v", acts, reasons)
+	}
 }
 
 // mutate routes staged edits through the real dependencytxn.Commit seam.
@@ -955,7 +1130,7 @@ func TestBulkSubmitThroughModelUpdateRunsOneMutationAndOneReload(t *testing.T) {
 	m := helperFlatCursorOnSection(t, f.snap.rows, "status:available")
 	m.workspace = f.workspace
 	m.dependencyLifecycle.Mutate = f.mutate()
-	genBefore := m.requests.active(requestSnapshot)
+	genBefore := m.requests.Active(requestSnapshot)
 
 	mi, _ := m.Update(keyNamed("space"))
 	m = mi.(Model)
@@ -985,7 +1160,7 @@ func TestBulkSubmitThroughModelUpdateRunsOneMutationAndOneReload(t *testing.T) {
 	if reload == nil {
 		t.Fatalf("completion must schedule the authoritative reload")
 	}
-	genAfter := m.requests.active(requestSnapshot)
+	genAfter := m.requests.Active(requestSnapshot)
 	if genAfter != genBefore+1 {
 		t.Fatalf("expected exactly one new snapshot generation, %d -> %d", genBefore, genAfter)
 	}

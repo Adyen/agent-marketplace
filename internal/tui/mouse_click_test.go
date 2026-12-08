@@ -216,6 +216,22 @@ func bundleRowOf(t *testing.T, m Model, relPath string) int {
 	return 0
 }
 
+// spec: tui-mouse-navigation/clicks-that-do-not-target-a-navigable-row-are-ignored
+func TestStackedLayoutBundlePreviewClickDoesNotNavigateTree(t *testing.T) {
+	m := bundleClickModel(t)
+	m.descriptionLayout = descriptionLayoutStacked
+	y := bundleRowOf(t, m, "b.md")
+	model, cmd := clickAt(t, wrapClickModel(m), 60, y)
+	inner := innerListModel(t, model)
+	if inner.detailSelectedPath != "a.md" || cmd != nil {
+		t.Fatalf("preview click selected %q (request=%t), want unchanged a.md", inner.detailSelectedPath, cmd != nil)
+	}
+	model, cmd = clickAt(t, model, 2, y)
+	if got := innerListModel(t, model).detailSelectedPath; got != "b.md" || cmd == nil {
+		t.Fatalf("tree click selected %q (request=%t), want b.md with a preview request", got, cmd != nil)
+	}
+}
+
 // A bundle root label wider than the tree pane stays on one row, so a click
 // selects the entry drawn under the pointer rather than the one below it.
 // spec: tui-mouse-navigation/clicking-a-bundle-tree-entry-selects-and-previews-it
@@ -334,7 +350,7 @@ func TestMouseClickSelectsBundleTreeEntry(t *testing.T) {
 				if inner.detailSelectedPath != tt.target || cmd == nil {
 					t.Fatalf("click selected preview %q (request=%t), want %q with a request", inner.detailSelectedPath, cmd != nil, tt.target)
 				}
-				generation := inner.requests.active(requestDetail)
+				generation := inner.requests.Active(requestDetail)
 				loaded, ok := cmd().(detailContentMsg)
 				if !ok {
 					t.Fatalf("preview command returned %T, want detailContentMsg", loaded)

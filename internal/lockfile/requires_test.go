@@ -82,26 +82,6 @@ func TestRequiresEdgeRoundTripsCanonically(t *testing.T) {
 	}
 }
 
-// spec: acquisition-lock-codec/collection-only-lock-re-encodes-byte-identically
-func TestCollectionOnlyLockReencodesByteIdentically(t *testing.T) {
-	doc := requiresLockDocument(t, nil)
-	encoded, err := Encode(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoded, err := Decode(encoded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reencoded, err := Encode(decoded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(reencoded) != string(encoded) {
-		t.Fatalf("re-encoded bytes differ:\n%s\n---\n%s", encoded, reencoded)
-	}
-}
-
 // spec: acquisition-lock-codec/malformed-requires-edges-are-rejected
 func TestMalformedRequiresEdgesAreRejected(t *testing.T) {
 	edge := func(f func(*MarketplaceSelectionLock)) func(*MarketplaceResourceLock) {

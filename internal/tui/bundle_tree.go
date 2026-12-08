@@ -3,7 +3,6 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -11,10 +10,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
@@ -65,8 +63,10 @@ type bundleTree struct {
 	// browsable directory.
 	files map[string][]byte
 
-	virtual    map[string][]byte
-	inspection *marketplaceInspection
+	virtual      map[string][]byte
+	inspection   *marketplaceInspection
+	collection   *ir.Collection
+	sourcePrefix string
 }
 
 // marketplaceArtifactName is the canonical archive filename produced by the
@@ -75,11 +75,6 @@ type bundleTree struct {
 const (
 	marketplaceArtifactName   = "artifact.tar.gz"
 	marketplaceVerifiedMarker = "verified.marker"
-
-	// maxMarketplaceArtifactBytes bounds the compressed archive read for a
-	// detail preview. It matches the canonical artifact total-size budget so
-	// a corrupt or hostile cache object cannot exhaust TUI memory.
-	maxMarketplaceArtifactBytes = 64 << 20
 )
 
 // isMarketplaceDetailOnly reports whether the row is Marketplace-owned with
@@ -97,7 +92,51 @@ func isMarketplaceArtifactPath(path string) bool {
 	return filepath.Base(path) == marketplaceArtifactName
 }
 
-func bundleRootForRow(r row) (root, onlyFile string, err error) {
+func bundleRootForRow(r row) (root, onlyFile, sourcePrefix string, err error) {
+	if !r.Artifact.IsMarketplace && r.Artifact.Kind == ir.KindCollection {
+		sourceRoot := r.Artifact.SourceRoot
+		sourcePath := catalog.SourcePath(r.Artifact.Entry)
+		if sourceRoot == "" {
+			return "", "", "", fmt.Errorf("collection source has no discovery root")
+		}
+		if !filepath.IsAbs(sourceRoot) || !filepath.IsAbs(sourcePath) {
+			return "", "", "", fmt.Errorf("collection source path is not absolute")
+		}
+		sourceRoot = filepath.Clean(sourceRoot)
+		sourcePath = filepath.Clean(sourcePath)
+		relative, err := filepath.Rel(sourceRoot, sourcePath)
+		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			return "", "", "", fmt.Errorf("collection source path escapes its discovery root")
+		}
+		root, err = filepath.EvalSymlinks(sourceRoot)
+		if err != nil {
+			return "", "", "", fmt.Errorf("resolve collection discovery root: %w", err)
+		}
+		rootInfo, err := os.Lstat(root)
+		if err != nil {
+			return "", "", "", err
+		}
+		if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+			return "", "", "", fmt.Errorf("collection discovery root is not a directory")
+		}
+		manifestPath, err := safeBundlePath(root, filepath.ToSlash(relative))
+		if err != nil {
+			return "", "", "", err
+		}
+		info, err := os.Lstat(manifestPath)
+		if err != nil {
+			return "", "", "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", "", "", fmt.Errorf("collection source is not a regular file")
+		}
+		sourcePrefix = filepath.ToSlash(filepath.Dir(relative))
+		if sourcePrefix == "." {
+			sourcePrefix = ""
+		}
+		return root, filepath.Base(relative), sourcePrefix, nil
+	}
+
 	path := catalog.SourcePath(r.Artifact.Entry)
 	if r.Artifact.IsMarketplace {
 		// Marketplace rows have no registry-checkout source path; the
@@ -110,18 +149,18 @@ func bundleRootForRow(r row) (root, onlyFile string, err error) {
 		path = r.Artifact.Path
 	}
 	if path == "" {
-		return "", "", fmt.Errorf("resource has no source path")
+		return "", "", "", fmt.Errorf("resource has no source path")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return "", "", fmt.Errorf("resource source is a symlink")
+		return "", "", "", fmt.Errorf("resource source is a symlink")
 	}
 	if r.Artifact.Kind != ir.KindSkill {
 		if !info.Mode().IsRegular() {
-			return "", "", fmt.Errorf("resource source is not a regular file")
+			return "", "", "", fmt.Errorf("resource source is not a regular file")
 		}
 		root = filepath.Dir(path)
 		onlyFile = filepath.Base(path)
@@ -130,24 +169,24 @@ func bundleRootForRow(r row) (root, onlyFile string, err error) {
 	} else if info.Mode().IsRegular() {
 		root = filepath.Dir(path)
 	} else {
-		return "", "", fmt.Errorf("resource source is not a directory or regular file")
+		return "", "", "", fmt.Errorf("resource source is not a directory or regular file")
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
-		return "", "", fmt.Errorf("resolve resource root: %w", err)
+		return "", "", "", fmt.Errorf("resolve resource root: %w", err)
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", "", fmt.Errorf("resolve resource root: %w", err)
+		return "", "", "", fmt.Errorf("resolve resource root: %w", err)
 	}
 	rootInfo, err := os.Lstat(root)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return "", "", fmt.Errorf("resource root is not a directory")
+		return "", "", "", fmt.Errorf("resource root is not a directory")
 	}
-	return root, onlyFile, nil
+	return root, onlyFile, "", nil
 }
 
 // newBundleTree initializes the root and its first level. onlyFile is used by
@@ -162,6 +201,23 @@ func newBundleTree(root, onlyFile string) *bundleTree {
 	} else {
 		t.selectInitial()
 	}
+	t.rebuild()
+	return t
+}
+
+func newBundleTreeWithSingleFile(root, sourcePrefix, onlyFile string) *bundleTree {
+	browseRoot := filepath.Join(root, filepath.FromSlash(sourcePrefix))
+	t := &bundleTree{
+		root:         root,
+		onlyFile:     filepath.ToSlash(onlyFile),
+		sourcePrefix: filepath.ToSlash(sourcePrefix),
+	}
+	t.rootNode = &bundleNode{name: filepath.Base(browseRoot), path: browseRoot, expanded: true, loaded: true}
+	t.rootNode.children = []*bundleNode{{
+		name: onlyFile, relPath: filepath.ToSlash(onlyFile),
+		path: filepath.Join(browseRoot, filepath.FromSlash(onlyFile)), parent: t.rootNode,
+	}}
+	t.selectInitial()
 	t.rebuild()
 	return t
 }
@@ -442,11 +498,19 @@ func bundleTreeForRow(r row) (*bundleTree, error) {
 			return newMarketplaceArtifactTree(r.Artifact.Path)
 		}
 	}
-	root, only, err := bundleRootForRow(r)
+	root, only, sourcePrefix, err := bundleRootForRow(r)
 	if err != nil {
 		return nil, err
 	}
-	tree := newBundleTree(root, only)
+	var tree *bundleTree
+	if sourcePrefix != "" && r.Artifact.Kind == ir.KindCollection && !r.Artifact.IsMarketplace {
+		tree = newBundleTreeWithSingleFile(root, sourcePrefix, only)
+	} else {
+		tree = newBundleTree(root, only)
+	}
+	if !r.Artifact.IsMarketplace {
+		tree.collection, _ = r.Artifact.Resource.(*ir.Collection)
+	}
 	if err := tree.addMarketplaceVirtualPrimary(r); err != nil {
 		return nil, err
 	}
@@ -487,44 +551,9 @@ func (t *bundleTree) addMarketplaceVirtualPrimary(r row) error {
 // decoded, size-bounded, and cryptographically re-verified before any member
 // reaches the browser; missing or corrupt content fails closed.
 func newMarketplaceArtifactTree(artifactPath string) (*bundleTree, error) {
-	info, err := os.Lstat(artifactPath)
+	ca, err := session.ReadVerifiedMarketplaceArtifact(artifactPath)
 	if err != nil {
 		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("marketplace artifact is not a regular file")
-	}
-	marker, err := os.Lstat(filepath.Join(filepath.Dir(artifactPath), marketplaceVerifiedMarker))
-	if err != nil {
-		return nil, fmt.Errorf("marketplace artifact is not verified: %w", err)
-	}
-	if marker.Mode()&os.ModeSymlink != 0 || !marker.Mode().IsRegular() {
-		return nil, fmt.Errorf("marketplace artifact verification marker is not a regular file")
-	}
-	f, err := os.OpenFile(artifactPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !opened.Mode().IsRegular() {
-		return nil, fmt.Errorf("marketplace artifact is not a regular file")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxMarketplaceArtifactBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > maxMarketplaceArtifactBytes {
-		return nil, fmt.Errorf("marketplace artifact exceeds %d MiB", maxMarketplaceArtifactBytes>>20)
-	}
-	// This tree only renders a cache file that the verified marker already covers,
-	// so content checks suffice; its archive digest is not re-derived here.
-	ca, err := hccartifact.DecodeContentArchive(raw)
-	if err != nil {
-		return nil, fmt.Errorf("validate marketplace artifact: %w", err)
 	}
 	manifest, err := json.MarshalIndent(ca.Manifest, "", "  ")
 	if err != nil {
@@ -580,16 +609,7 @@ func marketplaceSkillMarkdown(payload []byte) ([]byte, error) {
 }
 
 func compileSkillMarkdown(resource ir.Resource) ([]byte, error) {
-	result, err := hcc.Compile(resource, hcc.TargetFactory)
-	if err != nil {
-		return nil, err
-	}
-	for _, compiled := range result.Artifacts {
-		if filepath.Base(compiled.Path) == "SKILL.md" {
-			return compiled.Bytes, nil
-		}
-	}
-	return nil, fmt.Errorf("skill compilation produced no Markdown artifact")
+	return session.CompileSkillMarkdown(resource)
 }
 
 // insertArchivePath materializes one slash-separated archive member path into

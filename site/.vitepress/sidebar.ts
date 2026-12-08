@@ -100,6 +100,7 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
             { text: 'Add a resource to a registry', link: `${docsPath}how-to/author/add-a-resource-to-a-registry` },
             { text: 'Publish a hook with support files', link: `${docsPath}how-to/author/publish-a-hook-with-support-files` },
             { text: 'Publish resource collections', link: `${docsPath}how-to/author/publish-resource-collections` },
+            { text: 'Describe MCP servers', link: `${docsPath}how-to/author/describe-mcp-servers` },
             { text: 'Declare tags and a license', link: `${docsPath}how-to/author/declare-tags-and-licenses` },
             { text: 'Declare resource prerequisites', link: `${docsPath}how-to/author/declare-resource-prerequisites` },
             { text: 'Validate a registry in CI', link: `${docsPath}how-to/author/validate-a-registry-in-ci` },

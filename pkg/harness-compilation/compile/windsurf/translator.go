@@ -338,10 +338,12 @@ func translateMcpServer(server *ir.McpServer, opts compilepkg.Options) ([]artifa
 	// so that HTTP/SSE MCP servers survive cross-compilation.
 	// String values within maps (e.g. header values) undergo the same
 	// interpolation translation as env values.
-	canonicalMcpKeys := []string{"command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
+	canonicalMcpKeys := []string{"description", "command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
 	present := make(map[string]bool, len(canonicalMcpKeys))
 	for _, k := range canonicalMcpKeys {
-		if _, ok := serverEntry[k]; ok {
+		if k == "description" {
+			present[k] = true
+		} else if _, ok := serverEntry[k]; ok {
 			present[k] = true
 		}
 	}

@@ -10,6 +10,51 @@ import (
 	"testing"
 )
 
+func TestSourceFSStatRejectsSizeChangeAfterOpen(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "payload.txt")
+	mustWrite(t, path, []byte("a"), 0o600)
+	source, err := OpenSourceFS(root)
+	mustNoErr(t, "open source", err)
+	defer func() { _ = source.Close() }()
+	captured, err := source.captureSource("payload.txt")
+	mustNoErr(t, "capture source", err)
+	defer func() { _ = captured.Close() }()
+	info, err := statCapturedSource(captured, nil)
+	if err != nil || info.Size() != 1 {
+		t.Fatalf("unchanged source: %v, %v", info, err)
+	}
+	info, err = statCapturedSource(captured, func() {
+		mustWrite(t, path, []byte("longer"), 0o600)
+	})
+	if info != nil || !errors.Is(err, ErrGenerationConflict) {
+		t.Fatalf("changed source: got %v, %v; want generation conflict", info, err)
+	}
+}
+
+func TestSourceFSStatRegularFile(t *testing.T) {
+	root := t.TempDir()
+	payload := []byte("regular source payload\n")
+	if err := os.WriteFile(filepath.Join(root, "payload.txt"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := OpenSourceFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	info, err := fs.Stat(source, "payload.txt")
+	if err != nil {
+		t.Fatalf("fs.Stat regular file failed: %v", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != int64(len(payload)) || info.Name() != "payload.txt" {
+		t.Fatalf("unexpected stat info: name=%q mode=%v size=%d", info.Name(), info.Mode(), info.Size())
+	}
+	if source.Refusal() != nil {
+		t.Fatalf("valid stat recorded refusal: %v", source.Refusal())
+	}
+}
+
 // spec: registry-symlink-containment/source-directory-alias-reads-retain-captured-root-authority
 func TestSourceFSSubKeepsCapturedAuthorityAndOwnsItsLifetime(t *testing.T) {
 	parent := t.TempDir()
@@ -59,6 +104,7 @@ func TestSourceFSSubKeepsCapturedAuthorityAndOwnsItsLifetime(t *testing.T) {
 
 // spec: registry-symlink-containment/source-directory-alias-reads-retain-captured-root-authority
 func TestSourceFSContainedDirectoryAliases(t *testing.T) {
+	skipWhereLinksAreNotHonored(t)
 	root, outside := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "authored", "nested"), 0o755); err != nil {
 		t.Fatal(err)
@@ -149,6 +195,7 @@ func TestSourceFSContainedDirectoryAliases(t *testing.T) {
 
 // spec: registry-symlink-containment/source-directory-alias-refusals-retain-payload-shape-checks
 func TestSourceFSUnsafeDirectoryAliases(t *testing.T) {
+	skipWhereLinksAreNotHonored(t)
 	for _, shape := range []string{"escaped", "dangling", "cycle", "external-return", "hardlink"} {
 		t.Run(shape, func(t *testing.T) {
 			root, outside := t.TempDir(), t.TempDir()
@@ -225,6 +272,9 @@ func TestSourceFSUnsafeDirectoryAliases(t *testing.T) {
 func TestSourceFSStatRefusals(t *testing.T) {
 	for _, shape := range []string{"escaping", "dangling", "hardlink"} {
 		t.Run(shape, func(t *testing.T) {
+			if shape != "hardlink" {
+				skipWhereLinksAreNotHonored(t)
+			}
 			root, outside := t.TempDir(), t.TempDir()
 			foreign := filepath.Join(outside, "marker.json")
 			if err := os.WriteFile(foreign, []byte("foreign metadata control"), 0o640); err != nil {
@@ -270,6 +320,7 @@ func TestSourceFSStatRefusals(t *testing.T) {
 
 // spec: registry-symlink-containment/source-directory-alias-reads-retain-captured-root-authority
 func TestSourceFSStatMetadataControls(t *testing.T) {
+	skipWhereLinksAreNotHonored(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "authored", "directory.json"), 0o755); err != nil {
 		t.Fatal(err)
@@ -359,6 +410,7 @@ func TestSourceFSStatMetadataControls(t *testing.T) {
 }
 
 func TestSourceFSStatCapturedGeneration(t *testing.T) {
+	skipWhereLinksAreNotHonored(t)
 	for _, shape := range []string{"payload", "alias"} {
 		t.Run(shape, func(t *testing.T) {
 			root := t.TempDir()
@@ -381,7 +433,7 @@ func TestSourceFSStatCapturedGeneration(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = captured.Close() }()
-			if info, err := statCapturedSource(captured); err != nil || info.Size() != int64(len("first generation")) {
+			if info, err := statCapturedSource(captured, nil); err != nil || info.Size() != int64(len("first generation")) {
 				t.Fatalf("captured metadata control failed: %v %v", info, err)
 			}
 			if shape == "payload" {
@@ -395,7 +447,7 @@ func TestSourceFSStatCapturedGeneration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info, err := statCapturedSource(captured); info != nil || !errors.Is(err, ErrGenerationConflict) {
+			if info, err := statCapturedSource(captured, nil); info != nil || !errors.Is(err, ErrGenerationConflict) {
 				t.Fatalf("metadata capture accepted changed generation: %v %v", info, err)
 			}
 		})

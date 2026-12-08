@@ -1,14 +1,19 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/Adyen/agent-marketplace/internal/cache"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
+	"github.com/Adyen/agent-marketplace/internal/session"
+	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -34,6 +39,75 @@ func assertFooterFits(t *testing.T, footer string, width int, want ...string) {
 		if !strings.Contains(plain, s) {
 			t.Fatalf("footer at %d columns is missing %q: %q", width, s, plain)
 		}
+	}
+}
+
+func assertFooterHintStyle(t *testing.T, footer, key, desc string, colored bool) {
+	t.Helper()
+	want := key + " " + desc
+	if colored {
+		want = lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(14)).Render(key) +
+			" " + lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(8)).Render(desc)
+	} else {
+		footer = ansi.Strip(footer)
+	}
+	if !strings.Contains(footer, want) {
+		t.Fatalf("footer hint %q does not use the expected key and description styles: %q", key+" "+desc, footer)
+	}
+}
+
+// spec: tui-feedback/primary-and-floor-footer-hints-share-key-emphasis
+func TestFooterShortcutKeyEmphasis(t *testing.T) {
+	m := footerFixture(200)
+	hints := [][2]string{
+		{"/", "search"},
+		{"space", "toggle"},
+		{"s", "sync"},
+		{"H", "harnesses"},
+		{"E", "config"},
+		{"v", "view"},
+		{"d", "layout"},
+		{"i", "install from source"},
+		{":", "commands"},
+		{"?", "help"},
+		{"q", "quit"},
+	}
+	for _, profile := range []struct {
+		name    string
+		profile colorprofile.Profile
+		colored bool
+	}{
+		{name: "color", profile: colorprofile.ANSI256, colored: true},
+		{name: "colorless", profile: colorprofile.Ascii},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			var output bytes.Buffer
+			writer := colorprofile.NewWriter(&output, nil)
+			writer.Profile = profile.profile
+			if _, err := writer.Write([]byte(renderFooter(m))); err != nil {
+				t.Fatal(err)
+			}
+			footer := output.String()
+			for _, hint := range hints {
+				assertFooterHintStyle(t, footer, hint[0], hint[1], profile.colored)
+			}
+			if !profile.colored && strings.Contains(footer, "\x1b[38;") {
+				t.Fatalf("colorless footer contains ANSI color: %q", footer)
+			}
+		})
+	}
+}
+
+// spec: tui-feedback/narrow-widths-retain-floor-priority-order
+func TestFooterNarrowRetainsFloorPriority(t *testing.T) {
+	wide := renderFooter(footerFixture(120))
+	assertFooterFits(t, wide, 120, "v view")
+	m := footerFixture(50)
+	m.height = 12
+	footer := renderFooter(m)
+	assertFooterFits(t, footer, 50, ": commands", "? help", "q quit")
+	if strings.Contains(ansi.Strip(footer), "v view") {
+		t.Fatalf("narrow footer kept the lowest-priority action hint: %q", ansi.Strip(footer))
 	}
 }
 
@@ -68,8 +142,53 @@ func TestFooterShowsActionHintsWhenWide(t *testing.T) {
 }
 
 func TestFooterShowsInstallSourceHintWhenWide(t *testing.T) {
-	m := footerFixture(160)
-	assertFooterFits(t, renderFooter(m), 160, "i install from source")
+	m := footerFixture(200)
+	assertFooterFits(t, renderFooter(m), 200, "i install from source")
+}
+
+// spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
+// spec: tui-feedback/truncation-remains-non-error-and-bounded-at-minimum-width
+func TestFooterTruncatedMarketplaceSearch(t *testing.T) {
+	m := footerFixture(240)
+	m.driftAssessment = driftReady
+	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{{
+		Items:     make([]mpapi.ResourceListItem, 50),
+		Total:     142,
+		Truncated: true,
+	}}
+	m.browseOutcomes = []marketplace.DiscoveryOutcome{{
+		Items:     make([]mpapi.ResourceListItem, 30),
+		Total:     90,
+		Truncated: true,
+	}}
+	output := ansi.Strip(m.View().Content)
+	if !strings.Contains(output, "Marketplace search: showing 50 of 142 matches — refine search") {
+		t.Fatalf("footer omitted explicit search match guidance: %q", output)
+	}
+	if strings.Contains(output, "Marketplace: 1 limited") {
+		t.Fatalf("footer retained opaque limited indicator: %q", output)
+	}
+
+	m.discoveryOutcomes = append(m.discoveryOutcomes, marketplace.DiscoveryOutcome{
+		Items:     make([]mpapi.ResourceListItem, 20),
+		Total:     40,
+		Truncated: true,
+	})
+	output = ansi.Strip(m.View().Content)
+	if !strings.Contains(output, "Marketplace search: showing 70 of 182 matches — refine search") {
+		t.Fatalf("footer did not sum truncated search responses: %q", output)
+	}
+
+	m.width, m.height = 50, 12
+	output = ansi.Strip(m.View().Content)
+	assertTerminalBounds(t, output, 50, 12)
+	if !strings.Contains(output, "70/182 refine") {
+		t.Fatalf("narrow footer omitted its compact refinement hint: %q", output)
+	}
+	assertFooterFits(t, renderFooter(m), 50, ": commands", "? help", "q quit")
+	if len(m.errs) != 0 || len(m.warnings) != 0 || m.driftAssessment != driftReady || !m.driftReport.InSync() {
+		t.Fatalf("truncated search changed error or drift state: errors=%v warnings=%v assessment=%v drift=%+v", m.errs, m.warnings, m.driftAssessment, m.driftReport)
+	}
 }
 
 func TestFooterErrorStateKeepsDiagnosticsAndFloor(t *testing.T) {
@@ -112,7 +231,7 @@ func TestMissingSnapshotFooterPrioritizesSync(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			m := footerFixture(width)
 			m.driftAssessment = driftFailed
-			m.replaceSnapshotDiagnostics([]tuiDiagnostic{snapshotDiagnostic(diagnosticWarning, diagnosticCatalog, cache.ErrExactGitSnapshotUnavailable)}, nil, nil)
+			m.replaceSnapshotDiagnostics([]tuiDiagnostic{snapshotDiagnostic(diagnosticWarning, session.DiagnosticCatalog, cache.ErrExactGitSnapshotUnavailable)}, nil, nil)
 			footer := renderFooter(m)
 			assertFooterFits(t, footer, width, "s sync", ": commands", "? help", "q quit")
 			if strings.Count(ansi.Strip(footer), "s sync") != 1 {

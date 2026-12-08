@@ -104,6 +104,13 @@ func resourceFileHookSupportPlan(key outputKey, reportPrefix string) bool {
 	return !key.machineScope && dir != "" && reportPrefix == componentName(dir)
 }
 
+func sameNativeHookOutput(a, b outputKey, repoRoot string) bool {
+	aDestination, aFile, aErr := nativeHookJSONLayout(a, repoRoot)
+	bDestination, bFile, bErr := nativeHookJSONLayout(b, repoRoot)
+	return aErr == nil && bErr == nil &&
+		sameOutputDir(aDestination.Root, bDestination.Root) && aFile.rel == bFile.rel
+}
+
 func addExistingNativeHookOutputKeys(repoRoot string, outputs map[outputKey]bool) {
 	for _, target := range hcc.Targets() {
 		for _, machineScope := range []bool{false, true} {
@@ -113,10 +120,7 @@ func addExistingNativeHookOutputKeys(repoRoot string, outputs map[outputKey]bool
 			}
 			if !machineScope {
 				machineKey := outputKey{target: target, machineScope: true}
-				repoDestination, repoFile, repoErr := nativeHookJSONLayout(key, repoRoot)
-				machineDestination, machineFile, machineErr := nativeHookJSONLayout(machineKey, repoRoot)
-				if repoErr == nil && machineErr == nil &&
-					sameOutputDir(repoDestination.Root, machineDestination.Root) && repoFile.rel == machineFile.rel {
+				if sameNativeHookOutput(key, machineKey, repoRoot) {
 					continue
 				}
 			}
@@ -134,15 +138,31 @@ func nativeHookOutputPresent(key outputKey, repoRoot string) bool {
 	if err != nil {
 		return false
 	}
-	proof, err := store.Proof(file.rel)
-	if err != nil {
+	hasOwnedHooks := func(rel string, includeSharedMCP bool) bool {
+		proof, proofErr := store.Proof(rel)
+		if proofErr != nil {
+			return false
+		}
+		if len(proof.HookSatisfactions()) > 0 {
+			return true
+		}
+		for _, id := range proof.OwnedIDs() {
+			if id.Kind == ownership.KindHook || (includeSharedMCP && id.Kind == ownership.KindMcpServer && id.Container == "mcpServers" && nativeHookSharesMCPRoute(key, repoRoot)) {
+				return true
+			}
+		}
 		return false
 	}
-	if len(proof.HookSatisfactions()) > 0 {
+	if hasOwnedHooks(file.rel, true) {
 		return true
 	}
-	for _, id := range proof.OwnedIDs() {
-		if id.Kind == ownership.KindHook || (id.Kind == ownership.KindMcpServer && id.Container == "mcpServers" && nativeHookSharesMCPRoute(key, repoRoot)) {
+	declaration, declErr := nativeHookAggregateForScope(targetmeta.Target(key.target), key.machineScope)
+	if declErr != nil {
+		return false
+	}
+	for _, retired := range declaration.file.RetiredNative {
+		retiredRel := path.Join(declaration.partition.Prefix, retired.Path)
+		if hasOwnedHooks(retiredRel, false) {
 			return true
 		}
 	}

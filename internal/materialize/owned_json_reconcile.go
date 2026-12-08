@@ -160,6 +160,12 @@ func reconcileOwnedJSONAggregates(ctx context.Context, report *Report, key outpu
 		}
 	}
 	if options.batch != nil {
+		if !dryRun && hasNative {
+			if depErr := recoverNativeDependencyTxn(ctx); depErr != nil {
+				report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", depErr, options.writeCode))
+				return report
+			}
+		}
 		if _, err := options.batch.root(ctx, store, dryRun); err != nil {
 			report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", err, options.writeCode))
 			return report
@@ -237,6 +243,12 @@ func reconcileOwnedJSONAggregates(ctx context.Context, report *Report, key outpu
 		return appendOwnedJSONAggregateReports(ctx, report, store, key, outDir, files, desiredByRel, previewByRel, work, options, true)
 	}
 	if options.storeSessionHeld {
+		if hasNative && options.batch == nil {
+			if depErr := recoverNativeDependencyTxn(ctx); depErr != nil {
+				report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", depErr, options.writeCode))
+				return report
+			}
+		}
 		return appendOwnedJSONAggregateReports(ctx, report, store, key, outDir, files, desiredByRel, previewByRel, work, options, false)
 	}
 
@@ -253,6 +265,12 @@ func reconcileOwnedJSONAggregates(ctx context.Context, report *Report, key outpu
 		if recoverErr != nil {
 			report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", recoverErr, options.writeCode))
 			return nil
+		}
+		if hasNative {
+			if depErr := recoverNativeDependencyTxn(ctx); depErr != nil {
+				report.Diags = append(report.Diags, ownedAggregateCodedDiag(key, outDir, "", depErr, options.writeCode))
+				return nil
+			}
 		}
 		report = appendOwnedJSONAggregateReports(ctx, report, store, key, outDir, files, desiredByRel, previewByRel, work, options, false)
 		return nil
@@ -313,16 +331,17 @@ func nativeHookProofUnavailableDiagnostic(key outputKey, rel string) diag.Diagno
 	}
 }
 
+func recoverNativeDependencyTxn(ctx context.Context) error {
+	return recoverMaterializeDependencyTxn(ctx)
+}
+
 func recoverMaterializeDependencyTxn(ctx context.Context) error {
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return err
 	}
 	info, err := os.Stat(stateDir)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if errors.Is(err, syscall.ENOTDIR) {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		return nil
 	}
 	if err != nil {
@@ -682,7 +701,66 @@ func finishNativeOwnedJSONFile(ctx context.Context, out ownedJSONAggregateReport
 		return out
 	}
 	var desired []dependencytxn.DesiredFile
-	if !changed && errors.Is(readErr, os.ErrNotExist) {
+	if len(extras.retiredMutations) > 0 && options.batch == nil {
+		stateSnapshot, snapErr := store.SnapshotState()
+		if snapErr != nil {
+			out.diags = append(out.diags, ownedAggregateCodedDiag(key, outDir, rel, snapErr, options.writeCode))
+			return out
+		}
+		var batchMutations []ownership.Mutation
+		batchSatisfactions := make(map[string][]ownership.HookSatisfaction, len(extras.retiredSatisfactions)+1)
+		if !changed && errors.Is(readErr, os.ErrNotExist) {
+			if len(plan.owned) > 0 || len(plan.satisfactions) > 0 || proof.OwnedCount() > 0 || len(proof.HookSatisfactions()) > 0 {
+				batchMutations = append(batchMutations, ownership.Mutation{
+					Rel:                   rel,
+					AbsFile:               abs,
+					Entries:               append(append([]ownership.Entry(nil), plan.owned...), nativeRetainedNonHookEntries(plan.owned, proof, plan.reconciledKinds)...),
+					Reason:                ownership.ReasonSync,
+					ExpectPriorGeneration: proof.Generation(),
+				})
+				batchSatisfactions[rel] = append([]ownership.HookSatisfaction(nil), plan.satisfactions...)
+			}
+			desired = append(desired, dependencytxn.DesiredFile{Path: abs, Expected: dependencytxn.Generation{}, Delete: true})
+		} else {
+			live, liveGen, liveMode, snapFileErr := dependencytxn.ReadSnapshot(abs)
+			if snapFileErr != nil {
+				out.diags = append(out.diags, ownedAggregateCodedDiag(key, outDir, rel, fmt.Errorf("snapshot aggregate %q for commit: %w", rel, snapFileErr), options.writeCode))
+				return out
+			}
+			if extras.originalNative != nil && !nativeHookAggregateSnapshotMatches(extras.originalNative, live, liveGen, liveMode) {
+				out.diags = append(out.diags, ownedAggregateCodedDiag(key, outDir, rel, fmt.Errorf("%w: %s", dependencytxn.ErrGenerationConflict, abs), options.writeCode))
+				return out
+			}
+			primaryMutation := nativeOwnedJSONMutation(rel, abs, raw, readErr, next, plan, proof)
+			batchMutations = append(batchMutations, primaryMutation)
+			batchSatisfactions[rel] = append([]ownership.HookSatisfaction(nil), plan.satisfactions...)
+			mode := fs.FileMode(0o600)
+			var expectedMode fs.FileMode
+			if liveGen.Exists {
+				mode = liveMode
+				expectedMode = liveMode
+			}
+			desired = append(desired, dependencytxn.DesiredFile{
+				Path:         abs,
+				Expected:     liveGen,
+				ExpectedMode: expectedMode,
+				Bytes:        next,
+				Mode:         mode,
+			})
+		}
+		batchMutations = append(batchMutations, extras.retiredMutations...)
+		for retiredRel, sats := range extras.retiredSatisfactions {
+			batchSatisfactions[retiredRel] = sats
+		}
+		stateFile, batchErr := store.PrepareBatch(stateSnapshot, batchMutations, batchSatisfactions)
+		if batchErr != nil {
+			out.diags = append(out.diags, ownedAggregateCodedDiag(key, outDir, rel, batchErr, options.writeCode))
+			return out
+		}
+		if stateFile.Path != "" {
+			desired = append(desired, stateFile)
+		}
+	} else if !changed && errors.Is(readErr, os.ErrNotExist) {
 		if len(plan.owned) > 0 || len(plan.satisfactions) > 0 || proof.OwnedCount() > 0 || len(proof.HookSatisfactions()) > 0 {
 			mutation := ownership.Mutation{
 				Rel:                   rel,
@@ -716,6 +794,14 @@ func finishNativeOwnedJSONFile(ctx context.Context, out ownedJSONAggregateReport
 		if err != nil {
 			out.diags = append(out.diags, ownedAggregateCodedDiag(key, outDir, rel, err, options.writeCode))
 			return out
+		}
+	}
+	if options.batch != nil && len(extras.retiredMutations) > 0 {
+		for _, retiredMutation := range extras.retiredMutations {
+			if err := options.batch.addMutation(ctx, store, retiredMutation, extras.retiredSatisfactions[retiredMutation.Rel]); err != nil {
+				out.diags = append(out.diags, ownedAggregateCodedDiag(key, outDir, retiredMutation.Rel, err, options.writeCode))
+				return out
+			}
 		}
 	}
 	if len(desired) == 0 && !extras.pending {

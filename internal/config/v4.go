@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -2483,7 +2485,7 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 			return nil, v4err(v4MarketplaceLockRequiredCode, "sources."+name, src.Line, "Marketplace resources require an acquisition lock")
 		}
 		if _, ok := lockByEndpoint[src.CanonicalURL]; !ok {
-			return nil, v4err(v4MarketplaceLockMismatchCode, "sources."+name, 0, "Marketplace source %q has no lock record for endpoint %q", name, src.CanonicalURL)
+			return nil, v4errVariant(v4MarketplaceLockMismatchCode, "sources."+name, 0, "endpoint-missing", "Marketplace source %q has no lock record for endpoint %q", name, src.CanonicalURL)
 		}
 	}
 
@@ -2838,6 +2840,67 @@ func effectiveV4Requests(group V4ResourceGroup) []V4ResourceRequest {
 		out = append(out, *requests[locator])
 	}
 	return out
+}
+
+func withoutMarketplaceSelections(v4 *V4Config, source Source, skipped []MarketplaceSelectionToSkip) *V4Config {
+	if v4 == nil || len(skipped) == 0 {
+		return v4
+	}
+	skip := func(request V4ResourceRequest) bool {
+		if request.Required || request.Options.Revision != "" {
+			return false
+		}
+		sourceConfig, ok := v4.Sources[request.SourceName]
+		if !ok {
+			return false
+		}
+		installedName := request.Name
+		if request.Options.HasAs {
+			installedName = request.Options.As
+		}
+		for _, selection := range skipped {
+			if selection.Source == source &&
+				selection.SourceName == request.SourceName &&
+				selection.Locator == request.Locator &&
+				selection.URL == sourceConfig.CanonicalURL &&
+				selection.Registry == request.Registry &&
+				selection.Kind == request.MarketplaceKind() &&
+				selection.Name == request.Name &&
+				selection.InstalledName == installedName {
+				return true
+			}
+		}
+		return false
+	}
+	// Match only current winners. A skip from acquisition cannot suppress a
+	// newly pinned, required or renamed request when the config is reread.
+	removed := make(map[string]map[string]bool)
+	for _, request := range v4.Requests {
+		if !skip(request) {
+			continue
+		}
+		if removed[request.SourceName] == nil {
+			removed[request.SourceName] = make(map[string]bool)
+		}
+		removed[request.SourceName][request.Locator] = true
+	}
+	if len(removed) == 0 {
+		return v4
+	}
+
+	// Omit the winner's history as well: binding replays these decisions and
+	// would otherwise restore a shadowed include or exact exclusion.
+	filtered := *v4
+	filtered.Groups = maps.Clone(v4.Groups)
+	for name, locators := range removed {
+		group := filtered.Groups[name]
+		group.Include = slices.DeleteFunc(slices.Clone(group.Include), func(r V4ResourceRequest) bool { return locators[r.Locator] })
+		group.Exclude = slices.DeleteFunc(slices.Clone(group.Exclude), func(locator string) bool { return locators[locator] })
+		group.Decisions = slices.DeleteFunc(slices.Clone(group.Decisions), func(d V4SelectionDecision) bool { return locators[d.Locator] })
+		filtered.Groups[name] = group
+	}
+	filtered.rebuildRequests()
+	return &filtered
 }
 
 // effectiveV4Exclusions preserves first-exclusion order. A non-nil requests

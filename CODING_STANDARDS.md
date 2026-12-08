@@ -4,8 +4,8 @@ Read this document for every code change. It defines the review criteria and imp
 
 ## Platform scope
 
-- Support Unix-like systems only: macOS and Linux. Windows build or runtime compatibility is not a requirement.
-- Do not add Windows-specific branches, build tags, path handling, abstractions, or tests unless the project's supported-platform decision changes.
+- macOS and Linux remain the supported release platforms. Windows is a source contribution target only; the declared native test slice does not imply full build or runtime support.
+- Windows ports must extend native evidence without weakening existing gates. See the [Windows contributor guide](./docs/windows-contributors.md); official Windows CLI and GUI distribution requires separate parity and release approval.
 - Remain portable across macOS and Linux. Use `filepath` for host filesystem paths and `path` for slash-separated artifact or `fs.FS` paths.
 
 ## Design

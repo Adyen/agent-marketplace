@@ -267,12 +267,15 @@ func TestViewPreferencesRoundTrip(t *testing.T) {
 func TestLoadViewPreferencesFallbacks(t *testing.T) {
 	t.Run("missing file uses defaults silently", func(t *testing.T) {
 		isolatedPrefsHome(t)
-		got, warn := loadViewPreferences(t.TempDir())
+		got, layout, warn := loadViewPreferences(t.TempDir())
 		if warn != "" {
 			t.Fatalf("missing file should not warn, got %q", warn)
 		}
 		if got.GroupBy != axisStatus || got.ThenBy != axisNone {
 			t.Fatalf("defaults = %+v", got)
+		}
+		if layout != descriptionLayoutSideBySide {
+			t.Fatalf("default description layout = %q, want side-by-side", layout)
 		}
 	})
 
@@ -286,12 +289,15 @@ func TestLoadViewPreferencesFallbacks(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"version":1,"view":{"groupBy":"source","thenBy":"kind"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, warn := loadViewPreferences(home)
+		got, layout, warn := loadViewPreferences(home)
 		if warn != "" {
 			t.Fatalf("home-fallback load warned: %q", warn)
 		}
 		if got.GroupBy != axisSource || got.ThenBy != axisKind {
 			t.Fatalf("home-fallback preferences = %+v", got)
+		}
+		if layout != descriptionLayoutSideBySide {
+			t.Fatalf("legacy preferences layout = %q, want side-by-side", layout)
 		}
 	})
 
@@ -304,6 +310,7 @@ func TestLoadViewPreferencesFallbacks(t *testing.T) {
 		{"invalid axis", `{"version":1,"view":{"groupBy":"color","thenBy":"none"}}`},
 		{"status secondary rejected", `{"version":1,"view":{"groupBy":"source","thenBy":"status"}}`},
 		{"same axis rejected", `{"version":1,"view":{"groupBy":"kind","thenBy":"kind"}}`},
+		{"invalid description layout", `{"version":1,"view":{"groupBy":"status","thenBy":"none"},"descriptionLayout":"diagonal"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolatedPrefsHome(t)
@@ -314,7 +321,7 @@ func TestLoadViewPreferencesFallbacks(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got, warn := loadViewPreferences(t.TempDir())
+			got, _, warn := loadViewPreferences(t.TempDir())
 			if warn == "" {
 				t.Fatalf("bad file should produce a warning")
 			}
@@ -340,7 +347,7 @@ func TestLoadViewPreferencesFallbacks(t *testing.T) {
 		}
 		done := make(chan string, 1)
 		go func() {
-			_, warn := loadViewPreferences(t.TempDir())
+			_, _, warn := loadViewPreferences(t.TempDir())
 			done <- warn
 		}()
 		select {
@@ -359,7 +366,7 @@ func TestLoadViewPreferencesFallbacks(t *testing.T) {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err) // a directory where the file belongs fails reads
 		}
-		got, warn := loadViewPreferences(t.TempDir())
+		got, _, warn := loadViewPreferences(t.TempDir())
 		if warn == "" {
 			t.Fatalf("unreadable file should warn")
 		}
@@ -427,7 +434,7 @@ func TestViewPreferencesSaveFailurePreservesFile(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(path), 0o755) })
 
-	err := saveViewPreferences(t.TempDir(), viewSettings{GroupBy: axisSource, ThenBy: axisNone})
+	err := saveViewPreferences(t.TempDir(), viewSettings{GroupBy: axisSource, ThenBy: axisNone}, descriptionLayoutSideBySide)
 	if err == nil {
 		t.Fatalf("save should fail in a read-only directory")
 	}
@@ -474,7 +481,7 @@ func TestViewPreferencesWarningSurfacesAtStartup(t *testing.T) {
 	mi, _ := m.Update(toast)
 	m = mi.(Model)
 	mi, _ = m.Update(snapshotLoadedMsg{
-		generation:      m.requests.active(requestSnapshot),
+		generation:      m.requests.Active(requestSnapshot),
 		mergedCfg:       &config.Config{},
 		driftAssessment: driftReady,
 	})

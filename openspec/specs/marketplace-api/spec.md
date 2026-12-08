@@ -808,6 +808,31 @@ Verifying a resource archive by digest, verifying a final archive against its ve
 - **AND** the later entry MUST NOT be decoded
 - **AND** an encoded archive with the maximum asset count and a member at the per-member limit MUST still verify
 
+### Requirement: Advisory reports extend resource assessments without replacing existing fields
+
+Resource assessment responses MUST retain existing built-in findings, analyzer version, and policy fields. If present, advisory reports MUST carry a stable tool identifier, applicable version, status, and bounded findings. They MUST be bound to the assessment identity. Pre-existing assessments without advisory reports MUST retain their existing fields and digests.
+
+#### Scenario: Both resource assessment reads carry identical advisory evidence
+
+- **WHEN** an assessment with advisory reports is fetched through revision details and through its assessment digest
+- **THEN** both responses MUST carry the same report data and assessment digest
+- **AND** changing advisory evidence MUST change assessment identity, not resource revision identity
+
+#### Scenario: Historical assessment remains readable without rewritten identity
+
+- **WHEN** a resource assessment published before advisory reporting is read by its former digest
+- **THEN** it MUST remain valid and the read MUST NOT fabricate a scan result or rewrite any identity
+
+### Requirement: Advisory findings are safe to expose
+
+Public advisory reports MUST NOT expose raw scanner output, snippets, credentials, environment data, or local working paths. A finding location MUST refer only to a verified inspection projection path and MUST omit any range that cannot be mapped to the corresponding bytes.
+
+#### Scenario: Unmapped and unsafe scanner evidence is not published
+
+- **WHEN** a scanner returns unsafe free text, private paths, or a location that cannot be mapped to the inspection projection
+- **THEN** only the verified and bounded public finding fields MUST be exposed
+- **AND** the result MUST NOT link to or highlight unrelated content
+
 ### Requirement: Resource detail exposes prerequisites
 
 The latest resource detail response SHALL include `requires` exactly when the revision is indexed: an empty array when it declares none, and omitted when it is unindexed. Each entry SHALL carry the declared kind and name and the stored, credential-redacted `registry` and `path` hints. An entry SHALL include `resolved` with the target's registry slug, kind, and name only when all of the following hold. The target registry is the requiring registry when there is no registry hint, or otherwise the registry of the same Marketplace whose slug, or failing that whose ID, equals the hint. The target has a current-head occurrence. When a `path` hint is present, the target's source root equals the normalized hint. The target's own resource detail request would succeed for the same caller. The source root is the single root of the target's registry occurrence that contains the target's source path. When no single root qualifies, the source path is unknown, or the hint is absolute, escaping, or otherwise unsafe, the path hint is unmatched. A hidden target MUST be indistinguishable from a missing one. In addition, an opted-in exact revision request for an available or operator-exposed, non-revoked Place package SHALL return only that revision's stored prerequisite kind and name declarations when indexed. Exact Place declarations MUST NOT be resolved against current heads or include registry, path, `resolved`, or `required_by` fields. An absent or `null` indexed value SHALL remain omitted. Search, revision-list, and ordinary revision-by-digest responses MUST NOT gain these fields.

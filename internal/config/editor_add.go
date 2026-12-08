@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"gopkg.in/yaml.v3"
@@ -125,17 +126,39 @@ func SetHarnessesInConfig(configPath string, harnesses []string) error {
 		if key != "targets" || !isGlobalConfigPath(configPath) {
 			return fmt.Errorf("empty target selection requires targets:; upgrade every reader of this file, rename the key to targets:, and retry")
 		}
-	} else {
-		harnesses, err = canonicalCompilerHarnesses(key, harnesses)
-		if err != nil {
-			return err
-		}
 	}
 	sequence, err := ensureTopLevelSequence(root, key)
 	if err != nil {
 		return fmt.Errorf("update config %q: %w", configPath, err)
 	}
-	setSequenceValues(sequence, harnesses)
+	var canonical []string
+	if len(harnesses) > 0 {
+		existing := make(map[string]bool, len(sequence.Content))
+		for _, item := range sequence.Content {
+			if item.Kind == yaml.ScalarNode && item.Tag == "!!str" {
+				existing[strings.TrimSpace(item.Value)] = true
+			}
+		}
+
+		// Normalize, dedupe, and reject unknown or non-compiler targets before any
+		// file is written, so a typo cannot land in the target harness set.
+		var strictErr error
+		canonical, strictErr = canonicalCompilerHarnesses(key, harnesses)
+		if strictErr != nil {
+			normalized := normalizedUniqueValues(harnesses)
+			if len(normalized) == 0 {
+				return strictErr
+			}
+			for _, harness := range normalized {
+				if !IsSupportedHarness(harness) && !existing[harness] {
+					return strictErr
+				}
+			}
+			canonical = normalized
+		}
+	}
+
+	setSequenceValues(sequence, canonical)
 	if err := writeConfigDocument(configPath, mode, doc); err != nil {
 		return err
 	}

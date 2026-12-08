@@ -5,31 +5,9 @@ Defines modal keyboard interactions and guarded configuration writes so selectio
 
 ## Requirements
 
-### Requirement: Multi-harness selection
-
-Harness editing and initial configuration SHALL support selecting multiple supported harness target IDs. Switching global and project scopes SHALL load that scope's selection without writing; Space SHALL toggle the focused selection without writing; only explicit Enter SHALL save after non-empty validation. The running CLI MUST understand every harness target ID named in consumer configuration, including harness selections and per-target materialization settings. Unknown IDs SHALL remain configuration errors that gate configuration-dependent actions, not warnings or permission to use only the supported subset. Refusal SHALL NOT silently remove or rewrite unknown entries.
-
-#### Scenario: Scope and selection without write
-- **WHEN** a user switches scopes with g or p, toggles a harness with Space, and cancels
-- **THEN** each scope's selections remain available and all configuration bytes stay unchanged
-
-#### Scenario: Save selected harnesses
-- **WHEN** a user explicitly submits a non-empty multi-selection of supported harness target IDs
-- **THEN** the guarded write MUST save that selection and update only the intended scope
-
-#### Scenario: Empty selection
-- **WHEN** a user attempts to save an empty harness selection
-- **THEN** the form refuses the save without modifying configuration bytes, except in the user scope, where the config-mutation rules for removing the last target apply (save `targets: []` when the user root already spells `targets:`; otherwise refuse with the upgrade-and-rename guidance)
-
-#### Scenario: Unknown harness target IDs refuse configuration
-- **WHEN** otherwise valid consumer configuration names an unknown harness target ID, including alongside supported IDs or in per-target materialization settings
-- **THEN** the TUI MUST show a configuration error and block synchronization instead of treating the unknown entry as a warning or using only supported targets
-- **AND** the refused new operation MUST preserve authored configuration, acquisition locks and existing installed resources without installing pending resources
-- **AND** after the user explicitly repairs the configuration, reload and synchronization MUST work with supported targets
-
 ### Requirement: Explicit modal intent
 
-Toggle and config-editor accelerators SHALL retain their documented actions; sync-and-quit and quit modals SHALL retain affirmative, negative and cancel paths. The TUI SHALL NOT offer a consumer migration modal or an automatic conversion action. Unsupported consumer configuration SHALL surface the path-specific diagnostic defined by `consumer-config-format` and block configuration-dependent actions rather than enter legacy operation. q, Esc and Ctrl+C SHALL be routed before a form may submit. Modal submission SHALL use the existing serialized guarded operation and authoritative post-write reload; no form completion alone SHALL claim a write succeeded.
+q, Esc, and Ctrl+C SHALL be routed before a form may submit. Toggle and config-editor accelerators SHALL retain their documented TUI actions. The TUI SHALL NOT offer a consumer migration modal or an automatic conversion action. Unsupported consumer configuration SHALL surface the path-specific diagnostic defined by `consumer-config-format` and block configuration-dependent actions rather than enter legacy operation. Modal submission SHALL use the `session-interactions` guarded mutation contract.
 
 #### Scenario: Cancel or stale completion
 
@@ -95,6 +73,20 @@ A confirmed bulk toggle SHALL apply the existing per-resource selection semantic
 
 - **WHEN** rows or eligibility change after opening, another operation is active at submit, or a superseded completion arrives
 - **THEN** submit SHALL use current guarded targets or refuse the write, busy submission SHALL NOT start a second mutation, and stale completion SHALL NOT overwrite newer state or claim success
+
+### Requirement: Multi-harness key bindings
+
+The TUI SHALL use g and p to select the edited scope without writing, Space to toggle the focused Harness target without writing, and Enter to submit the focused multi-selection through the guarded save. Surface-neutral selection and validation rules follow `session-interactions`.
+
+#### Scenario: Scope and selection without write
+
+- **WHEN** a user switches scopes with g or p, toggles a Harness target with Space, and cancels
+- **THEN** each scope's selections remain available and all configuration bytes stay unchanged
+
+#### Scenario: Enter saves selected Harness targets
+
+- **WHEN** a user has a non-empty Harness target selection in the focused form and presses Enter
+- **THEN** the TUI SHALL submit that selection through the guarded write
 
 ### Requirement: Marketplace installs from discovery
 
@@ -337,6 +329,38 @@ into that scope.
 - **THEN** the modal MUST close, local configuration MUST record the picked
   resources, project configuration and acquisition lock bytes MUST be
   unchanged, and a sync MUST leave the list in sync
+
+### Requirement: Individual collection members can be installed directly
+
+Selecting an available member row beneath an expanded Git/local or Marketplace collection and pressing `space` SHALL allow installing that single member directly into a writable user, project, or local scope via the guarded install pipeline without installing the parent collection. Existing guards preventing partial removal of collection-only installed leaves SHALL remain unchanged.
+
+#### Scenario: Installing a single member from an available collection
+
+- **WHEN** a user expands an available collection, selects one MCP server member, and toggles it on at user or project scope
+- **THEN** the TUI MUST install only that member as a direct selection in the chosen scope through the guarded mutation pipeline without installing the parent collection or sibling members
+
+### Requirement: Unified scope toggles for organization defaults and local overrides
+
+In the toggle modal, `[g]` on an optional organization Marketplace resource SHALL toggle its user exclusion transparently without a separate `[e]` action. On an eligible project-enabled resource supporting personal-local overrides, `[l]` SHALL toggle its personal-local exclusion transparently; otherwise `[l]` SHALL retain personal-local selection toggling. Project Marketplace pins SHALL keep installation-scope controls. Required resources and machine-scope local boundaries SHALL stay enforced.
+
+#### Scenario: Global key disables and restores an optional organization default
+
+- **WHEN** a user opens the toggle modal on an optional organization Marketplace default and presses `g`
+- **THEN** the TUI MUST write a user exclusion to `~/.agents/config.yaml` and show the resource as excluded
+- **AND** opening the toggle modal on that excluded resource and pressing `g` again MUST remove the user exclusion and restore the organization default
+
+#### Scenario: Local key disables and restores a project-committed resource locally
+
+- **WHEN** a user presses `l` on a project-enabled resource that supports personal-local exclusions
+- **THEN** the TUI MUST write a personal-local exclude to `.agents/config.local.yaml`
+- **AND** pressing `l` again MUST clear that personal-local exclude while preserving the repository-committed config
+- **AND** project Marketplace pins MUST keep `[l]` installation-scope controls, with no local exclusion
+
+#### Scenario: Required resources and machine-scope local boundaries remain enforced
+
+- **WHEN** a resource is marked required or is a non-overridable machine-scope resource
+- **THEN** required resources MUST remain blocked from toggling, and personal-local toggles MUST NOT write local excludes for machine-scope resources
+
 ### Requirement: Prerequisite-aware toggle off
 
 When expansion is enabled, toggling off an implied resource, or a directly selected resource that a selected resource still requires, SHALL remove any direct selection and write the effective explicit exclusion through the existing serialized configuration mutation, without a confirmation dialog. The footer SHALL then show each requiring resource's resulting unmet prerequisite warning. When expansion is disabled, toggling off SHALL NOT write an exclusion solely because of the prerequisite. Existing required-selection policy and scope authorization MUST NOT be bypassed, and an exclusion written for one scope MUST NOT change another scope's selection.
@@ -377,3 +401,13 @@ After toggling a resource on, the footer SHALL note each prerequisite resource t
 
 - **WHEN** toggling a resource on brings along no prerequisite
 - **THEN** the footer MUST show no prerequisite note
+
+### Requirement: Prerequisite toggle feedback fits the notification strip
+
+Prerequisite feedback from an accepted toggle SHALL preserve its order and SHALL wait for a notification slot when the strip is full. It MUST NOT raise the existing visible notification limit.
+
+#### Scenario: Prerequisite toggle feedback continues after notifications expire
+
+- **WHEN** one toggle produces more prerequisite notices than fit in the notification strip
+- **THEN** the TUI MUST show the first notices without exceeding the existing visible limit
+- **AND** as visible notices expire, it MUST show the remaining prerequisite notices in order

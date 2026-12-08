@@ -55,8 +55,9 @@ Named batches MUST preserve existing single-name selection semantics, collection
 #### Scenario: Singleton and no-name install behavior is retained
 
 - **WHEN** a user installs one resource or collection, or uses `--from` without names
-- **THEN** existing selection, collection expansion, inferred-name or bulk behavior, and output MUST remain unchanged apart from the target scope
+- **THEN** existing selection, collection expansion, inferred-name or bulk behavior, and the install summary MUST remain unchanged apart from the target scope
 - **AND** the target scope MUST follow `--scope` when given and otherwise the user-scope install default
+- **AND** when applicable, the summary MUST be followed by the prerequisite lines defined by the `Install reports associated implied prerequisites` requirement
 
 #### Scenario: Incompatible batch arguments are rejected before writes
 
@@ -253,7 +254,6 @@ Without `--scope`, the install command SHALL write resource selections to the us
 
 - **WHEN** `--from` names a Git URL, a URL ending in `.git`, or a directory
 - **THEN** the command MUST use it unchanged without a reachability probe
-
 ### Requirement: Install reports associated implied prerequisites
 
 After its existing summary, install SHALL report transitive implied resources reachable from the requested kind and name identities or expanded collection members as `also selected` with their kind, name and `required by <kind> "<name>"` provenance. When expansion is disabled, it SHALL instead report eligible transitive preview resources as `would also select` without selecting or writing those resources. Repeated implied identities SHALL be reported once. Unrelated selections and previews SHALL NOT appear in this summary. A direct selection with requirement provenance SHALL NOT be reported as implied. A prerequisite without an eligible candidate SHALL retain existing unmet warnings and SHALL NOT receive a selection summary. Existing install summaries, collection handling and unmet-warning filtering SHALL remain intact.

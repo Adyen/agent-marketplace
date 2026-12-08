@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -35,7 +36,7 @@ func TestMarketplacePlaceCollectionSkipsUnavailableMember(t *testing.T) {
 	archiveDigest := string(packageRevision.ArchiveDigest)
 	binding := packageRevision.Assessment.HostPackageIdentity
 	workspace := mustTargetWorkspace(t, fixture)
-	_, _, _, err := prepareRuntimeLocks(context.Background(), workspace.RepoRoot(), workspace.LocalConfigDir(), lockMode{})
+	_, _, _, err := lifecycle.PrepareRuntimeLocks(context.Background(), workspace.RepoRoot(), workspace.LocalConfigDir(), lifecycle.LockMode{})
 	if err != nil {
 		t.Fatalf("hosted collection lock bootstrap: %v", err)
 	}

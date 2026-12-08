@@ -8,11 +8,14 @@ import (
 
 	"charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	ansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 )
 
 // These tests pin down the right-pane rendering contract:
@@ -112,6 +115,229 @@ func TestRenderDetailShowsResourceKindAndName(t *testing.T) {
 	}
 }
 
+// spec: tui-rendering/undescribed-mcp-server-renders-a-secret-safe-summary-in-detail
+func TestRenderDetailUsesSecretSafeMCPFallback(t *testing.T) {
+	const (
+		urlPassword = "synthetic-url-password"
+		querySecret = "synthetic-query-secret"
+		headerValue = "synthetic-header-secret"
+		oauthSecret = "synthetic-oauth-secret"
+		envValue    = "synthetic-env-secret"
+		argValue    = "synthetic-argument-secret"
+	)
+	remote := mkRow("remote-summary", withKind(ir.KindMcpServer))
+	remote.Artifact.Resource = ir.NewMcpServerWithOptions(
+		"remote-summary", "", nil,
+		map[string]string{"TOKEN": envValue}, nil, ir.SourceRef{},
+		ir.WithMcpURL("https://user:"+urlPassword+"@example.invalid/mcp?token="+querySecret+"#synthetic-fragment"),
+		ir.WithMcpHeaders(map[string]string{"Authorization": headerValue}),
+		ir.WithMcpOAuth("synthetic-client", oauthSecret, ""),
+	)
+	stdio := mkRow("stdio-summary", withKind(ir.KindMcpServer))
+	stdio.Artifact.Resource = ir.NewMcpServer(
+		"stdio-summary", "/opt/mcp-tools/bin/npx",
+		[]string{"-y", "@org/mcp-server", "--token", argValue},
+		map[string]string{"TOKEN": envValue}, nil, ir.SourceRef{},
+	)
+	ambiguous := mkRow("ambiguous-summary", withKind(ir.KindMcpServer))
+	ambiguous.Artifact.Resource = ir.NewMcpServer(
+		"ambiguous-summary", "/usr/bin/tool --token base64/"+argValue, nil, nil, nil, ir.SourceRef{},
+	)
+	malformed := mkRow("malformed-summary", withKind(ir.KindMcpServer))
+	malformed.Artifact.Resource = ir.NewMcpServerWithOptions(
+		"malformed-summary", "", nil, nil, nil, ir.SourceRef{},
+		ir.WithMcpURL("https://example.invalid/%zz?token="+querySecret),
+	)
+
+	renderers := []struct {
+		name string
+		view func(row) string
+	}{
+		{name: "selected resource", view: func(r row) string { return renderDetail(modelWithSelectedRow(t, r)) }},
+		{name: "Marketplace metadata", view: func(r row) string { return renderMarketplaceDetailContent(newTheme(true), r) }},
+	}
+	assertVisible := func(tb *testing.T, name, output, expected string, forbidden ...string) {
+		tb.Helper()
+		if !strings.Contains(output, expected) {
+			tb.Fatalf("%s did not render the expected MCP summary", name)
+		}
+		for _, value := range forbidden {
+			if strings.Contains(output, value) {
+				tb.Fatalf("%s rendered a sensitive MCP value", name)
+			}
+		}
+	}
+	for _, renderer := range renderers {
+		t.Run(renderer.name+"/remote", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(remote))
+			assertVisible(t, renderer.name, out, "Remote MCP server: https://example.invalid/mcp",
+				"https://user:", urlPassword, querySecret, "synthetic-fragment", headerValue, oauthSecret, envValue)
+		})
+		t.Run(renderer.name+"/stdio", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(stdio))
+			assertVisible(t, renderer.name, out, "Command: npx", "mcp-tools", "-y", "@org/mcp-server", "--token", argValue, envValue)
+		})
+		t.Run(renderer.name+"/ambiguous stdio", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(ambiguous))
+			if strings.Contains(out, "Command:") || strings.Contains(out, argValue) {
+				t.Fatalf("%s rendered an ambiguous MCP command", renderer.name)
+			}
+		})
+		t.Run(renderer.name+"/malformed URL", func(t *testing.T) {
+			out := ansi.Strip(renderer.view(malformed))
+			if strings.Contains(out, "example.invalid") || strings.Contains(out, querySecret) {
+				t.Fatalf("%s rendered an invalid MCP URL", renderer.name)
+			}
+		})
+	}
+}
+
+func TestRenderDetailShowsPluginMemberMCPDescription(t *testing.T) {
+	const description = "Searches internal plugin documentation."
+	memberServer := ir.NewMcpServerWithOptions(
+		"docs-mcp", "npx", []string{"-y", "@org/docs-mcp"}, nil, nil, ir.SourceRef{File: ".mcp.json"},
+		ir.WithMcpDescription(description),
+	)
+	plugin := &ir.Plugin{
+		Members: []ir.PluginMember{{Resource: memberServer}},
+	}
+	parent := mkRow("docs-plugin", withKind(ir.KindPlugin))
+	children := pluginMemberRows(parent, plugin)
+	if len(children) != 1 {
+		t.Fatalf("pluginMemberRows returned %d rows, want 1", len(children))
+	}
+	if children[0].Artifact.Description != "" {
+		t.Fatalf("expected plugin member row Artifact.Description to be empty, got %q", children[0].Artifact.Description)
+	}
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{name: "selected resource", out: ansi.Strip(renderDetail(modelWithSelectedRow(t, children[0])))},
+		{name: "Marketplace metadata", out: ansi.Strip(renderMarketplaceDetailContent(newTheme(true), children[0]))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(tc.out, description) {
+				t.Fatalf("%s did not render plugin member MCP description:\n%s", tc.name, tc.out)
+			}
+			if strings.Contains(tc.out, "Command:") {
+				t.Fatalf("%s fell back to Command summary despite authored description:\n%s", tc.name, tc.out)
+			}
+		})
+	}
+}
+
+// spec: tui-navigation/expanding-a-collection-shows-its-mcp-servers-and-skills
+func TestRenderDetailListsCollectionMembersAndIncludedCollections(t *testing.T) {
+	out := ansi.Strip(renderDetail(modelWithSelectedRow(t, collectionTestRow())))
+	for _, want := range []string{
+		"Contains (3):",
+		"mcpserver: genai-psx",
+		"skill: code-review",
+		"collection: genai-base",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("collection detail missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// spec: tui-rendering/optional-organization-default-and-collection-selected-resource-show-provenance
+func TestRenderDetailShowsSelectionLayerProvenance(t *testing.T) {
+	cases := []struct {
+		name         string
+		source       config.Source
+		required     bool
+		organization bool
+		user         bool
+		scope        func(*row)
+		want         string
+	}{
+		{name: "optional organization", source: config.Organization, organization: true, scope: withGlobal, want: "organization default (optional)"},
+		{name: "required organization", source: config.Organization, required: true, organization: true, scope: withGlobal, want: "organization (required)"},
+		{name: "user", source: config.UserPersonal, user: true, scope: withGlobal, want: "user"},
+		{name: "project", source: config.RepoCommitted, scope: withProject, want: "project"},
+		{name: "local", source: config.RepoPersonal, scope: withLocal, want: "local"},
+		{name: "organization and user", source: config.Organization, organization: true, user: true, scope: withGlobal, want: "organization default (optional), user"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := mkRow("provenance", tc.scope)
+			r.Artifact.Source = tc.source
+			r.Artifact.Required = tc.required
+			r.EnabledOrganization = tc.organization
+			r.EnabledUser = tc.user
+			out := ansi.Strip(renderDetail(modelWithSelectedRow(t, r)))
+			if !strings.Contains(out, "Source layer: "+tc.want) {
+				t.Fatalf("detail missing source layer %q:\n%s", tc.want, out)
+			}
+		})
+	}
+
+	t.Run("user selection from organization registry", func(t *testing.T) {
+		r := mkRow("provenance", withGlobal)
+		r.Artifact.Source = config.Organization
+		r.EnabledUser = true
+		out := ansi.Strip(renderDetail(modelWithSelectedRow(t, r)))
+		if !strings.Contains(out, "Source layer: user") || strings.Contains(out, "organization default") {
+			t.Fatalf("detail used the source registry instead of the selecting layer:\n%s", out)
+		}
+	})
+
+	t.Run("user-required marketplace selection keeps organization optional", func(t *testing.T) {
+		r := mkRow("provenance", withGlobal)
+		r.Artifact.Source = config.Organization
+		r.Artifact.Required = true
+		r.EnabledOrganization = true
+		r.EnabledUser = true
+		r.MarketplaceSelections = map[config.Source]session.MarketplaceSelection{
+			config.Organization: {Entry: config.MarketplaceEntry{Source: config.Organization}},
+			config.UserPersonal: {Entry: config.MarketplaceEntry{Source: config.UserPersonal, Required: true}},
+		}
+		out := ansi.Strip(renderDetail(modelWithSelectedRow(t, r)))
+		if !strings.Contains(out, "Source layer: organization default (optional), user") {
+			t.Fatalf("detail attributed user-required policy to the optional organization selection:\n%s", out)
+		}
+	})
+}
+
+func TestRenderDetailShowsGitCollectionProvenanceOnce(t *testing.T) {
+	r := mkRow("from-git-collection", withGlobal)
+	r.Artifact.Via = "collection:starter@sha256:one > collection:nested@sha256:two > collection:starter@sha256:three"
+	out := ansi.Strip(renderDetail(modelWithSelectedRow(t, r)))
+
+	if !strings.Contains(out, "Included via: starter, nested") {
+		t.Fatalf("detail missing Git collection provenance:\n%s", out)
+	}
+	if strings.Count(out, "starter") != 1 {
+		t.Fatalf("Git collection parent was not listed exactly once:\n%s", out)
+	}
+}
+
+func TestRenderDetailShowsMarketplaceCollectionProvenanceOnceAndSafely(t *testing.T) {
+	selectedBy := config.MarketplaceSelectionsFrom([]config.MarketplaceSelection{
+		{RegistryID: "collections", Name: "bundle", Revision: "sha256:one"},
+		{RegistryID: "collections", Name: "bundle", Revision: "sha256:two"},
+		{RegistryID: "collections", Name: "plugins", Revision: "sha256:three"},
+		{RegistryID: "collections", Name: "hostile\x1b[2J", Revision: "sha256:four"},
+	})
+	r := mkRow("from-marketplace-collection", withGlobal)
+	r.Artifact.Source = config.Organization
+	r.MarketplaceSelections = map[config.Source]session.MarketplaceSelection{
+		config.Organization: {Pin: config.MarketplaceResourcePin{SelectedBy: selectedBy}},
+		config.UserPersonal: {Pin: config.MarketplaceResourcePin{SelectedBy: selectedBy}},
+	}
+	out := ansi.Strip(renderDetail(modelWithSelectedRow(t, r)))
+
+	if !strings.Contains(out, "Included via: bundle, plugins, hostile\\x1B[2J") {
+		t.Fatalf("detail missing sanitized Marketplace collection provenance:\n%s", out)
+	}
+	if strings.Count(out, "bundle") != 1 || strings.Contains(out, "\x1b") {
+		t.Fatalf("Marketplace parent names must be unique and terminal-safe:\n%s", out)
+	}
+}
+
 func TestRenderDetailFullShowsPlaceholderWhenCursorOnSectionHeader(t *testing.T) {
 	m := NewModel("/repo", "/home")
 	m.rows = []row{
@@ -154,7 +380,7 @@ func TestRenderMarkdownWithStyleProducesStyledOutput(t *testing.T) {
 func TestRenderMarkdownWithStyleFallsBackOnError(t *testing.T) {
 	// Using an invalid style path should error, but the caller
 	// (renderDetailFull) falls back to raw content.
-	_, err := renderMarkdownWithStyle("# test", glamour.WithStylePath("/nonexistent/style.json"))
+	_, err := renderMarkdownWithStyle("# test", glamour.WithStylePath("/nonexistent/style.JSON"))
 	if err == nil {
 		t.Fatal("expected error from invalid style path")
 	}
@@ -189,7 +415,7 @@ func TestRenderDetailFullRendersWithGlamour(t *testing.T) {
 		Artifact:      resolver.ResolvedArtifact{Entry: catalog.Entry{Name: "myskill", Path: skillDir}},
 		EnabledGlobal: true,
 	}}
-	m.rows[0].DetailSource = captureDetailSource(skillDir)
+	m.rows[0].DetailSource = session.CaptureDetailSource(skillDir)
 	m.filteredRows = m.rows
 	m.rebuildFlatItems()
 
@@ -225,7 +451,7 @@ func TestRenderDetailFullRendersCapturedNonSkillSource(t *testing.T) {
 
 	r := row{
 		Artifact:     resolver.ResolvedArtifact{Entry: catalog.Entry{Kind: ir.KindCommand, Name: "continue", Path: commandPath}},
-		DetailSource: captureDetailSource(commandPath),
+		DetailSource: session.CaptureDetailSource(commandPath),
 	}
 	out := renderDetailFullContent(newTheme(true), r, 80)
 	stripped := ansi.Strip(out)
@@ -554,20 +780,20 @@ func TestDetailCaptureBudgetBoundsManyMaximumEntries(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", maxDetailSourceBytes+1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var budget detailCaptureBudget
-	var snapshots []*detailSourceSnapshot
-	for i := 0; i < maxDetailCaptureEntries+16; i++ {
-		snapshots = append(snapshots, budget.capture(path))
+	var budget session.DetailCaptureBudget
+	var snapshots []*session.DetailSourceSnapshot
+	for i := 0; i < session.MaxDetailCaptureEntries+16; i++ {
+		snapshots = append(snapshots, budget.Capture(path))
 	}
-	if budget.bytes > maxDetailCaptureBytes || budget.entries > maxDetailCaptureEntries {
-		t.Fatalf("aggregate capture exceeded budget: bytes=%d entries=%d", budget.bytes, budget.entries)
+	if budget.Bytes > session.MaxDetailCaptureBytes || budget.Entries > session.MaxDetailCaptureEntries {
+		t.Fatalf("aggregate capture exceeded budget: bytes=%d entries=%d", budget.Bytes, budget.Entries)
 	}
 	var truncated, omitted int
 	for _, snapshot := range snapshots {
-		if snapshot.truncationMarker != "" {
+		if snapshot.TruncationMarker != "" {
 			truncated++
 		}
-		if snapshot.omitted {
+		if snapshot.Omitted {
 			omitted++
 			if got := renderDetailFullContent(newTheme(true), row{DetailSource: snapshot}, 80); got != detailCaptureOmittedMarker {
 				t.Fatalf("omitted detail marker = %q, want %q", got, detailCaptureOmittedMarker)
@@ -578,17 +804,17 @@ func TestDetailCaptureBudgetBoundsManyMaximumEntries(t *testing.T) {
 		t.Fatalf("budget must visibly mark both truncated and omitted details: truncated=%d omitted=%d", truncated, omitted)
 	}
 
-	var entryBudget detailCaptureBudget
+	var entryBudget session.DetailCaptureBudget
 	small := filepath.Join(t.TempDir(), "small.md")
 	if err := os.WriteFile(small, []byte("small"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < maxDetailCaptureEntries; i++ {
-		if snapshot := entryBudget.capture(small); snapshot.omitted {
+	for i := 0; i < session.MaxDetailCaptureEntries; i++ {
+		if snapshot := entryBudget.Capture(small); snapshot.Omitted {
 			t.Fatalf("entry %d omitted before entry budget", i)
 		}
 	}
-	if snapshot := entryBudget.capture(small); !snapshot.omitted {
+	if snapshot := entryBudget.Capture(small); !snapshot.Omitted {
 		t.Fatal("entry beyond entry budget was captured")
 	}
 }
@@ -623,5 +849,74 @@ func TestRenderDetailShowsPathForMalformedSkill(t *testing.T) {
 	}
 	if !contains(out, "/cache/broken-skill") {
 		t.Fatalf("malformed skill detail should contain the skill path:\n%s", out)
+	}
+}
+
+// spec: tui-rendering/summary-pane-abbreviates-sha-256-digests-and-deduplicates-identical-revision
+func TestRenderDetailAbbreviatesAndDeduplicatesMarketplaceDigest(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	r := marketplaceDiscoveryRow("skill", "review", mpapi.AvailabilityAvailable)
+	r.MarketplaceDiscovery.Item.Revision = digest
+	r.MarketplaceDiscovery.Item.ContentDigest = digest
+	before := r.MarketplaceDiscovery.Item
+
+	m := modelWithSelectedRow(t, r)
+	m.width = 100
+	out := ansi.Strip(renderDetail(m))
+
+	if strings.Contains(out, "Revision:") {
+		t.Fatalf("identical revision should be omitted from the summary:\n%s", out)
+	}
+	if got := strings.Count(out, "sha256:aaaaaaaaaaaa…"); got != 1 {
+		t.Fatalf("summary digest count = %d, want one abbreviated digest:\n%s", got, out)
+	}
+	if strings.Contains(out, digest) {
+		t.Fatalf("summary contains the complete digest:\n%s", out)
+	}
+	after := m.rows[0].MarketplaceDiscovery.Item
+	if after.Revision != before.Revision || after.ContentDigest != before.ContentDigest {
+		t.Fatalf("summary rendering changed Marketplace data: before=%+v after=%+v", before, after)
+	}
+}
+
+// spec: tui-rendering/distinct-non-digest-revision-stays-visible
+func TestRenderDetailPreservesHumanRevisionAndMalformedDigest(t *testing.T) {
+	tests := []struct {
+		name     string
+		revision string
+		digest   string
+		display  string
+	}{
+		{
+			name:     "human-readable revision",
+			revision: "v1.2.0",
+			digest:   "sha256:" + strings.Repeat("b", 64),
+			display:  "sha256:bbbbbbbbbbbb…",
+		},
+		{
+			name:     "malformed digest",
+			revision: "release/2026.11",
+			digest:   "sha256:" + strings.Repeat("c", 13),
+			display:  "sha256:" + strings.Repeat("c", 13),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := marketplaceDiscoveryRow("skill", "review", mpapi.AvailabilityAvailable)
+			r.MarketplaceDiscovery.Item.Revision = tc.revision
+			r.MarketplaceDiscovery.Item.ContentDigest = tc.digest
+
+			m := modelWithSelectedRow(t, r)
+			m.width = 100
+			out := ansi.Strip(renderDetail(m))
+
+			if !strings.Contains(out, "Revision:") || !strings.Contains(out, tc.revision) {
+				t.Fatalf("summary omitted distinct revision %q:\n%s", tc.revision, out)
+			}
+			if !strings.Contains(out, tc.display) {
+				t.Fatalf("summary digest display missing %q:\n%s", tc.display, out)
+			}
+		})
 	}
 }

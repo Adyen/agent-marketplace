@@ -610,11 +610,19 @@ func (s *portableState) save(dryRun bool) error {
 // RunOption configures optional behavior for Run.
 type RunOption func(*runConfig)
 
+type RetainedMarketplacePin struct {
+	Kind    ir.ResourceKind
+	Name    string
+	Source  config.Source
+	Targets []hcc.Target
+}
+
 type runConfig struct {
 	dryRun                  bool
 	pluginStateReconcile    bool
 	scopeFilter             *bool // nil = all scopes; true = machine only; false = repo only
 	modes                   config.MaterializationModes
+	retainedMarketplacePins []RetainedMarketplacePin
 	beforeSupportWrite      func(string, string) error
 	supportCommitFault      dependencytxn.FaultHook
 	impliedPreview          []resolver.ResolvedArtifact
@@ -628,6 +636,10 @@ type runConfig struct {
 // this explicit prevents a project config from ever changing user-wide output.
 func WithMaterializationModes(modes config.MaterializationModes) RunOption {
 	return func(c *runConfig) { c.modes = modes }
+}
+
+func WithRetainedMarketplacePins(pins []RetainedMarketplacePin) RunOption {
+	return func(c *runConfig) { c.retainedMarketplacePins = pins }
 }
 
 // WithDryRun causes Run to report what it would do without writing files.
@@ -664,7 +676,14 @@ func withNativeHookSupportCommitFault(fault dependencytxn.FaultHook) RunOption {
 // resolver: only already-present managed outputs at preview identities are
 // retained; nothing is written or adopted.
 func WithImpliedPreview(preview []resolver.ResolvedArtifact) RunOption {
-	return func(c *runConfig) { c.impliedPreview = preview }
+	return func(c *runConfig) {
+		c.impliedPreview = make([]resolver.ResolvedArtifact, 0, len(preview))
+		for _, art := range preview {
+			if !art.PreviewOnly {
+				c.impliedPreview = append(c.impliedPreview, art)
+			}
+		}
+	}
 }
 
 // skillTarget pairs a resolved skill with a specific compilation target.
@@ -721,6 +740,7 @@ type compilePhaseResult struct {
 	nativeMCPConflicts      map[outputKey]map[string]bool
 	nativeMCPIncomplete     map[outputKey]bool
 	hookSupportPaths        map[outputKey]map[string]bool
+	forwardHookSupportPaths map[outputKey]map[string]bool
 	hookSupportOwners       map[outputKey]map[string][]hookSupportOwner
 	hookResources           map[outputKey][]BlockedResource
 	selectedHookNames       map[outputKey]map[string]bool
@@ -853,7 +873,7 @@ func runMaterialization(ctx context.Context, repoRoot string, resolved []resolve
 	}
 
 	// Phase 2: Compile each work item and collect artifacts per target.
-	compileResult := compileWorkItems(work, allDiags, allOutputs, blocked, repoRoot)
+	compileResult := compileWorkItems(work, allDiags, allOutputs, blocked, repoRoot, rc.retainedMarketplacePins...)
 	markNilSharedNativeMCPInputs(resolved, repoRoot, rc.scopeFilter, compileResult.nativeMCPIncomplete)
 	compileResult.scopeFilter = rc.scopeFilter
 	compileResult.openCodeAggregateScope = openCodeAggregateScope(work, rc.scopeFilter, allOutputs)
@@ -1337,7 +1357,7 @@ func hookDuplicateExecutionDiagnostics(work []skillTarget) []diag.Diagnostic {
 
 // compileWorkItems compiles each skill-target pair, splits artifacts by kind,
 // and groups results by output key.
-func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs map[outputKey]bool, blocked blockedOutputs, repoRoot string) compilePhaseResult {
+func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs map[outputKey]bool, blocked blockedOutputs, repoRoot string, retainedPins ...RetainedMarketplacePin) compilePhaseResult {
 	allDiags = append(allDiags, hookDuplicateExecutionDiagnostics(work)...)
 	pluginBlocked, pluginDiags := preflightPluginInstances(work)
 	allDiags = append(allDiags, pluginDiags...)
@@ -1389,10 +1409,13 @@ func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs
 		return plan
 	}
 	nativeHooks := make(map[outputKey]*ownedJSONAggregateWork)
+	forwardHookCache := newForwardNativeHookCache()
+	forwardSatisfiedCounts := make(map[outputKey]int)
 	nativeMCPEntries := make(map[outputKey][]ownedJSONEntry)
 	nativeMCPConflicts := make(map[outputKey]map[string]bool)
 	nativeMCPIncomplete := make(map[outputKey]bool)
 	hookSupportPaths := make(map[outputKey]map[string]bool)
+	forwardHookSupportPaths := make(map[outputKey]map[string]bool)
 	hookSupportOwners := make(map[outputKey]map[string][]hookSupportOwner)
 	hookResources := make(map[outputKey][]BlockedResource)
 	selectedHookNames := make(map[outputKey]map[string]bool)
@@ -1423,6 +1446,35 @@ func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs
 		nativeHookWork(key).markIncomplete(file.rel)
 	}
 	var blockedResources []BlockedResource
+	for _, pin := range retainedPins {
+		for _, target := range pin.Targets {
+			key := outputKey{target: target, machineScope: pin.Source.IsMachineScope()}
+			if pin.Kind == ir.KindHook {
+				hookKey := key
+				if !allOutputs[hookKey] {
+					// Reconcile the shared hook file without activating the pin's scope.
+					other := outputKey{target: key.target, machineScope: !key.machineScope}
+					if allOutputs[other] && sameNativeHookOutput(key, other, repoRoot) {
+						hookKey = other
+					}
+				}
+				if allOutputs[hookKey] {
+					markNativeHookIncomplete(hookKey)
+					if selectedHookNames[hookKey] == nil {
+						selectedHookNames[hookKey] = make(map[string]bool)
+					}
+					selectedHookNames[hookKey][pin.Name] = true
+				}
+			}
+			if !allOutputs[key] {
+				continue
+			}
+			blocked.blockKind(key, pin.Kind)
+			blockedResources = append(blockedResources, BlockedResource{
+				Kind: pin.Kind, Name: pin.Name, Target: target, MachineScope: key.machineScope,
+			})
+		}
+	}
 	blockResource := func(key outputKey, w skillTarget) {
 		blocked.blockResource(key, w)
 		blockedResources = append(blockedResources, blockedResourceFor(key, w))
@@ -1839,6 +1891,42 @@ func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs
 				})
 				continue
 			}
+			if !w.machineScope && w.skill.PluginPackage == nil {
+				forwardSatisfied, forwardErr := forwardNativeHookSatisfied(key, repoRoot, resourceName, plan, entries, forwardHookCache)
+				if forwardErr != nil {
+					unknownHookSelection[key] = true
+					blockResource(key, w)
+					markResourceIncomplete(key, w, aggregateHandler)
+					if coded, ok := diag.AsCodedError(forwardErr); ok {
+						d := coded.Diagnostic(resourceName)
+						d.Target = string(w.target)
+						allDiags = append(allDiags, d)
+					} else {
+						allDiags = append(allDiags, diag.Diagnostic{
+							Code:     diag.CodeHookNativeToleranceRefused,
+							Severity: diag.SeverityError,
+							Target:   string(w.target),
+							Resource: resourceName,
+							Message:  fmt.Sprintf("forward native hook check for target %s failed safely", w.target),
+							Source:   compilepkg.SourceOf(w.skill.Resource),
+						})
+					}
+					continue
+				}
+				if forwardSatisfied {
+					if len(plan.artifacts) > 0 {
+						if forwardHookSupportPaths[key] == nil {
+							forwardHookSupportPaths[key] = make(map[string]bool)
+						}
+						for _, support := range plan.artifacts {
+							forwardHookSupportPaths[key][support.Path] = true
+						}
+					}
+					forwardSatisfiedCounts[key]++
+					allDiags = append(allDiags, result.Diagnostics...)
+					continue
+				}
+			}
 			for _, entry := range entries {
 				if pluginPlan := pluginPlanFor(w); pluginPlan != nil {
 					if pluginPlan.hooks == nil {
@@ -2066,29 +2154,43 @@ func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs
 		tw.artifacts = append(tw.artifacts, result.Artifacts...)
 		tw.diags = append(tw.diags, result.Diagnostics...)
 	}
+	for key, count := range forwardSatisfiedCounts {
+		if count == 0 {
+			continue
+		}
+		work := nativeHooks[key]
+		if work == nil || len(work.entries) > 0 || len(work.incomplete) > 0 || len(nativeMCPEntries[key]) > 0 {
+			continue
+		}
+		if nativeHookOutputPresent(key, repoRoot) || nativeHookFilesExistOnDisk(key, repoRoot) {
+			continue
+		}
+		delete(nativeHooks, key)
+	}
 
 	return compilePhaseResult{
-		openCodeAggregateScope: openCodeAggregateScope(work, nil, allOutputs),
-		allDiags:               allDiags,
-		byTarget:               byTarget,
-		skillLinks:             skillLinks,
-		allOutputs:             allOutputs,
-		blocked:                blocked,
-		blockedResources:       blockedResources,
-		nativeHooks:            nativeHooks,
-		nativeMCPEntries:       nativeMCPEntries,
-		nativeMCPConflicts:     nativeMCPConflicts,
-		nativeMCPIncomplete:    nativeMCPIncomplete,
-		hookSupportPaths:       hookSupportPaths,
-		hookSupportOwners:      hookSupportOwners,
-		hookResources:          hookResources,
-		selectedHookNames:      selectedHookNames,
-		unknownHookSelection:   unknownHookSelection,
-		mcpResources:           mcpResources,
-		artifactMeta:           artifactMeta,
-		ownedState:             ownedState,
-		plugins:                pluginInstances,
-		pluginBlocked:          pluginBlocked,
+		openCodeAggregateScope:  openCodeAggregateScope(work, nil, allOutputs),
+		allDiags:                allDiags,
+		byTarget:                byTarget,
+		skillLinks:              skillLinks,
+		allOutputs:              allOutputs,
+		blocked:                 blocked,
+		blockedResources:        blockedResources,
+		nativeHooks:             nativeHooks,
+		nativeMCPEntries:        nativeMCPEntries,
+		nativeMCPConflicts:      nativeMCPConflicts,
+		nativeMCPIncomplete:     nativeMCPIncomplete,
+		hookSupportPaths:        hookSupportPaths,
+		forwardHookSupportPaths: forwardHookSupportPaths,
+		hookSupportOwners:       hookSupportOwners,
+		hookResources:           hookResources,
+		selectedHookNames:       selectedHookNames,
+		unknownHookSelection:    unknownHookSelection,
+		mcpResources:            mcpResources,
+		artifactMeta:            artifactMeta,
+		ownedState:              ownedState,
+		plugins:                 pluginInstances,
+		pluginBlocked:           pluginBlocked,
 	}
 }
 
@@ -2601,7 +2703,7 @@ func executeMaterializePlans(ctx context.Context, compileResult compilePhaseResu
 			if reviewHooks {
 				hooksBefore = installedResourceHookDeclarations(key, outDir, repoRoot)
 			}
-			report = executeTargetPlans(report, key, outDir, destinations, artifacts, compileResult.skillLinks, compileResult.artifactMeta, compileResult.blocked.componentsFor(key), dryRun, mode, repoRoot, coalescedCodexPartitions, supportPublication, geminiCoalescence.supportPathsForKey(key, compileResult.hookSupportPaths), supportWriteFault, &boundary, geminiCoalescence, preview, nativeProtectedPaths)
+			report = executeTargetPlans(report, key, outDir, destinations, artifacts, compileResult.skillLinks, compileResult.artifactMeta, compileResult.blocked.componentsFor(key), dryRun, mode, repoRoot, coalescedCodexPartitions, supportPublication, geminiCoalescence.supportPathsForKey(key, compileResult.hookSupportPaths), compileResult.forwardHookSupportPaths[key], supportWriteFault, &boundary, geminiCoalescence, preview, nativeProtectedPaths)
 			if reviewHooks {
 				var hooksAfter map[string]resourceHookDeclaration
 				if dryRun {
@@ -3363,7 +3465,7 @@ func executeNativeHookSupportPlan(ctx context.Context, key outputKey, repoRoot, 
 }
 
 // executeTargetPlans writes artifact plans and skill links for a single target.
-func executeTargetPlans(report *Report, key outputKey, outDir string, destinations []harness.Destination, artifacts []artifact.Artifact, skillLinks map[outputKey]map[string]*skillLinkGroup, artifactMeta map[outputKey]map[string]skillLink, blocked map[string]bool, dryRun bool, mode config.MaterializationMode, repoRoot string, coalescedCodexPartitions map[string]bool, supportPublication nativeHookSupportPublication, hookSupportPaths map[string]bool, beforeSupportWrite func(string, string) error, boundary *destinationBoundary, geminiCoalescence geminiAggregateCoalescence, preview *compilePhaseResult, protectedPathSets ...map[string]bool) *Report {
+func executeTargetPlans(report *Report, key outputKey, outDir string, destinations []harness.Destination, artifacts []artifact.Artifact, skillLinks map[outputKey]map[string]*skillLinkGroup, artifactMeta map[outputKey]map[string]skillLink, blocked map[string]bool, dryRun bool, mode config.MaterializationMode, repoRoot string, coalescedCodexPartitions map[string]bool, supportPublication nativeHookSupportPublication, hookSupportPaths map[string]bool, forwardSupportPaths map[string]bool, beforeSupportWrite func(string, string) error, boundary *destinationBoundary, geminiCoalescence geminiAggregateCoalescence, preview *compilePhaseResult, protectedPathSets ...map[string]bool) *Report {
 	protectedPaths := map[string]bool{}
 	if len(protectedPathSets) > 0 && protectedPathSets[0] != nil {
 		protectedPaths = protectedPathSets[0]
@@ -3380,12 +3482,16 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 		return report
 	}
 	state.publicationHook = boundary.manifestPublicationHook
-	fileDesired := make(map[string]bool, len(hookSupportPaths))
-	for path := range previewKeepPaths(key, outDir, preview) {
+	previewPaths := previewKeepPaths(key, outDir, preview)
+	fileDesired := make(map[string]bool, len(hookSupportPaths)+len(forwardSupportPaths)+len(previewPaths))
+	for path := range previewPaths {
 		fileDesired[path] = true
 	}
 	previewMerge := previewMergeBytes(key, outDir, preview)
 	for supportPath := range hookSupportPaths {
+		fileDesired[filepath.ToSlash(supportPath)] = true
+	}
+	for supportPath := range forwardSupportPaths {
 		fileDesired[filepath.ToSlash(supportPath)] = true
 	}
 	// Track which plan output directories had merge artifacts, so we can
@@ -3478,7 +3584,16 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 
 		cacheDir := cachedPlanDirectoryForOutput(key, outDir, plan, coalescedCodexPartitions)
 		pruneCache := !hasSupportPublication && !componentBlocked(blocked, plan.reportPrefix) && !componentProtectedByNativePath(protectedPaths, plan.reportPrefix)
-		if matErr := prepareArtifactLinkCacheWithPrune(cacheDir, regularArtifacts, dryRun, pruneCache); matErr != nil {
+		var retainedCachePaths []string
+		if pruneCache && !dryRun && len(regularArtifacts) > 0 && len(previewPaths) > 0 {
+			paths, retainErr := retainedPreviewCachePaths(plan, cacheDir, previewPaths, boundary)
+			if retainErr != nil {
+				report.Diags = append(report.Diags, diag.Diagnostic{Code: "materialize.write.error", Severity: diag.SeverityError, Target: string(key.target), Message: fmt.Sprintf("retain preview cache paths for target %s: %v", key.target, retainErr)})
+				continue
+			}
+			retainedCachePaths = paths
+		}
+		if matErr := prepareArtifactLinkCacheWithPrune(cacheDir, regularArtifacts, dryRun, pruneCache, retainedCachePaths...); matErr != nil {
 			report.Diags = append(report.Diags, diag.Diagnostic{
 				Code:     "materialize.write.error",
 				Severity: diag.SeverityError,
@@ -4836,15 +4951,15 @@ func cachedPlanDirectoryForOutput(key outputKey, outDir string, plan materialize
 	return cachedPlanDir(key.target, cacheMachineScope, cacheOutDir, plan.reportPrefix, plan.artifacts)
 }
 
-func prepareArtifactLinkCacheWithPrune(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool) error {
+func prepareArtifactLinkCacheWithPrune(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool, retainedPaths ...string) error {
 	if dryRun || len(artifacts) == 0 {
 		return nil
 	}
-	_, err := materializeArtifactLinkCache(cacheDir, artifacts, dryRun, prune)
+	_, err := materializeArtifactLinkCache(cacheDir, artifacts, dryRun, prune, retainedPaths...)
 	return err
 }
 
-func materializeArtifactLinkCache(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool) (*hcc.WriteReport, error) {
+func materializeArtifactLinkCache(cacheDir string, artifacts []artifact.Artifact, dryRun, prune bool, retainedPaths ...string) (*hcc.WriteReport, error) {
 	if len(artifacts) == 0 {
 		return &hcc.WriteReport{OutDir: cacheDir}, nil
 	}
@@ -4858,10 +4973,81 @@ func materializeArtifactLinkCache(cacheDir string, artifacts []artifact.Artifact
 		writeMode = hcc.WriteModeSync
 	}
 	options := []hcc.WriteOption{hcc.WithWriteMode(writeMode), hcc.WithPruneStale(prune)}
+	if len(retainedPaths) > 0 {
+		options = append(options, hcc.WithRetainedArtifactPaths(retainedPaths))
+	}
 	if dryRun {
 		options = append(options, hcc.WithDryRun())
 	}
 	return hcc.Materialize(&hcc.Result{Artifacts: artifacts}, cacheDir, options...)
+}
+
+func planRelativeArtifactPath(reportPrefix, path string) (string, bool) {
+	rel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
+	prefix := filepath.ToSlash(filepath.Clean(filepath.FromSlash(reportPrefix)))
+	if prefix == "" || prefix == "." {
+		return rel, true
+	}
+	return strings.CutPrefix(rel, prefix+"/")
+}
+
+func retainedPreviewCachePaths(plan materializePlan, cacheDir string, previewPaths map[string]bool, boundary *destinationBoundary) (retained []string, err error) {
+	if len(previewPaths) == 0 {
+		return nil, nil
+	}
+	root, err := capturePruneDirectory(plan.outDir, boundary)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fsboundary.ErrUnsafePath) && !errors.Is(err, fsboundary.ErrGenerationConflict) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if root == nil {
+		return nil, nil
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	native, err := root.NativeRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := native.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	for path, wanted := range previewPaths {
+		if !wanted {
+			continue
+		}
+		rel, ok := planRelativeArtifactPath(plan.reportPrefix, path)
+		if !ok {
+			continue
+		}
+		candidate := artifact.Artifact{Path: rel}
+		if err := candidate.Validate(); err != nil {
+			return nil, err
+		}
+		snapshot, err := observeManagedLink(filepath.FromSlash(rel), native)
+		if missingPruneEntry(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.observed == nil || snapshot.observed.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if snapshot.text != filepath.Join(cacheDir, filepath.FromSlash(rel)) {
+			continue
+		}
+		retained = append(retained, rel)
+	}
+	sort.Strings(retained)
+	return retained, nil
 }
 
 func splitMergeArtifacts(artifacts []artifact.Artifact) ([]artifact.Artifact, []artifact.Artifact) {
@@ -4892,10 +5078,6 @@ func materializeMergeArtifacts(outDir string, artifacts []artifact.Artifact, pre
 	// symlink target only contains managed entries; we read through it first
 	// so hcc.Materialize can merge from the real content, then replace the
 	// symlink with a regular file.
-	var capturedBoundary *destinationBoundary
-	if len(boundary) > 0 {
-		capturedBoundary = boundary[0]
-	}
 	for _, a := range artifacts {
 		if err := a.Validate(); err != nil {
 			return nil, nil, fmt.Errorf("invalid merge artifact path %q: %w", a.Path, err)
@@ -4913,26 +5095,16 @@ func materializeMergeArtifacts(outDir string, artifacts []artifact.Artifact, pre
 			}
 		}
 	}
-	for i := range artifacts {
-		destPath := filepath.Join(outDir, filepath.FromSlash(artifacts[i].Path))
-		previewBytes, ok := preview[destPath]
-		if !ok {
-			continue
-		}
-		existing, _, readErr := markerAliasSnapshot(outDir, destPath, capturedBoundary)
-		if readErr != nil {
-			if nativeAggregateInventoryAbsent(readErr) {
-				continue
-			}
-			return nil, nil, fmt.Errorf("retain preview merge members in %s: %w", artifacts[i].Path, readErr)
-		}
-		augmented, err := retainedPreviewMergeBytes(existing, artifacts[i].Bytes, previewBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("retain preview merge members in %s: %w", artifacts[i].Path, err)
-		}
-		artifacts[i].Bytes = augmented
-	}
 	options := []hcc.WriteOption{hcc.WithWriteMode(hcc.WriteModeOverwrite)}
+	if len(preview) > 0 {
+		options = append(options, hcc.WithMarkerMergeDesired(func(rel string, existing, desired []byte) ([]byte, error) {
+			previewBytes, ok := preview[filepath.Join(outDir, filepath.FromSlash(rel))]
+			if !ok || len(existing) == 0 {
+				return desired, nil
+			}
+			return retainedPreviewMergeBytes(existing, desired, previewBytes)
+		}))
+	}
 	if dryRun {
 		options = append(options, hcc.WithDryRun())
 	}
@@ -6262,17 +6434,13 @@ func syncArtifactLinks(outDir string, artifacts []artifact.Artifact, cacheDir st
 		var readBoundary *destinationBoundary
 		if len(portable) > 0 {
 			readBoundary = portable[0].boundary
-			prefix := filepath.ToSlash(reportPrefix)
 			for path := range portableDesired {
-				rel := filepath.ToSlash(path)
-				if prefix != "" && prefix != "." {
-					var ok bool
-					if rel, ok = strings.CutPrefix(rel, prefix+"/"); !ok {
-						continue
-					}
+				rel, ok := planRelativeArtifactPath(reportPrefix, path)
+				if !ok {
+					continue
 				}
-				if _, wanted := desired[rel]; !wanted {
-					desired[rel] = ""
+				if _, wanted := pruneDesired[rel]; !wanted {
+					pruneDesired[rel] = ""
 				}
 			}
 		}
@@ -7172,6 +7340,9 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 					Message:  fmt.Sprintf("preserved user-owned symlink %q (not managed by agent-marketplace)", name),
 				})
 			}
+			continue
+		}
+		if !pruneStaleEntries {
 			continue
 		}
 		var boundary *destinationBoundary

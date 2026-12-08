@@ -57,7 +57,7 @@ func TestOlderManualReloadCannotSupersedeNewerSnapshot(t *testing.T) {
 
 	updated, cmd := m.Update(reloadMsg(snapshotLoadedMsg{generation: older}))
 	m = updated.(Model)
-	if got := m.requests.active(requestSnapshot); got != newer {
+	if got := m.requests.Active(requestSnapshot); got != newer {
 		t.Fatalf("stale reload replaced generation %d with %d", newer, got)
 	}
 	if cmd != nil || m.browseLoading || m.discoveryLoading {
@@ -203,7 +203,7 @@ func TestWhitespaceSearchCancelsInFlightDiscovery(t *testing.T) {
 		t.Fatal("search did not start discovery")
 	}
 	defer m.cancelMarketplaceLoads()
-	generation := m.requests.active(requestDiscovery)
+	generation := m.requests.Active(requestDiscovery)
 	m.beginMarketplaceDiscovery(" ", false)
 	updated, _ := m.Update(discoveryLoadedMsg{
 		generation: generation,
@@ -363,12 +363,17 @@ func TestFooterShowsFirstPagePendingAndKeepsSearchLimitWarning(t *testing.T) {
 		t.Fatalf("footer omitted the endpoint waiting for its first page: %q", footer)
 	}
 
-	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{{Endpoint: endpoint, Truncated: true}}
+	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{{
+		Endpoint:  endpoint,
+		Items:     make([]mpapi.ResourceListItem, marketplace.DiscoveryPageLimit),
+		Total:     142,
+		Truncated: true,
+	}}
 	m.browseOutcomes = []marketplace.DiscoveryOutcome{{Endpoint: endpoint, Truncated: true}}
-	_, parts = m.footerStatus()
-	footer = ansi.Strip(strings.Join(parts, " "))
-	if !strings.Contains(footer, "Marketplace: 1 loading") || !strings.Contains(footer, "Marketplace: 1 limited") {
-		t.Fatalf("footer hid the search-limit warning during browse loading: %q", footer)
+	footer = ansi.Strip(renderFooter(m))
+	if !strings.Contains(footer, "Marketplace: 1 loading") ||
+		!strings.Contains(footer, "Marketplace search: showing 50 of 142 matches — refine search") {
+		t.Fatalf("footer hid search match guidance during browse loading: %q", footer)
 	}
 	m.cancelMarketplaceBrowse()
 	select {

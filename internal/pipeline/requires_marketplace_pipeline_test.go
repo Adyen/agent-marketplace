@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -309,47 +310,70 @@ func TestTransientOrganizationResolverSkipsRequirementLookupForOrganizationRequi
 
 // spec: resource-prerequisites/lookup-candidate-is-previewed-not-recorded
 func TestPreviewOnlyCandidateDoesNotBlockPruning(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	repo := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+	}{
+		{name: "dry-run", dryRun: true},
+		{name: "live"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+			repo := t.TempDir()
 
-	skillArt := func(name string) resolver.ResolvedArtifact {
-		return resolver.ResolvedArtifact{
-			Entry:       catalog.Entry{Kind: ir.KindSkill, Name: name, Resource: ir.NewSkill(name, name+" desc", name+" body", nil, nil, ir.SourceRef{})},
-			Source:      config.RepoCommitted,
-			Harnesses:   []hcc.Target{hcc.TargetDevin},
-			RegistryURL: "https://example.invalid/registry.git",
-			Ref:         "main",
-			CatalogKey:  "locked-catalog",
-		}
-	}
-	if _, err := materialize.Run(context.Background(), repo, []resolver.ResolvedArtifact{skillArt("stale"), skillArt("parent")}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	candidate := resolver.ResolvedArtifact{
-		Entry:       catalog.Entry{Kind: ir.KindSkill, Name: "candidate"},
-		Implied:     true,
-		PreviewOnly: true,
-		RequiredBy:  []resolver.ResourceRef{{Kind: ir.KindSkill, Name: "parent"}},
-		Source:      config.RepoCommitted,
-		Harnesses:   []hcc.Target{hcc.TargetDevin},
-	}
-	rep, err := materialize.Run(context.Background(), repo, []resolver.ResolvedArtifact{skillArt("parent")},
-		materialize.WithImpliedPreview(materializableImpliedPreview([]resolver.ResolvedArtifact{candidate})))
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	for _, d := range rep.Diags {
-		if d.Code == "materialize.resource.nil" {
-			t.Fatalf("preview-only candidate reached materialization: %+v", d)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(repo, ".devin", "skills", "stale")); !os.IsNotExist(err) {
-		t.Fatalf("preview-only candidate blocked unrelated stale pruning: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(repo, ".devin", "skills", "candidate")); !os.IsNotExist(err) {
-		t.Fatalf("preview-only candidate preserved or created an output: %v", err)
+			skillArt := func(name string) resolver.ResolvedArtifact {
+				return resolver.ResolvedArtifact{
+					Entry:       catalog.Entry{Kind: ir.KindSkill, Name: name, Resource: ir.NewSkill(name, name+" desc", name+" body", nil, nil, ir.SourceRef{})},
+					Source:      config.RepoCommitted,
+					Harnesses:   []hcc.Target{hcc.TargetClaude},
+					RegistryURL: "https://example.invalid/registry.git",
+					Ref:         "main",
+					CatalogKey:  "locked-catalog",
+				}
+			}
+			if _, err := materialize.Run(context.Background(), repo, []resolver.ResolvedArtifact{skillArt("stale"), skillArt("parent")}); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			stalePath := filepath.Join(repo, ".claude", "skills", "stale")
+			if _, err := os.Lstat(stalePath); err != nil {
+				t.Fatalf("seed did not materialize stale control: %v", err)
+			}
+			candidate := resolver.ResolvedArtifact{
+				Entry:       catalog.Entry{Kind: ir.KindSkill, Name: "candidate"},
+				Implied:     true,
+				PreviewOnly: true,
+				RequiredBy:  []resolver.ResourceRef{{Kind: ir.KindSkill, Name: "parent"}},
+				Source:      config.RepoCommitted,
+			}
+			options := []materialize.RunOption{materialize.WithImpliedPreview([]resolver.ResolvedArtifact{candidate})}
+			if tc.dryRun {
+				options = append(options, materialize.WithDryRun())
+			}
+			rep, err := materialize.Run(context.Background(), repo, []resolver.ResolvedArtifact{skillArt("parent")}, options...)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			for _, d := range rep.Diags {
+				if d.Code == "materialize.resource.nil" {
+					t.Fatalf("preview-only candidate reached materialization: %+v", d)
+				}
+			}
+			if tc.dryRun && !slices.Contains(rep.PerTarget[hcc.TargetClaude].Removed, "skills/stale") {
+				t.Fatalf("dry run did not report the stale Claude output as removable: %+v", rep.PerTarget[hcc.TargetClaude])
+			}
+			_, staleErr := os.Lstat(stalePath)
+			if tc.dryRun && staleErr != nil {
+				t.Fatalf("dry run mutated stale output: %v", staleErr)
+			}
+			if !tc.dryRun && !os.IsNotExist(staleErr) {
+				t.Fatalf("live preview-only candidate blocked unrelated stale pruning: %v", staleErr)
+			}
+			if _, err := os.Lstat(filepath.Join(repo, ".claude", "skills", "candidate")); !os.IsNotExist(err) {
+				t.Fatalf("preview-only candidate preserved or created an output: %v", err)
+			}
+		})
 	}
 }

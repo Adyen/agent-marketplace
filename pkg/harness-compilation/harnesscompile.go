@@ -827,10 +827,16 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 	for _, a := range artifacts {
 		artifactPaths[a.Path] = struct{}{}
 	}
+	for _, path := range cfg.retainedArtifactPaths {
+		if err := validateArtifactPath(path, outDir); err != nil {
+			return nil, fmt.Errorf("harnesscompile.Materialize: invalid retained artifact path: %w", err)
+		}
+		artifactPaths[filepath.ToSlash(filepath.Clean(path))] = struct{}{}
+	}
 
 	report = &WriteReport{OutDir: outDir, Partial: partial, SkippedResources: r.Skipped}
 	originalFiles := make(map[string]*fsboundary.Identity, len(artifacts))
-	regularArtifacts, mergeArtifacts, err := prepareMergeArtifacts(artifacts, outDir, report, originalFiles)
+	regularArtifacts, mergeArtifacts, err := prepareMergeArtifacts(artifacts, outDir, report, originalFiles, cfg.markerMergeDesired)
 	if err != nil {
 		return nil, err
 	}
@@ -1246,7 +1252,7 @@ func sameArtifact(a, b Artifact) bool {
 		a.DedupeFragmentEntries == b.DedupeFragmentEntries
 }
 
-func prepareMergeArtifacts(artifacts []Artifact, outDir string, report *WriteReport, originalFiles map[string]*fsboundary.Identity) ([]Artifact, []Artifact, error) {
+func prepareMergeArtifacts(artifacts []Artifact, outDir string, report *WriteReport, originalFiles map[string]*fsboundary.Identity, transform func(path string, existing, desired []byte) ([]byte, error)) ([]Artifact, []Artifact, error) {
 	var regular []Artifact
 	var merged []Artifact
 	for _, a := range artifacts {
@@ -1265,7 +1271,14 @@ func prepareMergeArtifacts(artifacts []Artifact, outDir string, report *WriteRep
 		}
 		originalFiles[a.Path] = input
 		slog.Debug("SDK aggregate merge input captured", "path", destPath, "phase", "sdk-merge-input")
-		result, mergeReport, err := artifact.MergeWithExistingJSON(existing, a.Bytes, policy.MarkerField, policy.MarkerValue)
+		desired := a.Bytes
+		if transform != nil {
+			desired, err = transform(a.Path, existing, desired)
+			if err != nil {
+				return nil, nil, fmt.Errorf("harnesscompile.Materialize: prepare marker merge %s: %w", a.Path, err)
+			}
+		}
+		result, mergeReport, err := artifact.MergeWithExistingJSON(existing, desired, policy.MarkerField, policy.MarkerValue)
 		if err != nil {
 			// The merge layer only sees bytes, so the destination path is added
 			// here — both to the error and to the log. The duplicated value is
@@ -1762,9 +1775,11 @@ const (
 type WriteOption func(*writeConfig)
 
 type writeConfig struct {
-	mode       WriteMode
-	pruneStale bool
-	dryRun     bool
+	mode                  WriteMode
+	pruneStale            bool
+	dryRun                bool
+	markerMergeDesired    func(path string, existing, desired []byte) ([]byte, error)
+	retainedArtifactPaths []string
 }
 
 // WithWriteMode sets the write mode.
@@ -1775,6 +1790,20 @@ func WithWriteMode(m WriteMode) WriteOption {
 // WithPruneStale enables pruning of files not present in the result.
 func WithPruneStale(enabled bool) WriteOption {
 	return func(c *writeConfig) { c.pruneStale = enabled }
+}
+
+// WithMarkerMergeDesired transforms the desired bytes for marker-reconciled
+// artifacts after Materialize reads the existing path. The relative artifact
+// path and byte slices are read-only inputs; the callback applies only to
+// marker merges.
+func WithMarkerMergeDesired(transform func(path string, existing, desired []byte) ([]byte, error)) WriteOption {
+	return func(c *writeConfig) { c.markerMergeDesired = transform }
+}
+
+// WithRetainedArtifactPaths keeps validated relative paths out of stale-file
+// pruning. Retained paths are not inspected, written, or reported as artifacts.
+func WithRetainedArtifactPaths(paths []string) WriteOption {
+	return func(c *writeConfig) { c.retainedArtifactPaths = append([]string(nil), paths...) }
 }
 
 // WithDryRun causes Materialize to report what it would do without writing.

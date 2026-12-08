@@ -1,7 +1,7 @@
 schema: 1
 harness: devin
 evidence:
-  checked: "2026-11-05"
+  checked: "2026-12-07"
   refs:
     - https://docs.devin.ai/cli/subagents.md
     - https://docs.devin.ai/cli/models.md
@@ -162,6 +162,34 @@ models:
     model: fusion-claude-fable-5-1-low-sidekick-swe-2-high
   devin/fusion-gpt-6-astra-low-sidekick-swe-2-high:
     model: fusion-gpt-6-astra-low-sidekick-swe-2-high
+  anthropic/claude-fable-5.2:
+    model: claude-fable-5.2
+    reasoning: {low: {model: claude-fable-5-2-low}, medium: {model: claude-fable-5-2-medium}, high: {model: claude-fable-5-2-high}}
+  openai/gpt-6.2-astra:
+    model: gpt-6.2-astra
+    reasoning: {low: {model: gpt-6-2-astra-low}, medium: {model: gpt-6-2-astra-medium}, high: {model: gpt-6-2-astra-high}}
+  openai/gpt-6.2-sol:
+    model: gpt-6.2-sol
+    reasoning: {low: {model: gpt-6-2-sol-low}, medium: {model: gpt-6-2-sol-medium}, high: {model: gpt-6-2-sol-high}, xhigh: {model: gpt-6-2-sol-xhigh}}
+  openai/gpt-6.1-terra:
+    model: gpt-6.1-terra
+    reasoning: {low: {model: gpt-6-1-terra-low}, medium: {model: gpt-6-1-terra-medium}, high: {model: gpt-6-1-terra-high}, xhigh: {model: gpt-6-1-terra-xhigh}, max: {model: gpt-6-1-terra-max}}
+  google/gemini-4-carbon:
+    model: gemini-4-carbon
+    reasoning: {low: {model: gemini-4-carbon-low}, medium: {model: gemini-4-carbon-medium}, high: {model: gemini-4-carbon-high}}
+  google/gemini-4-hydrogen:
+    model: gemini-4-hydrogen
+    reasoning: {low: {model: gemini-4-hydrogen-low}, medium: {model: gemini-4-hydrogen-medium}, high: {model: gemini-4-hydrogen-high}, xhigh: {model: gemini-4-hydrogen-xhigh}}
+  google/gemini-4-neon:
+    model: gemini-4-neon
+    reasoning: {low: {model: gemini-4-neon-low}, medium: {model: gemini-4-neon-medium}, high: {model: gemini-4-neon-high}, xhigh: {model: gemini-4-neon-xhigh}}
+  moonshot/kimi-k3.1-pro:
+    model: kimi-k3.1-pro
+    reasoning: {low: {model: kimi-k3-1-pro-low}, medium: {model: kimi-k3-1-pro-medium}, high: {model: kimi-k3-1-pro-high}, max: {model: kimi-k3-1-pro-max}}
+  cognition/swe-2.1:
+    model: swe-2-1
+    aliases: [swe-2.1]
+    reasoning: {low: {model: swe-2-1-low}, medium: {model: swe-2-1-medium}, high: {model: swe-2-1-high}, xhigh: {model: swe-2-1-xhigh}, max: {model: swe-2-1-max}}
 families:
   anthropic/sonnet:
     model: sonnet

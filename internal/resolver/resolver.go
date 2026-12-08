@@ -41,6 +41,9 @@ type ResolvedArtifact struct {
 	// directly configured. Format: "collection:<name>@<version>".
 	// Empty string for directly-configured artifacts.
 	Via string
+	// CollectionParents records collection paths and the layers that selected
+	// them. It is display metadata and is not serialized.
+	CollectionParents []CollectionParent `json:"-"`
 
 	// RequiredBy records which selected resources declared this artifact as a
 	// prerequisite when it joined the resolution as an implied resource (or
@@ -99,6 +102,12 @@ type ResolvedArtifact struct {
 	// plugin package. It remains attached through materialization so package
 	// roots, data roots, ownership, and instance blocking use the plugin.
 	PluginPackage *PluginPackage `json:"-"`
+}
+
+// CollectionParent identifies a selected collection path and its config layer.
+type CollectionParent struct {
+	Path   string
+	Source config.Source
 }
 
 type PluginPackage struct {
@@ -323,11 +332,13 @@ func WithTargetHarnesses(targets []hcc.Target) ResolveOption {
 }
 
 // WithMachineTargetHarnesses sets the target harness set for machine-scope
-// (user and organization) artifacts. Nil inherits the WithTargetHarnesses
-// set; an explicitly empty set disables machine-scope harness output.
+// (user and organization) artifacts. When unset, machine-scope artifacts use
+// the WithTargetHarnesses set.
 func WithMachineTargetHarnesses(targets []hcc.Target) ResolveOption {
 	return func(opts *resolveOptions) {
-		opts.machineTargetHarnesses = slices.Clone(targets)
+		if len(targets) > 0 {
+			opts.machineTargetHarnesses = slices.Clone(targets)
+		}
 	}
 }
 
@@ -1214,20 +1225,25 @@ func buildMarketplaceOccurrences(ctx context.Context, mpResolver MarketplaceReso
 		entry config.MarketplaceEntry
 		pin   config.MarketplaceResourcePin
 	}
-	heldPins := make(map[string]heldPin)
+	type heldPinKey struct {
+		source                                 config.Source
+		instance, registry, kind, name, digest string
+	}
+	heldPins := make(map[heldPinKey]heldPin)
 	for _, entry := range cfg.Marketplaces {
 		for _, pin := range entry.Resources {
 			if !pin.RequiresHeld() {
 				continue
 			}
-			key := entry.InstanceID + "\x00" + pin.RegistryID + "\x00" + pin.Kind + "\x00" + pin.Name + "\x00" + pin.Digest
+			key := heldPinKey{entry.Source, entry.InstanceID, pin.RegistryID, pin.Kind, pin.Name, pin.Digest}
 			heldPins[key] = heldPin{entry: entry, pin: pin}
 		}
 	}
 	occurrencesByName := make(map[resourceSelection][]skillOccurrence, len(artifacts))
 	for i, a := range artifacts {
 		a.Harnesses = targets.narrow(a.Source, a.Harnesses)
-		if hp, ok := heldPins[a.MarketplaceInstanceID+"\x00"+a.MarketplaceRegistryID+"\x00"+mpapi.FromIR(a.Kind)+"\x00"+a.MarketplaceResourceName+"\x00"+a.MarketplaceDigest]; ok {
+		key := heldPinKey{a.Source, a.MarketplaceInstanceID, a.MarketplaceRegistryID, mpapi.FromIR(a.Kind), a.MarketplaceResourceName, a.MarketplaceDigest}
+		if hp, ok := heldPins[key]; ok {
 			sel := resourceSelection{kind: a.Kind, name: a.Name}
 			held[sel] = append(held[sel], marketplaceHeldCandidate{artifact: a, entry: hp.entry, pin: hp.pin})
 			continue
@@ -1434,10 +1450,11 @@ func expandCollections(resolved []ResolvedArtifact, errs []error, cfg *config.Co
 	// displaces a member in the other. A required member still displaces a
 	// non-required selection in its own scope.
 	admissions := &scopeAdmissions{
-		required:    make(map[scopedSelection]bool),
-		displaced:   make(map[scopedSelection]skillOccurrence),
-		pluginEdges: make(map[scopedSelection][]PluginEdge),
-		plan:        planSink,
+		required:          make(map[scopedSelection]bool),
+		displaced:         make(map[scopedSelection]skillOccurrence),
+		pluginEdges:       make(map[scopedSelection][]PluginEdge),
+		collectionParents: make(map[collectionMemberIdentity][]CollectionParent),
+		plan:              planSink,
 	}
 	for _, artifact := range resolved {
 		if artifact.Kind != ir.KindCollection {
@@ -1561,22 +1578,59 @@ func expandCollections(resolved []ResolvedArtifact, errs []error, cfg *config.Co
 	}
 
 	if !expanded {
+		admissions.attachCollectionParents(out)
 		return out, append(errs, expandErrs...)
 	}
 	reconciled, reconcileErrs := reconcileExpandedHooks(out)
 	expandErrs = append(expandErrs, reconcileErrs...)
 	errs = append(errs, suppressResolvedMemberMisses(expandErrs, admissions.required)...)
-	return removeDisplacedSelections(reconciled, admissions.displaced, errs, admissions.plan)
+	expandedArtifacts, errs := removeDisplacedSelections(reconciled, admissions.displaced, errs, admissions.plan)
+	admissions.attachCollectionParents(expandedArtifacts)
+	return expandedArtifacts, errs
 }
 
 // scopeAdmissions records, per install scope, which installed names are
 // already selected, whether a required selection holds each one, and the
 // required collection members that displaced a non-required selection there.
 type scopeAdmissions struct {
-	required    map[scopedSelection]bool
-	displaced   map[scopedSelection]skillOccurrence
-	pluginEdges map[scopedSelection][]PluginEdge
-	plan        *pluginPlanSink
+	required          map[scopedSelection]bool
+	displaced         map[scopedSelection]skillOccurrence
+	pluginEdges       map[scopedSelection][]PluginEdge
+	collectionParents map[collectionMemberIdentity][]CollectionParent
+	plan              *pluginPlanSink
+}
+
+type collectionMemberIdentity struct {
+	selection  scopedSelection
+	catalogKey string
+	source     config.Source
+}
+
+func collectionIdentity(kind ir.ResourceKind, name, catalogKey string, source config.Source) collectionMemberIdentity {
+	return collectionMemberIdentity{
+		selection:  newScopedSelection(kind, name, source),
+		catalogKey: catalogKey,
+		source:     source,
+	}
+}
+
+func (a *scopeAdmissions) addCollectionParent(identity collectionMemberIdentity, parent CollectionParent) {
+	parents := a.collectionParents[identity]
+	if !slices.Contains(parents, parent) {
+		a.collectionParents[identity] = append(parents, parent)
+	}
+}
+
+func (a *scopeAdmissions) attachCollectionParents(artifacts []ResolvedArtifact) {
+	for i := range artifacts {
+		artifact := &artifacts[i]
+		identity := collectionIdentity(artifact.Kind, artifact.Name, artifact.CatalogKey, artifact.Source)
+		for _, parent := range a.collectionParents[identity] {
+			if !slices.Contains(artifact.CollectionParents, parent) {
+				artifact.CollectionParents = append(artifact.CollectionParents, parent)
+			}
+		}
+	}
 }
 
 func reconcileExpandedHooks(artifacts []ResolvedArtifact) ([]ResolvedArtifact, []error) {
@@ -2112,12 +2166,20 @@ func expandMembersRecursive(
 		// duplicates).
 		memberKey := ViaMapKey(member.Kind, memberName)
 		scopedKey := newScopedSelection(member.Kind, memberName, memberSource)
+		identity := collectionIdentity(member.Kind, memberName, memberCatalogKey, memberSource)
+		_, collectionExcluded := excludedResources[memberKey]
+		collectionExcluded = collectionExcluded && !memberRequired
+		locallyExcluded := localResourceExcluded(localExcludes, localExcludeAllKinds, member.Kind, memberName, memberRequired, memberSource)
+		parent := CollectionParent{Path: viaLabel, Source: edgeSource}
 		existingRequired, selected := admissions.required[scopedKey]
 		displacing := false
 		if selected && !HasAdditiveSources(member.Kind) {
 			// A direct selection or an earlier expansion keeps precedence
 			// unless required policy outranks a non-required selection.
 			if !memberRequired || existingRequired {
+				if !collectionExcluded && !locallyExcluded {
+					admissions.addCollectionParent(identity, parent)
+				}
 				if member.Kind == ir.KindPlugin {
 					edge := PluginEdge{Kind: PluginEdgeCollection, Collection: col.Label(), Source: edgeSource}
 					admissions.pluginEdges[scopedKey] = append(admissions.pluginEdges[scopedKey], edge)
@@ -2128,12 +2190,11 @@ func expandMembersRecursive(
 			displacing = true
 		}
 
-		if _, excluded := excludedResources[memberKey]; excluded && !memberRequired {
+		if collectionExcluded || locallyExcluded {
 			continue
 		}
-		if localResourceExcluded(localExcludes, localExcludeAllKinds, member.Kind, memberName, memberRequired, memberSource) {
-			continue
-		}
+
+		admissions.addCollectionParent(identity, parent)
 
 		// Mark as resolved to prevent duplicates from other collections.
 		admissions.required[scopedKey] = existingRequired || memberRequired
@@ -3135,7 +3196,7 @@ type scopeTargets struct {
 
 // forSource returns the target set for output selected by source.
 func (s scopeTargets) forSource(source config.Source) []hcc.Target {
-	if source.IsMachineScope() && s.machine != nil {
+	if source.IsMachineScope() && len(s.machine) > 0 {
 		return s.machine
 	}
 	return s.repository
@@ -3159,31 +3220,31 @@ func UnionTargetHarnesses(repository, machine []hcc.Target) []hcc.Target {
 }
 
 // narrow restricts harnesses resolved against every target to the set of the
-// artifact's install scope, in that set's order. An explicitly empty scope
-// disables even unrestricted (nil) artifact harnesses.
+// artifact's install scope, in that set's order. A nil list keeps its
+// unrestricted meaning.
 func (s scopeTargets) narrow(source config.Source, harnesses []hcc.Target) []hcc.Target {
 	scoped := s.forSource(source)
-	if scoped != nil && len(scoped) == 0 {
-		return scoped
-	}
-	if harnesses == nil || scoped == nil {
+	if harnesses == nil || len(scoped) == 0 {
 		return harnesses
 	}
 	return intersectTargets(scoped, harnesses)
 }
 
 // resolveEntryHarnesses intersects the entry's configured harnesses with the
-// scope's target set. When targetSet is nil, it returns the entry's
-// harnesses unchanged. When the entry has no per-entry harnesses, the target set
+// machine-wide target set. When targetSet is nil or empty, it returns the
+// entry's harnesses unchanged (preserving nil-vs-empty semantics). When the
+// entry has no per-entry harnesses and targetSet is non-empty, the target set
 // is returned. Otherwise the intersection is returned, preserving the entry's
 // harness order.
 func resolveEntryHarnesses(entry config.RegistryEntry, targetSet []hcc.Target) []hcc.Target {
-	if targetSet == nil {
+	if len(targetSet) == 0 {
 		return harnessTargetsFromEntry(entry)
 	}
 	entryTargets := harnessTargetsFromEntry(entry)
 	if entryTargets == nil {
-		return slices.Clone(targetSet)
+		out := make([]hcc.Target, len(targetSet))
+		copy(out, targetSet)
+		return out
 	}
 	return intersectTargets(entryTargets, targetSet)
 }

@@ -213,7 +213,15 @@ func (p *PreparedMarketplaceInstall) Preview() string {
 }
 
 func (p *PreparedMarketplaceInstall) RequiresRiskAcceptance() bool {
-	return p != nil && p.plan != nil && len(marketplaceInstallSummary(p.plan).Findings) > 0
+	return p.RiskFindingCount() > 0
+}
+
+// RiskFindingCount returns the number of findings that require acceptance.
+func (p *PreparedMarketplaceInstall) RiskFindingCount() int {
+	if p == nil || p.plan == nil {
+		return 0
+	}
+	return len(marketplaceInstallSummary(p.plan).Findings)
 }
 
 // PrepareMarketplaceInstall resolves and verifies an exact Marketplace install

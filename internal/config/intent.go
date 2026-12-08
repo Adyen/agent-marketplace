@@ -33,6 +33,7 @@ type LayerIntent struct {
 	v4       *V4Config
 	rootTree *V4Config
 	errors   []error
+	warnings []error
 	rootRead bool
 }
 
@@ -76,10 +77,31 @@ type SourceDecl struct {
 	Decisions []V4SelectionDecision
 }
 
+type SourceDescription struct {
+	Name          string
+	Kind          SourceKind
+	Location      string
+	Ref           string
+	Path          string
+	SourceHarness string
+	InstanceID    string
+}
+
 type MarketplaceSource struct {
 	Name     string
 	URL      string
 	Requests []V4ResourceRequest
+}
+
+type MarketplaceSelectionToSkip struct {
+	Source        Source
+	SourceName    string
+	Locator       string
+	URL           string
+	Registry      string
+	Kind          string
+	Name          string
+	InstalledName string
 }
 
 type Evidence struct {
@@ -181,6 +203,27 @@ func splitPlaceTargets(harnesses []string) (compiled, placeTargets []string) {
 		}
 	}
 	return compiled, placeTargets
+}
+
+func (l LayerIntent) DescribeSources() []SourceDescription {
+	if l.v4 != nil {
+		names := make([]string, 0, len(l.v4.Sources))
+		for name := range l.v4.Sources {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		descs := make([]SourceDescription, 0, len(names))
+		for _, name := range names {
+			src := l.v4.Sources[name]
+			desc := SourceDescription{Name: name, Kind: src.Kind, Location: src.URL, Ref: src.Ref, Path: src.Path, SourceHarness: src.SourceHarness}
+			if src.Kind == V4SourceMarketplace {
+				desc.Location = src.CanonicalURL
+			}
+			descs = append(descs, desc)
+		}
+		return descs
+	}
+	return nil
 }
 
 func (l LayerIntent) Sources() []SourceDecl {
@@ -316,17 +359,21 @@ func (l LayerIntent) probeConfig() *Config {
 }
 
 func (l LayerIntent) bind(doc *lockfile.Document) (*Config, error) {
+	return l.bindWithMarketplaceSelectionSkips(doc, nil)
+}
+
+func (l LayerIntent) bindWithMarketplaceSelectionSkips(doc *lockfile.Document, skipped []MarketplaceSelectionToSkip) (*Config, error) {
 	if l.v4 == nil {
 		return nil, nil
 	}
 	kind := layerForIntentSource(l.Source)
 	if l.rootTree != nil {
-		if _, err := l.rootTree.toLegacyConfig(kind, doc, v4AuthoredBinding); err != nil {
+		if _, err := withoutMarketplaceSelections(l.rootTree, l.Source, skipped).toLegacyConfig(kind, doc, v4AuthoredBinding); err != nil {
 			return nil, err
 		}
-		return l.v4.toLegacyConfig(kind, doc, v4RootProjectionBinding)
+		return withoutMarketplaceSelections(l.v4, l.Source, skipped).toLegacyConfig(kind, doc, v4RootProjectionBinding)
 	}
-	return l.v4.toLegacyConfig(kind, doc, v4AuthoredBinding)
+	return withoutMarketplaceSelections(l.v4, l.Source, skipped).toLegacyConfig(kind, doc, v4AuthoredBinding)
 }
 
 func (l LayerIntent) hasMarketplacePlaceRequests() bool {
@@ -657,6 +704,7 @@ func ReadIntent(ctx context.Context, opts LoadEffectiveOptions) Intent {
 	validateEnabledPlaceIntent(&intent)
 	for _, source := range intentLayerOrder {
 		intent.Errors = append(intent.Errors, intent.Layers[source].errors...)
+		intent.Warnings = append(intent.Warnings, intent.Layers[source].warnings...)
 	}
 	return intent
 }
@@ -741,7 +789,7 @@ func validateEnabledPlaceIntent(intent *Intent) {
 	}
 }
 
-func bindLayerResult(li LayerIntent, ev Evidence, source Source, allowAbsentOrgMarketplaceLock bool) LayerResult {
+func bindLayerResult(li LayerIntent, ev Evidence, source Source, allowAbsentOrgMarketplaceLock bool, skipped []MarketplaceSelectionToSkip) LayerResult {
 	lr := LayerResult{Source: li.Source, Path: li.Path, Reads: li.Reads, Sources: li.Sources()}
 	lr.Errors = append(lr.Errors, li.errors...)
 	lr.Errors = append(lr.Errors, ev.errors[source]...)
@@ -754,7 +802,7 @@ func bindLayerResult(li LayerIntent, ev Evidence, source Source, allowAbsentOrgM
 		if allowAbsentOrgMarketplaceLock && source == Organization && ev.Locks[source] == nil && !li.hasMarketplacePlaceRequests() {
 			cfg, err = li.bindAllowAbsentMarketplaceLock(ev.Locks[source])
 		} else {
-			cfg, err = li.bind(ev.Locks[source])
+			cfg, err = li.bindWithMarketplaceSelectionSkips(ev.Locks[source], skipped)
 		}
 		if err != nil {
 			lr.Errors = append(lr.Errors, err)
@@ -768,18 +816,18 @@ func bindLayerResult(li LayerIntent, ev Evidence, source Source, allowAbsentOrgM
 }
 
 func bindLayers(intent Intent, ev Evidence) EffectiveConfig {
-	return bindLayersWithOptions(intent, ev, false)
+	return bindLayersWithOptions(intent, ev, false, nil)
 }
 
-func bindLayersWithOptions(intent Intent, ev Evidence, allowAbsentOrgMarketplaceLock bool) EffectiveConfig {
+func bindLayersWithOptions(intent Intent, ev Evidence, allowAbsentOrgMarketplaceLock bool, skipped []MarketplaceSelectionToSkip) EffectiveConfig {
 	ec := EffectiveConfig{Diagnostics: intent.Diagnostics}
 	ec.Errors = intent.Errors[:len(intent.Errors):len(intent.Errors)]
 	ec.Warnings = intent.Warnings[:len(intent.Warnings):len(intent.Warnings)]
 
-	ec.Organization = bindLayerResult(intent.Layers[Organization], ev, Organization, allowAbsentOrgMarketplaceLock)
-	ec.User = bindLayerResult(intent.Layers[UserPersonal], ev, UserPersonal, false)
-	ec.Repo = bindLayerResult(intent.Layers[RepoCommitted], ev, RepoCommitted, false)
-	ec.LocalLayer = bindLayerResult(intent.Layers[RepoPersonal], ev, RepoPersonal, false)
+	ec.Organization = bindLayerResult(intent.Layers[Organization], ev, Organization, allowAbsentOrgMarketplaceLock, skipped)
+	ec.User = bindLayerResult(intent.Layers[UserPersonal], ev, UserPersonal, false, skipped)
+	ec.Repo = bindLayerResult(intent.Layers[RepoCommitted], ev, RepoCommitted, false, skipped)
+	ec.LocalLayer = bindLayerResult(intent.Layers[RepoPersonal], ev, RepoPersonal, false, skipped)
 	ec.Local = ec.LocalLayer.Local
 	return ec
 }
@@ -962,5 +1010,9 @@ func Bind(intent Intent, ev Evidence) EffectiveConfig {
 // targets, allowlists, and non-Marketplace sources are still bound while its
 // non-place Marketplace resources remain unacquired.
 func BindDeployedPlace(intent Intent, ev Evidence) EffectiveConfig {
-	return finishBind(intent, ev, bindLayersWithOptions(intent, ev, true))
+	return finishBind(intent, ev, bindLayersWithOptions(intent, ev, true, nil))
+}
+
+func BindWithMarketplaceSelectionSkips(intent Intent, ev Evidence, skipped []MarketplaceSelectionToSkip) EffectiveConfig {
+	return finishBind(intent, ev, bindLayersWithOptions(intent, ev, false, skipped))
 }

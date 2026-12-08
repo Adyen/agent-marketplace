@@ -1,10 +1,15 @@
 # Resource prerequisites
 
 A resource can declare `metadata.requires` in its front matter to name other
-resources it needs. Prerequisites are advisory: an unmet prerequisite produces
-a warning with a suggested install command. Only `sync --strict` (including
+resources it needs. Prerequisites are advisory by default. Enable
+[requirement expansion](#requirement-expansion) to select eligible
+prerequisites transitively. An unmet prerequisite produces a warning with a
+suggested install command. Only `sync --strict` (including
 `sync --strict --check`) fails on an unmet prerequisite; every other command
 keeps it advisory.
+
+Marketplace transport and verification failures are resolution errors, not
+ordinary unmet prerequisites.
 
 Skills, commands, and subagents written as Markdown with front matter read
 `metadata.requires` from the `metadata` map. Hooks and MCP servers have no
@@ -19,8 +24,8 @@ shorthand. Surrounding whitespace is trimmed from every value.
 |---|---|---|---|
 | `name` | string | required | Required resource name. An item without a non-empty string `name` is skipped. |
 | `kind` | string | `skill` | Required resource kind. Matched case-insensitively; see the spellings below. |
-| `registry` | string | none | Registry hint, used as `--from` in the suggested install command. |
-| `path` | string | none | Path hint, used as `--path` in the suggested install command. |
+| `registry` | string | none | Registry hint, used as `--from` in the suggested install command. Lookup matches an already-configured Git source by normalized URL, a directory source by absolute cleaned location, or a Marketplace registry bound in the requiring entry by slug or ID. |
+| `path` | string | none | Path hint, used as `--path` in the suggested install command. Lookup filters configured Git roots or must exactly match the source root of the Marketplace occurrence; it does not narrow directory-source lookup. |
 
 ### Kind spellings
 
@@ -70,8 +75,8 @@ the warning never quotes the malformed value. An item is skipped when:
 A prerequisite is met when a selected resource in the same resolution has the
 same kind and name, regardless of which registry, path, or configuration
 layer supplies it. The `registry` and `path` hints do not restrict
-satisfaction — they shape the remediation command and steer lookup when
-[requirement expansion](#requirement-expansion) is enabled. A skill named
+satisfaction — they shape the remediation command and steer configured-source
+lookup during expansion and advisory preview. A skill named
 `docs` does not satisfy an `mcp:docs` prerequisite.
 
 ## Requirement expansion
@@ -86,9 +91,7 @@ requires:
 
 The highest-precedence layer that sets the value wins, an explicit `false`
 overrides a lower-precedence `true`, and a layer that omits it changes
-nothing. v2 and v3 configurations keep the release default of `false`, and
-`migrate` does not add the key. See the
-[configuration reference](configuration.md) and
+nothing. See the [configuration reference](configuration.md) and
 [configuration layers reference](configuration-layers.md#requires).
 
 When expansion is enabled, a prerequisite that is not already selected is
@@ -96,11 +99,13 @@ looked up and selected transitively after collections are expanded:
 
 - Without a `registry` hint, only the requiring resource's own source (same
   registry, ref, and root) is searched.
-- A `registry` hint must match a source that is already configured: a Git
-  source by its normalized URL, with `path` narrowing to a matching
-  configured root, or a directory source by its absolute location. A hint
-  that matches nothing configured produces a warning; the CLI never fetches
-  or guesses another source.
+- A `registry` hint must match an already-configured source: a Git source by
+  normalized URL, a directory source by absolute cleaned location, or a
+  Marketplace registry bound in that entry by slug or ID. `path` filters
+  configured Git roots or must exactly match the source root of the exact
+  Marketplace occurrence; it does not narrow directory lookup. A hint that
+  matches nothing configured produces a warning; the CLI never fetches or
+  guesses another source.
 - Implied resources are selected only in the requiring resource's scope and
   only for the supplying group's harness targets. They are not `required`,
   and a direct selection wins a collision with an implied candidate.
@@ -109,6 +114,9 @@ looked up and selected transitively after collections are expanded:
   machine-scope resource.
 - Requirement cycles terminate, and the first candidate in declaration and
   resolution order wins among competing implied candidates.
+
+The same configured-source matching rules apply to advisory preview when
+expansion is disabled.
 
 With expansion disabled, `sync` computes the same transitive closure as a
 preview only. Selections are unchanged, but outputs the preview would
@@ -204,6 +212,13 @@ and the selected resources that require the inspected one, rows carry a `req`
 badge or `⚠` marker, and toggles report `also selected` / `would also select`
 prerequisites or resulting unmet warnings in the footer. See the
 [TUI reference](./tui.md).
+
+The desktop GUI shows the same relationships for resources in its local
+snapshot: resource rows carry `Req` and `Unmet req` badges, and the
+details inspector lists **Requires** and **Required by** sections with
+redacted hint text. When a listed prerequisite or dependent is another
+visible workspace resource, a keyboard-accessible jump control reveals,
+selects, and scrolls to that row.
 
 ## Exit status
 

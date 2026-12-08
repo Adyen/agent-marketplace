@@ -25,6 +25,7 @@ type requiresFixture struct {
 	meta   *sqlite.Store
 	public *httptest.Server
 	mpID   store.MarketplaceID
+	cfg    config.Config
 }
 
 func newRequiresFixture(t *testing.T) requiresFixture {
@@ -47,7 +48,33 @@ func newRequiresFixture(t *testing.T) requiresFixture {
 	server := NewServer(cfg, meta, fsblob.New(t.TempDir()))
 	public := httptest.NewServer(server.PublicHandler())
 	t.Cleanup(public.Close)
-	return requiresFixture{meta: meta, public: public, mpID: mpID}
+	return requiresFixture{meta: meta, public: public, mpID: mpID, cfg: cfg}
+}
+
+func (f requiresFixture) withMetadata(t *testing.T, meta store.MetadataStore) requiresFixture {
+	t.Helper()
+	server := NewServer(f.cfg, meta, fsblob.New(t.TempDir()))
+	f.public = httptest.NewServer(server.PublicHandler())
+	t.Cleanup(f.public.Close)
+	return f
+}
+
+type ambiguousOccurrenceRootsStore struct {
+	store.MetadataStore
+	coordinate store.ResourceCoordinate
+}
+
+func (s ambiguousOccurrenceRootsStore) GetCurrentOccurrenceRoots(ctx context.Context, coord store.ResourceCoordinate) (store.CurrentOccurrenceRoots, error) {
+	if coord == s.coordinate {
+		return store.CurrentOccurrenceRoots{}, store.ErrAmbiguousOccurrence
+	}
+	return s.MetadataStore.GetCurrentOccurrenceRoots(ctx, coord)
+}
+
+func (s ambiguousOccurrenceRootsStore) CurrentManagedConfiguration(ctx context.Context, id store.MarketplaceID) (store.ManagedChange, error) {
+	return s.MetadataStore.(interface {
+		CurrentManagedConfiguration(context.Context, store.MarketplaceID) (store.ManagedChange, error)
+	}).CurrentManagedConfiguration(ctx, id)
 }
 
 func (f requiresFixture) addRegistry(t *testing.T, id, slug string, listed bool, roots ...string) store.Registry {
@@ -202,6 +229,19 @@ func (f requiresFixture) exactRevision(t *testing.T, slug, kind, name, revision 
 	return resp.StatusCode, decoded
 }
 
+func detailRelation(t *testing.T, body map[string]any, key string) ([]any, bool) {
+	t.Helper()
+	raw, present := body[key]
+	if !present {
+		return nil, false
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		t.Fatalf("%s must be an array, got %T", key, raw)
+	}
+	return values, true
+}
+
 func detailRequires(body map[string]any) ([]any, bool) {
 	raw, present := body["requires"]
 	if !present {
@@ -290,7 +330,7 @@ func TestResourceDetailRequires(t *testing.T) {
 	f.seed(t, reg, "skill", "legacy", "", ".agents/skills/legacy/SKILL.md", true)
 
 	body := f.detail(t, "source-a", "skill", "parent")
-	list, present := detailRequires(body)
+	list, present := detailRelation(t, body, "requires")
 	if !present || len(list) != 2 {
 		t.Fatalf("requires = %v, want two entries", body["requires"])
 	}
@@ -308,11 +348,11 @@ func TestResourceDetailRequires(t *testing.T) {
 	}
 
 	plain := f.detail(t, "source-a", "skill", "plain")
-	if list, present := detailRequires(plain); !present || len(list) != 0 {
+	if list, present := detailRelation(t, plain, "requires"); !present || len(list) != 0 {
 		t.Fatalf("indexed-empty requires = %v present %v", plain["requires"], present)
 	}
 	legacy := f.detail(t, "source-a", "skill", "legacy")
-	if _, present := detailRequires(legacy); present {
+	if _, present := detailRelation(t, legacy, "requires"); present {
 		t.Fatalf("unindexed revision carried requires: %v", legacy["requires"])
 	}
 }
@@ -436,7 +476,7 @@ func TestResourceDetailRequiresRegistryHintAndHidden(t *testing.T) {
 	f.seed(t, regA, "skill", "parent", requiresJSON, ".agents/skills/parent/SKILL.md", true)
 
 	body := f.detail(t, "source-a", "skill", "parent")
-	list, present := detailRequires(body)
+	list, present := detailRelation(t, body, "requires")
 	if !present || len(list) != 3 {
 		t.Fatalf("requires = %v", body["requires"])
 	}
@@ -482,7 +522,7 @@ func TestResourceDetailRequiredBy(t *testing.T) {
 	f.seed(t, regB, "skill", "lonely", "[]", ".agents/skills/lonely/SKILL.md", true)
 
 	body := f.detail(t, "source-a", "skill", "target")
-	list, present := detailRequiredBy(body)
+	list, present := detailRelation(t, body, "required_by")
 	if !present {
 		t.Fatalf("required_by omitted: %v", body)
 	}
@@ -493,15 +533,47 @@ func TestResourceDetailRequiredBy(t *testing.T) {
 	}
 
 	lonely := f.detail(t, "source-b", "skill", "lonely")
-	if list, present := detailRequiredBy(lonely); !present || len(list) != 0 {
+	if list, present := detailRelation(t, lonely, "required_by"); !present || len(list) != 0 {
 		t.Fatalf("lonely required_by = %v present %v", lonely["required_by"], present)
 	}
 
 	// A visible unindexed in-scope revision makes dependents unknown.
 	f.seed(t, regA, "skill", "visible-unindexed", "", ".agents/skills/vu/SKILL.md", true)
 	body = f.detail(t, "source-a", "skill", "target")
-	if _, present := detailRequiredBy(body); present {
+	if _, present := detailRelation(t, body, "required_by"); present {
 		t.Fatalf("required_by present despite visible unindexed revision: %v", body["required_by"])
+	}
+}
+
+// spec: marketplace-api/file-prefix-or-ambiguous-root-does-not-satisfy-a-path-hint
+// spec: marketplace-api/same-registry-dependent-is-listed
+func TestResourceDetailRequiresAndRequiredByRejectAmbiguousOccurrenceRoots(t *testing.T) {
+	f := newRequiresFixture(t)
+	reg := f.addRegistry(t, "src-a", "source-a", true, ".agents")
+	target := f.seed(t, reg, "skill", "target", "[]", ".agents/skills/target/SKILL.md", true)
+	f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"target"}]`, ".agents/skills/parent/SKILL.md", true)
+
+	parent := f.detail(t, "source-a", "skill", "parent")
+	requires, present := detailRelation(t, parent, "requires")
+	if !present || len(requires) != 1 || requires[0].(map[string]any)["resolved"] == nil {
+		t.Fatalf("unique target was not resolved: %v", parent["requires"])
+	}
+	body := f.detail(t, "source-a", "skill", "target")
+	requiredBy, present := detailRelation(t, body, "required_by")
+	if got := relations(requiredBy); !present || len(got) != 1 || got[0] != "source-a/skill/parent" {
+		t.Fatalf("unique target required_by = %v present %v", body["required_by"], present)
+	}
+
+	ambiguous := f.withMetadata(t, ambiguousOccurrenceRootsStore{MetadataStore: f.meta, coordinate: target.Coordinate})
+	parent = ambiguous.detail(t, "source-a", "skill", "parent")
+	requires, present = detailRelation(t, parent, "requires")
+	if !present || len(requires) != 1 || requires[0].(map[string]any)["resolved"] != nil {
+		t.Fatalf("ambiguous target must remain unresolved: %v", parent["requires"])
+	}
+	body = ambiguous.detail(t, "source-a", "skill", "target")
+	requiredBy, present = detailRelation(t, body, "required_by")
+	if !present || len(requiredBy) != 0 {
+		t.Fatalf("ambiguous target required_by = %v present %v, want present-empty", body["required_by"], present)
 	}
 }
 

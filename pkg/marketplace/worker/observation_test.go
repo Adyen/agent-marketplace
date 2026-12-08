@@ -175,6 +175,7 @@ func TestWorkerIndexGaugePreservesTimestampAcrossStorageRoundTrip(t *testing.T) 
 	indexedAt := time.Date(2024, 1, 2, 3, 4, 5, 999, time.UTC)
 	gauge := metrics.lastSuccessfulIndex.WithLabelValues(string(id))
 
+	metrics.TrackRegistry(id)
 	metrics.RecordSuccessfulIndex(id, indexedAt)
 	before := testutil.ToFloat64(gauge)
 	if before <= 0 {
@@ -818,10 +819,7 @@ func (s *refreshRequestRecorder) RequestRefresh(ctx context.Context, id store.Re
 
 func newObservationFixture(t *testing.T, registryCount int) *observationFixture {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	isolateWorkerGit(t)
 	repo, cleanup := createTestRepo(t)
 	t.Cleanup(cleanup)
 	bare := filepath.Join(t.TempDir(), "origin.git")
@@ -874,6 +872,14 @@ func newObservationFixture(t *testing.T, registryCount int) *observationFixture 
 		t.Fatalf("EnsureMarketplace: %v", err)
 	}
 	return &observationFixture{ctx: context.Background(), repo: repo, bare: bare, cfg: cfg, deps: deps, meta: recorder, counts: counts}
+}
+
+func isolateWorkerGit(t testing.TB) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 }
 
 func (f *observationFixture) requests() []refreshRequestRecord {

@@ -10,151 +10,48 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
+	inspectiontest "github.com/Adyen/agent-marketplace/internal/testutil/marketplace/inspection"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/inspection"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
-type inspectionFixture struct {
-	server   *httptest.Server
-	revision string
-	manifest inspection.Manifest
-	primary  []byte
-	support  map[string][]byte
+type inspectionFixture = inspectiontest.Fixture
 
-	mu    sync.Mutex
-	paths []string
+func newInspectionFixture(t *testing.T, mutate inspectiontest.Mutate) *inspectionFixture {
+	return inspectiontest.NewFixture(t, mutate)
 }
 
-func (f *inspectionFixture) log() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.paths...)
+func newInspectionFixtureContent(t *testing.T, primary []byte, support map[string][]byte, mutate inspectiontest.Mutate) *inspectionFixture {
+	return inspectiontest.NewFixtureContent(t, primary, support, mutate)
 }
 
-func newInspectionFixture(t *testing.T, mutate func(f *inspectionFixture, wk *mpapi.WellKnown, rev *store.AssessedResourceRevision, manifestPayload *[]byte, bodies map[string][]byte)) *inspectionFixture {
-	return newInspectionFixtureContent(t,
-		[]byte("# Grill with docs\n\nPrimary inspection."),
-		map[string][]byte{
-			"notes.md": []byte("# Notes\n\nSupporting inspection."),
-			"logo.png": []byte("\x89PNG\r\n\x1a\nfake-image"),
-		}, mutate)
-}
-
-func newInspectionFixtureContent(t *testing.T, primary []byte, support map[string][]byte, mutate func(f *inspectionFixture, wk *mpapi.WellKnown, rev *store.AssessedResourceRevision, manifestPayload *[]byte, bodies map[string][]byte)) *inspectionFixture {
-	t.Helper()
-	f := &inspectionFixture{
-		revision: "sha256:" + strings.Repeat("a", 64),
-		primary:  primary,
-		support:  support,
-	}
-	coord := store.ResourceCoordinate{Marketplace: "test-instance", Registry: "registry-1", Kind: "skill", Name: "grill"}
-	projection, err := inspection.Build(coord, f.revision, f.primary, f.support, 10, 1<<20, 2<<20)
-	if err != nil {
-		t.Fatalf("inspection.Build: %v", err)
-	}
-	f.manifest = projection.Manifest
-	revision := store.ResourceRevision{Coordinate: coord, ContentDigest: store.RevisionDigest(f.revision)}
-	assessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{
-		Coordinate:               coord,
-		ContentDigest:            revision.ContentDigest,
-		AnalyzerVersion:          "tui-test",
-		PolicyDigest:             store.PolicyDigest("sha256:" + strings.Repeat("c", 64)),
-		Decision:                 store.AssessmentDecisionAllow,
-		InspectionManifestDigest: store.RevisionDigest(projection.Manifest.ManifestDigest),
-		AssessedAt:               time.Unix(1, 0).UTC(),
-	})
-	if err != nil {
-		t.Fatalf("FinalizeResourceAssessment: %v", err)
-	}
-	rev := store.AssessedResourceRevision{
-		ResourceRevision: revision,
-		Assessment:       assessment,
-		Occurrence: store.ResourceOccurrence{
-			Coordinate:     coord,
-			ContentDigest:  revision.ContentDigest,
-			Commit:         strings.Repeat("a", 40),
-			ManifestDigest: store.RevisionDigest("sha256:" + strings.Repeat("b", 64)),
-		},
-	}
-	wk := mpapi.DefaultWellKnown("test-instance", "https://market.example")
-	manifestPayload := projection.Payload
-	bodies := map[string][]byte{inspection.Digest(f.primary): f.primary}
-	for _, body := range f.support {
-		bodies[inspection.Digest(body)] = body
-	}
-	if mutate != nil {
-		mutate(f, &wk, &rev, &manifestPayload, bodies)
-	}
-	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		f.paths = append(f.paths, r.URL.Path)
-		f.mu.Unlock()
-		switch {
-		case r.URL.Path == "/.well-known/agent-marketplace.json":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(wk)
-		case r.URL.Path == "/api/v1/resources/registry-1/skill/grill/revisions/"+f.revision:
-			_ = json.NewEncoder(w).Encode(rev)
-		case strings.HasSuffix(r.URL.Path, "/inspection"):
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(manifestPayload)
-		case r.URL.Path == "/api/v1/resources/registry-1/skill/grill/revisions/"+f.revision+"/inspection/content":
-			w.Header().Set("Content-Type", inspection.MediaMarkdown)
-			_, _ = w.Write(f.primary)
-		case strings.HasPrefix(r.URL.Path, "/api/v1/resources/registry-1/skill/grill/revisions/"+f.revision+"/inspection/content/"):
-			digest := strings.TrimPrefix(r.URL.Path, "/api/v1/resources/registry-1/skill/grill/revisions/"+f.revision+"/inspection/content/")
-			body, ok := bodies[digest]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			media := inspection.MediaMarkdown
-			for _, file := range projection.Manifest.Files {
-				if file.ContentDigest == digest {
-					media = file.MediaType
-				}
-			}
-			w.Header().Set("Content-Type", media)
-			_, _ = w.Write(body)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(f.server.Close)
-	return f
-}
-
-func (f *inspectionFixture) row() row {
+func inspectionFixtureRow(f *inspectionFixture) row {
+	endpoint := f.Endpoint()
+	item := f.Item()
 	return row{
 		Artifact: resolver.ResolvedArtifact{
-			Entry:                 catalog.Entry{Kind: ir.KindSkill, Name: "grill", Description: "inspected grill"},
+			Entry:                 catalog.Entry{Kind: ir.KindSkill, Name: item.Name, Description: item.Description},
 			IsMarketplace:         true,
-			MarketplaceURL:        f.server.URL,
-			MarketplaceInstanceID: "test-instance",
-			MarketplaceRegistryID: "registry-1",
+			MarketplaceURL:        endpoint.URL,
+			MarketplaceInstanceID: endpoint.InstanceID,
+			MarketplaceRegistryID: item.RegistryID,
 		},
-		IsAvailable: true,
-		MarketplaceDiscovery: &marketplaceDiscovery{
-			Endpoint: config.MarketplaceEntry{URL: f.server.URL, InstanceID: "test-instance"},
-			Item: mpapi.ResourceListItem{
-				RegistryID: "registry-1", RegistrySlug: "tools", Kind: "skill", Name: "grill",
-				Revision: f.revision, ContentDigest: f.revision,
-				Availability: mpapi.AvailabilityAvailable, Description: "inspected grill",
-			},
-		},
+		IsAvailable:          true,
+		MarketplaceDiscovery: &marketplaceDiscovery{Endpoint: endpoint, Item: item},
 	}
 }
 
@@ -184,7 +81,403 @@ func inspectionModelDirs(t *testing.T, r row, repoRoot, homeDir string, opts ...
 	return m
 }
 
-// spec: tui-navigation/inspect-an-exact-skill-before-installation-without-writes
+// spec: tui-navigation/discovery-only-marketplace-collection-inspection-stays-read-only-and-fails-closed
+func TestMarketplaceCollectionInspectionLoadsVerifiedMembersReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		tamper          bool
+		fetchFailure    bool
+		changedEndpoint bool
+	}{
+		{name: "verified"},
+		{name: "digest mismatch", tamper: true},
+		{name: "manifest 404", fetchFailure: true},
+		{name: "changed endpoint", changedEndpoint: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest, payload, digest := marketplaceCollectionManifest(t)
+			if tc.name == "verified" {
+				manifest.Members[0].Name = "genai-psx\u202e"
+				var err error
+				payload, digest, err = hccartifact.EncodeCollectionManifest(manifest)
+				if err != nil {
+					t.Fatalf("encode hostile collection member: %v", err)
+				}
+			}
+			if tc.tamper {
+				payload = append(append([]byte(nil), payload...), ' ')
+			}
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.Method+" "+r.URL.Path)
+				switch r.URL.Path {
+				case "/.well-known/agent-marketplace.json":
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(mpapi.DefaultWellKnown("instance-1", "https://market.example"))
+				case "/api/v1/manifests/" + digest:
+					if tc.fetchFailure {
+						http.Error(w, "manifest unavailable", http.StatusNotFound)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(payload)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			repoRoot, homeDir := t.TempDir(), t.TempDir()
+			controlled := map[string][]byte{
+				filepath.Join(repoRoot, ".agents", "config.yaml"):                     []byte("apiVersion: agent-marketplace/v4\n"),
+				filepath.Join(repoRoot, ".agents", "lock.yaml"):                       []byte("apiVersion: v4\nresources: []\n"),
+				filepath.Join(repoRoot, ".factory", "skills", "retained", "SKILL.md"): []byte("# Retained\n"),
+				filepath.Join(homeDir, ".agents", "config.yaml"):                      []byte("apiVersion: agent-marketplace/v4\n"),
+			}
+			for path, data := range controlled {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			discovered := marketplaceDiscoveryRow("collection", manifest.Name, mpapi.AvailabilityAvailable)
+			discovered.MarketplaceDiscovery.Endpoint.URL = server.URL
+			discovered.MarketplaceDiscovery.Item.Revision = digest
+			discovered.MarketplaceDiscovery.Item.ContentDigest = digest
+			m := inspectionModelDirs(t, discovered, repoRoot, homeDir)
+			m, cmd := enterDetail(t, m)
+			if cmd == nil {
+				t.Fatal("opening a collection did not schedule its verified manifest inspection")
+			}
+			m.browseDiscoveryRows = []row{discovered}
+			m.applySnapshotData(snapshotLoadedMsg{})
+			result := cmd()
+			changedKey := ""
+			if tc.changedEndpoint {
+				m.rows[0].MarketplaceDiscovery.Endpoint.URL = "https://other.example"
+				changedKey = rowKey(m.rows[0])
+			}
+			updated, _ := m.Update(result)
+			m = updated.(Model)
+			out := ansi.Strip(m.detailViewport.View())
+			if tc.changedEndpoint {
+				current, found := m.rowByKey(changedKey)
+				if !found {
+					t.Fatal("collection row disappeared after its endpoint changed")
+				}
+				if current.Artifact.Resource != nil {
+					t.Fatalf("verified members from a different endpoint were attached: %#v", current.Artifact.Resource)
+				}
+			} else if tc.tamper || tc.fetchFailure {
+				for _, want := range []string{"unavailable", "No verified members", "space to install"} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("unverified collection detail missing %q:\n%s", want, out)
+					}
+				}
+				if !strings.Contains(out, "Marketplace collection inspection unavailable:") {
+					t.Fatalf("failed inspection omitted its actionable error:\n%s", out)
+				}
+				if !strings.Contains(out, "No verified members were loaded. Press space to install this exact revision, or esc to go back.") {
+					t.Fatalf("failed inspection error was not actionable:\n%s", out)
+				}
+				if tc.fetchFailure && !strings.Contains(out, "404") {
+					t.Fatalf("fetch failure omitted its HTTP status:\n%s", out)
+				}
+				for _, want := range []string{"genai-suite", "Revision:", "Digest:", digest} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("failed inspection hid collection metadata %q:\n%s", want, out)
+					}
+				}
+				if got := strings.Count(out, digest); got != 2 {
+					t.Fatalf("failed inspection digest count = %d, want complete revision and digest:\n%s", got, out)
+				}
+				for _, forbidden := range []string{"mcpserver:", "skill:", "genai-psx", "code-review"} {
+					if strings.Contains(out, forbidden) {
+						t.Fatalf("failed inspection exposed unverified member %q:\n%s", forbidden, out)
+					}
+				}
+			} else {
+				if !strings.Contains(out, "Collection manifest verified.") || strings.Contains(out, "Discovery metadata only") {
+					t.Fatalf("verified collection detail has incorrect verification status:\n%s", out)
+				}
+				lines := strings.Split(out, "\n")
+				memberLines := []string{
+					"Contains (2):",
+					"  • mcpserver: genai-psx\\u202E",
+					"  • skill: code-review",
+				}
+				foundMembers := false
+				for i, line := range lines {
+					if strings.TrimRight(line, " ") != memberLines[0] || i+len(memberLines) > len(lines) {
+						continue
+					}
+					foundMembers = true
+					for j, want := range memberLines[1:] {
+						if got := strings.TrimRight(lines[i+j+1], " "); got != want {
+							foundMembers = false
+							break
+						}
+					}
+					if foundMembers {
+						break
+					}
+				}
+				if !foundMembers {
+					t.Fatalf("verified collection members were not rendered on separate lines:\n%s", out)
+				}
+				if strings.Contains(out, `\x0A`) || strings.ContainsRune(out, '\u202e') {
+					t.Fatalf("verified collection member summary was not safely rendered:\n%s", out)
+				}
+				current, found := m.rowByKey(m.detailKey)
+				if !found {
+					t.Fatal("verified collection row disappeared after manifest inspection")
+				}
+				var member row
+				for _, candidate := range collectionMemberRows(current, m.rows) {
+					if candidate.Artifact.Kind == ir.KindSkill && candidate.Artifact.Name == "code-review" {
+						member = candidate
+					}
+				}
+				options, err := discoveryInstallOptions(homeDir, member, scopeGlobal)
+				if err != nil {
+					t.Fatalf("Marketplace member install options: %v", err)
+				}
+				if options.ExactMarketplaceLocator == nil || options.ExactMarketplaceLocator.Registry != "registry-1" ||
+					options.ExactMarketplaceLocator.Name != "code-review" || options.ExactMarketplaceLocator.Revision != "sha256:"+strings.Repeat("c", 64) {
+					t.Fatalf("Marketplace member locator = %#v", options.ExactMarketplaceLocator)
+				}
+
+				verifiedCollection, ok := current.Artifact.Resource.(*ir.Collection)
+				if !ok {
+					t.Fatalf("verified collection resource = %#v", current.Artifact.Resource)
+				}
+				m.browseDiscoveryRows = []row{cloneMarketplaceDiscoveryRow(discovered)}
+				m.applySnapshotData(snapshotLoadedMsg{})
+				current, found = m.rowByKey(m.detailKey)
+				if !found || current.Artifact.Resource != verifiedCollection {
+					t.Fatalf("verified collection was not retained across snapshot replacement: row=%#v found=%t", current.Artifact.Resource, found)
+				}
+				if out := ansi.Strip(m.detailViewport.View()); !strings.Contains(out, "Contains (2):") || !strings.Contains(out, "skill: code-review") {
+					t.Fatalf("snapshot replacement lost verified collection detail:\n%s", out)
+				}
+
+				m.applyBrowseDiscovery([]marketplace.DiscoveryOutcome{{
+					Endpoint: discovered.MarketplaceDiscovery.Endpoint,
+					Items:    []mpapi.ResourceListItem{discovered.MarketplaceDiscovery.Item},
+					Total:    1,
+				}})
+				current, found = m.rowByKey(m.detailKey)
+				if !found || current.Artifact.Resource != verifiedCollection {
+					t.Fatalf("verified collection was not retained across discovery refresh: row=%#v found=%t", current.Artifact.Resource, found)
+				}
+				if out := ansi.Strip(m.detailViewport.View()); !strings.Contains(out, "Contains (2):") || !strings.Contains(out, "skill: code-review") {
+					t.Fatalf("discovery refresh lost verified collection detail:\n%s", out)
+				}
+
+				for _, refresh := range []struct {
+					name     string
+					mutate   func(*row)
+					vanished bool
+				}{
+					{
+						name: "changed endpoint",
+						mutate: func(r *row) {
+							r.MarketplaceDiscovery.Endpoint.URL = "https://other.example"
+						},
+					},
+					{
+						name: "changed digest",
+						mutate: func(r *row) {
+							r.MarketplaceDiscovery.Item.ContentDigest = "sha256:" + strings.Repeat("d", 64)
+						},
+					},
+					{
+						name: "changed revision",
+						mutate: func(r *row) {
+							r.MarketplaceDiscovery.Item.Revision = "sha256:" + strings.Repeat("e", 64)
+						},
+					},
+					{
+						name: "no longer installable",
+						mutate: func(r *row) {
+							r.MarketplaceDiscovery.Item.Availability = mpapi.AvailabilityRevoked
+						},
+					},
+					{name: "vanished", vanished: true},
+				} {
+					t.Run("refresh does not reuse inspection/"+refresh.name, func(t *testing.T) {
+						previous := cloneMarketplaceDiscoveryRow(discovered)
+						previous.Artifact.Resource = verifiedCollection
+						refreshed := cloneMarketplaceDiscoveryRow(discovered)
+						if refresh.mutate != nil {
+							refresh.mutate(&refreshed)
+						}
+						refreshModel := inspectionModelDirs(t, previous, repoRoot, homeDir)
+						refreshModel.pane = paneDetail
+						refreshModel.detailKey = rowKey(previous)
+						refreshModel.detailViewport.SetContent(renderMarketplaceDetailContent(refreshModel.currentTheme(), previous))
+						if before := ansi.Strip(refreshModel.detailViewport.View()); !strings.Contains(before, "Contains (2):") {
+							t.Fatalf("control did not start with verified collection detail:\n%s", before)
+						}
+						if !refresh.vanished {
+							refreshModel.browseDiscoveryRows = []row{refreshed}
+						}
+						refreshModel.mergeDiscoveryRows()
+
+						if refresh.vanished {
+							if _, found := refreshModel.rowByKey(rowKey(previous)); found {
+								t.Fatal("vanished collection remained after discovery refresh")
+							}
+						} else {
+							current, found := refreshModel.rowByKey(rowKey(refreshed))
+							if !found {
+								t.Fatal("refreshed collection row disappeared")
+							}
+							if current.Artifact.Resource != nil {
+								t.Fatalf("stale verified collection was attached to refreshed row: %#v", current.Artifact.Resource)
+							}
+						}
+						if out := ansi.Strip(refreshModel.detailViewport.View()); strings.Contains(out, "Contains (2):") || strings.Contains(out, "skill: code-review") {
+							t.Fatalf("stale verified collection summary remained visible after %s:\n%s", refresh.name, out)
+						}
+					})
+				}
+			}
+			if len(requests) != 2 || requests[0] != "GET /.well-known/agent-marketplace.json" || requests[1] != "GET /api/v1/manifests/"+digest {
+				t.Fatalf("collection inspection requests = %v", requests)
+			}
+			for path, want := range controlled {
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("inspection mutated %s (err=%v)", path, err)
+				}
+			}
+		})
+	}
+}
+
+// spec: tui-navigation/discovery-only-marketplace-collection-inspection-stays-read-only-and-fails-closed
+// spec: tui-interactions/installing-a-single-member-from-an-available-collection
+func TestMarketplaceCollectionMemberMatchesExactEndpointAndRevision(t *testing.T) {
+	const endpoint = "https://market.example"
+	const revision = "sha256:target"
+	parent := marketplaceDiscoveryRow("collection", "suite", mpapi.AvailabilityAvailable)
+	parent.MarketplaceDiscovery.Endpoint.URL = endpoint
+	parent.Artifact.Resource = ir.NewCollection("suite", "", "", []ir.CollectionMember{
+		{Name: "review", Kind: ir.KindSkill, Registry: "leaf-registry", Ref: revision},
+	}, nil, nil, ir.SourceRef{})
+	candidate := func(url, ref string) row {
+		r := marketplaceDiscoveryRow("skill", "review", mpapi.AvailabilityAvailable)
+		r.MarketplaceDiscovery.Endpoint.URL = url
+		r.MarketplaceDiscovery.Item.RegistryID = "leaf-registry"
+		r.MarketplaceDiscovery.Item.Revision = ref
+		r.MarketplaceDiscovery.Item.ContentDigest = ref
+		return r
+	}
+	wrongRevision := candidate(endpoint, "sha256:other")
+	wrongEndpoint := candidate("https://other.example", revision)
+	wrongKind := marketplaceDiscoveryRow("mcpserver", "review", mpapi.AvailabilityAvailable)
+	wrongKind.MarketplaceDiscovery.Endpoint.URL = endpoint
+	wrongKind.MarketplaceDiscovery.Item.RegistryID = "leaf-registry"
+	wrongKind.MarketplaceDiscovery.Item.Revision = revision
+	wrongKind.MarketplaceDiscovery.Item.ContentDigest = revision
+	wrongKind.Artifact.MarketplaceRegistryID = "leaf-registry"
+	wrongKind.Artifact.MarketplaceResourceName = "review"
+	wrongKind.Artifact.MarketplaceDigest = revision
+	exact := candidate(endpoint, revision)
+
+	members := collectionMemberRows(parent, []row{wrongKind, wrongRevision, wrongEndpoint, exact})
+	if len(members) != 1 || members[0].MarketplaceDiscovery == nil {
+		t.Fatalf("matched Marketplace members = %#v, want the exact discovered row", members)
+	}
+	if members[0].Artifact.Kind != ir.KindSkill {
+		t.Fatalf("matched Marketplace member kind = %s, want %s", members[0].Artifact.Kind, ir.KindSkill)
+	}
+	got := members[0].MarketplaceDiscovery
+	if got.Endpoint.URL != endpoint || got.Item.Revision != revision || got.Item.ContentDigest != revision {
+		t.Fatalf("member identity = endpoint %q revision %q digest %q", got.Endpoint.URL, got.Item.Revision, got.Item.ContentDigest)
+	}
+}
+
+// spec: tui-navigation/discovery-only-marketplace-collection-inspection-stays-read-only-and-fails-closed
+// spec: tui-interactions/installing-a-single-member-from-an-available-collection
+func TestMarketplaceCollectionBareMemberDoesNotBorrowDiscoveryLocator(t *testing.T) {
+	parent := marketplaceDiscoveryRow("collection", "suite", mpapi.AvailabilityAvailable)
+	parent.Artifact.Resource = ir.NewCollection("suite", "", "", []ir.CollectionMember{
+		{Name: "review", Kind: ir.KindSkill},
+	}, nil, nil, ir.SourceRef{})
+	candidate := marketplaceDiscoveryRow("skill", "review", mpapi.AvailabilityAvailable)
+
+	members := collectionMemberRows(parent, []row{candidate})
+	if len(members) != 1 || members[0].MarketplaceDiscovery != nil || !members[0].PendingVerification {
+		t.Fatalf("bare Marketplace member = %#v, want a non-installable pending row", members)
+	}
+	if got := session.RowToggleDenialFor(members[0]); got != session.RowTogglePendingVerification {
+		t.Fatalf("bare Marketplace member toggle denial = %v, want pending verification", got)
+	}
+}
+
+// spec: tui-interactions/installing-a-single-member-from-an-available-collection
+func TestMarketplaceSyntheticMemberDoesNotInheritCollectionSelection(t *testing.T) {
+	const revision = "sha256:member"
+	parent := marketplaceDiscoveryRow("collection", "suite", mpapi.AvailabilityAvailable)
+	parent.EnabledProject = true
+	parent.MarketplaceSelections = map[config.Source]marketplaceSelection{
+		config.RepoCommitted: {Entry: parent.MarketplaceDiscovery.Endpoint, Pin: config.MarketplaceResourcePin{
+			RegistryID: "collection-registry", Kind: "collection", Name: "suite", Revision: revision, Digest: revision, Direct: true,
+		}},
+	}
+	parent.Artifact.Resource = ir.NewCollection("suite", "", "", []ir.CollectionMember{
+		{Name: "review", Kind: ir.KindSkill, Registry: "leaf-registry", Ref: revision},
+	}, nil, nil, ir.SourceRef{})
+
+	members := collectionMemberRows(parent, nil)
+	if len(members) != 1 {
+		t.Fatalf("synthetic Marketplace members = %#v", members)
+	}
+	member := members[0]
+	if !member.IsAvailable || member.EnabledProject || len(member.MarketplaceSelections) != 0 {
+		t.Fatalf("synthetic member inherited collection state: %#v", member)
+	}
+	if member.MarketplaceDiscovery == nil || member.MarketplaceDiscovery.Endpoint.URL != parent.MarketplaceDiscovery.Endpoint.URL ||
+		member.MarketplaceDiscovery.Item.RegistryID != "leaf-registry" ||
+		member.MarketplaceDiscovery.Item.Name != "review" ||
+		member.MarketplaceDiscovery.Item.Revision != revision ||
+		member.MarketplaceDiscovery.Item.ContentDigest != revision {
+		t.Fatalf("synthetic member locator = %#v", member.MarketplaceDiscovery)
+	}
+}
+
+func cloneMarketplaceDiscoveryRow(r row) row {
+	clone := r
+	if r.MarketplaceDiscovery != nil {
+		discovery := *r.MarketplaceDiscovery
+		clone.MarketplaceDiscovery = &discovery
+	}
+	return clone
+}
+
+func marketplaceCollectionManifest(t *testing.T) (hccartifact.CollectionManifest, []byte, string) {
+	t.Helper()
+	manifest := hccartifact.CollectionManifest{
+		SchemaVersion: hccartifact.CollectionSchemaV1,
+		Name:          "genai-suite",
+		Members: []hccartifact.CollectionMemberEntry{
+			{Kind: "mcpserver", Name: "genai-psx", RegistryID: "registry-1", Revision: "sha256:" + strings.Repeat("b", 64)},
+			{Kind: "skill", Name: "code-review", RegistryID: "registry-1", Revision: "sha256:" + strings.Repeat("c", 64)},
+		},
+		SupportedSchemas: []string{hccartifact.CollectionSchemaV1},
+	}
+	payload, digest, err := hccartifact.EncodeCollectionManifest(manifest)
+	if err != nil {
+		t.Fatalf("encode collection manifest: %v", err)
+	}
+	return manifest, payload, digest
+}
+
+// spec: session-navigation/inspect-an-exact-skill-before-installation-without-writes
 func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 	f := newInspectionFixture(t, nil)
 	repoRoot := t.TempDir()
@@ -220,7 +513,7 @@ func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 			return errors.New("mutate must not run")
 		},
 	}
-	m := inspectionModelDirs(t, f.row(), repoRoot, homeDir, WithDependencyLifecycle(lifecycle))
+	m := inspectionModelDirs(t, inspectionFixtureRow(f), repoRoot, homeDir, WithDependencyLifecycle(lifecycle))
 
 	m, cmd := enterDetail(t, m)
 	if cmd == nil {
@@ -232,7 +525,7 @@ func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 	if out := ansi.Strip(m.detailViewport.View()); !contains(out, "Loading") {
 		t.Fatalf("pending inspection did not show a loading state:\n%s", out)
 	}
-	if got := f.log(); len(got) != 0 {
+	if got := f.Log(); len(got) != 0 {
 		t.Fatalf("inspection performed HTTP before the command ran: %v", got)
 	}
 
@@ -267,9 +560,9 @@ func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 	if !contains(out, "Primary inspection.") {
 		t.Fatalf("inspection primary preview missing body:\n%s", out)
 	}
-	for _, path := range f.log() {
+	for _, path := range f.Log() {
 		if strings.Contains(path, "/inspection/content/") {
-			t.Fatalf("support file %q was fetched eagerly; requests: %v", path, f.log())
+			t.Fatalf("support file %q was fetched eagerly; requests: %v", path, f.Log())
 		}
 	}
 
@@ -299,13 +592,13 @@ func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 		t.Fatalf("image file preview leaked bytes or lost identity:\n%s", out)
 	}
 	var fetched []string
-	for _, path := range f.log() {
+	for _, path := range f.Log() {
 		if strings.Contains(path, "/inspection/content/") {
 			fetched = append(fetched, path)
 		}
 	}
 	notesDigest := ""
-	for _, file := range f.manifest.Files {
+	for _, file := range f.Manifest.Files {
 		if file.Path == "support/notes.md" {
 			notesDigest = file.ContentDigest
 		}
@@ -313,7 +606,7 @@ func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 	if len(fetched) != 1 || !strings.HasSuffix(fetched[0], notesDigest) {
 		t.Fatalf("lazy file requests = %v, want exactly the notes.md digest %q", fetched, notesDigest)
 	}
-	for _, path := range f.log() {
+	for _, path := range f.Log() {
 		if strings.Contains(path, "/artifacts") || strings.Contains(path, "/install") || strings.HasSuffix(path, "/sync") {
 			t.Fatalf("inspection triggered a mutating request %q", path)
 		}
@@ -329,7 +622,7 @@ func TestMarketplaceSkillInspectionLoadsExactRevision(t *testing.T) {
 	}
 }
 
-// spec: tui-navigation/inspect-an-exact-skill-before-installation-without-writes
+// spec: session-navigation/inspect-an-exact-skill-before-installation-without-writes
 func TestMarketplaceSkillInspectionFailsVisibly(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -346,27 +639,27 @@ func TestMarketplaceSkillInspectionFailsVisibly(t *testing.T) {
 			rev.Assessment.InspectionManifestDigest = ""
 		}},
 		{name: "revision endpoint returns 404", row: func(f *inspectionFixture) row {
-			r := f.row()
+			r := inspectionFixtureRow(f)
 			r.MarketplaceDiscovery.Item.Revision = "sha256:" + strings.Repeat("d", 64)
 			return r
 		}},
 		{name: "inspection transport failure", row: func(f *inspectionFixture) row {
-			f.server.Close()
-			return f.row()
+			f.Server.Close()
+			return inspectionFixtureRow(f)
 		}},
 		{name: "discovery content digest mismatch", row: func(f *inspectionFixture) row {
-			r := f.row()
+			r := inspectionFixtureRow(f)
 			r.MarketplaceDiscovery.Item.ContentDigest = "sha256:" + strings.Repeat("f", 64)
 			return r
 		}},
 		{name: "primary body hash mismatch", mutate: func(f *inspectionFixture, _ *mpapi.WellKnown, _ *store.AssessedResourceRevision, _ *[]byte, _ map[string][]byte) {
-			f.primary = []byte("corrupted primary body")
+			f.Primary = []byte("corrupted primary body")
 		}},
 		{name: "manifest digest mismatch", mutate: func(_ *inspectionFixture, _ *mpapi.WellKnown, _ *store.AssessedResourceRevision, manifestPayload *[]byte, _ map[string][]byte) {
 			*manifestPayload = append(append([]byte(nil), *manifestPayload...), ' ')
 		}},
 		{name: "incomplete discovery coordinates", row: func(f *inspectionFixture) row {
-			r := f.row()
+			r := inspectionFixtureRow(f)
 			r.MarketplaceDiscovery.Item.Revision = ""
 			return r
 		}},
@@ -374,7 +667,7 @@ func TestMarketplaceSkillInspectionFailsVisibly(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInspectionFixture(t, tc.mutate)
-			r := f.row()
+			r := inspectionFixtureRow(f)
 			if tc.row != nil {
 				r = tc.row(f)
 			}
@@ -404,7 +697,7 @@ func TestMarketplaceSkillInspectionFailsVisibly(t *testing.T) {
 
 	t.Run("primary success control", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		_, cmd := enterDetail(t, m)
 		msg, ok := cmd().(marketplaceDetailMsg)
 		if !ok || msg.err != nil {
@@ -413,7 +706,7 @@ func TestMarketplaceSkillInspectionFailsVisibly(t *testing.T) {
 	})
 }
 
-// spec: tui-navigation/inspect-an-exact-skill-before-installation-without-writes
+// spec: session-navigation/inspect-an-exact-skill-before-installation-without-writes
 func TestMarketplaceSkillInspectionTruncatesOversizeBodies(t *testing.T) {
 	oversize := func(sentinel string) []byte {
 		data := make([]byte, maxDetailSourceBytes+64)
@@ -427,7 +720,7 @@ func TestMarketplaceSkillInspectionTruncatesOversizeBodies(t *testing.T) {
 
 	t.Run("primary", func(t *testing.T) {
 		f := newInspectionFixtureContent(t, oversize("TAIL-SENTINEL-P"), map[string][]byte{"notes.md": []byte("# Notes\n\nSupporting inspection.")}, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		_, cmd := enterDetail(t, m)
 		msg := cmd().(marketplaceDetailMsg)
 		if msg.err != nil {
@@ -446,7 +739,7 @@ func TestMarketplaceSkillInspectionTruncatesOversizeBodies(t *testing.T) {
 		f := newInspectionFixtureContent(t,
 			[]byte("# Grill with docs\n\nPrimary inspection."),
 			map[string][]byte{"notes.md": oversize("TAIL-SENTINEL-S")}, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		updated, _ := m.Update(cmd().(marketplaceDetailMsg))
 		m = updated.(Model)
@@ -467,7 +760,7 @@ func TestMarketplaceSkillInspectionTruncatesOversizeBodies(t *testing.T) {
 
 	t.Run("small support control", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		updated, _ := m.Update(cmd().(marketplaceDetailMsg))
 		m = updated.(Model)
@@ -481,12 +774,12 @@ func TestMarketplaceSkillInspectionTruncatesOversizeBodies(t *testing.T) {
 	})
 }
 
-// spec: tui-navigation/inspect-an-exact-skill-before-installation-without-writes
+// spec: session-navigation/inspect-an-exact-skill-before-installation-without-writes
 func TestMarketplaceSkillInspectionRejectsCorruptSupportFile(t *testing.T) {
 	f := newInspectionFixture(t, func(f *inspectionFixture, _ *mpapi.WellKnown, _ *store.AssessedResourceRevision, _ *[]byte, bodies map[string][]byte) {
-		bodies[inspection.Digest(f.support["notes.md"])] = []byte("corrupted notes body")
+		bodies[inspection.Digest(f.Support["notes.md"])] = []byte("corrupted notes body")
 	})
-	m := inspectionModel(t, f.row())
+	m := inspectionModel(t, inspectionFixtureRow(f))
 	m, cmd := enterDetail(t, m)
 	msg := cmd().(marketplaceDetailMsg)
 	if msg.err != nil {
@@ -503,11 +796,11 @@ func TestMarketplaceSkillInspectionRejectsCorruptSupportFile(t *testing.T) {
 	}
 }
 
-// spec: tui-navigation/inspect-an-exact-skill-before-installation-without-writes
+// spec: session-navigation/inspect-an-exact-skill-before-installation-without-writes
 func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 	t.Run("result after escape is ignored", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		msg := cmd().(marketplaceDetailMsg)
 		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -521,12 +814,12 @@ func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 
 	t.Run("result for another resource is ignored", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		msg := cmd().(marketplaceDetailMsg)
 		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 		m = updated.(Model)
-		other := f.row()
+		other := inspectionFixtureRow(f)
 		other.Artifact.Name = "other"
 		other.MarketplaceDiscovery.Item.Name = "other"
 		m.rows = []row{other}
@@ -543,7 +836,7 @@ func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 
 	t.Run("resize while initial load pending reflows at current width", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 		m = updated.(Model)
@@ -572,7 +865,7 @@ func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 
 	t.Run("support response after escape and reopen is ignored", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		updated, _ := m.Update(cmd().(marketplaceDetailMsg))
 		m = updated.(Model)
@@ -583,7 +876,7 @@ func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 		}
 		updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 		m = updated.(Model)
-		other := f.row()
+		other := inspectionFixtureRow(f)
 		other.Artifact.Name = "other"
 		other.MarketplaceDiscovery.Item.Name = "other"
 		m.rows = []row{other}
@@ -601,7 +894,7 @@ func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 
 	t.Run("resize while support fetch pending rejects the stale result", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		updated, _ := m.Update(cmd().(marketplaceDetailMsg))
 		m = updated.(Model)
@@ -626,7 +919,7 @@ func TestMarketplaceSkillInspectionStaleResponses(t *testing.T) {
 
 	t.Run("same row snapshot preserves the accepted tree", func(t *testing.T) {
 		f := newInspectionFixture(t, nil)
-		m := inspectionModel(t, f.row())
+		m := inspectionModel(t, inspectionFixtureRow(f))
 		m, cmd := enterDetail(t, m)
 		updated, _ := m.Update(cmd().(marketplaceDetailMsg))
 		m = updated.(Model)

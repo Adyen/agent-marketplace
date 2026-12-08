@@ -127,7 +127,6 @@ archive and its placeholder are published instead.
 - **WHEN** a publication stages that resource
 - **THEN** the newly built archive digest MUST be used
 - **AND** the existing archive-digest repair scenario MUST apply
-
 ### Requirement: Publication indexes resource prerequisites
 
 Publication SHALL record, for every skill, command, and subagent revision, the prerequisites declared in its `metadata.requires` in declaration order, using the same prerequisite syntax and malformed-declaration handling as catalog discovery. A malformed declaration MUST NOT fail publication. Hook, MCP server, and collection revisions SHALL record no prerequisites. A revision published before prerequisite indexing SHALL remain unindexed until a later publication of the same content records its prerequisites, and an unindexed revision MUST NOT be reported as having no prerequisites. A later publication that records different prerequisites for an already indexed revision MUST be rejected as conflicting immutable metadata. Recorded `registry` and `path` hints MUST be credential-redacted before storage.

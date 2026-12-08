@@ -1,19 +1,20 @@
 ---
 name: agent-marketplace
 description: >
-  How to use the agent-marketplace CLI to install shared AI agent resources
-  and desktop target-profile packages (such as Herdr App mods, layouts, themes,
-  icons, or shortcuts) from Git, directory, or hosted Marketplace sources. Use
-  when setting up a repo, writing `.agents/config.yaml` or
-  `~/.agents/config.yaml`, installing/removing skills, commands, subagents,
-  hooks, MCP servers, collections, or Herdr mods, approving, enabling,
-  verifying, or retiring target profiles, checking sync drift, updating locks,
-  preparing pre-upgrade configuration conversion, or repairing shared config
-  ownership.
+  Browse, search, install, load, update, remove, and inspect AI agent skills,
+  MCP servers, plugins, commands, subagents, hooks, collections, and desktop
+  adapter resources (such as Herdr App mods, layouts, themes, icons, or
+  shortcuts) via agent-marketplace. Trigger when someone wants to discover or
+  add agent tools or adapter resources, trust, enable, verify, or retire
+  adapters, check installed resources or sync drift, configure
+  `.agents/config.yaml` and target harnesses, or repair locks and shared
+  harness config ownership.
 metadata:
   tags:
     - cli
     - skills
+    - mcp
+    - plugins
     - setup
     - target-profiles
     - herdr-app
@@ -21,321 +22,263 @@ metadata:
 
 # agent-marketplace
 
-The full user documentation lives in the repository's
-[`site/docs`](https://github.com/Adyen/agent-marketplace/blob/main/site/docs/index.md).
-This skill caches what an agent needs most often; the
-[CLI reference](https://github.com/Adyen/agent-marketplace/blob/main/site/docs/reference/cli.md),
-[configuration reference](https://github.com/Adyen/agent-marketplace/blob/main/site/docs/reference/configuration.md),
-and `agent-marketplace <command> --help` own the exhaustive detail.
+Manage AI agent skills, MCP servers, plugins, commands, subagents, hooks, and
+collections with the `agent-marketplace` CLI. Pass an explicit subcommand on
+every call; bare `agent-marketplace` on a TTY launches the interactive TUI
+(`AGENT_MARKETPLACE_NO_TUI=1` disables it).
 
-## Quick Start
+Use `agent-marketplace <command> --help` for exhaustive flags. For full
+documentation, use [agent-marketplace.io/docs](https://agent-marketplace.io/docs/):
+fetch `https://agent-marketplace.io/llms.txt` for the complete page index or
+append `.md` to any `https://agent-marketplace.io/docs/<path>` URL for raw
+Markdown; share the clean URL without `.md` when linking users.
 
-For a new setup, use the example below. For an existing installation, first
-follow [Convert before upgrading](#convert-before-upgrading); do not overwrite
-authored configuration or relabel legacy fields as v4.
+## 1. Orient first
+
+Run a read-only status check before browsing, installing, editing config, or
+debugging missing files:
 
 ```bash
-agent-marketplace init --harnesses claude,codex   # ~/.agents/config.yaml (v4, targets only)
-
-mkdir -p .agents
-cat > .agents/config.yaml << 'EOF'
-apiVersion: agent-marketplace/v4
-sources:
-  infra:
-    git: git@github.com:example-org/infra-skills.git
-    ref: main
-    path: skills
-resources:
-  infra:
-    include:
-      - skill/vm-lifecycle
-      - command/deploy
-EOF
-
-agent-marketplace sync      # writes .agents/lock.yaml and native harness files
 agent-marketplace status
-git add .agents/config.yaml .agents/lock.yaml
 ```
 
-Bare `agent-marketplace` on a terminal opens the TUI; on first launch it asks
-for the target harnesses. When no user config exists, a plain `sync` creates
-one with `harnesses: [factory, windsurf]`, so declare targets first.
+- **CLI missing**: direct the user to [Install](https://agent-marketplace.io/docs/install).
+- **No targets (`TARGET HARNESS SET` is `none configured`)**: ask which
+  harnesses the user uses (valid IDs: `claude`, `codex`, `cursor`, `devin`,
+  `factory`, `gemini`, `opencode`, `windsurf`).
+  - If `~/.agents/config.yaml` does not exist yet, initialize it with the
+    user's selected harnesses (non-interactive shells require `--harnesses`):
 
-## Configuration
+    ```bash
+    agent-marketplace init --harnesses <selected-harnesses>
+    ```
 
-`apiVersion: agent-marketplace/v4` is the only supported consumer schema;
-`init`, `install`, `remove`, and the TUI create v4 files. Every existing root,
-including organization and personal-local, requires that exact string. An
-omitted root version fails with `v4.api-version-required`; explicit unsupported
-or invalid values fail with `v4.api-version`, naming the authored file and
-`apiVersion` field. Included fragments under a validated v4 root may omit the
-field or declare exact v4. An existing empty/versionless file is not absent.
+  - If `~/.agents/config.yaml` already exists without `harnesses:`, `init`
+    leaves it unchanged; add `harnesses: [...]` to the existing user or repo
+    config and re-run `agent-marketplace status`.
 
-Unsupported input refuses before new acquisition, config/lock staging or
-publication, or harness writes/prunes, preserving bytes and metadata and
-creating no missing writable root or lock. Ordinary logs remain allowed. Safe
-recovery of a pre-existing journal may finish already-admitted writes before
-fresh validation; read-only dependency modes refuse pending work without replay.
-The v4 runtime adapter remains independent of on-disk consumer syntax.
+## 2. Browse and discover
 
-### Layers
+Pick the read-only command for the source type:
+
+```bash
+# Configured Git and directory registries
+agent-marketplace list [--kind skill|command|subagent|hook|mcp|plugin|collection]
+
+# Hosted Marketplace endpoints (prefer JSON; plugins are not indexed here)
+agent-marketplace search [query] [--kind skill|command|subagent|hook|mcp|collection] \
+  [--marketplace <alias|url|all>] --output json
+
+# Ad-hoc Git, GitHub, or GitLab URL (reads without editing config)
+agent-marketplace list --from <url> [--ref <ref>] [--path <path>] [--kind <kind>]
+
+# Configured plugin: MEMBERS, FILES, TARGET DELIVERY, LOSSES, and BLOCKERS
+agent-marketplace inspect plugin/<name>
+```
+
+**Done when** matching candidates are listed with `KIND`, `NAME`, source, and
+`STATUS` (plus plugin delivery/blockers from `inspect`) so the user can pick
+what to load and at which scope.
+
+## 3. Install and load
+
+Choose scope to match intent: `--scope user` (default, `~/.agents/config.yaml`),
+`--scope repo` (committed `.agents/config.yaml`), or `--scope local`
+(gitignored `.agents/config.local.yaml`).
+
+```bash
+# Configured registry (multiple names allowed; --kind disambiguates)
+agent-marketplace install <name>... [--kind skill|command|subagent|hook|mcp|plugin] [--scope user|repo|local]
+agent-marketplace install <collection-name> [--scope user|repo|local]
+agent-marketplace install --tag <tag> [--kind <kind>] [--scope user|repo|local]
+agent-marketplace install --all [--kind <kind>] [--registry <url>] [--scope user|repo|local]
+
+# Ad-hoc Git/web URL (omit <name> to install the entire registry with all: true)
+agent-marketplace install --from <url> [<name>...] [--ref <ref>] [--path <path>] [--kind <kind>] [--scope user|repo|local]
+
+# Hosted Marketplace: register endpoint, then install by alias locator or browser URL
+agent-marketplace install <marketplace-url> [--scope user|repo|local]
+agent-marketplace install <alias>:<registry>/<kind>/<name>[@sha256:<hex>] [--as <local-name>] [--scope user|repo|local] [-v]
+```
+
+- **Marketplace security findings**: `install` verifies artifacts before
+  writing. Off a TTY, findings stop the command without writing; present the
+  findings to the user and pass `--accept-risk` (or `--yes`) only after explicit
+  confirmation. Revoked or blocked revisions cannot be approved.
+- **Plugins**: declare a `format:` Git or directory source (e.g.
+  `claude-marketplace`, `claude-plugin`, `agent-plugin`) in v4 config, preview
+  with `inspect plugin/<name>`, then run `sync`. See
+  [Install a plugin](https://agent-marketplace.io/docs/how-to/install-plugins).
+
+**Done when** the command exits `0`, `agent-marketplace status` (or
+`sync --check`) reports `DRIFT: In sync` with no unexpected `ERRORS`, and you
+have surfaced the installed resources, scope, target harnesses, and any
+`Hook changes`, `UNMET REQUIREMENTS`, `NAME COLLISIONS`, or
+`materialize.codex.trust-review` notices.
+
+## 4. Sync, update, remove, and repair
+
+```bash
+# Reconcile writable locks and harness output
+agent-marketplace sync
+agent-marketplace sync --check          # read-only drift check; exits 1 on drift or error
+agent-marketplace sync --locked         # CI: require fresh locks, forbid config/lock writes
+agent-marketplace sync --offline        # trusted local caches only
+agent-marketplace sync --strict -v      # fail on missing selections or unmet prerequisites
+agent-marketplace sync --prune-stale    # drop non-required selections missing upstream
+
+# Preview then apply upstream updates (--bump advances eligible version-tag refs)
+agent-marketplace update --dry-run [--include-diff] [--scope user|repo|local|all]
+agent-marketplace update [--bump] [--scope user|repo|local|all] [--registry <url>]
+
+# Remove explicit selections or record exclusions for collection/tag/all selections
+agent-marketplace remove <name> [--kind <kind>] [--scope user|repo|local]
+agent-marketplace remove --from <url> [<name>] [--ref <ref>] [--path <path>] [--scope repo|user|local]
+
+# Local diagnostics and Devin/Codex shared-aggregate ownership repair
+agent-marketplace doctor
+agent-marketplace doctor --repair [--yes]
+```
+
+- When a resource is active in both machine and repo scopes, pass `--scope`
+  explicitly on `remove`. Repo/local scope never hides machine resources, and
+  `required: true` org resources cannot be removed.
+- `doctor --repair --yes` adopts byte-identical matches only; orphan removal
+  and conflict replacement always require interactive per-entry confirmation.
+
+## 5. Reading CLI output, statuses, and diagnostics
+
+### `status`
+
+Read-only. Always prints `TARGET HARNESS SET`, `SYNCED RESOURCES`, and `DRIFT`,
+plus other sections when populated. Exits `1` after printing when fatal
+resolution or error-severity materialization diagnostics exist; warnings exit `0`.
+
+| Section | Meaning |
+|---|---|
+| `MANAGED INSTALLATION` | Org config `/etc/agent-marketplace/config.yaml` is active; shows path and validation state. |
+| `TARGET HARNESS SET` | Effective harnesses and owning layer (two rows when repo and user/org lists differ). |
+| `EXACT REGISTRY LOCKS` | Layer, Git origin, ref, commit, and `SNAPSHOT` (`available` or `missing`). |
+| `SYNCED RESOURCES` | Kind, name, harness, layer, collection `VIA`, target path, registry, ref, and cache state. |
+| `PLUGIN REVISIONS` | Locked vs installed revision per target and any `BLOCKING DIAGNOSTIC`. |
+| `MARKETPLACE PINS` | Pin coordinates, `STATE` (`current`, `cached`, `update-available`, `stale`, `missing`, `revoked`, `unavailable`), `CACHE`, and `UPDATE_AVAILABLE`. |
+| `HARNESS TARGETS` | Capabilities and resolved repo/machine roots per target. |
+| `ORPHANED FILES` / `LOCALLY EXCLUDED` | Generated files `sync` would prune / selections excluded by `config.local.yaml`. |
+| `NAME COLLISIONS` / `UNMET REQUIREMENTS` | Cross-source collisions (one winner materializes, except hooks) / advisory `metadata.requires` gaps (warn only unless `sync --strict`). |
+| `DRIFT` | `In sync`, `<N> file(s) to write / remove`, `Unknown (exact registry view incomplete)`, or `Unknown (Marketplace cache evidence missing; run 'agent-marketplace sync')`. |
+| `WARNINGS` / `ERRORS` | Non-fatal warnings with remediation / blocking failures causing exit `1`. |
+
+### `list`, `search`, and `sync`
+
+- **`list`**: `STATUS` is `available`, `enabled`, `required (org)`,
+  `malformed: <reason>`, or a plugin refusal code; appends an out-of-sync count
+  or unknown Marketplace cache line when applicable.
+- **`search --output json`**: returns `{"results": [...], "errors": [...]}`,
+  where `results` is `null` when no matches are found and `errors` is omitted
+  when no endpoint failed (handle `null`/absent fields rather than assuming
+  arrays). Partial endpoint failures warn on stderr and exit `0` when at least
+  one result is returned; exits non-zero when an explicit `--marketplace` target
+  fails (which returns before writing JSON, leaving stdout empty—check the exit
+  code and stderr before parsing stdout) or when any endpoint fails and no
+  results are returned (even if another endpoint succeeded with zero matches).
+- **`sync`**: prints `Installed N  Removed N  Malformed N  Errors N` plus a
+  `Hook changes` listing whenever owned hooks change (always surface it to the
+  user). `sync --check` is silent on exit `0` when in sync and lists planned
+  changes on exit `1`.
+
+### Diagnostic codes and `hint:` lines
+
+Every CLI error starts with a stable dot-separated code (match on the code, not
+prose) followed by a `hint:` line naming the concrete next action.
+
+| Code | Action |
+|---|---|
+| `dependency.recovery-required` | A prior write crashed mid-transaction; read-only commands refuse without replaying. Run plain `agent-marketplace sync` or `lock` to recover. |
+| `v4.api-version-required` / `v4.api-version` / `v4.legacy-key` | Root lacks exact `apiVersion: agent-marketplace/v4` or keeps legacy keys. No `migrate` command ships in this CLI; direct the user to convert with an older released migrator (`v4.1.4`) per [Convert configuration](https://agent-marketplace.io/docs/how-to/migrate-configuration) (or their admin for org config). Never relabel legacy keys as v4. |
+| `lock.stale` / `lock.snapshot-unavailable` | Lock disagrees with config or snapshot is missing; run `sync` or `lock`. |
+| `v4.marketplace-lock-required` / `-mismatch` | Run a writing `sync` or `lock` for writable layers; for an intentionally absent org lock, run online `sync` or `sync --check`. |
+| `hook.remove-unowned` | Removal would leave an unowned active hook; inspect the named native file or run `doctor --repair`. |
+| `config.edit.include-owned` | Selection lives in an `include:` fragment; edit that file directly. |
+| `materialize.codex.trust-review` | Sync edited repo `.codex/hooks.json` or `.codex/config.toml`; tell the user Codex may require trust review. |
+
+## 6. Configuration essentials (`agent-marketplace/v4`)
 
 | Layer | Config | Lock |
 |---|---|---|
-| Organization | `/etc/agent-marketplace/config.yaml` | `/etc/agent-marketplace/lock.yaml` |
+| Organization | `/etc/agent-marketplace/config.yaml` | `/etc/agent-marketplace/lock.yaml` (optional) |
 | User | `~/.agents/config.yaml` | `~/.agents/lock.yaml` |
-| Repository | `<repo>/.agents/config.yaml` | `<repo>/.agents/lock.yaml` |
-| Repository personal | `<repo>/.agents/config.local.yaml` | `<repo>/.agents/lock.local.yaml` |
+| Repository | `<repo>/.agents/config.yaml` | `<repo>/.agents/lock.yaml` (commit both) |
+| Repo personal | `<repo>/.agents/config.local.yaml` | `<repo>/.agents/lock.local.yaml` (gitignored) |
 
-Layers merge organization → user → repository → personal. Repo and personal
-selections target the first non-empty `harnesses:` list in repository, then
-user, then organization. User and organization selections target the user list,
-then the organization list, and use the repository list only when neither sets
-one, so a repository never narrows machine output. Lists are never combined.
-Repo and personal selections install under repo roots; user and organization
-selections install under machine roots. The
-personal file cannot set `harnesses` or allowlists, and the CLI adds it and its
-lock to `.gitignore`. Every layer supports local-file `include:` (one path or a
-list); fragments merge below the including file, and editors refuse to edit a
-selection that lives in a fragment (`config.edit.include-owned`).
-`targets:` is an alias of `harnesses:` at root and group scope (declaring both
-is refused; `targets: []` is valid only in the user file and selects no machine
-targets). Editors preserve the authored spelling: they write `harnesses:` by
-default, keep `targets:` where the file already spells it, and a user-scope
-save of an empty selection writes `targets: []` only when the user file already
-spells `targets:` (otherwise it refuses). Older clients reject `targets:`.
-
-### Sources and resource groups
+- **Target harnesses**: repo/local selections use the first non-empty
+  `harnesses:` in repo → user → org; user/org selections use user → org → repo
+  (never combined; per-group `harnesses:` narrows only). `targets:` is an alias
+  of `harnesses:` (declaring both is refused; `targets: []` is valid only in
+  the user file to select no machine targets).
+- **Strict v4**: every existing root requires exact `apiVersion: agent-marketplace/v4`
+  (included fragments may omit it). Unknown fields, YAML aliases/merge keys, and
+  duplicate keys fail closed (`v4.*`). Relative `directory:` paths resolve from
+  the repo root in `.agents/config*.yaml` and from the declaring file elsewhere.
 
 ```yaml
 apiVersion: agent-marketplace/v4
-harnesses: [claude, cursor, devin, codex]
+harnesses: [claude, codex, factory]
 sources:
-  shared:                        # name is a label local to this file
-    git: https://github.com/example-org/agent-resources.git
-    ref: v1.4.0                  # required for git
+  team:
+    git: git@github.com:example-org/agent-resources.git
+    ref: v1.4.0
     path: resources              # optional subdirectory
-    source_harness: claude       # optional; omit to autodetect
   local:
-    directory: ./agent-resources # read live, never locked
+    directory: ./agent-resources # live, never locked
   company:
     marketplace: https://marketplace.example.com
+  team-plugins:
+    git: https://github.com/example-org/plugins.git
+    ref: v1.0.0
+    format: claude-marketplace
 resources:
-  shared:
-    include: [skill/code-review, command/release, collection/platform-onboarding]
+  team:
+    include: [skill/code-review, command/release, collection/onboarding]
     tags: [platform]
     exclude: [skill/legacy-review]
-    harnesses: [claude]          # narrows targets, never widens
-  local: [skill/scratch]         # plain list = include only
+  local: [skill/scratch]
   company:
-    - shared-agents/skill/review:
+    - shared/skill/review:
         revision: sha256:<64 lowercase hex>
+  team-plugins:
+    include: [plugin/review-kit]
 ```
 
-- A source has exactly one of `git`, `directory`, or `marketplace`. Every
-  `resources` key must name a source declared in the same file or its includes.
-- Git/directory locators are `<kind>/<name>`; Marketplace locators are
-  `<registry-slug>/<kind>/<name>`. Kinds: `skill`, `command`, `subagent`,
-  `hook`, `mcp`, `collection`.
-- Group fields: `include`, `exclude` (`*`, `<kind>/*`, `<kind>/<name>`),
-  `tags`, `all: true`, `required: true` (protects selections from excludes and
-  `remove`, selects nothing itself), `harnesses`.
-- Exclusions apply after inclusions within a file. Required resources are never
-  excluded.
-- Relative `directory:` paths in `.agents/config.yaml`/`config.local.yaml`
-  resolve from the repo root; in other files, from the declaring file.
-- Git and directory resources take their version from the source `ref`; declare
-  a second source for another ref. `revision` is Marketplace-only.
-- Other root fields: `allowed_registries`, `allowed_marketplaces` (regex
-  allowlists), `materialization` (`mode: symlink|file`, per-target `targets`),
-  plus machine-only `backup`, `logging`, `telemetry`.
+## 7. Documentation (`agent-marketplace.io`)
 
-Unknown fields, YAML aliases/merge keys, and duplicate keys are rejected with
-`v4.*` diagnostics; the message names the setting.
+Consult or link these pages when a branch needs deeper detail (append `.md` to
+fetch raw Markdown; check `https://agent-marketplace.io/llms.txt` for all pages):
 
-## Output paths
-
-| Harness | Repo root | Machine root | Skill / command |
-|---|---|---|---|
-| `claude` | `.claude` | `~/.claude` | `skills/<name>/SKILL.md`, `commands/<name>.md` |
-| `factory` | `.factory` | `~/.factory` | `skills/<name>/SKILL.md`, `commands/<name>.md` (always copied) |
-| `cursor` | `.cursor` | `~/.cursor` | `skills/<name>/SKILL.md`, `commands/<name>.md` |
-| `windsurf` | `<repo>` (`.windsurf/…`) | `~/.codeium/windsurf` | `skills/<name>/SKILL.md`, `workflows/` (machine: `global_workflows/`) |
-| `gemini` | `.gemini` | `~/.gemini` | `skills/<name>/SKILL.md`, `commands/<name>.toml` |
-| `devin` | `.devin` | `~/.config/devin` | `skills/<name>/SKILL.md` for both |
-| `codex` | `.agents` + `.codex` | `~/.agents` + `$CODEX_HOME` or `~/.codex` | `.agents/skills/<name>/SKILL.md` for both |
-
-Devin and Codex commands are skill directories whose `SKILL.md` carries
-`x-agent-marketplace-kind: command`. Shared aggregate files hold hooks and MCP
-servers: Claude MCP goes to `<repo>/.mcp.json` or `~/.claude.json`; Gemini uses
-`settings.json`; Devin uses `hooks.v1.json` (machine: `config.json#hooks`) and
-`mcp_config.json`; Codex uses `.codex/hooks.json` and `.codex/config.toml`.
-Windsurf has no subagents. The
-[output paths reference](https://github.com/Adyen/agent-marketplace/blob/main/site/docs/reference/harnesses-and-output-paths.md)
-lists every kind per harness.
-
-Default `symlink` mode links skills, commands, and subagents into
-`~/.cache/agent-marketplace/compiled/<harness>/`; `materialization.mode: file`
-writes regular trees for every harness. Commit config and locks; ignore the
-generated roots you use (for example `.claude/skills/`,
-`.claude/.claude-plugin/`, `.devin/`).
-
-### Shared aggregate ownership
-
-Sync edits shared files entry by entry and keeps handwritten entries, comments,
-and unrelated settings.
-
-- Claude, Factory, Cursor, Windsurf, and Gemini hooks mark entries with
-  `"_managed_by": "agent-marketplace"`.
-- Devin, Codex, and Gemini MCP carry no marker. Ownership lives under
-  `$XDG_STATE_HOME/agent-marketplace` (default `~/.local/state/agent-marketplace`).
-  When that state is missing or corrupt, sync preserves every entry, refuses
-  collisions, and prunes nothing. A raw safety backup (five newest per file) is
-  taken before each mutation, even with backups disabled.
-- Codex repo changes print `materialize.codex.trust-review`; the CLI never
-  edits Codex trust or `.gitignore`. `CODEX_HOME` must be absolute and moves
-  only the `.codex` partition.
-
-## Locks
-
-Each layer's lock records the exact Git commit and inventory for the sources
-that layer declares, plus verified Marketplace revisions. Directory sources are
-never locked. The CLI writes `agent-marketplace-lock/v2` (read by v4.0.9+) and
-reads v1. The organization lock may be absent permanently; only
-`lock --scope organization` writes it. A current lock does not move when the
-branch moves: use `update` or `lock --upgrade`. Never hand-edit a lock.
-
-## Daily commands
-
-```bash
-agent-marketplace list [--kind skill|command|subagent|hook|mcp|collection]
-agent-marketplace list --from <git-or-web-url> [--ref R] [--path P]  # ad hoc, no config write
-agent-marketplace install <name> [--kind K] [--scope user|repo|local]  # default user
-agent-marketplace install <collection>
-agent-marketplace install --tag <tag> [--kind K]       # default user
-agent-marketplace install --all [--kind K] [--registry URL]  # default user
-agent-marketplace install --from <url> [<name>] [--ref R] [--path P]
-agent-marketplace install <marketplace-endpoint>       # registers endpoint (user scope)
-agent-marketplace install alias:registry/kind/name[@sha256:...] [--as local-name]
-agent-marketplace search [query] [--marketplace alias|url|all]
-agent-marketplace remove <name> [--kind K] [--scope repo|user|local]
-agent-marketplace remove --from <url> [<name>] [--ref R] [--path P]
-agent-marketplace sync                 # materialize; reconcile stale writable locks
-agent-marketplace sync --locked        # CI: require fresh locks, write no config/locks
-agent-marketplace sync --check         # exit 1 on lock or output drift; writes nothing
-agent-marketplace sync --offline       # trusted caches only
-agent-marketplace sync --strict -v     # missing/unloadable selections become errors
-agent-marketplace status               # targets, locks, synced resources, drift
-agent-marketplace update [--scope S] [--registry URL]   # advance Git locks, then sync
-agent-marketplace lock [--check|--upgrade] [--scope S]
-agent-marketplace doctor [--repair [--yes]]
-agent-marketplace gc --dry-run         # cache cleanup sees only the current repo
-agent-marketplace adapter list|show|approve|enable|disable|verify|retire
-agent-marketplace resource validate|pack  # validate/pack resource packages (see target-package-authoring)
-agent-marketplace backup create|list|restore --target <harness>
-agent-marketplace deinit               # remove managed artifacts and cache
-```
-
-- `remove` drops an explicit selection, or records an exclusion when a
-  collection, tag, or `all` selected the resource. Required resources cannot
-  be removed. When the same resource is enabled at machine and repo scope, an
-  unscoped `remove` reports the ambiguity; pass `--scope`. An explicit scope
-  never falls back to another, and repo/local scope cannot hide machine
-  resources.
-- `--kind` disambiguates a name used by more than one kind.
-- `update --bump` rewrites eligible refs in v4 `sources:` to newer tags that
-  differ only in the final number, then updates locks and syncs. Refs declared
-  by included fragments are reported and left unchanged.
-- Read-only commands (`sync --check/--locked/--offline`, `lock --check`,
-  `list`, `status`) fail with `dependency.recovery-required` after an
-  interrupted write; a plain `sync` or `lock` completes the recovery.
-
-### `doctor` and `doctor --repair`
-
-`doctor` reports repo detection, config diagnostics, harness roots, unmet
-prerequisites, and Devin CLI compatibility (3000.3 floor; it only recommends
-adding `devin`). `--repair` covers Devin and Codex aggregate ownership: it
-previews exact adoption matches, evidence-backed orphans, and value conflicts.
-`--yes` adopts byte-identical matches only; removing an orphan or replacing a
-conflict always needs an interactive per-entry confirmation. Off a terminal,
-`--repair` without `--yes` only previews.
-
-## Target profiles (desktop app extensions)
-
-For installing, adopting, approving, enabling, verifying, retiring, or
-troubleshooting target-profile packages — such as **Herdr App (`herdr-app`)
-mods, layouts, themes, icons, or shortcuts**, or migrating existing
-`hp.py`/`herdr-plugins` mods and clearing unmanaged collisions — read
-[`references/target-profiles.md`](references/target-profiles.md).
-
-For creating, splitting, validating, or packing new resource packages (or
-authoring a custom `adapter/v1` YAML), use the
-**`target-package-authoring`** skill instead.
-
-## Hosted Marketplaces
-
-Register an endpoint with `install <url>` (adds a `marketplace` source), then
-install by locator. Installation resolves and verifies the exact revision,
-records it in the owning layer's lock, and prompts before accepting security
-findings (`--accept-risk`/`--yes` in automation). A Marketplace group selects
-through explicit `include` only; `tags`, `all`, and group `harnesses` fail at
-run time with `v4.marketplace-runtime-unsupported`. A missing or mismatched lock
-record fails with `v4.marketplace-lock-required`/`-mismatch`; a writing `sync`
-or `lock` records selected Marketplace resources missing from an existing lock
-while keeping existing pins, and read-only modes (`--check`, `--locked`,
-`--offline`, `doctor`) never write. When an organization intentionally deploys
-no acquisition lock, `--locked`, `--offline`, and `lock --check` refuse
-`v4.marketplace-lock-required` with a hint naming an online `agent-marketplace
-sync` or `sync --check`, which verifies the organization's Marketplace
-requests transiently, instead of the administrator.
-
-## Resource prerequisites
-
-Resources declare prerequisites in their own frontmatter
-(`metadata.requires`), never in `.agents/config.yaml`. They are advisory by
-default: a prerequisite is met when a resource of that kind and name is
-selected from any source or layer, unmet prerequisites warn during `install`,
-`sync`, `sync --check`, and `doctor` and appear under `UNMET REQUIREMENTS` in
-`status`, and they never override an exclude or fail `sync --check` — only
-`sync --strict` (including `sync --strict --check`) exits nonzero. Setting
-`requires.expand: true` in a v4 layer opts in to selecting prerequisites
-transitively from already-configured sources; see
-`site/docs/reference/resource-prerequisites.md` for the reference.
-
-## Convert before upgrading
-
-The shipped CLI has no `migrate` command, startup conversion prompt, TUI
-migration modal, or legacy reader/editor. Before replacing an older binary,
-use an **older released migrator** to convert every writable user, repo, and
-personal-local root and verify its entire include tree. Have the externally
-owned organization configuration converted and deployed by its administrator.
-
-Conversion can refuse include trees, unrepresentable legacy input, or exact
-Marketplace pins without verified cache evidence. Resolve refusals before
-upgrading; never advise merely changing the version string, flattening away
-policy, or fabricating evidence. See the
-[pre-upgrade guide](https://github.com/Adyen/agent-marketplace/blob/main/site/docs/how-to/migrate-configuration.md).
-Keep backups and a compatible older binary for rollback. Lock v1 reads/v2
-writes, source-revision compatibility, Marketplace operator
-`agent-marketplace.io/marketplace/v1`, APIs/artifacts, and native harness schemas
-are independent and remain supported.
+| Topic | Documentation |
+|---|---|
+| Setup and CLI flags | [Quick start](https://agent-marketplace.io/docs/quick-start), [CLI reference](https://agent-marketplace.io/docs/reference/cli) |
+| v4 schema, layers, `include:` | [Configuration](https://agent-marketplace.io/docs/reference/configuration), [Layers](https://agent-marketplace.io/docs/reference/configuration-layers) |
+| Per-harness paths and `.gitignore` | [Harnesses & output paths](https://agent-marketplace.io/docs/reference/harnesses-and-output-paths) |
+| Hosted Marketplaces and locators | [Browse](https://agent-marketplace.io/docs/how-to/browse-marketplace-resources), [Install](https://agent-marketplace.io/docs/how-to/install-from-a-marketplace), [Locators](https://agent-marketplace.io/docs/reference/marketplace-resource-locators) |
+| Plugins, delivery, and support matrix | [Install plugins](https://agent-marketplace.io/docs/how-to/install-plugins), [Plugin support](https://agent-marketplace.io/docs/reference/plugin-support) |
+| Adapters and desktop app resources | [Adapters reference](references/target-profiles.md) (and use the `target-package-authoring` skill to author, validate, or pack adapter resources) |
+| Bundles, collections, prerequisites | [Bundles](https://agent-marketplace.io/docs/how-to/install-resource-bundles), [Collections](https://agent-marketplace.io/docs/reference/collections), [Prerequisites](https://agent-marketplace.io/docs/reference/resource-prerequisites) |
+| Drift, diagnostics, revocations, rollbacks | [Drift](https://agent-marketplace.io/docs/how-to/troubleshoot-sync-drift), [Diagnostics](https://agent-marketplace.io/docs/reference/diagnostics), [Revoked](https://agent-marketplace.io/docs/how-to/respond-to-a-revoked-resource), [Updates](https://agent-marketplace.io/docs/how-to/review-and-roll-back-updates) |
+| Shared-file ownership and repair | [Repair ownership](https://agent-marketplace.io/docs/how-to/repair-owned-shared-configuration), [Ownership model](https://agent-marketplace.io/docs/explanation/shared-configuration-ownership) |
+| Lockfiles and CI reproducibility | [Lockfiles](https://agent-marketplace.io/docs/reference/lockfiles), [Reproducibility](https://agent-marketplace.io/docs/how-to/keep-resources-reproducible) |
+| Pre-v4 conversion | [Convert configuration](https://agent-marketplace.io/docs/how-to/migrate-configuration) |
 
 ## Gotchas
 
-- **No selection, no output**: a source without an `include`, `tags`, or `all`
-  selection only contributes to `list`.
-- **No target, no output**: missing `.devin/` or `.codex/` output means the
-  harness is not in the effective list (`status` → `TARGET HARNESS SET`).
-- **Name collisions pick one winner**: same kind and name from different
-  sources resolves by `required`, then layer/file precedence, then
-  alphabetical normalized origin, with a warning. Hooks are the exception: all
-  are installed. A skill and a command may share a name.
-- **Collections cannot add registries**: a member naming another registry needs
-  that registry configured as a source first.
+- **No selection or no target = no output**: a `sources:` entry without a
+  `resources:` selection only appears in `list`; missing output under a harness
+  root usually means that harness is absent from `TARGET HARNESS SET`.
+- **Never hand-edit lockfiles**: let `sync`, `lock`, or `update` write
+  `agent-marketplace-lock/v2`.
+- **Keep `~/.local/state/agent-marketplace`**: durable ownership state for
+  Devin, Codex, and Gemini MCP aggregates (not a cache). Deleting it leaves
+  entries unmanaged; recover with `doctor --repair`.
+- **`gc` sees only the current repo**: run `agent-marketplace gc --dry-run`
+  first so you do not evict snapshots another repo's lock needs.
 - **Private Git sources**: prefer SSH URLs; HTTPS fails when terminal prompts
   are disabled.
-- **`gc` sees only the current repository**: it can delete a cache entry another
-  repo needs; run `--dry-run` first.
-- **Keep `~/.local/state/agent-marketplace`**: it is the ownership authority,
-  not a cache. Deleting it stops sync from pruning what it wrote; use
-  `doctor --repair` to re-adopt.

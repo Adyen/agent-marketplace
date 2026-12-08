@@ -6,17 +6,22 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/compat"
 	ltable "charm.land/lipgloss/v2/table"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
@@ -165,6 +170,41 @@ func keyValueTable(t theme, pairs [][2]string) string {
 		String()
 }
 
+var sha256DigestPattern = regexp.MustCompile(`^sha256:([0-9a-fA-F]{64})$`)
+
+func abbreviateDigest(value string) string {
+	match := sha256DigestPattern.FindStringSubmatch(value)
+	if match == nil {
+		return value
+	}
+	return "sha256:" + match[1][:12] + "…"
+}
+
+func selectionLayerLabels(r row) []string {
+	var layers []string
+	if r.EnabledOrganization {
+		required := r.Artifact.Source == config.Organization && r.Artifact.Required
+		if selection, ok := r.MarketplaceSelections[config.Organization]; ok {
+			required = selection.Entry.Required
+		}
+		if required {
+			layers = append(layers, "organization (required)")
+		} else {
+			layers = append(layers, "organization default (optional)")
+		}
+	}
+	if r.EnabledUser {
+		layers = append(layers, "user")
+	}
+	if r.EnabledProject {
+		layers = append(layers, "project")
+	}
+	if r.EnabledLocal {
+		layers = append(layers, "local")
+	}
+	return layers
+}
+
 func renderDetail(m Model) string {
 	r, ok := m.selectedRow()
 	if !ok {
@@ -177,7 +217,7 @@ func renderDetail(m Model) string {
 		return ""
 	}
 
-	_, detailWidth := paneWidths(m.width)
+	detailWidth := m.descriptionWidth()
 	contentWidth := detailWidth - 1
 	if contentWidth < 1 {
 		return ""
@@ -195,11 +235,14 @@ func renderDetail(m Model) string {
 		b.WriteString("\n")
 	}
 
+	// The stacked summary has half the height, so it lists only identity
+	// and status; full detail and the side-by-side summary keep every field.
+	compact := m.descriptionLayout == descriptionLayoutStacked
 	fields := [][2]string{
-		{"Kind:", r.kindLabel()},
+		{"Kind:", r.KindLabel()},
 		{"Name:", safe(r.Artifact.Name)},
 	}
-	if !r.IsMalformed {
+	if !r.IsMalformed && !compact {
 		if r.Artifact.RegistryURL != "" {
 			fields = append(fields, [2]string{"Registry:", safe(r.Artifact.RegistryURL)})
 		}
@@ -220,29 +263,55 @@ func renderDetail(m Model) string {
 			}
 			fields = append(fields, [2]string{harnessLabel, safe(harnessValue)})
 		}
+		if layers := selectionLayerLabels(r); len(layers) > 0 {
+			fields = append(fields, [2]string{"Source layer:", safe(strings.Join(layers, ", "))})
+		}
+		if collections := r.CollectionNames(); len(collections) > 0 {
+			fields = append(fields, [2]string{"Included via:", safe(strings.Join(collections, ", "))})
+		}
 	}
 	fields = append(fields, [2]string{"Status:", safe(r.StatusText())})
-	if discovery := r.MarketplaceDiscovery; discovery != nil {
+	if discovery := r.MarketplaceDiscovery; discovery != nil && !compact {
 		fields = append(fields,
 			[2]string{"Marketplace:", safe(marketplaceEndpointDisplay(discovery.Endpoint))},
 			[2]string{"Registry:", safe(discovery.Item.RegistrySlug + " (" + discovery.Item.RegistryID + ")")},
-			[2]string{"Revision:", safe(discovery.Item.Revision)},
-			[2]string{"Digest:", safe(discovery.Item.ContentDigest)},
+		)
+		revision := discovery.Item.Revision
+		digest := discovery.Item.ContentDigest
+		if revision != digest {
+			fields = append(fields, [2]string{"Revision:", safe(abbreviateDigest(revision))})
+		}
+		fields = append(fields,
+			[2]string{"Digest:", safe(abbreviateDigest(digest))},
 			[2]string{"Metadata:", "discovery only; verified during install"},
 		)
 	}
-	if r.Artifact.Path != "" {
+	if r.Artifact.Path != "" && !compact {
 		fields = append(fields, [2]string{"Source:", safe(r.Artifact.Path)})
 	}
-	b.WriteString(keyValueTable(m.currentTheme(), fields))
+	table := keyValueTable(m.currentTheme(), fields)
+	toggleable := rowToggleDenial(r) == toggleEligible
+	hintBesideFields := false
+	if compact {
+		hints := "enter - Full View"
+		if toggleable {
+			hints = "space - Toggle\nenter - Full View"
+		}
+		hintColumn := styleDim.Align(lipgloss.Right).Width(lipgloss.Width(hints)).Render(hints)
+		if gap := contentWidth - lipgloss.Width(table) - lipgloss.Width(hintColumn); gap >= 2 {
+			table = lipgloss.JoinHorizontal(lipgloss.Bottom, table, strings.Repeat(" ", gap), hintColumn)
+			hintBesideFields = true
+		}
+	}
+	b.WriteString(table)
 	b.WriteString("\n")
 
 	if len(r.Prerequisites) > 0 {
 		writeLine(styleDetailLabel.Render("Requires:"))
 		for _, req := range r.Prerequisites {
-			line := fmt.Sprintf("  %s %s %q", req.state.marker(), skill.KindLabel(req.kind), safe(req.name))
-			if req.hint != "" {
-				line += " (from " + safe(req.hint) + ")"
+			line := fmt.Sprintf("  %s %s %q", req.State.Marker(), skill.KindLabel(req.Kind), safe(req.Name))
+			if req.Hint != "" {
+				line += " (from " + safe(req.Hint) + ")"
 			}
 			writeLine(value(line))
 		}
@@ -256,26 +325,84 @@ func renderDetail(m Model) string {
 		b.WriteString("\n")
 	}
 
-	if r.Artifact.Description != "" {
-		b.WriteString("\n")
+	if summary := detailSummary(r); summary != "" {
+		if !compact {
+			b.WriteString("\n")
+		}
 		// Word-wrap the description
-		writeLine(value(safe(r.Artifact.Description)))
+		writeLine(value(safe(summary)))
+	}
+	if collection, ok := r.Artifact.Resource.(*ir.Collection); ok {
+		if summary := collectionDetailSummary(collection); summary != "" {
+			if !compact {
+				b.WriteString("\n")
+			}
+			writeLine(summary)
+		}
 	}
 
 	if r.IsMalformed {
-		b.WriteString("\n")
+		if !compact {
+			b.WriteString("\n")
+		}
 		writeLine(styleGlyphBroken.Render("Error: ") + value(safe(r.MalformedMsg)))
 	}
 
-	// Hint line
+	if hintBesideFields {
+		return strings.TrimRight(b.String(), "\n")
+	}
 	b.WriteString("\n")
 	hint := "enter = full view"
-	if rowToggleDenial(r) == toggleEligible {
+	if toggleable {
 		hint = "space = toggle · enter = full view"
 	}
 	b.WriteString(styleDim.Render(hint))
 
 	return b.String()
+}
+
+func detailSummary(r row) string {
+	if r.Artifact.Description != "" {
+		return r.Artifact.Description
+	}
+	server, ok := r.Artifact.Resource.(*ir.McpServer)
+	if !ok || server == nil {
+		return ""
+	}
+	if server.Description != "" {
+		return server.Description
+	}
+	if (server.URL == "") == (server.Command == "") {
+		return ""
+	}
+	if server.URL != "" {
+		endpoint, ok := sanitizedMCPEndpoint(server.URL)
+		if !ok {
+			return ""
+		}
+		return "Remote MCP server: " + endpoint
+	}
+	command := filepath.Base(server.Command)
+	if strings.IndexFunc(server.Command, unicode.IsSpace) >= 0 || strings.HasPrefix(command, "-") || strings.Contains(server.Command, "=") {
+		return ""
+	}
+	if command == "." || command == string(filepath.Separator) {
+		return ""
+	}
+	return "Command: " + command
+}
+
+func sanitizedMCPEndpoint(raw string) (string, bool) {
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Opaque != "" || endpoint.Hostname() == "" || (!strings.EqualFold(endpoint.Scheme, "http") && !strings.EqualFold(endpoint.Scheme, "https")) {
+		return "", false
+	}
+	endpoint.User = nil
+	endpoint.RawQuery = ""
+	endpoint.ForceQuery = false
+	endpoint.Fragment = ""
+	endpoint.RawFragment = ""
+	return endpoint.String(), true
 }
 
 func renderDetailFull(m Model) string {
@@ -289,74 +416,19 @@ func renderDetailFull(m Model) string {
 // Bounds for the full detail view, all documented in
 // docs/tui-product-contract.md:
 //   - maxDetailSourceBytes caps the source read; larger sources are cut and
-//     carry a visible truncation marker.
+//     carry a visible truncation marker (capture lives in internal/session).
 //   - maxDetailLineChars hard-splits unbroken lines before rendering:
 //     glamour's word wrap is superlinear in unbroken-token length (a single
 //     100 KB token renders in ~20 s), so a minified/hostile file would
 //     otherwise pin a renderer goroutine for minutes.
 //   - maxDetailRenderedLines caps the rendered expansion with a marker.
 const (
-	maxDetailSourceBytes    = 256 << 10 // per entry
-	maxDetailCaptureBytes   = 2 << 20   // across one snapshot refresh
-	maxDetailCaptureEntries = 64        // across one snapshot refresh
-	maxDetailLineChars      = 1024
-	maxDetailRenderedLines  = 5000
+	maxDetailLineChars     = 1024
+	maxDetailRenderedLines = 5000
 
 	detailRenderLimitMarker    = "[truncated: rendered output exceeds the line limit]"
 	detailCaptureOmittedMarker = "[content omitted: snapshot detail capture budget exhausted]"
 )
-
-var (
-	detailTruncationMarker       = fmt.Sprintf("[truncated: source exceeds %d KiB; showing the first part only]", maxDetailSourceBytes/1024)
-	detailBudgetTruncationMarker = fmt.Sprintf("[truncated: snapshot detail capture exceeds %d KiB or %d entries]", maxDetailCaptureBytes/1024, maxDetailCaptureEntries)
-)
-
-type detailSourceSnapshot struct {
-	content          string
-	truncationMarker string
-	json             bool
-	omitted          bool
-	err              error
-}
-
-type detailCaptureBudget struct {
-	bytes   int
-	entries int
-}
-
-func captureDetailSource(path string, readTargetWith ...previewTargetRead) *detailSourceSnapshot {
-	return captureDetailSourceLimit(path, maxDetailSourceBytes, detailTruncationMarker, readTargetWith...)
-}
-
-func (b *detailCaptureBudget) capture(path string) *detailSourceSnapshot {
-	if b.entries >= maxDetailCaptureEntries || b.bytes >= maxDetailCaptureBytes {
-		return &detailSourceSnapshot{json: isJSONPath(path), omitted: true}
-	}
-	remaining := maxDetailCaptureBytes - b.bytes
-	limit := min(maxDetailSourceBytes, remaining)
-	marker := detailTruncationMarker
-	if limit < maxDetailSourceBytes {
-		marker = detailBudgetTruncationMarker
-	}
-	snapshot := captureDetailSourceLimit(path, limit, marker)
-	b.entries++
-	b.bytes += len(snapshot.content)
-	return snapshot
-}
-
-func captureDetailSourceLimit(path string, limit int, marker string, readTargetWith ...previewTargetRead) *detailSourceSnapshot {
-	content, truncated, err := readDetailSourceLimit(path, limit, readTargetWith...)
-	if !truncated {
-		marker = ""
-	}
-	return &detailSourceSnapshot{content: content, truncationMarker: marker, json: isJSONPath(path), err: err}
-}
-
-func attachDetailSources(rows []row, byPath map[string]*detailSourceSnapshot) {
-	for i := range rows {
-		rows[i].DetailSource = byPath[rows[i].Artifact.Path]
-	}
-}
 
 // renderDetailFullContent renders the bounded source copy captured while the
 // exact snapshot lease was held at the given word-wrap width. Bundle-backed
@@ -398,7 +470,7 @@ func renderDetailFullContent(t theme, r row, width int) string {
 
 		var bundle strings.Builder
 		for i, source := range sources {
-			content, truncated, readErr := readDetailSource(source.path)
+			content, truncated, readErr := session.ReadDetailSourceLimit(source.path, session.MaxDetailSourceBytes)
 			if i > 0 {
 				bundle.WriteString("\n\n---\n\n")
 			}
@@ -426,7 +498,7 @@ func renderDetailFullContent(t theme, r row, width int) string {
 		content := bundle.String()
 		rendered, err := renderMarkdownAtWidth(content, t.dark, width)
 		if err != nil {
-			if len(sources) == 1 && isJSONPath(sources[0].name) {
+			if len(sources) == 1 && session.IsJSONPath(sources[0].name) {
 				// If glamour fails on the code block, return the pretty-printed
 				// JSON directly — it's still more readable than the minified form.
 				return boundRenderedDetail(strings.TrimPrefix(strings.TrimSuffix(content, "```"), "```json\n"))
@@ -439,19 +511,19 @@ func renderDetailFullContent(t theme, r row, width int) string {
 	if r.DetailSource == nil {
 		return "No content available"
 	}
-	content := r.DetailSource.content
-	if r.DetailSource.omitted {
+	content := r.DetailSource.Content
+	if r.DetailSource.Omitted {
 		return detailCaptureOmittedMarker
 	}
-	if r.DetailSource.err != nil {
-		return "Error reading resource: " + sanitizeTerminalData(r.DetailSource.err.Error(), terminalSingleLine)
+	if r.DetailSource.Err != nil {
+		return "Error reading resource: " + sanitizeTerminalData(r.DetailSource.Err.Error(), terminalSingleLine)
 	}
-	if r.DetailSource.truncationMarker != "" {
-		content += "\n\n> " + r.DetailSource.truncationMarker + "\n"
-		slog.Info("tui detail source truncated", "captured_bytes", len(r.DetailSource.content))
+	if r.DetailSource.TruncationMarker != "" {
+		content += "\n\n> " + r.DetailSource.TruncationMarker + "\n"
+		slog.Info("tui detail source truncated", "captured_bytes", len(r.DetailSource.Content))
 	}
 
-	if r.DetailSource.json {
+	if r.DetailSource.JSON {
 		formatted, fmtErr := formatJSONContent(content)
 		if fmtErr == nil {
 			rendered, renderErr := renderMarkdownAtWidth(formatted, t.dark, width)
@@ -536,7 +608,7 @@ func detailFileName(name string) string {
 func prepareDetailSource(name, content string) string {
 	content = sanitizeMarkdownForTerminal(content)
 	content = splitLongDetailLines(content, maxDetailLineChars)
-	if !isJSONPath(name) {
+	if !session.IsJSONPath(name) {
 		return content
 	}
 	formatted, err := formatJSONContent(content)
@@ -548,34 +620,10 @@ func prepareDetailSource(name, content string) string {
 
 func prepareBundleSource(name, content string) string {
 	prepared := prepareDetailSource(name, content)
-	if name == "SKILL.md" || strings.EqualFold(filepath.Ext(name), ".md") || isJSONPath(name) {
+	if name == "SKILL.md" || strings.EqualFold(filepath.Ext(name), ".md") || session.IsJSONPath(name) {
 		return prepared
 	}
 	return "```text\n" + prepared + "\n```"
-}
-
-// readDetailSource reads a resource source file (SKILL.md inside a directory,
-// or the file itself for non-skill kinds) with a hard byte cap. truncated is
-// true when the file exceeds maxDetailSourceBytes; the returned content is
-// cut at the cap so a hostile or corrupted multi-gigabyte source cannot
-// exhaust TUI memory or render time.
-func readDetailSource(path string) (content string, truncated bool, err error) {
-	return readDetailSourceLimit(path, maxDetailSourceBytes)
-}
-
-func readDetailSourceLimit(path string, limit int, readTargetWith ...previewTargetRead) (content string, truncated bool, err error) {
-	target := path
-	if info, statErr := os.Lstat(path); statErr == nil && info.IsDir() {
-		target = filepath.Join(path, "SKILL.md")
-	}
-	data, err := readPreviewSource(filepath.Dir(target), target, limit, readTargetWith...)
-	if err != nil {
-		return "", false, err
-	}
-	if len(data) > limit {
-		return string(data[:limit]), true, nil
-	}
-	return string(data), false, nil
 }
 
 // splitLongDetailLines hard-splits unbroken lines longer than maxLine at
@@ -637,13 +685,6 @@ func boundRenderedDetail(rendered string) string {
 	return strings.Join(lines, "\n")
 }
 
-// isJSONPath returns true when the file extension suggests JSON content
-// (e.g. hooks.json, mcp.json). This covers hooks and MCP server resources
-// whose source files are fully JSON.
-func isJSONPath(path string) bool {
-	return strings.EqualFold(filepath.Ext(path), ".json")
-}
-
 // renderMarketplaceDetailContent renders the bounded metadata view for
 // Marketplace rows that have no browsable local content: discovery-only
 // results and installed pins whose verified content is unavailable. It shows
@@ -654,7 +695,7 @@ func renderMarketplaceDetailContent(t theme, r row) string {
 	value := textStyle(t).Render
 	var b strings.Builder
 	fields := [][2]string{
-		{"Kind:", r.kindLabel()},
+		{"Kind:", r.KindLabel()},
 		{"Name:", safe(r.Artifact.Name)},
 		{"Status:", safe(r.StatusText())},
 	}
@@ -678,21 +719,42 @@ func renderMarketplaceDetailContent(t theme, r row) string {
 	}
 	b.WriteString(keyValueTable(t, fields))
 	b.WriteString("\n")
-	if r.Artifact.Description != "" {
-		b.WriteString("\n" + value(safe(r.Artifact.Description)) + "\n")
+	if summary := detailSummary(r); summary != "" {
+		b.WriteString("\n" + value(safe(summary)) + "\n")
+	}
+	if collection, ok := r.Artifact.Resource.(*ir.Collection); ok {
+		if summary := collectionDetailSummary(collection); summary != "" {
+			b.WriteString("\n" + value(summary) + "\n")
+		}
 	}
 	b.WriteString("\n")
 	switch {
 	case r.MarketplaceDiscovery == nil:
 		b.WriteString(value("Verified content is not available locally; run sync to restore it."))
 	case r.MarketplaceDiscovery.Item.Availability == mpapi.AvailabilityAvailable:
-		b.WriteString(value("Discovery metadata only — content is verified during install.\nPress space to install this exact revision."))
+		message := "Discovery metadata only — content is verified during install."
+		if _, ok := r.Artifact.Resource.(*ir.Collection); ok {
+			message = "Collection manifest verified."
+		}
+		b.WriteString(value(message + "\nPress space to install this exact revision."))
 	case r.MarketplaceDiscovery.Item.Availability == mpapi.AvailabilityOperatorExposed:
 		b.WriteString(value("Operator-exposed rejection — the assessment remains rejected, but Marketplace policy permits installation.\nPress space to install this exact revision."))
 	default:
 		b.WriteString(value("This Marketplace resource is not currently installable."))
 	}
 	return b.String()
+}
+
+func collectionDetailSummary(collection *ir.Collection) string {
+	members := collectionEntries(collection)
+	if len(members) == 0 {
+		return ""
+	}
+	lines := []string{fmt.Sprintf("Contains (%d):", len(members))}
+	for _, member := range members {
+		lines = append(lines, "  • "+member.Kind.String()+": "+sanitizeTerminalData(member.Name, terminalSingleLine))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // renderBundleEntry renders one selected bundle member. Archive-backed trees
@@ -715,7 +777,17 @@ func renderBundleEntry(ctx context.Context, t theme, tr *bundleTree, relative st
 	if data, ok := tr.virtual[relative]; ok {
 		return renderBundleContent(t.dark, relative, data, len(data) > maxDetailSourceBytes, width)
 	}
-	return renderBundleFile(t.dark, tr.root, relative, width)
+	sourcePath := relative
+	if tr.sourcePrefix != "" {
+		sourcePath = filepath.ToSlash(filepath.Join(filepath.FromSlash(tr.sourcePrefix), filepath.FromSlash(relative)))
+	}
+	content := renderBundleFile(t.dark, tr.root, sourcePath, width)
+	if tr.collection != nil && relative == tr.onlyFile {
+		if summary := collectionDetailSummary(tr.collection); summary != "" {
+			return boundRenderedDetail(summary + "\n\n" + content)
+		}
+	}
+	return content
 }
 
 // renderBundleFile reads exactly one selected bundle file. The relative path

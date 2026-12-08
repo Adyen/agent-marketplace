@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before } from "node:test";
 
-import { defineFixture, locate, step, waitForExit } from "./helpers.js";
+import { defineFixture, findTextRun, locate, step, waitForExit } from "./helpers.js";
 import { runNonTTY } from "./process-helpers.js";
 
 // spec: tui-feedback/clear-search-from-the-palette
@@ -35,8 +35,20 @@ journey.test("filtered command palette actions run sync, fold and clear-search",
   await step("select alpha-skill", () => terminal.write("G"), async () => {
     await locate(terminal, /Name:\s+alpha-skill/).unique().expect();
   });
+  await runAction("description layout", "Toggle description layout", async () => {
+    await locate(terminal, "enter - Full View").expect();
+    const summary = await findTextRun(terminal, /Name:\s+alpha-skill/);
+    assert.ok(summary.y >= 12, "palette confirmation must stack the summary");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.stateDir, "tui.json"), "utf8")).descriptionLayout, "stacked");
+  });
+  await runAction("description layout", "Toggle description layout", async () => {
+    await locate(terminal, "enter = full view").expect();
+    const summary = await findTextRun(terminal, /Name:\s+alpha-skill/);
+    assert.ok(summary.y < 12, "palette confirmation must restore side-by-side");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fixture.stateDir, "tui.json"), "utf8")).descriptionLayout, "side-by-side");
+  });
   await step("open its toggle modal", () => terminal.write(" "), async () => {
-    await locate(terminal, "Local exclude: no").unique().expect();
+    await locate(terminal, /\[p\]\s+toggle project/).unique().expect();
   });
   await step("enable it in the project", () => terminal.write("p"), async () => {
     await locate(terminal, "~ 1 out of sync").unique().expect({ timeout: 30_000 });
@@ -58,7 +70,7 @@ journey.test("filtered command palette actions run sync, fold and clear-search",
   );
   assert.equal(fs.existsSync(alphaSkill), false, "alpha-skill was installed before the palette sync");
 
-  await runAction("sync", "Sync pending changes", async () => {
+  await runAction("sync pending", "Sync pending changes", async () => {
     await locate(terminal, "~ in sync").unique().expect({ timeout: 30_000 });
   });
   assert.equal(fs.readFileSync(alphaSkill, "utf8"), fixture.expectedAlphaSkillContent);

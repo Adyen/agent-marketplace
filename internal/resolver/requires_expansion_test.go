@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -423,6 +424,75 @@ func TestResolveEnabledExpansionExplicitlyExcluded(t *testing.T) {
 	if unmet == nil || unmet.Reason != UnmetReasonExcluded {
 		t.Fatalf("want excluded-reason unmet warning, got %v", errs)
 		return
+	}
+}
+
+// spec: resource-prerequisites/excluded-candidate-has-excluded-reason
+// spec: resource-prerequisites/implied-resources-stay-within-scope-and-effective-targets
+func TestResolveEnabledExpansionExplicitlyExcludedOrganizationSupplier(t *testing.T) {
+	const (
+		orgURL  = "git@example.com:org.git"
+		repoURL = "git@example.com:repo.git"
+	)
+	request := func(name string) *config.V4ResourceRequest {
+		return &config.V4ResourceRequest{Kind: "skill", Name: name}
+	}
+	for _, expand := range []bool{true, false} {
+		for _, excluded := range []bool{true, false} {
+			t.Run(fmt.Sprintf("expand=%v/excluded=%v", expand, excluded), func(t *testing.T) {
+				cfg := &config.Config{
+					Requires: &config.RequiresConfig{Expand: &expand},
+					Registries: []config.RegistryEntry{
+						{URL: orgURL, Ref: "main", Source: config.Organization},
+						{URL: repoURL, Ref: "main", Source: config.RepoCommitted, Skills: ks("parent"), V4Decisions: []config.V4SelectionDecision{{Action: config.V4SelectionExplicit, Request: request("parent")}}},
+					},
+				}
+				if excluded {
+					cfg.Registries = append(cfg.Registries, config.RegistryEntry{
+						URL: orgURL, Ref: "main", Source: config.UserPersonal,
+						Skills:      config.KindSelector{Exclude: []string{"helper"}},
+						V4Decisions: []config.V4SelectionDecision{{Action: config.V4SelectionExclude, Exclusion: "skill/helper"}},
+					})
+				}
+				setCatalogKeys(cfg)
+				catalogs := map[string][]catalog.Entry{
+					ck(orgURL, "main"):  {{Kind: ir.KindSkill, Name: "helper"}},
+					ck(repoURL, "main"): {{Kind: ir.KindSkill, Name: "parent", Resource: requiringSkill("parent", map[string]any{"name": "helper", "registry": orgURL})}},
+				}
+				var preview []ResolvedArtifact
+				resolved, errs := Resolve(cfg, catalogs, nil, WithImpliedPreview(&preview))
+				parentSelected := false
+				for _, resource := range resolved {
+					parentSelected = parentSelected || resource.Name == "parent"
+				}
+				if !parentSelected {
+					t.Fatalf("V4 parent selection missing: resolved=%#v errors=%v", resolved, errs)
+				}
+				var found *UnmetRequirementWarning
+				for _, err := range errs {
+					if errors.As(err, &found) {
+						break
+					}
+				}
+				candidates := resolved
+				if !expand {
+					candidates = preview
+				}
+				hasProjectHelper := false
+				for _, candidate := range candidates {
+					hasProjectHelper = hasProjectHelper || candidate.Name == "helper" && candidate.Source == config.RepoCommitted && candidate.Implied
+				}
+				if excluded && hasProjectHelper {
+					t.Fatalf("excluded organization supplier was admitted: %#v", candidates)
+				}
+				if excluded && (found == nil || found.Reason != UnmetReasonExcluded) {
+					t.Fatalf("unmet = %#v, want typed excluded reason", found)
+				}
+				if !excluded && !hasProjectHelper {
+					t.Fatalf("unexcluded organization supplier did not satisfy project output: %#v", candidates)
+				}
+			})
+		}
 	}
 }
 

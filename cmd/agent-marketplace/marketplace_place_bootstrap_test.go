@@ -12,6 +12,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
@@ -88,7 +89,7 @@ func TestProspectiveMarketplacePlaceLocksRefuseMismatchedProfile(t *testing.T) {
 		t.Fatalf("encode matching candidate lock: %v", err)
 	}
 	matching := []dependencytxn.DesiredFile{{Path: lockPaths.CanonicalLock, Bytes: matchingBytes}}
-	if _, err := validateProspectiveMarketplacePlaceLocks(context.Background(), intent, matching); err != nil {
+	if _, err := lifecycle.ValidateProspectiveMarketplacePlaceLocks(context.Background(), intent, matching); err != nil {
 		t.Fatalf("matching prospective place lock refused: %v", err)
 	}
 
@@ -119,7 +120,7 @@ func TestProspectiveMarketplacePlaceLocksRefuseMismatchedProfile(t *testing.T) {
 				t.Fatalf("encode mismatched candidate lock: %v", err)
 			}
 			mismatched := []dependencytxn.DesiredFile{{Path: lockPaths.CanonicalLock, Bytes: mismatchedBytes}}
-			if _, err := validateProspectiveMarketplacePlaceLocks(context.Background(), intent, mismatched); err == nil ||
+			if _, err := lifecycle.ValidateProspectiveMarketplacePlaceLocks(context.Background(), intent, mismatched); err == nil ||
 				!strings.Contains(err.Error(), "marketplace.profile.revision-mismatch") ||
 				!strings.Contains(err.Error(), "sample") || !strings.Contains(err.Error(), "invented-app") {
 				t.Fatalf("mismatched prospective place lock error = %v", err)

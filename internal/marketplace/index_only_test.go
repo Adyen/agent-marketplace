@@ -48,20 +48,7 @@ func TestIndexOnlyResolverChecksExactCommitAndReingestedDigests(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(skillDir, "docs", "support.txt"), []byte("support material\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q", "--initial-branch=main"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "."}, {"commit", "-q", "-m", "initial"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	cmd := exec.Command("git", "rev-parse", "HEAD")
-	cmd.Dir = repo
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commit := strings.TrimSpace(string(out))
+	commit := commitIndexOnlyTestRepo(t, repo)
 	origin := "file://" + repo
 	registry := store.Registry{ID: "src", Slug: "source", Ref: "main", Origins: []string{origin}, Acquisition: store.AcquisitionIndexOnly, License: "MIT", Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}}
 	built, err := ingest.BuildRegistryRevision(context.Background(), marketplaceconfig.Config{Policy: marketplaceconfig.Policy{HiddenContent: "warn", Limits: marketplaceconfig.Limits{IngestionDuration: marketplaceconfig.Duration(2 * time.Minute)}}}, "mp", registry, repo, commit)
@@ -79,20 +66,7 @@ func TestIndexOnlyResolverChecksExactCommitAndReingestedDigests(t *testing.T) {
 		t.Fatalf("reference revision is incomplete: %#v / %q", revision, built.ManifestDigest)
 	}
 	revision.Revocation = &store.Revocation{Kind: store.RevocationRevision, TargetID: string(revision.ContentDigest), Reason: "test revocation"}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/.well-known/agent-marketplace.json", func(w http.ResponseWriter, _ *http.Request) { writeTestWellKnown(w, "mp") })
-	mux.HandleFunc("/api/v1/registries/", func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.Contains(r.URL.Path, "/occurrences/"):
-			_ = json.NewEncoder(w).Encode(api.ExactRegistryOccurrence{RegistryID: "src", Ref: "main", Roots: registry.Roots, Commit: commit, RegistryRevisionManifestDigest: built.ManifestDigest, Acquisition: store.AcquisitionIndexOnly, AcquisitionOrigin: origin, OccurredAt: revisionTime()})
-		default:
-			_ = json.NewEncoder(w).Encode(api.PublicRegistry{ID: "src", Slug: "source", Origins: []string{origin}, Ref: "main", Roots: []store.RegistryRoot{{Path: ".wrong", SourceHarness: "factory"}}, Acquisition: store.AcquisitionIndexOnly, Listed: true})
-		}
-	})
-	mux.HandleFunc("/api/v1/resources/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(revision) })
-	mux.HandleFunc("/api/v1/manifests/", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(built.ManifestPayload) })
-	server := httptest.NewServer(mux)
-	defer server.Close()
+	server := serveIndexOnlyTestRegistry(t, registry, commit, built, revision)
 	pin := config.MarketplaceResourcePin{RegistryID: "src", Kind: "skill", Name: "review", Revision: string(revision.ContentDigest), Digest: string(revision.ContentDigest), Acquisition: config.MarketplaceAcquisitionIndexOnly, RegistryCommit: commit, RegistryManifestDigest: string(built.ManifestDigest)}
 	cfg := &config.Config{Marketplaces: []config.MarketplaceEntry{{URL: server.URL, InstanceID: "mp", Resources: []config.MarketplaceResourcePin{pin}}}}
 	r := &Resolver{Cache: NewCache(t.TempDir())}
@@ -151,6 +125,95 @@ func TestIndexOnlyResolverChecksExactCommitAndReingestedDigests(t *testing.T) {
 	if _, errs := r.ResolveWithPolicy(context.Background(), badManifestCfg, []hcc.Target{hcc.TargetFactory}, resolver.MarketplaceResolveModeRefresh, policy); len(errs) == 0 || !strings.Contains(errs[0].Error(), "manifest") {
 		t.Fatalf("registry manifest mismatch errors = %v", errs)
 	}
+}
+
+func TestIndexOnlyResolverPreservesExplicitEmptyMCPDescriptionDigest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agents", "mcp.json"), []byte(`{"mcpServers":{"docs":{"command":"node","description":""}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit := commitIndexOnlyTestRepo(t, repo)
+	origin := "file://" + repo
+	registry := store.Registry{ID: "src", Slug: "source", Ref: "main", Origins: []string{origin}, Acquisition: store.AcquisitionIndexOnly, License: "MIT", Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}}
+	built, err := ingest.BuildRegistryRevision(context.Background(), marketplaceconfig.Config{Policy: marketplaceconfig.Policy{HiddenContent: "warn", Limits: marketplaceconfig.Limits{IngestionDuration: marketplaceconfig.Duration(2 * time.Minute)}}}, "mp", registry, repo, commit)
+	if err != nil {
+		t.Fatalf("build reference revision: %v", err)
+	}
+	var revision store.AssessedResourceRevision
+	for _, candidate := range built.Resources {
+		if candidate.Coordinate.Kind == "mcpserver" && candidate.Coordinate.Name == "docs" {
+			revision = assessedRevisionOccurrence(candidate, commit, string(built.ManifestDigest))
+			break
+		}
+	}
+	if revision.ContentDigest == "" {
+		t.Fatalf("reference MCP revision is incomplete: %#v", revision)
+	}
+	legacy := ir.NewMcpServer("docs", "node", nil, nil, map[string]any{"description": ""}, ir.SourceRef{File: "mcp.json"})
+	legacyArtifact, err := hccartifact.FromIR(legacy)
+	if err != nil {
+		t.Fatalf("FromIR legacy explicit empty description: %v", err)
+	}
+	if revision.ContentDigest != store.RevisionDigest(legacyArtifact.Manifest.ContentDigest) {
+		t.Fatalf("explicit empty MCP description digest = %s, want pre-change digest %s", revision.ContentDigest, legacyArtifact.Manifest.ContentDigest)
+	}
+	server := serveIndexOnlyTestRegistry(t, registry, commit, built, revision)
+	pin := config.MarketplaceResourcePin{RegistryID: "src", Kind: "mcpserver", Name: "docs", Revision: string(revision.ContentDigest), Digest: string(revision.ContentDigest), Acquisition: config.MarketplaceAcquisitionIndexOnly, RegistryCommit: commit, RegistryManifestDigest: string(built.ManifestDigest)}
+	cfg := &config.Config{Marketplaces: []config.MarketplaceEntry{{URL: server.URL, InstanceID: "mp", Resources: []config.MarketplaceResourcePin{pin}}}}
+	r := &Resolver{Cache: NewCache(t.TempDir())}
+	resolved, errs := r.Resolve(context.Background(), cfg, []hcc.Target{hcc.TargetFactory}, resolver.MarketplaceResolveModeRefresh)
+	if len(errs) != 0 || len(resolved) != 1 {
+		t.Fatalf("index-only MCP resolve = %d artifacts, errors %v", len(resolved), errs)
+	}
+	mcp, ok := resolved[0].Resource.(*ir.McpServer)
+	if !ok || mcp.Description != "" || !mcp.DescriptionSet {
+		t.Fatalf("reconstructed MCP description = %#v", resolved[0].Resource)
+	}
+	if _, retained := mcp.Extra["description"]; retained {
+		t.Fatal("reconstructed MCP description remained an untyped extra")
+	}
+}
+
+func commitIndexOnlyTestRepo(t *testing.T, repo string) string {
+	t.Helper()
+	for _, args := range [][]string{{"init", "-q", "--initial-branch=main"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "."}, {"commit", "-q", "-m", "initial"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	cmd := exec.Command("git", "rev-parse", "HEAD")
+	cmd.Dir = repo
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func serveIndexOnlyTestRegistry(t *testing.T, registry store.Registry, commit string, built ingest.Revision, revision store.AssessedResourceRevision) *httptest.Server {
+	t.Helper()
+	origin := registry.Origins[0]
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/agent-marketplace.json", func(w http.ResponseWriter, _ *http.Request) { writeTestWellKnown(w, "mp") })
+	mux.HandleFunc("/api/v1/registries/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/occurrences/"):
+			_ = json.NewEncoder(w).Encode(api.ExactRegistryOccurrence{RegistryID: "src", Ref: "main", Roots: registry.Roots, Commit: commit, RegistryRevisionManifestDigest: built.ManifestDigest, Acquisition: store.AcquisitionIndexOnly, AcquisitionOrigin: origin, OccurredAt: revisionTime()})
+		default:
+			_ = json.NewEncoder(w).Encode(api.PublicRegistry{ID: "src", Slug: "source", Origins: []string{origin}, Ref: "main", Roots: []store.RegistryRoot{{Path: ".wrong", SourceHarness: "factory"}}, Acquisition: store.AcquisitionIndexOnly, Listed: true})
+		}
+	})
+	mux.HandleFunc("/api/v1/resources/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(revision) })
+	mux.HandleFunc("/api/v1/manifests/", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(built.ManifestPayload) })
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
 }
 
 // spec: hook-resources/every-harness-target-receives-hooks-in-its-native-file

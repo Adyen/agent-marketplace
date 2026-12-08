@@ -20,23 +20,25 @@ import (
 type paletteActionID string
 
 const (
-	actionSearch        paletteActionID = "search"
-	actionClearSearch   paletteActionID = "clear-search"
-	actionDetail        paletteActionID = "detail"
-	actionToggle        paletteActionID = "toggle"
-	actionToggleSection paletteActionID = "toggle-section"
-	actionViewSettings  paletteActionID = "view-settings"
-	actionReload        paletteActionID = "reload"
-	actionSync          paletteActionID = "sync"
-	actionUpdate        paletteActionID = "update"
-	actionHarness       paletteActionID = "harness"
-	actionEditConfig    paletteActionID = "edit-config"
-	actionHelp          paletteActionID = "help"
-	actionDiagnostics   paletteActionID = "diagnostics"
-	actionFoldToggle    paletteActionID = "fold-toggle"
-	actionFoldAll       paletteActionID = "fold-all"
-	actionExpandAll     paletteActionID = "expand-all"
-	actionQuit          paletteActionID = "quit"
+	actionSearch                  paletteActionID = "search"
+	actionClearSearch             paletteActionID = "clear-search"
+	actionDetail                  paletteActionID = "detail"
+	actionToggle                  paletteActionID = "toggle"
+	actionToggleSection           paletteActionID = "toggle-section"
+	actionViewSettings            paletteActionID = "view-settings"
+	actionToggleDescriptionLayout paletteActionID = "toggle-description-layout"
+	actionReload                  paletteActionID = "reload"
+	actionSync                    paletteActionID = "sync"
+	actionUpdate                  paletteActionID = "update"
+	actionHarness                 paletteActionID = "harness"
+	actionEditConfig              paletteActionID = "edit-config"
+	actionHelp                    paletteActionID = "help"
+	actionDiagnostics             paletteActionID = "diagnostics"
+	actionActivityLog             paletteActionID = "activity-log"
+	actionFoldToggle              paletteActionID = "fold-toggle"
+	actionFoldAll                 paletteActionID = "fold-all"
+	actionExpandAll               paletteActionID = "expand-all"
+	actionQuit                    paletteActionID = "quit"
 )
 
 // paletteAction pairs a stable identity with the label the fuzzy matcher
@@ -60,6 +62,7 @@ func paletteActions() []paletteAction {
 		{actionToggle, "Toggle resource", "space"},
 		{actionToggleSection, "Toggle all in section", "space"},
 		{actionViewSettings, "View settings (grouping)", "v"},
+		{actionToggleDescriptionLayout, "Toggle description layout", "d"},
 		{actionReload, "Reload from disk", "r"},
 		{actionSync, "Sync pending changes", "s"},
 		{actionUpdate, "Update caches", "u"},
@@ -67,6 +70,7 @@ func paletteActions() []paletteAction {
 		{actionEditConfig, "Edit config", "E"},
 		{actionHelp, "Help", "?"},
 		{actionDiagnostics, "View errors and diagnostics", "e"},
+		{actionActivityLog, "Activity / Sync Log", "N"},
 		{actionFoldToggle, "Toggle current fold", "za"},
 		{actionFoldAll, "Collapse all folds", "zM"},
 		{actionExpandAll, "Expand all folds", "zR"},
@@ -252,10 +256,7 @@ const paletteVisibleRows = 8
 // paletteTop is the row the palette layer hangs from: below the header and
 // the search row when a filter is applied.
 func (m Model) paletteTop() int {
-	if m.searchRowVisible() {
-		return 2
-	}
-	return 1
+	return m.screenLayout().listTop()
 }
 
 // paletteVisibleLimit bounds the visible action window to the terminal: the

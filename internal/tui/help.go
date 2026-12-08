@@ -2,11 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 	"github.com/Adyen/agent-marketplace/internal/hookreview"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/cellbuf"
 )
 
@@ -54,7 +56,9 @@ func renderHelp(m Model) string {
 
 func renderErrors(m Model) string {
 	discoveryErrs := m.marketplaceDiscoveryErrors()
-	if len(m.errs) == 0 && len(m.warnings) == 0 && len(discoveryErrs) == 0 && len(m.hookChanges) == 0 {
+	truncatedSearches, _, _ := m.marketplaceSearchTruncationCounts()
+	if len(m.errs) == 0 && len(m.warnings) == 0 && len(discoveryErrs) == 0 &&
+		truncatedSearches == 0 && len(m.hookChanges) == 0 {
 		return styleGlyphSynced.Render("No errors")
 	}
 
@@ -115,8 +119,27 @@ func renderErrors(m Model) string {
 		}
 	}
 
-	if len(m.warnings) > 0 {
+	if truncatedSearches > 0 {
 		if len(m.errs) > 0 || len(discoveryErrs) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(styleSectionHeader.Render(fmt.Sprintf("Marketplace search truncated (%d)", truncatedSearches)))
+		b.WriteString("\n\n")
+		for _, outcome := range m.discoveryOutcomes {
+			if !marketplaceSearchTruncated(outcome) {
+				continue
+			}
+			writeDiagnostic(
+				textStyle(m.currentTheme()),
+				"• ",
+				fmt.Sprintf("%s: showing %d of %d matches", marketplaceEndpointDisplay(outcome.Endpoint), len(outcome.Items), outcome.Total),
+			)
+			writeDiagnostic(styleDim, "  → ", "Refine your search query to narrow results.")
+		}
+	}
+
+	if len(m.warnings) > 0 {
+		if len(m.errs) > 0 || len(discoveryErrs) > 0 || truncatedSearches > 0 {
 			b.WriteString("\n")
 		}
 		b.WriteString(styleWarningTitle.Render(fmt.Sprintf("Warnings (%d)", len(m.warnings))))
@@ -137,11 +160,65 @@ func renderErrors(m Model) string {
 func renderConfirm(m Model) string {
 	t := m.currentTheme()
 	m.ensureSyncQuitForm()
-	body := []string{sanitizeTerminalData(m.confirmMsg, terminalSingleLine)}
+	message := sanitizeTerminalData(m.confirmMsg, terminalSingleLine)
+	form := ""
 	if m.syncQuitForm != nil {
-		body = append(body, "", m.syncQuitForm.View())
+		form = m.syncQuitForm.View()
+	}
+	body := []string{message}
+	body = append(body, boundedConfirmSyncChanges(m, message, form)...)
+	if form != "" {
+		body = append(body, "", form)
 	}
 	return modalFrame(m, t.warn, warnBoldStyle(t).Render("Confirm"), body, []footerHint{
 		{"y", "sync+quit"}, {"n", "quit"}, {"esc", "cancel"},
 	})
+}
+
+func boundedConfirmSyncChanges(m Model, message, form string) []string {
+	type change struct {
+		name   string
+		remove bool
+	}
+	changes := make([]change, 0, m.driftReport.SyncableCount())
+	for _, item := range m.driftReport.Missing {
+		changes = append(changes, change{name: item.Name})
+	}
+	for _, item := range m.driftReport.Orphaned {
+		changes = append(changes, change{name: item.Name, remove: true})
+	}
+	sort.Slice(changes, func(i, j int) bool {
+		if changes[i].name != changes[j].name {
+			return changes[i].name < changes[j].name
+		}
+		return !changes[i].remove && changes[j].remove
+	})
+	lines := make([]string, 0, len(changes))
+	for _, item := range changes {
+		action := "+ install "
+		if item.remove {
+			action = "- remove "
+		}
+		name := strings.Replace(item.name, "\x00", "/", 1)
+		lines = append(lines, ansi.Truncate(action+sanitizeTerminalData(name, terminalSingleLine), modalInnerWidth(m), "…"))
+	}
+	if len(lines) == 0 || m.height <= 0 {
+		return lines
+	}
+	inner := modalInnerWidth(m)
+	maxBody := max(1, m.height-modalFrameRows)
+	fixedRows := 1 +
+		len(strings.Split(ansi.Wrap(message, inner, ""), "\n")) +
+		1 +
+		len(strings.Split(ansi.Wrap(form, inner, ""), "\n"))
+	slots := max(0, maxBody-fixedRows)
+	if len(lines) <= slots {
+		return lines
+	}
+	if slots == 0 {
+		return nil
+	}
+	visible := slots - 1
+	bounded := append([]string(nil), lines[:visible]...)
+	return append(bounded, fmt.Sprintf("+ %d more", len(lines)-visible))
 }

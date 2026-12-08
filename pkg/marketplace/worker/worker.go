@@ -18,6 +18,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/redact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/ingest"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/job"
@@ -32,6 +33,7 @@ type Deps struct {
 	Marketplace   store.Marketplace
 	MetadataStore store.MetadataStore
 	BlobStore     store.BlobStore
+	SkillSpector  advisory.SkillSpector
 	Metrics       *Metrics
 	ReindexActor  store.ManagedActor
 	ResolveRef    func(context.Context, string, string, acquire.Credentials, time.Duration) (string, error)
@@ -111,7 +113,7 @@ func refreshConfigured(ctx context.Context, deps Deps, registry store.Registry, 
 	}
 	defer func() { _ = res.Release() }()
 
-	rev, err := ingest.BuildRegistryRevision(ctx, deps.Config, deps.Marketplace.ID, merged, res.Dir, res.Commit)
+	rev, err := ingest.BuildRegistryRevisionWithAdvisory(ctx, deps.Config, deps.Marketplace.ID, merged, res.Dir, res.Commit, deps.SkillSpector)
 	if err != nil {
 		return recordRefreshFailure(ctx, deps.MetadataStore, merged.ID, err)
 	}
@@ -386,6 +388,9 @@ func (o *observer) applyRuntimeConfiguration(ctx context.Context, candidate conf
 		return fmt.Errorf("apply runtime registry configuration: %w", err)
 	}
 	if o.deps.Metrics != nil {
+		for _, id := range classification.Added {
+			o.deps.Metrics.trackRegistry(store.RegistryID(id), false)
+		}
 		for _, id := range classification.Removed {
 			o.deps.Metrics.RemoveRegistry(id)
 		}
@@ -421,6 +426,7 @@ func initializeObservationState(ctx context.Context, deps Deps, cfg config.Confi
 		if err := ensureObservationRecord(ctx, deps.MetadataStore, store.RegistryID(src.ID)); err != nil {
 			return fmt.Errorf("initialize observation for registry %q: %w", src.ID, err)
 		}
+		deps.Metrics.trackRegistry(store.RegistryID(src.ID), false)
 	}
 	return nil
 }
@@ -660,6 +666,7 @@ func workerLoop(ctx context.Context, deps Deps, workerIndex int) {
 func processRefreshJob(ctx context.Context, deps Deps, j job.Job, workerID string) error {
 	started := time.Now()
 	registryID := "unknown"
+	var metricRegistryID store.RegistryID
 	trigger := "unknown"
 	outcome := ""
 	var indexedAt time.Time
@@ -678,6 +685,7 @@ func processRefreshJob(ctx context.Context, deps Deps, j job.Job, workerID strin
 		duration := time.Since(started)
 		if deps.Metrics != nil {
 			deps.Metrics.RecordRefresh(trigger, outcome, duration)
+			deps.Metrics.RecordRefreshOutcome(metricRegistryID, outcome)
 			if outcome == "succeeded" {
 				deps.Metrics.RecordSuccessfulIndex(store.RegistryID(registryID), indexedAt)
 			}
@@ -698,12 +706,18 @@ func processRefreshJob(ctx context.Context, deps Deps, j job.Job, workerID strin
 	trigger = payload.Trigger
 	deps.Config = runtimeSnapshot(deps, deps.Config).Config
 	if deps.Config.Management.Mode != "database" {
+		src, configured := registryByID(deps.Config, payload.RegistryID)
+		if configured {
+			metricRegistryID = store.RegistryID(payload.RegistryID)
+		}
 		observation, err := deps.MetadataStore.GetRegistryObservation(ctx, store.RegistryID(payload.RegistryID))
 		if err != nil {
 			fail()
 			return fmt.Errorf("load desired generation for registry %q: %w", payload.RegistryID, err)
 		}
-		src, configured := registryByID(deps.Config, payload.RegistryID)
+		if configured && deps.Metrics != nil {
+			deps.Metrics.RecordSuccessfulIndex(metricRegistryID, observation.LastSuccessfulIndexAt)
+		}
 		if payload.Generation == "" && configured {
 			payload.Generation, err = config.IndexingGeneration(deps.Config, src)
 			if err != nil {

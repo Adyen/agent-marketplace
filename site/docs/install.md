@@ -2,13 +2,26 @@
 
 The [quick start](./quick-start.md) installs `agent-marketplace` with the install script. This page covers other ways to install it.
 
-`agent-marketplace` is one program file with no other runtime dependencies. It runs on macOS and Linux, on Intel (`amd64`) and ARM (`arm64`) processors. There is no Windows build.
+`agent-marketplace` is one program file with no other runtime dependencies. Official downloads support macOS and Linux, on Intel (`amd64`) and ARM (`arm64`) processors; no Windows CLI or GUI download is published. Native Windows source testing covers only a limited contributor slice, not a supported build; see the [Windows contributor guide](https://github.com/Adyen/agent-marketplace/blob/main/docs/windows-contributors.md).
 
 Pick a method below, then [check that it works](#verify). You also need [Git](./glossary.md#git) to install resources from Git registries. Run `git --version` to check.
 
 ::: tip Upgrading an existing installation
 `agent-marketplace` refuses to load a root configuration file that doesn't declare `apiVersion: agent-marketplace/v4` (included fragments may omit it): commands exit with an error and the TUI shows it, naming the file. [Convert configuration before upgrading](./how-to/migrate-configuration.md) explains how to fix it.
 :::
+
+## Desktop app
+
+Download the desktop app from the [latest release](https://github.com/Adyen/agent-marketplace/releases/latest).
+
+- **macOS 12 or newer:** choose `agent-marketplace-gui-<tag>-macos-universal.dmg`. It works on Apple silicon and Intel Macs. Open the disk image and drag the app to Applications.
+- **Linux:** choose the `.rpm` or `.deb` for your computer's `amd64` or `arm64` processor. Supported systems include Fedora, Ubuntu 22.04 or 24.04, Debian 12, and other distributions with WebKitGTK 4.1 and GTK 3. RHEL 9 is not supported.
+
+The macOS app is ad-hoc signed. The first time you open it, right-click the app and choose **Open**. If macOS blocks it again, go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+When an update is available, click **Update** in the app. On macOS, the app downloads and verifies the update, replaces itself in place, and opens the new version. On Linux, it downloads and verifies the package, then opens it in your software installer. Restart the app after installing. Updates never download in the background.
+
+The GUI uses the shared `update_check.enabled` setting. Set it to `false`, set `AGENT_MARKETPLACE_NO_UPDATE_CHECK` to a non-empty value, or run with a non-empty `CI` value to turn off release checks.
 
 ## From GitHub Releases
 
@@ -84,7 +97,15 @@ With Go 1.27.4 or newer, you can install the newest code from the main branch:
 go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@latest
 ```
 
-This builds the latest commit on `main`, which may be newer than the latest release. Go can't select `v4.x.x` release tags for this module, so `@latest` never means a release. To install a release, build it from source (next section).
+This builds the latest commit on `main`, which may be newer than the latest release. Go can't select release tags for this module, so `@latest` never means a release. To install a release, either pin its commit with `go install` (below) or build it from source (next section).
+
+To pin a specific release with `go install`, pass the commit of the release tag instead. For example, `v5.1.1` is commit `216362b4ef53`:
+
+```bash
+go install github.com/Adyen/agent-marketplace/cmd/agent-marketplace@216362b4ef53
+```
+
+A build installed this way reports the pseudo-version (`v0.0.0-20261109125335-216362b4ef53`), not the release tag.
 
 Go puts the program in `$(go env GOBIN)` if set, otherwise `$(go env GOPATH)/bin` (usually `~/go/bin`). Add that folder to your `PATH` if it isn't there, as in option B. If Go reports a `404` or an authentication error during download, run `export GOPRIVATE="${GOPRIVATE:+$GOPRIVATE,}github.com/Adyen/agent-marketplace"` and try again. Go then downloads directly from GitHub with your Git credentials.
 

@@ -1044,6 +1044,31 @@ test.describe('Marketplace browser discovery', () => {
     expect(exact?.headers()['content-type']).toContain('text/html')
   })
 
+  // spec: marketplace-web-ui/long-relationship-lists-remain-complete-and-reachable
+  test('long prerequisite relationships remain complete and reachable', async ({ page }) => {
+    await page.goto('/r/team-tools/skill/long-relations')
+    const requires = page.getByTestId('requires-section')
+    const dependents = page.getByTestId('required-by-section')
+    await expect(page.getByRole('heading', { name: 'long-relations', exact: true })).toBeVisible()
+    await expect(page.getByTestId('requires-note')).toContainText('Requires 257 resources.')
+    await expect(requires.locator('li')).toHaveCount(256)
+    await expect(dependents.locator('li')).toHaveCount(256)
+    await expect(requires).toContainText('Showing 1-256 of 257')
+    await expect(dependents).toContainText('Showing 1-256 of 257')
+
+    await requires.getByRole('button', { name: 'Next prerequisites' }).click()
+    await expect(requires.locator('li')).toHaveCount(1)
+    await expect(requires).toContainText('Showing 257-257 of 257')
+    await expect(requires.getByRole('link', { name: 'required-256' })).toHaveAttribute('href', '/r/team-tools/skill/required-256')
+    await expect(dependents.locator('li')).toHaveCount(256)
+
+    await dependents.getByRole('button', { name: 'Next dependents' }).click()
+    await expect(dependents.locator('li')).toHaveCount(1)
+    await expect(dependents).toContainText('Showing 257-257 of 257')
+    await expect(dependents.getByRole('link', { name: 'dependent-256' })).toHaveAttribute('href', '/r/team-tools/skill/dependent-256')
+    await expect(requires.locator('li')).toHaveCount(1)
+  })
+
   test('follows an exact resource link and exposes the same install pin', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: appURL })
     const previousDigest = `sha256:${'9'.repeat(64)}`
@@ -1084,10 +1109,12 @@ test.describe('Marketplace browser discovery', () => {
     await expect(page.getByRole('button', { name: /Copy detail URL/ })).toHaveCount(0)
 
     await page.getByRole('tab', { name: 'Security', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Automated scan', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Marketplace analyzer', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'SkillSpector', exact: true })).toBeVisible()
+    await expect(page.getByText('Partial coverage', { exact: true })).toBeVisible()
     await expect(page.getByText('Scanned Jan 2, 2026', { exact: true })).toBeVisible()
     await page.getByText('Analyzer and assessment parameters', { exact: true }).click()
-    await expect(page.getByText('e2e-analyzer-2', { exact: true })).toBeVisible()
+    await expect(page.getByText('Version: e2e-analyzer-2', { exact: true })).toBeVisible()
     await expect(page.getByText(`${'6'.repeat(12)}…`, { exact: true })).toBeVisible()
     const copyAssessment = page.getByRole('button', { name: 'Copy Assessment digest', exact: true })
     await copyAssessment.click()

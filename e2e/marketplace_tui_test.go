@@ -87,18 +87,9 @@ func TestMarketplaceTUIDiscoversAndInstallsExactPin(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	waitForMarketplaceTUI(t, &output, func(value string) bool { return strings.Contains(value, "use installation scopes") })
+	waitForMarketplaceTUI(t, &output, func(value string) bool { return strings.Contains(value, "toggle project") })
 	if _, err := terminal.Write([]byte("p")); err != nil {
 		t.Fatal(err)
-	}
-	waitForMarketplaceTUI(t, &output, func(value string) bool {
-		return (consumer.CheckFileContains("/workspace/.agents/config.yaml", "behavior-source/skill/skill-one") &&
-			consumer.CheckFileContains("/workspace/.agents/lock.yaml", digest)) || strings.Contains(value, "Install this exact verified revision?")
-	})
-	if strings.Contains(output.String(), "Install this exact verified revision?") {
-		if _, err := terminal.Write([]byte("y")); err != nil {
-			t.Fatal(err)
-		}
 	}
 	waitForMarketplaceTUI(t, &output, func(value string) bool {
 		return consumer.CheckFileContains("/workspace/.agents/config.yaml", "behavior-source/skill/skill-one") &&
@@ -160,7 +151,7 @@ func TestMarketplaceTUIToggleCopiesExactPinToLocalScope(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	waitForMarketplaceTUI(t, &output, func(value string) bool {
-		return strings.Contains(value, "\"skill-one\"") && strings.Contains(value, "use installation scopes")
+		return strings.Contains(value, "\"skill-one\"") && strings.Contains(value, "toggle local installation")
 	})
 	waitForMarketplaceTUI(t, &output, func(value string) bool {
 		return strings.Contains(value, "P   skill ") && strings.Contains(value, "/skill-one")

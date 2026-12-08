@@ -16,7 +16,10 @@ export interface FixtureOptions {
   marketplaceAcquisitionGate?: () => Promise<void>;
   directorySource?: boolean;
   pluginSource?: boolean;
+  mcpDetail?: boolean;
   overflowStatus?: boolean;
+  overflowCount?: number;
+  overflowSupportingFiles?: boolean;
   neutralConfiguredSkill?: boolean;
   // Installs a v4 organization layer at <root>/etc/agent-marketplace that
   // declares one exact Marketplace skill:
@@ -25,7 +28,10 @@ export interface FixtureOptions {
   //    The initial fixture sync is skipped to keep the TUI's first load cold.
   //  - "published-lock" publishes the same exact lock alongside the config.
   organization?: OrganizationFixtureMode;
+  marketplaceCollectionInspection?: boolean;
+  optionalOrganization?: boolean;
   userMarketplaceDrift?: boolean;
+  userMarketplaceRemoved?: boolean;
   // The stub serves placeholder archives that do not hash to their digest.
   mismatchedPlaceholderArchive?: boolean;
   // Leaves ~/.agents/config.yaml absent and skips the fixture sync so the TUI
@@ -42,6 +48,7 @@ export interface FixtureOptions {
   // Seeds the Git registry with collection "starter", whose only member is
   // alpha-skill.
   collection?: boolean;
+  transparentCollection?: boolean;
   // Seeds the Git registry with hostile-skill, whose description and body
   // carry terminal control bytes, and a skill folder whose name carries an
   // erase-display sequence, which makes it malformed.
@@ -91,6 +98,8 @@ export interface Fixture {
   marketplaceReleaseBrowsePages?: () => void;
   marketplaceDelayNextAcquisition?: (ms: number) => void;
   marketplaceDelayedAcquisitionCount?: () => number;
+  removeMarketplaceLatest?: () => void;
+  removeMarketplaceExactRevision?: () => void;
   // Commits a file change to the Git registry and pushes it, moving the ref
   // past the commit the repository lock pins. Null content removes the path.
   pushRegistryChange(relativePath: string, content: string | null): void;
@@ -104,8 +113,8 @@ const git = (cwd: string, env: Record<string, string>, args: string[]): void => 
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
 
-const orgConfigContent = (marketplaceURL: string): string =>
-  `apiVersion: agent-marketplace/v4\nsources:\n  org-market:\n    marketplace: ${marketplaceURL}\nresources:\n  org-market:\n    include:\n      - tools/skill/org-review\n    required: true\n`;
+const orgConfigContent = (marketplaceURL: string, required: boolean): string =>
+  `apiVersion: agent-marketplace/v4\nsources:\n  org-market:\n    marketplace: ${marketplaceURL}\nresources:\n  org-market:\n    include:\n      - tools/skill/org-review\n${required ? "    required: true\n" : ""}`;
 
 const orgLockContent = (stub: MarketplaceStub): string =>
   `apiVersion: agent-marketplace-lock/v2\nscope: organization\nmarketplaces:\n  - url: ${stub.url}\n    instance_id: ${stub.instanceID}\n    registry_bindings:\n      - name: ${stub.registrySlug}\n        registry_id: ${stub.registryID}\n    resources:\n      - registry_name: ${stub.registrySlug}\n        registry_id: ${stub.registryID}\n        kind: skill\n        name: ${stub.resourceName}\n        revision: ${stub.contentDigest}\n        content_digest: ${stub.contentDigest}\n        archive_digest: ${stub.archiveDigest}\n        acquisition: mirror\n`;
@@ -113,10 +122,10 @@ const orgLockContent = (stub: MarketplaceStub): string =>
 export const createFixture = async (name: string, options: FixtureOptions = {}): Promise<Fixture> => {
   if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`unsafe fixture name ${JSON.stringify(name)}`);
   if (!fs.existsSync(binary)) throw new Error(`TUI QA binary not found: ${binary}`);
-  if (options.firstRun && (options.directorySource || options.userMarketplaceDrift || options.organization)) {
+  if (options.firstRun && (options.directorySource || options.userMarketplaceDrift || options.userMarketplaceRemoved || options.organization)) {
     throw new Error("firstRun fixtures start without a user config and cannot combine with other layers");
   }
-  if (options.marketplaceDiscovery && (options.firstRun || options.directorySource || options.userMarketplaceDrift || options.organization)) {
+  if (options.marketplaceDiscovery && (options.firstRun || options.directorySource || options.userMarketplaceDrift || options.userMarketplaceRemoved || options.organization)) {
     throw new Error("marketplaceDiscovery fixtures own the user config and cannot combine with other layers");
   }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `agent-marketplace-tui-${name}-`));
@@ -138,18 +147,19 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
     let marketplaceAcquisitionDataRequestPaths: (() => string[]) | undefined;
     let marketplaceDelayNextAcquisition: ((ms: number) => void) | undefined;
     let marketplaceDelayedAcquisitionCount: (() => number) | undefined;
-    if (options.organization || options.userMarketplaceDrift || options.marketplaceDiscovery) {
+    if (options.organization || options.userMarketplaceDrift || options.userMarketplaceRemoved || options.marketplaceDiscovery) {
       stub = await createMarketplaceStub({
         acquisitionGate: options.marketplaceAcquisitionGate,
         mismatchedPlaceholderArchive: options.mismatchedPlaceholderArchive,
         searchableInstall: Boolean(options.marketplaceDiscovery),
+        searchableCollection: Boolean(options.marketplaceCollectionInspection),
         installFindings: options.marketplaceDiscovery === "findings",
         startupBrowse: options.marketplaceDiscovery === "startup-browse"
       });
     }
     if (options.organization && stub) {
       const configPath = path.join(root, "etc", "agent-marketplace", "config.yaml");
-      const config = orgConfigContent(stub.url);
+      const config = orgConfigContent(stub.url, !options.optionalOrganization);
       write(configPath, config);
       // The runtime derives the lock path from the canonical (symlink-free)
       // config path and names that path in its errors, so compute the expected
@@ -166,7 +176,7 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       marketplaceDelayNextAcquisition = stub.delayNextAcquisition;
       marketplaceDelayedAcquisitionCount = stub.delayedAcquisitionCount;
     }
-    if ((options.userMarketplaceDrift || options.marketplaceDiscovery) && stub) {
+    if ((options.userMarketplaceDrift || options.userMarketplaceRemoved || options.marketplaceDiscovery) && stub) {
       expectedOrgSkillContent = stub.materializedSkillContent;
     }
 
@@ -184,6 +194,9 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
     const source = path.join(registries, "source");
     write(path.join(source, "skills", "alpha-skill", "SKILL.md"), alphaSkillContent);
     write(path.join(source, "skills", "beta-skill", "SKILL.md"), betaSkillContent);
+    if (options.mcpDetail) {
+      write(path.join(source, ".mcp.json"), `{"mcpServers":{"remote-summary":{"url":"https://user:synthetic-url-password@example.invalid/mcp?token=synthetic-query-secret#synthetic-fragment","headers":{"Authorization":"synthetic-header-secret"},"oauthClientSecret":"synthetic-oauth-secret"},"stdio-summary":{"command":"/opt/mcp-tools/bin/npx","args":["--synthetic-standalone-flag","@org/mcp-server","--token","synthetic-argument-secret"],"env":{"TOKEN":"synthetic-env-secret"}},"ambiguous-summary":{"command":"/usr/bin/tool --token base64/synthetic-inline-marker"},"described-summary":{"description":"Authored description for described-summary","command":"node","args":["described-server.js"]}}}`);
+    }
     if (options.malformedCommand) {
       if (!options.directorySource) throw new Error("malformedCommand needs directorySource, whose root discovers commands/");
       write(path.join(source, "commands", "broken-command.md"), "---\ndescription: [unterminated\n---\n\nBroken command\n");
@@ -195,12 +208,21 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       );
       write(path.join(source, "skills", "evil\x1b[2Jname", "SKILL.md"), "---\nname: evil\x1b[2Jname\ndescription: Evil name\n---\n");
     }
-    if (options.collection) {
+    if (options.transparentCollection) {
+      write(path.join(source, ".mcp.json"), `{"mcpServers":{"genai-psx":{"command":"node","args":["mcp.js"]}}}`);
+      write(path.join(source, "collections", "suite", "COLLECTION.yaml"),
+        "name: suite\nresources:\n  - name: alpha-skill\n  - name: genai-psx\n    kind: mcpserver\n");
+      write(path.join(repo, "collections", "suite", "COLLECTION.yaml"),
+        "name: consumer-decoy\nresources:\n  - name: CONSUMER-COLLECTION-DECOY\n");
+    } else if (options.collection) {
       write(path.join(source, "skills", "collections", "starter", "COLLECTION.yaml"), "name: starter\nversion: 1.0.0\nresources:\n  - name: alpha-skill\n    kind: skill\n");
     }
-    const overflowSkills = options.overflowStatus ? Array.from({ length: 30 }, (_, index) => `skill-${String(index).padStart(2, "0")}`) : [];
+    const overflowSkills = options.overflowStatus ? Array.from({ length: options.overflowCount ?? 30 }, (_, index) => `skill-${String(index).padStart(2, "0")}`) : [];
     for (const name of overflowSkills) {
       write(path.join(source, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: Status overflow fixture\n---\n\n# ${name}\n`);
+      if (options.overflowSupportingFiles) {
+        write(path.join(source, "skills", name, "notes.md"), "Supporting notes preview\n");
+      }
     }
     // A separate "helpers" source path keeps kind text out of the row's source label.
     if (options.neutralConfiguredSkill) {
@@ -238,9 +260,12 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       registryURL = `${pathToFileURL(bareRegistry).href}${options.trailingSlashRegistry ? "/" : ""}`;
       const neutralSource = options.neutralConfiguredSkill ? `  quiet:\n    git: ${registryURL}\n    ref: main\n    path: helpers\n` : "";
       const neutralResource = options.neutralConfiguredSkill ? "  quiet:\n    include:\n      - skill/quiet-helper\n" : "";
-      expectedRepoConfig = `apiVersion: agent-marketplace/v4\nsources:\n  fixture:\n    git: ${registryURL}\n    ref: main\n    path: skills\n${neutralSource}resources:\n  fixture:\n    include:\n      - skill/beta-skill\n${overflowSkills.map((name) => `      - skill/${name}\n`).join("")}${neutralResource}`;
-      if (options.userMarketplaceDrift && stub) {
-        write(path.join(home, ".agents", "config.yaml"), `apiVersion: agent-marketplace/v4\nharnesses:\n  - factory\nsources:\n  user-market:\n    marketplace: ${stub.url}\nresources:\n  user-market:\n    include:\n      - tools/skill/org-review\n    required: true\n`);
+      // The removed-pin journey adds a Factory rule beside the skills after its successful updates.
+      const sourceLayout = options.userMarketplaceRemoved ? "    source_harness: factory\n" : options.transparentCollection || options.mcpDetail ? "" : "    path: skills\n";
+      expectedRepoConfig = `apiVersion: agent-marketplace/v4\nsources:\n  fixture:\n    git: ${registryURL}\n    ref: main\n${sourceLayout}${neutralSource}resources:\n  fixture:\n    include:\n      - skill/beta-skill\n${overflowSkills.map((name) => `      - skill/${name}\n`).join("")}${neutralResource}`;
+      if ((options.userMarketplaceDrift || options.userMarketplaceRemoved) && stub) {
+        const required = options.userMarketplaceDrift ? "    required: true\n" : "";
+        write(path.join(home, ".agents", "config.yaml"), `apiVersion: agent-marketplace/v4\nharnesses:\n  - factory\nsources:\n  user-market:\n    marketplace: ${stub.url}\nresources:\n  user-market:\n    include:\n      - tools/skill/org-review\n${required}`);
       } else if (options.firstRun) {
         fs.mkdirSync(path.join(home, ".claude"), { recursive: true, mode: 0o700 });
       } else if (options.marketplaceDiscovery && stub) {
@@ -351,7 +376,7 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       expectedBetaSkillContent: betaSkillContent,
       expectedRepoConfig,
       expectedLocalConfig: `apiVersion: agent-marketplace/v4\nsources:\n  fixture:\n    git: ${registryURL}\n    ref: main\n    path: skills\n    source_harness: claude\nresources:\n  fixture:\n    include:\n      - skill/alpha-skill\n`,
-      userLockPath: options.userMarketplaceDrift ? path.join(home, ".agents", "lock.yaml") : undefined,
+      userLockPath: options.userMarketplaceDrift || options.userMarketplaceRemoved ? path.join(home, ".agents", "lock.yaml") : undefined,
       marketplaceDriftedArchiveDigest: stub?.driftedArchiveDigest,
       marketplaceArchiveDigest: stub?.archiveDigest,
       marketplaceURL: stub?.url,
@@ -371,6 +396,8 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       marketplaceAcquisitionDataRequestPaths,
       marketplaceDelayNextAcquisition,
       marketplaceDelayedAcquisitionCount,
+      removeMarketplaceLatest: stub?.removeLatest,
+      removeMarketplaceExactRevision: stub?.removeExactRevision,
       pushRegistryChange: (relativePath, content) => {
         if (options.directorySource) throw new Error("directory sources have no Git registry to advance");
         const workingRegistry = options.adHocSource ? adHocSource : source;

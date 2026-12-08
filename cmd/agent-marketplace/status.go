@@ -24,13 +24,14 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/harness"
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/skill"
-	"github.com/Adyen/agent-marketplace/internal/tui"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
@@ -124,7 +125,7 @@ func newStatusCmd() *cobra.Command {
 var runStatusMaterialize = materialize.Run
 
 func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
-	if err := prepareDependencyTransactions(ctx, true); err != nil {
+	if err := lifecycle.PrepareDependencyTransactions(ctx, true); err != nil {
 		return err
 	}
 	repoRoot := config.FindRepoRoot()
@@ -302,6 +303,17 @@ func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
 		}
 	}
 	statusWarnings = append(statusWarnings, placeWarnings...)
+	for _, pin := range result.MarketplaceStatuses {
+		if !pin.RemovedUpstream {
+			continue
+		}
+		statusWarnings = append(statusWarnings, marketplace.RemovedMarketplacePinWarning(
+			config.MarketplaceEntry{URL: pin.URL, Alias: pin.Alias, Required: pin.Required},
+			config.MarketplaceResourcePin{
+				RegistryID: pin.RegistryID, Kind: pin.Kind, Name: pin.Name, InstalledName: pin.InstalledName,
+			},
+		))
+	}
 
 	if err := writeStatusSections(out, statusView{
 		diag:                result.Diagnostics,
@@ -384,9 +396,9 @@ const staleCacheThreshold = 24 * time.Hour
 
 func applyExactLockFreshness(rows []statusRow, metadata []pipeline.LockMetadata) {
 	for i := range rows {
-		rowURL, rowErr := canonicalRegistryURL(rows[i].Registry)
+		rowURL, rowErr := lifecycle.CanonicalRegistryURL(rows[i].Registry)
 		for _, locked := range metadata {
-			lockedURL, lockedErr := canonicalRegistryURL(locked.URL)
+			lockedURL, lockedErr := lifecycle.CanonicalRegistryURL(locked.URL)
 			if rows[i].Source == locked.Source && rows[i].Ref == locked.Ref && rowErr == nil && lockedErr == nil && rowURL == lockedURL {
 				rows[i].Cache = "locked: " + locked.Commit
 				break
@@ -1009,7 +1021,7 @@ func writeStatusSections(out io.Writer, view statusView) error {
 				RuntimeEvidence: row.RuntimeEvidence,
 			}
 			for _, line := range config.FormatPlacePackageEvidence(evidence) {
-				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", nameutil.FormatPlaceKindDisplay(row.Kind), row.Name, tui.TerminalSafeLine(line)); err != nil {
+				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", nameutil.FormatPlaceKindDisplay(row.Kind), row.Name, session.TerminalSafeLine(line)); err != nil {
 					return err
 				}
 			}

@@ -185,7 +185,7 @@ func retainedPreviewMergeBytes(existing, desired, preview []byte) ([]byte, error
 	}
 	var desiredDoc, previewDoc map[string]json.RawMessage
 	if err := json.Unmarshal(desired, &desiredDoc); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode desired merge document for preview retention: %w", err)
 	}
 	if err := json.Unmarshal(preview, &previewDoc); err != nil {
 		return desired, nil

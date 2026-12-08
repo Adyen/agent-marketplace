@@ -104,7 +104,7 @@ snapshot.test("the inherited target list is copied when edited", async (terminal
 });
 
 // spec: config-mutation/removing-the-last-target-from-a-targets-list-saves-an-empty-list
-// spec: tui-interactions/empty-selection
+// spec: session-interactions/empty-selection
 const emptyTargets = defineFixture("targets-alias-empty", ["tui"], 80, 24, { organization: "missing-lock" });
 before(async () => {
   await emptyTargets.setup();

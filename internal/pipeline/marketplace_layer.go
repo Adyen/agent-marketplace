@@ -16,7 +16,6 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/marketplacelock"
-	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 )
 
@@ -118,6 +117,7 @@ func (m *MarketplaceLayerMutation) RemoveRequiresHeldPin(entry config.Marketplac
 	m.strip = append(m.strip, pin)
 	m.endpoint = entry
 	m.endpointS = true
+	m.removesPins = true
 	return nil
 }
 
@@ -263,7 +263,7 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 		return nil, errors.Join(finalEC.Errors...)
 	}
 	if m.removesPins {
-		if err := preflightHookRemoval(ctx, ws, edits, overlays); err != nil {
+		if err := preflightHookRemoval(ctx, ws, edits, overlays, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -275,7 +275,7 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 	if err != nil {
 		return nil, err
 	}
-	if err := dependencytxn.Recover(ctx, stateDir, ownership.PlaceSafetyBackupOption()); err != nil {
+	if err := dependencytxn.Recover(ctx, stateDir); err != nil {
 		return nil, err
 	}
 	lockFileMode := lockMode

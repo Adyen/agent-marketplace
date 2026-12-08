@@ -37,8 +37,9 @@ func TestPaletteExcludesModalOnlyActions(t *testing.T) {
 		"harness": true, "edit-config": true,
 		"help": true, "diagnostics": true,
 		"fold-toggle": true, "fold-all": true, "expand-all": true,
-		"view-settings": true, "toggle-section": true,
-		"quit": true,
+		"view-settings": true, "toggle-section": true, "activity-log": true,
+		"toggle-description-layout": true,
+		"quit":                      true,
 	}
 	for _, a := range paletteActions() {
 		if !want[string(a.id)] {

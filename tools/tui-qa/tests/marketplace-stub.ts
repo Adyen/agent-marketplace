@@ -25,6 +25,8 @@ export interface MarketplaceStub {
   delayNextAcquisition(ms: number): void;
   delayedAcquisitionCount(): number;
   driftArchiveDigest(): void;
+  removeLatest(): void;
+  removeExactRevision(): void;
   close(): void;
 }
 
@@ -106,6 +108,28 @@ const inspectionSearchItem = {
   description: "Uninstalled inspection fixture",
   availability: "available"
 };
+const collectionName = "retained-suite";
+const collectionMemberName = "snapshot-member";
+const collectionManifestBase = {
+  schema_version: "v1",
+  name: collectionName,
+  members: [{ kind: "skill", name: collectionMemberName, registry_id: registryID, revision: inspectionRevision }],
+  content_digest: "",
+  provenance: { generator: "" },
+  supported_schema_versions: ["v1"]
+};
+const collectionDigest = sha256(JSON.stringify(collectionManifestBase));
+const collectionManifestPayload = JSON.stringify({ ...collectionManifestBase, content_digest: collectionDigest });
+const collectionSearchItem = {
+  registry_id: registryID,
+  registry_slug: registrySlug,
+  kind: "collection",
+  name: collectionName,
+  revision: collectionDigest,
+  content_digest: collectionDigest,
+  description: "Verified collection refresh fixture",
+  availability: "available"
+};
 const artifactMediaType = "application/vnd.agent-marketplace.artifact.v1.tar+gzip";
 const archiveDigestPlaceholder = `sha256:${"0".repeat(64)}`;
 
@@ -125,6 +149,7 @@ export interface MarketplaceStubOptions {
   mismatchedPlaceholderArchive?: boolean;
   // Answer a query matching the installable skill with its exact revision.
   searchableInstall?: boolean;
+  searchableCollection?: boolean;
   startupBrowse?: boolean;
   // Assess the installable skill with one warning finding, so installing it
   // requires consent.
@@ -319,6 +344,8 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
     holdFirstBrowsePage();
     holdNextBrowsePage();
   }
+  let latestMissing = false;
+  let exactMissing = false;
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (/^\/api\/v1\/(?:registries|resources|archives|artifacts|manifests)\//.test(url.pathname)) {
@@ -379,7 +406,11 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
       }
       const candidates = options.startupBrowse
         ? startupBrowseItems
-        : [inspectionSearchItem, ...(options.searchableInstall ? [installSearchItem, ...kindSearchItems] : [])];
+        : [
+            inspectionSearchItem,
+            ...(options.searchableInstall ? [installSearchItem, ...kindSearchItems] : []),
+            ...(options.searchableCollection ? [collectionSearchItem] : [])
+          ];
       const matches = candidates.filter((item) => {
         const matchesKind = !kind || item.kind === kind;
         const text = `${item.name} ${item.description}`.toLowerCase();
@@ -387,6 +418,11 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
         return matchesKind && matchesQuery;
       });
       response.end(JSON.stringify({ items: matches.slice(offset, offset + limit), total: matches.length, offset, limit }));
+      return;
+    }
+    if (request.method === "GET" && url.pathname === `/api/v1/manifests/${collectionDigest}`) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(collectionManifestPayload);
       return;
     }
     if (request.method === "GET" && url.pathname.includes(`/skill/${inspectionSkillName}`)) {
@@ -442,6 +478,11 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
         url.pathname === `/api/v1/resources/${registryID}/skill/${resourceName}` ||
         url.pathname.startsWith(`/api/v1/resources/${registryID}/skill/${resourceName}/revisions/`))
     ) {
+      if (url.pathname.includes("/revisions/") ? exactMissing : latestMissing) {
+        response.writeHead(404, { "content-type": "application/json" });
+        response.end(JSON.stringify({ message: "not found" }));
+        return;
+      }
       response.writeHead(200, { "content-type": "application/json" });
       const assessment = options.installFindings ? findingsAssessment : revision.assessment;
       response.end(JSON.stringify({ ...revision, assessment, archive_digest: servedArchiveDigest }));
@@ -504,6 +545,12 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
     delayedAcquisitionCount: () => delayedAcquisitions,
     driftArchiveDigest: () => {
       servedArchiveDigest = driftedArchiveDigest;
+    },
+    removeLatest: () => {
+      latestMissing = true;
+    },
+    removeExactRevision: () => {
+      exactMissing = true;
     },
     close: () => {
       server.closeAllConnections();

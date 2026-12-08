@@ -23,8 +23,10 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
@@ -45,7 +47,7 @@ func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
 
 	m := newTestModel()
 	m.filter = "remote query"
-	generation := m.requests.active(requestSnapshot)
+	generation := m.requests.Active(requestSnapshot)
 	updated, cmd := m.Update(snapshotLoadedMsg{
 		generation:      generation,
 		mergedCfg:       &config.Config{Marketplaces: []config.MarketplaceEntry{{URL: server.URL, InstanceID: "market-id"}}},
@@ -69,6 +71,71 @@ func TestToggleSnapshotReloadPreservesNonEmptyMarketplaceQuery(t *testing.T) {
 		case <-deadline:
 			t.Fatal("snapshot reload did not issue Marketplace search")
 		}
+	}
+}
+
+// spec: tui-feedback/truncated-search-displays-explicit-match-counts-and-refinement-hint
+func TestTruncatedMarketplaceSearchDiagnostics(t *testing.T) {
+	m := newTestModel()
+	m.width, m.height = 120, 24
+	m.loading = false
+	m.driftAssessment = driftReady
+	m.discoveryOutcomes = []marketplace.DiscoveryOutcome{
+		{
+			Endpoint:  config.MarketplaceEntry{URL: "https://first.example", Alias: "first"},
+			Items:     make([]mpapi.ResourceListItem, 50),
+			Total:     142,
+			Truncated: true,
+		},
+		{
+			Endpoint:  config.MarketplaceEntry{URL: "https://second.example", Alias: "second"},
+			Items:     make([]mpapi.ResourceListItem, 8),
+			Total:     17,
+			Truncated: true,
+		},
+		{
+			Endpoint: config.MarketplaceEntry{URL: "https://complete.example", Alias: "complete"},
+			Items:    make([]mpapi.ResourceListItem, 4),
+			Total:    4,
+		},
+	}
+	m.browseOutcomes = []marketplace.DiscoveryOutcome{{
+		Endpoint:  config.MarketplaceEntry{URL: "https://browse.example", Alias: "browse-only"},
+		Items:     make([]mpapi.ResourceListItem, 50),
+		Total:     100,
+		Truncated: true,
+	}}
+	m.rebuildDiscoveryErrors()
+	assertFooterFits(t, renderFooter(m), m.width, "e errors")
+
+	if !m.actionEligible(actionDiagnostics) {
+		t.Fatal("the palette hid diagnostics for truncated Marketplace search")
+	}
+	updated, _ := m.Update(keyPress('e'))
+	m = updated.(Model)
+	if m.pane != paneErrors {
+		t.Fatalf("e did not open diagnostics for truncated Marketplace search: pane=%v", m.pane)
+	}
+	output := ansi.Strip(m.View().Content)
+	for _, want := range []string{
+		"Marketplace search truncated (2)",
+		"first: showing 50 of 142 matches",
+		"second: showing 8 of 17 matches",
+		"Refine your search query to narrow results.",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("diagnostics omitted %q: %q", want, output)
+		}
+	}
+	for _, absent := range []string{"browse-only", "complete"} {
+		if strings.Contains(output, absent) {
+			t.Fatalf("diagnostics included non-search truncation %q: %q", absent, output)
+		}
+	}
+	if len(m.errs) != 0 || len(m.warnings) != 0 || len(m.marketplaceDiscoveryErrors()) != 0 ||
+		m.driftAssessment != driftReady || !m.driftReport.InSync() {
+		t.Fatalf("truncation changed error or drift state: errors=%v warnings=%v marketplace errors=%v assessment=%v drift=%+v",
+			m.errs, m.warnings, m.marketplaceDiscoveryErrors(), m.driftAssessment, m.driftReport)
 	}
 }
 
@@ -150,8 +217,9 @@ func TestMarketplaceDiscoveryCommandPublishesFastEndpointBeforeSlowEndpointCompl
 	if len(m.browseDiscoveryRows) != 2 || m.browseDiscoveryRows[0].Artifact.Name != "fast" || m.browseDiscoveryRows[1].Artifact.Name != "slow" {
 		t.Fatalf("completed browse rows = %#v, want deterministic fast, slow order", m.browseDiscoveryRows)
 	}
-	if m.browseLoading || m.requests.active(requestBrowse) != 0 {
-		t.Fatalf("completed browse remained active: loading=%t generation=%d", m.browseLoading, m.requests.active(requestBrowse))
+
+	if m.browseLoading || m.requests.Active(requestBrowse) != 0 {
+		t.Fatalf("completed browse remained active: loading=%t generation=%d", m.browseLoading, m.requests.Active(requestBrowse))
 	}
 }
 
@@ -244,8 +312,10 @@ func TestMarketplaceDiscoveryRemovalCancelsAndRejectsLateCompletion(t *testing.T
 	if cmd := m.beginMarketplaceDiscovery("", false); cmd != nil {
 		t.Fatal("zero Marketplace config scheduled discovery")
 	}
-	if !cancelled || m.browseCancel != nil || m.requests.active(requestBrowse) != 0 || m.browseSequence != 0 {
-		t.Fatalf("browse was not invalidated: cancelled=%t cancel=%v generation=%d sequence=%d", cancelled, m.browseCancel, m.requests.active(requestBrowse), m.browseSequence)
+
+	if !cancelled || m.discoveryCancel != nil || m.requests.Active(requestDiscovery) != 0 || m.discoverySequence != 0 {
+		t.Fatalf("discovery was not invalidated: cancelled=%t cancel=%v generation=%d sequence=%d", cancelled, m.discoveryCancel, m.requests.Active(requestDiscovery), m.discoverySequence)
+
 	}
 	if m.browseLoading || len(m.browseDiscoveryRows) != 0 || len(m.browseOutcomes) != 0 || len(m.browseErrs) != 0 {
 		t.Fatalf("removed Marketplace browse state retained: loading=%t rows=%#v outcomes=%#v errs=%#v", m.browseLoading, m.browseDiscoveryRows, m.browseOutcomes, m.browseErrs)
@@ -283,8 +353,10 @@ func TestMarketplaceDiscoveryAllowlistTighteningClearsPriorStateAndRejectsLateCo
 	if cmd := m.beginMarketplaceBrowse(false); cmd != nil {
 		t.Fatal("invalid Marketplace config scheduled discovery")
 	}
-	if !cancelled || m.browseCancel != nil || m.requests.active(requestBrowse) != 0 || m.browseSequence != 0 || m.browseLoading {
-		t.Fatalf("prior browse remained active: cancelled=%t cancel=%v generation=%d sequence=%d loading=%t", cancelled, m.browseCancel, m.requests.active(requestBrowse), m.browseSequence, m.browseLoading)
+
+	if !cancelled || m.discoveryCancel != nil || m.requests.Active(requestDiscovery) != 0 || m.discoverySequence != 0 || m.discoveryLoading {
+		t.Fatalf("prior discovery remained active: cancelled=%t cancel=%v generation=%d sequence=%d loading=%t", cancelled, m.discoveryCancel, m.requests.Active(requestDiscovery), m.discoverySequence, m.discoveryLoading)
+
 	}
 	if len(m.discoveryRows) != 0 || len(m.browseDiscoveryRows) != 0 || len(m.browseOutcomes) != 0 {
 		t.Fatalf("blocked endpoint metadata remained: rows=%#v browse=%#v outcomes=%#v", m.discoveryRows, m.browseDiscoveryRows, m.browseOutcomes)
@@ -337,12 +409,12 @@ func TestSnapshotPolicyFailureClearsDiscoveryAndRejectsLateCompletions(t *testin
 			m.discoveryLoading = true
 			cancelled := false
 			m.discoveryCancel = func() { cancelled = true }
-			test.snapshot.generation = m.requests.active(requestSnapshot)
+			test.snapshot.generation = m.requests.Active(requestSnapshot)
 
 			updated, _ := m.Update(test.snapshot)
 			m = updated.(Model)
-			if !cancelled || m.requests.active(requestDiscovery) != 0 || m.discoverySequence != 0 || m.discoveryLoading {
-				t.Fatalf("active discovery was not invalidated: cancelled=%t generation=%d sequence=%d loading=%t", cancelled, m.requests.active(requestDiscovery), m.discoverySequence, m.discoveryLoading)
+			if !cancelled || m.requests.Active(requestDiscovery) != 0 || m.discoverySequence != 0 || m.discoveryLoading {
+				t.Fatalf("active discovery was not invalidated: cancelled=%t generation=%d sequence=%d loading=%t", cancelled, m.requests.Active(requestDiscovery), m.discoverySequence, m.discoveryLoading)
 			}
 			if len(m.discoveryRows) != 0 || len(m.browseDiscoveryRows) != 0 || len(m.discoveryOutcomes) != 0 || len(m.discoveryErrs) != 0 {
 				t.Fatalf("prior discovery state remained: rows=%#v browse=%#v outcomes=%#v errs=%v", m.discoveryRows, m.browseDiscoveryRows, m.discoveryOutcomes, m.discoveryErrs)
@@ -434,11 +506,11 @@ func TestMarketplaceInstallReloadHardDiagnosticFailsWithUsableConfig(t *testing.
 		generation:      m.marketplaceInstallReload,
 		mergedCfg:       &config.Config{},
 		driftAssessment: driftFailed,
-		diagnostics:     []tuiDiagnostic{snapshotDiagnostic(diagnosticError, diagnosticCatalog, failure)},
+		diagnostics:     []tuiDiagnostic{snapshotDiagnostic(diagnosticError, session.DiagnosticCatalog, failure)},
 	})
 	m = updated.(Model)
-	if m.operations.active != nil || m.marketplaceInstallReload != 0 {
-		t.Fatalf("failed reload did not unblock operation: active=%#v reload=%d", m.operations.active, m.marketplaceInstallReload)
+	if m.operations.Active != nil || m.marketplaceInstallReload != 0 {
+		t.Fatalf("failed reload did not unblock operation: active=%#v reload=%d", m.operations.Active, m.marketplaceInstallReload)
 	}
 	if !strings.HasPrefix(m.toast, "Marketplace install reload failed:") || strings.Contains(m.toast, "resource installed") {
 		t.Fatalf("hard snapshot diagnostic reported success: %q", m.toast)
@@ -456,16 +528,16 @@ func TestLowRiskMarketplaceDiscoveryCommitsPreparedPlanWithoutConsent(t *testing
 		t.Fatal(err)
 	}
 	prepared := &pipeline.PreparedMarketplaceInstall{}
-	oldPrepare, oldCommit := prepareDiscoveryMarketplaceInstall, commitPreparedMarketplaceInstall
+	oldPrepare, oldCommit := session.PrepareDiscoveryMarketplaceInstall, session.CommitPreparedMarketplaceInstall
 	t.Cleanup(func() {
-		prepareDiscoveryMarketplaceInstall = oldPrepare
-		commitPreparedMarketplaceInstall = oldCommit
+		session.PrepareDiscoveryMarketplaceInstall = oldPrepare
+		session.CommitPreparedMarketplaceInstall = oldCommit
 	})
-	prepareDiscoveryMarketplaceInstall = func(context.Context, pipeline.InstallOptions) (*pipeline.PreparedMarketplaceInstall, error) {
+	session.PrepareDiscoveryMarketplaceInstall = func(context.Context, pipeline.InstallOptions) (*pipeline.PreparedMarketplaceInstall, error) {
 		return prepared, nil // low-risk plan: no findings or capabilities requiring CLI consent
 	}
 	var committed *pipeline.PreparedMarketplaceInstall
-	commitPreparedMarketplaceInstall = func(_ context.Context, got *pipeline.PreparedMarketplaceInstall) (*pipeline.InstallResult, error) {
+	session.CommitPreparedMarketplaceInstall = func(_ context.Context, got *pipeline.PreparedMarketplaceInstall) (*pipeline.InstallResult, error) {
 		committed = got
 		return &pipeline.InstallResult{Installed: []string{"review"}}, nil
 	}
@@ -513,12 +585,59 @@ func TestLowRiskMarketplaceDiscoveryCommitsPreparedPlanWithoutConsent(t *testing
 	}
 }
 
+// spec: tui-interactions/installing-a-single-member-from-an-available-collection
+func TestMarketplaceCollectionMemberInstallUsesDirectPinPipeline(t *testing.T) {
+	const revision = "sha256:member"
+	parent := marketplaceDiscoveryRow("collection", "suite", mpapi.AvailabilityAvailable)
+	parent.Artifact.Resource = ir.NewCollection("suite", "", "", []ir.CollectionMember{
+		{Name: "review", Kind: ir.KindSkill, Registry: "leaf-registry", Ref: revision},
+	}, nil, nil, ir.SourceRef{})
+	members := collectionMemberRows(parent, nil)
+	if len(members) != 1 {
+		t.Fatalf("collection members = %#v", members)
+	}
+
+	oldPrepare := session.PrepareDiscoveryMarketplaceInstall
+	t.Cleanup(func() { session.PrepareDiscoveryMarketplaceInstall = oldPrepare })
+	var got pipeline.InstallOptions
+	session.PrepareDiscoveryMarketplaceInstall = func(_ context.Context, options pipeline.InstallOptions) (*pipeline.PreparedMarketplaceInstall, error) {
+		got = options
+		return &pipeline.PreparedMarketplaceInstall{}, nil
+	}
+	m := newTestModel()
+	m.repoRoot = t.TempDir()
+	_, cmd := m.startDiscoveryInstall(members[0], scopeProject)
+	if cmd == nil {
+		t.Fatal("collection member did not start the Marketplace install pipeline")
+	}
+	var prepared bool
+	for _, run := range batchCmds(cmd) {
+		if _, ok := run().(discoveryInstallMsg); ok {
+			prepared = true
+			break
+		}
+	}
+	if !prepared {
+		t.Fatal("collection member did not reach Marketplace install preparation")
+	}
+	if got.Scope != "repo" || !got.ScopeSpecified || got.Marketplace != "public" ||
+		got.ExactMarketplaceLocator == nil || got.ExactMarketplaceLocator.URL != parent.MarketplaceDiscovery.Endpoint.URL ||
+		got.ExactMarketplaceLocator.Registry != "leaf-registry" || got.ExactMarketplaceLocator.Kind != "skill" ||
+		got.ExactMarketplaceLocator.Name != "review" || got.ExactMarketplaceLocator.Revision != revision ||
+		got.ExactMarketplaceLocator.Digest != revision {
+		t.Fatalf("direct member install options = %#v", got)
+	}
+	if len(got.Args) != 1 || got.Args[0] != "public:leaf-registry/skill/review@"+revision {
+		t.Fatalf("direct member locator args = %v", got.Args)
+	}
+}
+
 // spec: tui-interactions/marketplace-install-keeps-locked-sources-at-their-locked-revision
 func TestMarketplaceDiscoveryInstallSyncsThroughTheDependencyReconciler(t *testing.T) {
-	oldPrepare := prepareDiscoveryMarketplaceInstall
-	t.Cleanup(func() { prepareDiscoveryMarketplaceInstall = oldPrepare })
+	oldPrepare := session.PrepareDiscoveryMarketplaceInstall
+	t.Cleanup(func() { session.PrepareDiscoveryMarketplaceInstall = oldPrepare })
 	var prepared []pipeline.InstallOptions
-	prepareDiscoveryMarketplaceInstall = func(_ context.Context, options pipeline.InstallOptions) (*pipeline.PreparedMarketplaceInstall, error) {
+	session.PrepareDiscoveryMarketplaceInstall = func(_ context.Context, options pipeline.InstallOptions) (*pipeline.PreparedMarketplaceInstall, error) {
 		prepared = append(prepared, options)
 		return &pipeline.PreparedMarketplaceInstall{}, nil
 	}
@@ -594,8 +713,8 @@ func TestMarketplaceInstallOperationRemainsSerializedThroughReload(t *testing.T)
 	generation := m.marketplaceInstallReload
 	updated, _ = m.Update(snapshotLoadedMsg{generation: generation, mergedCfg: &config.Config{}, driftAssessment: driftReady})
 	m = updated.(Model)
-	if m.operations.active != nil || m.marketplaceInstallReload != 0 {
-		t.Fatalf("install operation remained active after reload: %#v", m.operations.active)
+	if m.operations.Active != nil || m.marketplaceInstallReload != 0 {
+		t.Fatalf("install operation remained active after reload: %#v", m.operations.Active)
 	}
 }
 
@@ -613,13 +732,13 @@ func TestMarketplaceInstallReloadFinishesOnceFromSupersedingUpdateSnapshot(t *te
 
 	updated, _ = m.Update(snapshotLoadedMsg{generation: installGeneration, mergedCfg: &config.Config{}, driftAssessment: driftReady})
 	m = updated.(Model)
-	if m.operations.active == nil {
+	if m.operations.Active == nil {
 		t.Fatal("stale install snapshot finished the operation")
 	}
 	updated, _ = m.Update(updateDoneMsg{generation: updateGeneration, snapshot: snapshotLoadedMsg{generation: updateGeneration, mergedCfg: &config.Config{}, driftAssessment: driftReady}})
 	m = updated.(Model)
-	if m.operations.active != nil || m.marketplaceInstallReload != 0 {
-		t.Fatalf("superseding update snapshot did not finish install: active=%#v reload=%d", m.operations.active, m.marketplaceInstallReload)
+	if m.operations.Active != nil || m.marketplaceInstallReload != 0 {
+		t.Fatalf("superseding update snapshot did not finish install: active=%#v reload=%d", m.operations.Active, m.marketplaceInstallReload)
 	}
 	if m.toast != "Marketplace resource installed" {
 		t.Fatalf("install outcome = %q", m.toast)
@@ -630,7 +749,7 @@ func TestMarketplaceInstallReloadFinishesOnceFromSupersedingUpdateSnapshot(t *te
 	}
 	updated, _ = m.Update(snapshotLoadedMsg{generation: installGeneration, mergedCfg: &config.Config{}, driftAssessment: driftReady})
 	m = updated.(Model)
-	if !m.operations.accepts(later) {
+	if !m.operations.Accepts(later) {
 		t.Fatal("stale original snapshot finished the later operation")
 	}
 }
@@ -667,6 +786,7 @@ func TestAliaslessMarketplaceEndpointDisplayIsCanonicalAndStable(t *testing.T) {
 	}
 }
 
+// spec: session-rendering-safety/hostile-text-is-inert
 func TestHostileMarketplaceDiscoveryRenderingUsesTerminalSanitizer(t *testing.T) {
 	m := newTestModel()
 	m.loading = false
@@ -682,6 +802,7 @@ func TestHostileMarketplaceDiscoveryRenderingUsesTerminalSanitizer(t *testing.T)
 	}
 }
 
+// spec: tui-rendering/consent-modal-leads-with-finding-summary-and-in-modal-controls
 func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 	m := newTestModel()
 	m.width, m.height = 50, 12
@@ -709,11 +830,12 @@ func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 
 	initial := m.View().Content
 	assertTerminalBounds(t, initial, 50, 12)
-	if strings.Contains(initial, "security:") || strings.Contains(initial, "provenance:") {
+	plainInitial := ansi.Strip(initial)
+	if strings.Contains(plainInitial, "security:") || strings.Contains(plainInitial, "provenance:") {
 		t.Fatalf("long preview did not start at the top:\n%s", initial)
 	}
-	for _, required := range []string{"Verified Marketplace install", "Install this exact verified revision?", "↑/↓/page", "y install", "n/esc cancel", "^C quit"} {
-		if !strings.Contains(initial, required) {
+	for _, required := range []string{"0 security findings", "Review before installing this revision.", "↑↓", "[Y] Install", "[N] Cancel"} {
+		if !strings.Contains(plainInitial, required) {
 			t.Fatalf("initial consent omitted %q:\n%s", required, initial)
 		}
 	}
@@ -738,9 +860,10 @@ func TestMarketplaceConsentPreviewScrollsAtSupportedMinimum(t *testing.T) {
 		m = updated.(Model)
 	}
 	scrolled := m.View().Content
+	plainScrolled := ansi.Strip(scrolled)
 	assertTerminalBounds(t, scrolled, 50, 12)
-	for _, required := range []string{"security:", "provenance:", "y install", "n/esc cancel"} {
-		if !strings.Contains(scrolled, required) {
+	for _, required := range []string{"security:", "provenance:", "Review before installing this revision.", "[Y] Install", "[N] Cancel"} {
+		if !strings.Contains(plainScrolled, required) {
 			t.Fatalf("scrolled consent omitted %q:\n%s", required, scrolled)
 		}
 	}
@@ -905,7 +1028,7 @@ func TestMarketplaceKindQueriesIncludeHostedAndTextMatches(t *testing.T) {
 				t.Fatalf("name match must rank above metadata and kind-only matches: %v", names)
 			}
 			for _, r := range m.filteredRows {
-				if r.Artifact.Name == "atlas" && (r.searchNameMatch || len(r.searchMatchRunes) != 0) {
+				if r.Artifact.Name == "atlas" && (r.SearchNameMatch || len(r.SearchMatchRunes) != 0) {
 					t.Fatalf("kind-only result %q highlighted name characters: %+v", r.Artifact.Name, r)
 				}
 			}

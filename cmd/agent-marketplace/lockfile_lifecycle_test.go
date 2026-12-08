@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"gopkg.in/yaml.v3"
 )
@@ -220,7 +221,7 @@ func TestNewFetchURLResolverPreservesRepeatedSuffixFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolveFetchURL, err := newFetchURLResolver(nil)
+	resolveFetchURL, err := lifecycle.NewFetchURLResolver(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

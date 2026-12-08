@@ -56,6 +56,15 @@ const items = landingFixtures?.items ?? [
     availability: 'revoked',
   },
 ]
+const longRelationsItem = {
+  registry_id: 'team-tools',
+  registry_slug: 'team-tools',
+  kind: 'skill',
+  name: 'long-relations',
+  revision: `sha256:${'c'.repeat(64)}`,
+  content_digest: `sha256:${'c'.repeat(64)}`,
+  description: 'A detail-only resource for long relationship lists.',
+}
 
 const registry = landingFixtures?.registries?.[0] ?? {
   id: 'team-tools',
@@ -120,6 +129,7 @@ function resource(item, contentDigest = item.content_digest, revocation, prerequ
           findings: item.name === 'secure-review' ? [{ code: 'remote-reference', severity: 'warn', policy: 'network-policy', location: { path: 'SKILL.md', line: 1, column: 1, start_byte: 0, end_byte: 1 }, message: 'External reference requires review.' }] : [],
           inspection_manifest_digest: inspectionDigest,
           assessed_at: '2026-01-02T03:04:05Z',
+          ...(item.name === 'secure-review' && contentDigest === digest ? { advisory_reports: [{ tool: 'skillspector', version: '2.13.6', status: 'partial', findings: [{ code: 'SC4', severity: 'high', summary: 'Dependency risk detected.', path: 'support/requirements.txt' }] }] } : {}),
         },
     occurrence: { coordinate, content_digest: contentDigest, commit: '8'.repeat(40), manifest_digest: `sha256:${'5'.repeat(64)}` },
     ...(item.name === 'secure-review' ? { source: { repository_url: 'https://github.com/Adyen/agent-skills.git', path: 'skills/secure-review/SKILL.md', commit: '8'.repeat(40) } } : {}),
@@ -212,6 +222,7 @@ const server = createServer((request, response) => {
     const item = scopedRequest
       ? scopedTheme
       : items.find(candidate => candidate.registry_id === parts[3] && candidate.kind === parts[4] && candidate.name === parts[5])
+        ?? (parts[3] === longRelationsItem.registry_id && parts[4] === longRelationsItem.kind && parts[5] === longRelationsItem.name ? longRelationsItem : undefined)
     if (!item) return sendJson(response, 404, { error: 'resource not found' })
     const previousDigest = `sha256:${'9'.repeat(64)}`
     const requestedRevision = parts[6] === 'revisions' ? (parts[7] || item.content_digest) : item.content_digest
@@ -252,7 +263,19 @@ const server = createServer((request, response) => {
         { path: 'support/tool.bin', content_digest: `sha256:${'2'.repeat(64)}`, media_type: 'application/octet-stream', size: 4, inspection_class: 'metadata' },
       ] })
     }
-    return sendJson(response, 200, resource(item, requestedRevision, requestedRevision === previousDigest && item.name === 'secure-review' ? { reason: 'superseded policy' } : undefined, parts[6] === undefined && item.name === 'secure-review'))
+    const revision = resource(item, requestedRevision, requestedRevision === previousDigest && item.name === 'secure-review' ? { reason: 'superseded policy' } : undefined, parts[6] === undefined && item.name === 'secure-review')
+    if (parts[6] === undefined && item.name === longRelationsItem.name) {
+      revision.requires = Array.from({ length: 257 }, (_, index) => {
+        const name = `required-${String(index).padStart(3, '0')}`
+        return { kind: 'skill', name, resolved: { registry: 'team-tools', kind: 'skill', name } }
+      })
+      revision.required_by = Array.from({ length: 257 }, (_, index) => ({
+        registry: 'team-tools',
+        kind: 'skill',
+        name: `dependent-${String(index).padStart(3, '0')}`,
+      }))
+    }
+    return sendJson(response, 200, revision)
   }
   sendJson(response, 404, { error: 'not found' })
 })

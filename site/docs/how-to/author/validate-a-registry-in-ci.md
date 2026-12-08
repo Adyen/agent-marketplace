@@ -39,7 +39,7 @@ rm -rf -- "$SOURCE_DIR"
 agent-marketplace --version
 ```
 
-`curl`, `chmod`, `go build`, and the `rm -rf` cleanup print nothing. `git clone` prints progress lines. Either way, the last command prints `v4.1.3`. The `-ldflags` value makes `--version` print the tag. Remove the `mktemp` directories at the end of the job unless your runner cleans its workspace; they hold only files this job created. There is no Windows build.
+`curl`, `chmod`, `go build`, and the `rm -rf` cleanup print nothing. `git clone` prints progress lines. Either way, the last command prints `v4.1.3`. The `-ldflags` value makes `--version` print the tag. Remove the `mktemp` directories at the end of the job unless your runner cleans its workspace; they hold only files this job created. Official Windows binaries are unavailable; the [Windows contributor guide](https://github.com/Adyen/agent-marketplace/blob/main/docs/windows-contributors.md) covers the limited source-test slice.
 
 ## 2. Point a throwaway consumer at the checkout
 
