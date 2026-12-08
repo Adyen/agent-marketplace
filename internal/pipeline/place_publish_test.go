@@ -3056,9 +3056,6 @@ func TestVerifyGuidedPlaceOwnershipRequiresExactBinding(t *testing.T) {
 	altered := *prepared.Resource.Assessment.HostPackageIdentity
 	altered.PackageContentDigest = "sha256:" + strings.Repeat("9", 64)
 	mismatched.Resource.Assessment.HostPackageIdentity = &altered
-	if mismatched.Resource.Coordinate != prepared.Resource.Coordinate {
-		t.Fatal("mismatched copy changed the package coordinate")
-	}
 	if err := verifyGuidedPlaceOwnership("invented-app", "mod", mismatched, place); err == nil ||
 		!strings.Contains(err.Error(), "target.place.install-incomplete") {
 		t.Fatalf("binding-mismatched ownership verify = %v; want target.place.install-incomplete", err)

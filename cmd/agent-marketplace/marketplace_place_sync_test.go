@@ -40,10 +40,18 @@ type hostedPlaceFixture struct {
 
 func newHostedPlaceFixture(t *testing.T, fixture targetApprovalFixture) *hostedPlaceFixture {
 	t.Helper()
-	files := []targetprofile.PackageFile{{
+	return newHostedPlaceFixtureWithFiles(t, fixture, []targetprofile.PackageFile{{
 		SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md",
 		Mode: 0o644, Bytes: []byte("owned place package\n"),
-	}}
+	}})
+}
+
+func newHostedPlaceFixtureWithFiles(
+	t *testing.T,
+	fixture targetApprovalFixture,
+	files []targetprofile.PackageFile,
+) *hostedPlaceFixture {
+	t.Helper()
 	artifact, err := hccartifact.NewPlaceArtifact("invented-app/mod", "sample", fixture.identity, files)
 	if err != nil {
 		t.Fatalf("build scoped package artifact: %v", err)
@@ -1063,14 +1071,19 @@ func newGuidedMarketplaceInstallFixture(t *testing.T) (targetApprovalFixture, *h
 	t.Helper()
 	fixture := newTargetApprovalFixture(t)
 	hosted := newHostedPlaceFixture(t, fixture)
-	minimalConfig := fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  hosted: {marketplace: %s}\n", hosted.server.URL)
+	return fixture, hosted, writeGuidedMinimalConfig(t, fixture, hosted.server.URL)
+}
+
+func writeGuidedMinimalConfig(t *testing.T, fixture targetApprovalFixture, endpoint string) string {
+	t.Helper()
+	minimalConfig := fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  hosted: {marketplace: %s}\n", endpoint)
 	if err := os.WriteFile(fixture.userConfig, []byte(minimalConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(fixture.userLock); err != nil {
 		t.Fatal(err)
 	}
-	return fixture, hosted, minimalConfig
+	return minimalConfig
 }
 
 // spec: target-profile-place/identical-unowned-file-refuses-the-package
@@ -1104,6 +1117,82 @@ func TestGuidedMarketplaceAdapterInstallRefusesUnownedCollision(t *testing.T) {
 	}
 	if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
 		t.Fatalf("incomplete install left user lock: %v", err)
+	}
+}
+
+func guidedAggregateProfileYAML() []byte {
+	return []byte(strings.Replace(
+		targetApproveProfileYAML,
+		"kinds: {mod: {deliver: place, into: [mods/]}}",
+		"aggregates: {keys: {file: keys.json, format: json, fragment: payload/keys.json, containers: [global], on_edit: cede}}\n"+
+			"kinds: {mod: {deliver: place, into: [mods/], aggregates: [keys]}}",
+		1,
+	))
+}
+
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+func TestGuidedMarketplaceAdapterInstallRefusesUnownedAggregateConflict(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture := newTargetApprovalFixtureWithProfile(t, guidedAggregateProfileYAML())
+	files := []targetprofile.PackageFile{
+		{
+			SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md",
+			Mode: 0o644, Bytes: []byte("owned place package\n"),
+		},
+		{
+			SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys",
+			Mode: 0o644, Bytes: []byte(`{"global":{"collision":{"key":"alt+n"}}}`),
+		},
+	}
+	hosted := newHostedPlaceFixtureWithFiles(t, fixture, files)
+	minimalConfig := writeGuidedMinimalConfig(t, fixture, hosted.server.URL)
+
+	// A soft aggregate conflict removes the package from the committed upserts
+	// without a hard error, so the sync commits the target while the selected
+	// package is not owned; the guided install must refuse success.
+	aggregatePath := filepath.Join(fixture.targetRoot, "keys.json")
+	userKeys := []byte(`{"global":{"collision":{"key":"user"}}}`)
+	if err := os.WriteFile(aggregatePath, userKeys, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	guidePath := filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")
+
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil,
+		"install", "--scope", "user", "invented-app.mod/sample")
+	if err == nil || !strings.Contains(err.Error(), "does not own the selected package") {
+		t.Fatalf("install with unowned aggregate conflict = %v\n%s\n%s; want ownership refusal",
+			err, stdout, stderr)
+	}
+	if strings.Contains(stdout, "Installed") || strings.Contains(stdout, "✓") {
+		t.Fatalf("uncommitted install printed success output:\n%s", stdout)
+	}
+	if got, readErr := os.ReadFile(aggregatePath); readErr != nil || !bytes.Equal(got, userKeys) {
+		t.Fatalf("unmanaged aggregate bytes = %q, %v", got, readErr)
+	}
+	if _, statErr := os.Lstat(guidePath); !os.IsNotExist(statErr) {
+		t.Fatalf("refused install placed guide file: %v", statErr)
+	}
+	if got, readErr := os.ReadFile(fixture.userConfig); readErr != nil || string(got) != minimalConfig {
+		t.Fatalf("config after uncommitted install = %q, %v; want original bytes", got, readErr)
+	}
+	if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
+		t.Fatalf("uncommitted install left user lock: %v", err)
+	}
+
+	// Positive control: removing the unmanaged conflict lets the same install
+	// complete and own the selected package.
+	if err := os.Rename(aggregatePath, filepath.Join(fixture.home, "moved-keys.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err = executeTargetApprovalAtTerminal(t, "yes\n", nil,
+		"install", "--scope", "user", "invented-app.mod/sample")
+	if err != nil {
+		t.Fatalf("guided install after removing conflict = %v\n%s\n%s", err, stdout, stderr)
+	}
+	if got, readErr := os.ReadFile(guidePath); readErr != nil || !bytes.Equal(got, files[0].Bytes) {
+		t.Fatalf("installed file after removing conflict = %q, %v", got, readErr)
 	}
 }
 
