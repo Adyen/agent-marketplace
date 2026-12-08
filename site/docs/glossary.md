@@ -102,9 +102,13 @@ The recognized manifest and directory contract a plugin is written in, such as `
 
 An immutable, complete plugin tree published atomically under the state root for a plugin instance. See [Plugins and package formats](./explanation/plugins-and-package-formats.md).
 
-## Place target
+## Adapter
 
-An application managed through a [target profile](#target-profile) whose packages are copied directly into approved subdirectories and tracked in [ownership state](#ownership-state), rather than compiled through harness materialization. See [Target profiles](./explanation/target-profiles.md).
+A strict YAML specification (`agent-marketplace.io/adapter/v1`) that defines one non-harness application's allowed target roots, resource kinds, shared aggregate files, shipped built-in names, and optional host commands. See [Adapters](./explanation/adapters.md) and the [adapters reference](./reference/adapters.md).
+
+## Adapter resource
+
+An application extension (such as a Herdr App mod, layout, theme, or shortcut fragment) delivered through an [adapter](#adapter) rather than harness compilation. See [Adapters](./explanation/adapters.md).
 
 ## Plugin
 
@@ -177,14 +181,6 @@ The `agent-marketplace sync` command. It downloads what your configuration asks 
 ## Tag
 
 A label that a registry author puts on a resource, such as `k8s` or `security`. You can install everything with a tag at once, with `tags: [k8s]` in a [resource group](#resource-group) or with `agent-marketplace install --tag k8s`. See [Declare tags and a license](./how-to/author/declare-tags-and-licenses.md).
-
-## Target package
-
-An application extension (such as a Herdr App mod, layout, theme, or shortcut fragment) delivered through a [target profile](#target-profile) rather than harness compilation. See [Target profiles](./explanation/target-profiles.md).
-
-## Target profile
-
-A strict YAML specification (`agent-marketplace.io/adapter/v1`) that defines one application's allowed target roots, package kinds, shared aggregate files, shipped built-in names, and optional host commands. See [Target profiles](./explanation/target-profiles.md) and the [target profiles reference](./reference/target-profiles.md).
 
 ## Terminal
 

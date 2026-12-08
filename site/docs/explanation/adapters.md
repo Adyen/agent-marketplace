@@ -1,19 +1,19 @@
-# Target profiles
+# Adapters
 
-Target profiles let `agent-marketplace` install extensions for desktop apps and tools that do not fit harness compilation. Instead of translating a skill or hook into a coding-agent format, a target profile declares where an application stores its extensions, which files or shared JSON containers a package may touch, and how to check or register what was installed.
+Adapters let `agent-marketplace` install resources for desktop apps and tools that do not fit harness compilation. Instead of translating a skill or hook into a coding-agent format, an adapter declares where an application stores its extensions, which files or shared JSON containers a resource may touch, and how to check or register what was installed.
 
-## Why target profiles exist
+## Why adapters exist
 
 Coding harnesses share a common set of resource concepts: skills, commands, subagents, hooks, and MCP servers. `agent-marketplace` can compile those resources once and write native files for each harness.
 
-Other tools have their own extension formats. A desktop terminal or workspace app might load JavaScript mods, JSON shortcut maps, themes, or plugins managed by its own CLI. Translating those packages through a compiler would lose meaning or break the app. Target profiles solve this by separating two concerns:
+Other tools have their own extension formats. A desktop terminal or workspace app might load JavaScript mods, JSON shortcut maps, themes, or plugins managed by its own CLI. Translating those resources through a compiler would lose meaning or break the app. Adapters solve this by separating two concerns:
 
-- **Profile definition:** describes one target application's allowed roots, package kinds, shared JSON files, shipped built-in names, and optional host commands.
-- **Package content:** supplies exact payload bytes and explicit destination mappings that match the profile.
+- **Adapter definition:** describes one application's allowed roots, resource kinds, shared JSON files, shipped built-in names, and optional host commands.
+- **Resource content:** supplies exact payload bytes and explicit destination mappings that match the adapter.
 
 ## Exact identity and interactive approval
 
-Harness materialization writes only into well-known coding-agent directories. A target profile can point at another application's configuration directory and may declare host commands such as a version probe, an initial-load check, or register and unregister commands.
+Harness materialization writes only into well-known coding-agent directories. An adapter can point at another application's configuration directory and may declare host commands such as a version probe, an initial-load check, or register and unregister commands.
 
 Because those paths and commands carry real trust boundaries, `agent-marketplace` binds every target to an exact profile identity: the target ID, its source, and the SHA-256 digest of the profile file. Before `sync` writes anything for a target, you approve that exact binding in a terminal with `agent-marketplace adapter trust`. Approval records:
 
@@ -26,7 +26,7 @@ Approval does not enable the target, install files, or run host commands. If the
 
 ## Delivery modes: place and register
 
-A target profile kind declares one of two delivery modes.
+An adapter resource kind declares one of two delivery modes.
 
 ### Place delivery
 
@@ -39,7 +39,7 @@ Every placed file is tracked in the durable ownership store under `$XDG_STATE_HO
 
 ### Shared aggregate files
 
-Some applications store shortcuts or settings from several packages in one shared JSON file, such as `keys.json` or `programs.json`. A target profile can declare those files under `aggregates:` with an explicit allowlist of top-level containers and an `on_edit` policy:
+Some applications store shortcuts or settings from several packages in one shared JSON file, such as `keys.json` or `programs.json`. An adapter can declare those files under `aggregates:` with an explicit allowlist of top-level containers and an `on_edit` policy:
 
 - `cede`: if you edit or remove an owned entry, `agent-marketplace` keeps your bytes and stops re-adding that entry on future syncs.
 - `restore`: if you edit or remove an owned entry, `sync` restores the package's declared value.
@@ -54,13 +54,13 @@ Before each command runs, `agent-marketplace` re-verifies the host executable's 
 
 ## Direct sources and hosted Marketplaces
 
-Target-profile packages can come from three kinds of machine-scope sources:
+Adapter resources can come from three kinds of machine-scope sources:
 
 - **Local directories:** read live with no acquisition lock. Useful while developing packages or testing changes on one machine.
 - **Git repositories:** pinned to an exact commit in the v2 acquisition lock. `sync` reads profiles and packages only from that locked snapshot.
 - **Hosted Marketplaces:** the Marketplace validates each curated package against an exact profile (configured via `adapter_assessments` or `host_resource_assessment_adapters`) and serves exact content-addressed revisions.
 
-All three sources go through the same local approval, placement, aggregate ownership, verification, and retirement controls. Repository and personal-local configuration layers cannot select target-profile packages because target roots are machine-wide.
+All three sources go through the same local approval, placement, aggregate ownership, verification, and retirement controls. Repository and personal-local configuration layers cannot select adapter resources because adapter roots are machine-wide.
 
 ## Placement is not runtime readiness
 
@@ -74,9 +74,9 @@ Passing a check does not guarantee that a package behaves properly in every runt
 
 ## Related documentation
 
-- Tutorial (consumers): [Deploy your first resource package](../tutorials/deploy-your-first-target-package.md)
-- Tutorial (authors): [Validate your first resource package](../tutorials/validate-your-first-target-package.md)
-- Tutorial (operators): [Serve your first resource package](../tutorials/serve-your-first-target-package.md)
-- How-to: [Approve and deploy a place target](../how-to/approve-and-deploy-a-place-target.md)
-- Reference: [Target profiles reference](../reference/target-profiles.md)
-- Reference: [Command line: `target`](../reference/cli.md#target)
+- Tutorial (consumers): [Deploy your first adapter resource](../tutorials/deploy-your-first-adapter-resource.md)
+- Tutorial (authors): [Validate your first adapter resource](../tutorials/validate-your-first-adapter-resource.md)
+- Tutorial (operators): [Serve your first adapter resource](../tutorials/serve-your-first-adapter-resource.md)
+- How-to: [Approve and deploy an adapter](../how-to/approve-and-deploy-an-adapter.md)
+- Reference: [Adapters reference](../reference/adapters.md)
+- Reference: [Command line: `adapter`](../reference/cli.md#adapter) · [`resource`](../reference/cli.md#resource)

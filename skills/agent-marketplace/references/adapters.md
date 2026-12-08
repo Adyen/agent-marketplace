@@ -1,16 +1,16 @@
-# Target profiles (desktop app extensions)
+# Adapters (desktop app extensions)
 
-Target profiles let `agent-marketplace` install extensions for non-harness
-desktop apps (such as Herdr App mods, layouts, themes, icons, and shortcuts)
-into the application's own directory with durable ownership tracking instead of
-harness compilation.
+Adapters let `agent-marketplace` install resources for non-harness desktop apps
+(such as Herdr App mods, layouts, themes, icons, and shortcuts) into the
+application's own directory with durable ownership tracking instead of harness
+compilation.
 
-The CLI ships one built-in profile: **`herdr-app`** (Herdr App). Other profiles
+The CLI ships one built-in adapter: **`herdr-app`** (Herdr App). Other adapters
 come from a Git repository, local directory, or hosted Marketplace.
 
 ## Key rules before starting
 
-- **Machine scope only:** select target-profile packages in user
+- **Machine scope only:** select adapter resources in user
   (`~/.agents/config.yaml`) or organization (`/etc/agent-marketplace/config.yaml`)
   config. Repository and personal-local configs cannot select them.
 - **Dot form in config and CLI:** use `<target>.<kind>/<name>` in
@@ -91,8 +91,8 @@ resources:
       - tools/example-app.mod/sample: {revision: "sha256:<package-digest>"}
 ```
 
-For any non-builtin profile supplied by a Git or local-directory source, also
-include `target-profile/<target-id>` alongside its packages.
+For any non-builtin adapter supplied by a Git or local-directory source, also
+include `adapter/<adapter-id>` alongside its resources.
 
 For Git or hosted Marketplace sources, run `agent-marketplace sync` once while
 the target is still disabled to write the exact lock pin and cache the profile.
@@ -176,8 +176,8 @@ agent-marketplace adapter retire <installation-id>  # TTY yes; removes unchanged
 | `resource verify` refuses to run | Package files drifted on disk, or `--installation` does not match the current approved root. Check `agent-marketplace status`. |
 | `dependency.recovery-required` | A previous `sync` was interrupted mid-write. Run a plain writing `agent-marketplace sync` to finish recovery. |
 
-## Authoring or sharing packages
+## Authoring or sharing adapter resources
 
-To package your own Herdr mods, layouts, themes, or custom target profiles for
-others to install, use the **`target-package-authoring`** skill
-(`skills/target-package-authoring/SKILL.md`).
+To package your own Herdr mods, layouts, themes, or custom adapters for others
+to install, use the **`adapter-resource-authoring`** skill
+(`skills/adapter-resource-authoring/SKILL.md`).

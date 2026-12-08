@@ -1,10 +1,10 @@
-# Target profiles reference
+# Adapters reference
 
-This page specifies the file formats used by target profiles, local import manifests, curated registry packages, and organization target preapprovals.
+This page specifies the file formats used by adapters, local import manifests, curated registry resources, and organization adapter pretrusts.
 
 ## Name grammar
 
-Target profile and package identifiers follow strict ASCII rules:
+Adapter and resource identifiers follow strict ASCII rules:
 
 | Identifier | Pattern | Length |
 |---|---|---|
@@ -15,9 +15,9 @@ Target profile and package identifiers follow strict ASCII rules:
 - In profile sidecars, import manifests, and Marketplace HTTP routes, a scoped package kind uses a slash: `<target_id>/<local-kind>` (for example `herdr-app/mod`).
 - In consumer v4 configuration locators and CLI arguments (such as `resource verify`), a scoped package kind uses a dot: `<target_id>.<local-kind>` (for example `herdr-app.mod/night-light`).
 
-## Target profile (`adapter/v1`)
+## Adapter (`adapter/v1`)
 
-A target profile is a single strict YAML mapping document (maximum 4 MiB). Unknown fields, duplicate keys, aliases, and merge keys are rejected. In a Git or local-directory registry, place profiles at `adapters/<target-id>.yaml`.
+An adapter is a single strict YAML mapping document (maximum 4 MiB). Unknown fields, duplicate keys, aliases, and merge keys are rejected. In a Git or local-directory registry, place adapters at `adapters/<adapter-id>.yaml`.
 
 ### Minimal example
 
@@ -100,9 +100,9 @@ kinds:
 | `unregister` | list of strings | `register` only | none | Literal argv passed to `host.executable` to remove a registration. Must contain `{id}` as a standalone argument. |
 | `inventory` | mapping | `register` only | none | `{command, items, id, path}` querying live registrations from `host.executable`. |
 
-## Built-in `herdr-app` profile
+## Built-in `herdr-app` adapter
 
-The CLI and Marketplace ship one built-in target profile, referenced as `herdr-app` or `builtin:herdr-app`. Inspect its exact bytes and digest offline with `agent-marketplace adapter show herdr-app`.
+The CLI and Marketplace ship one built-in adapter, referenced as `herdr-app` or `builtin:herdr-app`. Inspect its exact bytes and digest offline with `agent-marketplace adapter show herdr-app`.
 
 | Property | Value |
 |---|---|
@@ -118,7 +118,7 @@ The CLI and Marketplace ship one built-in target profile, referenced as `herdr-a
 | Kinds (`deliver: place`) | `mod` (`mods/`, verify `initial-load`, `keys`), `layout` (`layouts/`, `mods/`, support `review-prompt.md`, `keys`), `theme` (`themes/`), `icons` (`icons/`, `programs`), `shortcuts` (`keys` only) |
 | Shipped names | `mod`: `built-in-manager`; `layout`: `default` |
 
-## Target import manifest (`resource-import/v1`)
+## Resource import manifest (`resource-import/v1`)
 
 Used by `agent-marketplace resource validate` and `agent-marketplace resource pack` to validate local source files before curation. The manifest is a single strict YAML mapping (maximum 1 MiB).
 
@@ -146,7 +146,7 @@ metadata:
 | `display_files` | list of strings | no | empty | Non-installed source files (such as `README.md`) preserved for display and reported as excluded with reason `display`. |
 | `metadata` | mapping | no | empty | Optional `requires` (prerequisite entries) and `manual_setup` (list of human setup notes). |
 
-## Curated registry package layout
+## Curated registry resource layout
 
 Curated packages in a Git or local-directory registry live at:
 
@@ -175,7 +175,7 @@ resources/<target-id>/<local-kind>/<name>/
 | `metadata` | mapping | no | empty | Optional `requires` and `manual_setup` entries. |
 | `provenance` | mapping | no | empty | Optional provenance metadata. |
 
-## Organization target preapprovals
+## Organization adapter pretrusts
 
 Administrators may declare exact preapprovals under `adapter_pretrusts:` in the organization root (`/etc/agent-marketplace/config.yaml` only; forbidden in included fragments and in user, repository, or personal-local files).
 
@@ -195,7 +195,7 @@ adapter_pretrusts:
 | Field | Type | Required | Description |
 |---|---|:---:|---|
 | `os` | string | yes | Operating system: `linux` or `macos`. |
-| `adapter_id` | string | yes | Non-compiled target profile ID. |
+| `adapter_id` | string | yes | Non-compiled adapter ID. |
 | `adapter_digest` | string | yes | Exact `sha256:<64 lowercase hex>` digest of the profile bytes. |
 | `canonical_root` | string | yes | Exact canonical target directory (no wildcards or relative paths). |
 | `canonical_state_root` | string | yes | Exact canonical XDG state root. |
@@ -204,7 +204,7 @@ adapter_pretrusts:
 
 ## Related documentation
 
-- [Target profiles explanation](../explanation/target-profiles.md)
-- [Command line: `target`](./cli.md#target)
+- [Adapters explanation](../explanation/adapters.md)
+- [Command line: `adapter`](./cli.md#adapter) · [`resource`](./cli.md#resource)
 - [Marketplace operator configuration](./marketplace-operator-configuration.md#registriesadapter_assessments)
-- [How to approve and deploy a place target](../how-to/approve-and-deploy-a-place-target.md)
+- [How to approve and deploy an adapter](../how-to/approve-and-deploy-an-adapter.md)

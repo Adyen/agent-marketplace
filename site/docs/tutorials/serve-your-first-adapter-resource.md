@@ -1,4 +1,4 @@
-# Serve your first resource package
+# Serve your first adapter resource
 
 In this tutorial, you publish a small Herdr App mod from a temporary Git registry, index it in a local Marketplace with `adapter_assessments`, and read the published package over the Marketplace HTTP API. The registry, database, and blob store stay inside one temporary directory.
 
@@ -48,7 +48,7 @@ license: MIT
 ---
 Catalog entry.
 EOF
-git -C registry add packages skills
+git -C registry add resources skills
 git -C registry -c user.name='Tutorial operator' -c user.email='tutorial@example.invalid' commit -m 'Add the hello mod and a catalogued skill'
 git -C registry push -u origin main
 git --git-dir="$TUTORIAL_ROOT/registry.git" update-server-info
@@ -77,8 +77,8 @@ Write `marketplace.yaml` with its own SQLite database, blob directory, and `adap
 cat > marketplace.yaml <<EOF
 apiVersion: agent-marketplace.io/marketplace/v1
 instance:
-  id: target-tutorial
-  name: Target package tutorial
+  id: adapter-tutorial
+  name: Adapter resource tutorial
   canonical_url: http://127.0.0.1:8080
   browser_base: http://127.0.0.1:8080
 listen: 127.0.0.1:8080
@@ -95,7 +95,7 @@ policy:
   license_undeclared: allow
 registries:
   - id: tutorial-registry
-    slug: target-packages
+    slug: adapter-resources
     origin: http://127.0.0.1:8000/registry.git
     ref: main
     acquisition: mirror
@@ -109,10 +109,10 @@ EOF
 
 ## 4. Reindex the registry
 
-Run a one-time reindex for the `target-packages` slug:
+Run a one-time reindex for the `adapter-resources` slug:
 
 ```bash
-agent-marketplace serve reindex target-packages --config marketplace.yaml --debug
+agent-marketplace serve reindex adapter-resources --config marketplace.yaml --debug
 ```
 
 `--debug` mirrors the log to the terminal. Expected output ends with a line like:
@@ -139,11 +139,11 @@ Expected output:
 {"status":"ok"}
 ```
 
-Request the published package with the target-package feature header:
+Request the published resource with the adapter-resource feature header:
 
 ```bash
 curl -i -H 'X-Agent-Marketplace-Features: adapter-place-v1' \
-  'http://127.0.0.1:8080/api/v1/resources/target-packages/herdr-app%2Fmod/hello'
+  'http://127.0.0.1:8080/api/v1/resources/adapter-resources/herdr-app%2Fmod/hello'
 ```
 
 Expected output starts with `HTTP/1.1 200 OK` and returns a JSON object containing `kind: "herdr-app/mod"`, `name: "hello"`, and a `content_digest`. The `%2F` encodes the slash in the HTTP `kind` path segment.
@@ -162,5 +162,5 @@ cd "$TUTORIAL_ORIGINAL_DIR" && rm -rf "$TUTORIAL_ROOT"
 Now that you have indexed and served a resource package, you can:
 
 - Configure registry-relative profiles, exact digest bindings, and per-package overrides: [Marketplace operator configuration reference](../reference/marketplace-operator-configuration.md#registriesadapter_assessments)
-- Look up the target profile and curated package schemas: [Target profiles reference](../reference/target-profiles.md)
-- Read how target profiles work end to end: [Target profiles explanation](../explanation/target-profiles.md)
+- Look up the adapter and curated resource schemas: [Adapters reference](../reference/adapters.md)
+- Read how adapters work end to end: [Adapters explanation](../explanation/adapters.md)

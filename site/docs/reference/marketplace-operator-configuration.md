@@ -212,11 +212,11 @@ The worker observes each registry's configured ref at a stable per-registry poin
 | `roots` | list | yes | none | One or more relative ingestion roots. |
 | `credentials` | mapping | no | empty | References to server-side credentials. Inline secret values are rejected. |
 | `policy_overrides` | mapping | no | empty | Policy values for this registry only. |
-| `adapter_assessments` | map of target IDs to profile references | no | empty | Assesses Place packages in this registry against the exact referenced profiles. Requires `mirror` acquisition. |
+| `adapter_assessments` | map of adapter IDs to adapter references | no | empty | Assesses adapter resources in this registry against the exact referenced adapters. Requires `mirror` acquisition. |
 
 ### `registries[].adapter_assessments`
 
-This mapping assigns a profile to matching Place packages in one registry. Each value is either `builtin:<target-id>` matching the map key, or a profile YAML path relative to the registry.
+This mapping assigns an adapter to matching adapter resources in one registry. Each value is either `builtin:<adapter-id>` matching the map key, or an adapter YAML path relative to the registry.
 
 A binding-only edit does not request a refresh. Restart a running worker to load the new binding, then run `serve reindex` for that registry.
 
@@ -234,7 +234,7 @@ adapter_assessments:
 
 At reindex or refresh, the Marketplace validates the selected profile and binds its exact committed bytes and digest to package assessments under `resources/<target-id>/<local-kind>/<name>`. For example, `resources/herdr-app/mod/hello` is assessed as `herdr-app/mod/hello`. An explicit `host_resource_assessment_adapters` entry takes precedence for its exact package coordinate. If packages for one target resolve to different profile identities, indexing fails with `marketplace.profile.selection-ambiguous`. An unavailable or invalid binding fails reindex without replacing the prior publication.
 
-See the [tutorial for serving your first resource package](../tutorials/serve-your-first-target-package.md) for a working local example.
+See the [tutorial for serving your first adapter resource](../tutorials/serve-your-first-adapter-resource.md) for a working local example.
 
 ### `registries[].roots[]`
 

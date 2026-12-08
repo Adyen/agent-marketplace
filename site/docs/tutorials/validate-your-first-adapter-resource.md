@@ -1,4 +1,4 @@
-# Validate your first resource package
+# Validate your first adapter resource
 
 In this tutorial, you validate a local resource package with `resource validate`, preview placement against a destination folder, pack the package into a curated registry layout with `resource pack`, and confirm how a broken manifest is refused. Everything runs inside one temporary folder, so nothing in your real setup changes.
 
@@ -21,11 +21,11 @@ TUTORIAL_DIR=$(mktemp -d)
 cd "$TUTORIAL_DIR"
 ```
 
-Create a minimal target profile (`profile.yaml`), a local import manifest (`import.yaml`), and two source files:
+Create a minimal adapter (`adapter.yaml`), a local import manifest (`import.yaml`), and two source files:
 
 ```bash
 mkdir -p source/mods/hello
-cat > profile.yaml <<'EOF'
+cat > adapter.yaml <<'EOF'
 apiVersion: agent-marketplace.io/adapter/v1
 id: sample-app
 label: Sample App
@@ -60,11 +60,11 @@ Notice that `source/` has no Agent Marketplace metadata inside it. The external 
 
 ## 2. Validate the local import
 
-Run `resource validate` to validate `import.yaml` and `source/` against `profile.yaml`:
+Run `resource validate` to validate `import.yaml` and `source/` against `adapter.yaml`:
 
 ```bash
 agent-marketplace resource validate \
-  --adapter ./profile.yaml \
+  --adapter ./adapter.yaml \
   --source ./source \
   --import ./import.yaml
 ```
@@ -99,7 +99,7 @@ Create an empty directory and pass its absolute path to `--destination`:
 ```bash
 mkdir -p dest
 agent-marketplace resource validate \
-  --adapter ./profile.yaml \
+  --adapter ./adapter.yaml \
   --source ./source \
   --import ./import.yaml \
   --destination "$PWD/dest"
@@ -123,23 +123,23 @@ Write the curated registry layout with `resource pack`, then validate the packed
 
 ```bash
 agent-marketplace resource pack \
-  --adapter ./profile.yaml \
+  --adapter ./adapter.yaml \
   --source ./source \
   --import ./import.yaml \
   --out ./registry
 
 agent-marketplace resource validate \
-  --adapter ./profile.yaml \
-  --resource ./registry/packages/sample-app/mod/hello
+  --adapter ./adapter.yaml \
+  --resource ./registry/resources/sample-app/mod/hello
 ```
 
 Expected output from `resource pack`:
 
 ```text
-Packed packages/sample-app/mod/hello
+Packed resources/sample-app/mod/hello
 ```
 
-Expected output from `resource validate --package`:
+Expected output from `resource validate --resource`:
 
 ```text
 Status: VALID
@@ -171,7 +171,7 @@ Point the manifest at a missing file and run `resource validate` again:
 ```bash
 sed 's/main.js/missing.js/' import.yaml > refused.yaml
 agent-marketplace resource validate \
-  --adapter ./profile.yaml \
+  --adapter ./adapter.yaml \
   --source ./source \
   --import ./refused.yaml
 ```
@@ -201,7 +201,7 @@ rm -rf "$TUTORIAL_DIR"
 
 Now that you have validated and packed a resource package, you can:
 
-- Index and serve a curated package from a local Marketplace: [Tutorial: serve your first resource package](./serve-your-first-target-package.md)
-- Deploy and verify a resource package as a consumer: [Tutorial: deploy your first resource package](./deploy-your-first-target-package.md)
-- Look up every profile, import manifest, and sidecar field: [Target profiles reference](../reference/target-profiles.md)
-- Read every `resource validate` and `resource pack` flag: [Command line: `target`](../reference/cli.md#target)
+- Index and serve a curated resource from a local Marketplace: [Tutorial: serve your first adapter resource](./serve-your-first-adapter-resource.md)
+- Deploy and verify an adapter resource as a consumer: [Tutorial: deploy your first adapter resource](./deploy-your-first-adapter-resource.md)
+- Look up every adapter, import manifest, and sidecar field: [Adapters reference](../reference/adapters.md)
+- Read every `resource validate` and `resource pack` flag: [Command line: `resource`](../reference/cli.md#resource)

@@ -1,4 +1,4 @@
-# Deploy your first resource package
+# Deploy your first adapter resource
 
 In this tutorial, you create a small local Herdr App mod, select it in your user configuration, approve your local Herdr App folder interactively, enable the target, sync and verify the package, and retire the installation cleanly.
 
@@ -47,12 +47,12 @@ Note the printed path for Step 2. Notice that the sidecar's `kind` uses the slas
 
 ## 2. Select the package in user configuration
 
-Merge these entries into the existing `sources:` and `resources:` maps in `~/.agents/config.yaml`. Keep your existing `harnesses:` or `targets:` list and leave `herdr-app` out of it until you approve the target. Replace `/absolute/path/to/target-packages` with the path printed in Step 1:
+Merge these entries into the existing `sources:` and `resources:` maps in `~/.agents/config.yaml`. Keep your existing `harnesses:` or `targets:` list and leave `herdr-app` out of it until you trust the adapter. Replace `/absolute/path/to/adapter-resources` with the path printed in Step 1:
 
 ```yaml
 sources:
   local-apps:
-    directory: /absolute/path/to/target-packages
+    directory: /absolute/path/to/adapter-resources
 resources:
   local-apps:
     include:
@@ -179,6 +179,6 @@ rm -rf "$SOURCE"
 
 Now that you have approved, deployed, verified, and retired a local resource package, you can:
 
-- Deploy from a Git source, custom profile, or hosted Marketplace: [How to approve and deploy a place target](../how-to/approve-and-deploy-a-place-target.md)
-- Understand how approval, ownership, aggregates, and verification fit together: [Target profiles](../explanation/target-profiles.md)
-- Look up every `target` subcommand and flag: [Command line: `target`](../reference/cli.md#target)
+- Deploy from a Git source, custom adapter, or hosted Marketplace: [How to approve and deploy an adapter](../how-to/approve-and-deploy-an-adapter.md)
+- Understand how trust, ownership, aggregates, and verification fit together: [Adapters](../explanation/adapters.md)
+- Look up every `adapter` and `resource` subcommand and flag: [Command line: `adapter`](../reference/cli.md#adapter) · [`resource`](../reference/cli.md#resource)

@@ -10,4 +10,4 @@ resources:
   - kind: skill
     name: registry-authoring
   - kind: skill
-    name: target-package-authoring
+    name: adapter-resource-authoring

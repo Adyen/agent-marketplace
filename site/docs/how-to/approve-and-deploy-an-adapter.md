@@ -1,6 +1,6 @@
-# How to approve and deploy a place target
+# How to approve and deploy an adapter
 
-Deploy a target-profile package to an application directory the CLI manages by ownership record rather than by harness compilation. A place target is an exact target profile selected by its full identity. Marketplace packages are assessed against that profile; packages selected directly from Git or a local directory use the same approval, placement, verification, ownership, and retirement controls without being treated as hosted Marketplace resources.
+Deploy an adapter resource to an application directory the CLI manages by ownership record rather than by harness compilation. An adapter is selected by its exact identity. Marketplace resources are assessed against that adapter; resources selected directly from Git or a local directory use the same trust, placement, verification, ownership, and retirement controls without being treated as hosted Marketplace resources.
 
 The CLI ships one built-in profile, `herdr-app` (target ID `herdr-app`, usable locally as `builtin:herdr-app`). Other profiles may come from a Marketplace that advertises the `adapter-place-v1` feature, or from a Git or local-directory source selected in a machine-scope v4 configuration.
 
@@ -25,16 +25,16 @@ resources:
       - tools/example-app.mod/sample: {revision: "sha256:<package-digest>"}
 ```
 
-The package's structured kind is `example-app/mod`; use `example-app.mod` in the locator. Leave the place adapter disabled for now and run `agent-marketplace sync` to write the exact acquisition lock and cache the profile. This step does not download the place package archive. Direct `install` is not supported for scoped packages.
+The resource's structured kind is `example-app/mod`; use `example-app.mod` in the locator. Leave the adapter disabled for now and run `agent-marketplace sync` to write the exact acquisition lock and cache the adapter. This step does not download the resource archive. Direct `install` is not supported for scoped adapter resources.
 
-You can also select target-profile packages directly from a Git or local-directory source. A package-only selection for `herdr-app` uses the built-in profile:
+You can also select adapter resources directly from a Git or local-directory source. A resource-only selection for `herdr-app` uses the built-in adapter:
 
 Merge these entries into your existing `sources:` and `resources:` maps, preserve your existing `targets:` or `harnesses:` list and its other entries, and keep the selected place adapter disabled until approval.
 
 ```yaml
 sources:
   local-apps:
-    directory: /absolute/path/to/target-packages
+    directory: /absolute/path/to/adapter-resources
 resources:
   local-apps:
     include:
@@ -46,16 +46,16 @@ For a profile supplied by the source, select both the profile and a package:
 ```yaml
 sources:
   git-apps:
-    git: https://git.example.com/team/target-packages.git
+    git: https://git.example.com/team/adapter-resources.git
     ref: main
 resources:
   git-apps:
     include:
-      - target-profile/example-app
+      - adapter/example-app
       - example-app.mod/sample
 ```
 
-The Git repository or local directory contains profiles at `adapters/<target-id>.yaml` and packages at `resources/<target-id>/<local-kind>/<name>/`. A Git selection is read from the exact commit recorded in the v2 acquisition lock; sync reads local-directory content live and does not create a source lock for it. A local profile edit changes its identity and needs a new approval. Keep these scoped selections in user or organization configuration; repository and personal-local layers cannot select place targets.
+The Git repository or local directory contains adapters at `adapters/<adapter-id>.yaml` and resources at `resources/<adapter-id>/<local-kind>/<name>/`. A Git selection is read from the exact commit recorded in the v2 acquisition lock; sync reads local-directory content live and does not create a source lock for it. A local adapter edit changes its identity and needs a new trust receipt. Keep these scoped selections in user or organization configuration; repository and personal-local layers cannot select adapters.
 
 For Git selections, run `agent-marketplace sync` before approval to write the commit pin. The built-in `herdr-app` profile with a local-directory source stays live and does not require a lock.
 
@@ -108,10 +108,10 @@ The command previews the recorded root, the files it will remove, and the files 
 
 ## Related documentation
 
-- [Deploy your first resource package](../tutorials/deploy-your-first-target-package.md)
+- [Deploy your first adapter resource](../tutorials/deploy-your-first-adapter-resource.md)
 - [How to install from a hosted Marketplace](./install-from-a-marketplace.md)
 - [How to troubleshoot sync drift](./troubleshoot-sync-drift.md)
-- [Explanation: Target profiles](../explanation/target-profiles.md)
-- [Reference: Target profiles](../reference/target-profiles.md)
-- [Reference: Command line](../reference/cli.md#target)
+- [Explanation: Adapters](../explanation/adapters.md)
+- [Reference: Adapters](../reference/adapters.md)
+- [Reference: Command line](../reference/cli.md#adapter)
 - [Reference: Configuration layers](../reference/configuration-layers.md)

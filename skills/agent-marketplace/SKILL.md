@@ -16,7 +16,7 @@ metadata:
     - mcp
     - plugins
     - setup
-    - target-profiles
+    - adapters
     - herdr-app
 ---
 
@@ -261,7 +261,7 @@ fetch raw Markdown; check `https://agent-marketplace.io/llms.txt` for all pages)
 | Per-harness paths and `.gitignore` | [Harnesses & output paths](https://agent-marketplace.io/docs/reference/harnesses-and-output-paths) |
 | Hosted Marketplaces and locators | [Browse](https://agent-marketplace.io/docs/how-to/browse-marketplace-resources), [Install](https://agent-marketplace.io/docs/how-to/install-from-a-marketplace), [Locators](https://agent-marketplace.io/docs/reference/marketplace-resource-locators) |
 | Plugins, delivery, and support matrix | [Install plugins](https://agent-marketplace.io/docs/how-to/install-plugins), [Plugin support](https://agent-marketplace.io/docs/reference/plugin-support) |
-| Adapters and desktop app resources | [Adapters reference](references/target-profiles.md) (and use the `target-package-authoring` skill to author, validate, or pack adapter resources) |
+| Adapters and desktop app resources | [Adapters reference](references/adapters.md) (and use the `adapter-resource-authoring` skill to author, validate, or pack adapter resources) |
 | Bundles, collections, prerequisites | [Bundles](https://agent-marketplace.io/docs/how-to/install-resource-bundles), [Collections](https://agent-marketplace.io/docs/reference/collections), [Prerequisites](https://agent-marketplace.io/docs/reference/resource-prerequisites) |
 | Drift, diagnostics, revocations, rollbacks | [Drift](https://agent-marketplace.io/docs/how-to/troubleshoot-sync-drift), [Diagnostics](https://agent-marketplace.io/docs/reference/diagnostics), [Revoked](https://agent-marketplace.io/docs/how-to/respond-to-a-revoked-resource), [Updates](https://agent-marketplace.io/docs/how-to/review-and-roll-back-updates) |
 | Shared-file ownership and repair | [Repair ownership](https://agent-marketplace.io/docs/how-to/repair-owned-shared-configuration), [Ownership model](https://agent-marketplace.io/docs/explanation/shared-configuration-ownership) |
