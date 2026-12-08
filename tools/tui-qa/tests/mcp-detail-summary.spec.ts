@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before } from "node:test";
 
-import { defineFixture, locate, step, waitForExit } from "./helpers.js";
+import { defineFixture, expectSearchOpen, locate, step, waitForExit } from "./helpers.js";
 
 // spec: tui-rendering/undescribed-mcp-server-renders-a-secret-safe-summary-in-detail
 const journey = defineFixture("mcp-detail-summary", ["tui"], 80, 24, { mcpDetail: true });
@@ -11,9 +11,24 @@ after(journey.cleanup);
 journey.test("MCP details show a safe endpoint or command summary", async (terminal) => {
   await step("settled fixture baseline", () => {}, async () => {
     await locate(terminal, "~ in sync").unique().expect();
+    await locate(terminal, "beta-skill").expect();
   });
 
-  await step("select the remote MCP server", () => terminal.write("/remote-summary\r"), async () => {
+  const selectServer = async (name: string): Promise<void> => {
+    await step(`open search for ${name}`, () => terminal.write("/"), () => expectSearchOpen(terminal));
+    await step(`filter to ${name}`, () => terminal.write(name), async () => {
+      await locate(terminal, `/ ${name}`).expect();
+    });
+    await step(`apply ${name} filter`, () => terminal.write("\r"), async () => {
+      await locate(terminal, `/ ${name}  1 match · esc clear · / edit`).unique().expect();
+    });
+  };
+  const clearSearch = () => step("restore the unfiltered list", () => terminal.write("\u001b"), async () => {
+    await locate(terminal, "beta-skill").expect();
+    await locate(terminal, "esc clear").expect({ not: true });
+  });
+
+  await step("select the remote MCP server", () => selectServer("remote-summary"), async () => {
     await locate(terminal, /Name:\s+remote-summary/).unique().expect();
     await locate(terminal, "Remote MCP server:").expect();
     await locate(terminal, "example.invalid/mcp").expect();
@@ -29,12 +44,9 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
     }
   });
 
-  await step("clear the remote search", () => terminal.write("\u001b"), async () => {
-    await locate(terminal, "/ remote-summary").expect({ not: true });
-    await locate(terminal, "~ in sync").unique().expect();
-  });
+  await clearSearch();
 
-  await step("select the stdio MCP server", () => terminal.write("/stdio-summary\r"), async () => {
+  await step("select the stdio MCP server", () => selectServer("stdio-summary"), async () => {
     await locate(terminal, /Name:\s+stdio-summary/).unique().expect();
     await locate(terminal, "Command: npx").expect();
     for (const hidden of [
@@ -49,23 +61,17 @@ journey.test("MCP details show a safe endpoint or command summary", async (termi
     }
   });
 
-  await step("clear the stdio search", () => terminal.write("\u001b"), async () => {
-    await locate(terminal, "/ stdio-summary").expect({ not: true });
-    await locate(terminal, "~ in sync").unique().expect();
-  });
+  await clearSearch();
 
-  await step("select the MCP server with an ambiguous command", () => terminal.write("/ambiguous-summary\r"), async () => {
+  await step("select the MCP server with an ambiguous command", () => selectServer("ambiguous-summary"), async () => {
     await locate(terminal, /Name:\s+ambiguous-summary/).unique().expect();
     await locate(terminal, "Command:").expect({ not: true });
     await locate(terminal, "synthetic-inline-marker").expect({ not: true });
   });
 
-  await step("clear the ambiguous command search", () => terminal.write("\u001b"), async () => {
-    await locate(terminal, "/ ambiguous-summary").expect({ not: true });
-    await locate(terminal, "~ in sync").unique().expect();
-  });
+  await clearSearch();
 
-  await step("select the described MCP server", () => terminal.write("/described-summary\r"), async () => {
+  await step("select the described MCP server", () => selectServer("described-summary"), async () => {
     await locate(terminal, /Name:\s+described-summary/).unique().expect();
     await locate(terminal, "Authored description for described-summary").expect();
     await locate(terminal, "Command: node").expect({ not: true });
