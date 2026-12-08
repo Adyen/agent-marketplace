@@ -333,10 +333,10 @@ func WithTargetHarnesses(targets []hcc.Target) ResolveOption {
 
 // WithMachineTargetHarnesses sets the target harness set for machine-scope
 // (user and organization) artifacts. When unset, machine-scope artifacts use
-// the WithTargetHarnesses set.
+// the WithTargetHarnesses set. An explicit empty set disables machine targets.
 func WithMachineTargetHarnesses(targets []hcc.Target) ResolveOption {
 	return func(opts *resolveOptions) {
-		if len(targets) > 0 {
+		if targets != nil {
 			opts.machineTargetHarnesses = slices.Clone(targets)
 		}
 	}
@@ -3196,7 +3196,7 @@ type scopeTargets struct {
 
 // forSource returns the target set for output selected by source.
 func (s scopeTargets) forSource(source config.Source) []hcc.Target {
-	if source.IsMachineScope() && len(s.machine) > 0 {
+	if source.IsMachineScope() && s.machine != nil {
 		return s.machine
 	}
 	return s.repository
@@ -3220,10 +3220,13 @@ func UnionTargetHarnesses(repository, machine []hcc.Target) []hcc.Target {
 }
 
 // narrow restricts harnesses resolved against every target to the set of the
-// artifact's install scope, in that set's order. A nil list keeps its
-// unrestricted meaning.
+// artifact's install scope, in that set's order. An explicitly empty scope
+// disables all targets; otherwise a nil artifact list remains unrestricted.
 func (s scopeTargets) narrow(source config.Source, harnesses []hcc.Target) []hcc.Target {
 	scoped := s.forSource(source)
+	if scoped != nil && len(scoped) == 0 {
+		return scoped
+	}
 	if harnesses == nil || len(scoped) == 0 {
 		return harnesses
 	}
@@ -3231,13 +3234,13 @@ func (s scopeTargets) narrow(source config.Source, harnesses []hcc.Target) []hcc
 }
 
 // resolveEntryHarnesses intersects the entry's configured harnesses with the
-// machine-wide target set. When targetSet is nil or empty, it returns the
+// target set for the scope. When targetSet is nil, it returns the
 // entry's harnesses unchanged (preserving nil-vs-empty semantics). When the
 // entry has no per-entry harnesses and targetSet is non-empty, the target set
 // is returned. Otherwise the intersection is returned, preserving the entry's
 // harness order.
 func resolveEntryHarnesses(entry config.RegistryEntry, targetSet []hcc.Target) []hcc.Target {
-	if len(targetSet) == 0 {
+	if targetSet == nil {
 		return harnessTargetsFromEntry(entry)
 	}
 	entryTargets := harnessTargetsFromEntry(entry)
@@ -3274,7 +3277,7 @@ func intersectTargets(a, b []hcc.Target) []hcc.Target {
 // path-less binding reject owners that cannot materialize before owner selection.
 func effectiveMemberHarnesses(parentHarnesses []hcc.Target, entry config.RegistryEntry, entryFound bool, targetSet []hcc.Target) []hcc.Target {
 	entryHarnesses := resolveEntryHarnesses(entry, targetSet)
-	if len(targetSet) == 0 && (!entryFound || entry.Harnesses == nil) {
+	if targetSet == nil && (!entryFound || entry.Harnesses == nil) {
 		return parentHarnesses
 	}
 	if parentHarnesses != nil {

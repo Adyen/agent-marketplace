@@ -424,7 +424,7 @@ func (i Intent) TargetHarnesses() ([]string, Source) {
 
 func (i Intent) MachineTargetHarnesses() ([]string, Source) {
 	user := i.Layers[UserPersonal].Settings().config()
-	if len(user.Harnesses) > 0 || len(user.PlaceTargets) > 0 {
+	if user.HasTargets || len(user.Harnesses) > 0 || len(user.PlaceTargets) > 0 {
 		return append([]string{}, user.Harnesses...), UserPersonal
 	}
 	organization := i.Layers[Organization].Settings().config()
