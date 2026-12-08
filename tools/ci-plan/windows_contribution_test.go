@@ -148,12 +148,6 @@ func TestReleasePayloadGuardImmediatelyPrecedesUpload(t *testing.T) {
 		if getMap(t, step, "with")["files"] != "dist/*" {
 			t.Fatalf("unexpected upload set: %#v", step)
 		}
-		assembly := findStepRun(t, loadCIWorkflow(t), "release", "Assemble and verify GUI assets")
-		for _, check := range []string{"check-matrix", "compare-cli"} {
-			if !strings.Contains(assembly, check) {
-				t.Errorf("existing integrity check %s removed", check)
-			}
-		}
 		return
 	}
 	t.Fatal("release upload step missing")

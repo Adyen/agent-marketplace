@@ -664,7 +664,7 @@ func TestPlannerInvocation(t *testing.T) {
 }
 
 // spec: gui-distribution/linux-package-installs-a-launchable-desktop-application
-// spec: gui-distribution/published-app-launches-without-a-signing-identity
+// spec: gui-distribution/ci-app-launches-without-a-signing-identity
 // spec: gui-distribution/ci-re-signs-copies-of-the-app-and-rpms
 // spec: gui-distribution/pull-request-builds-and-launches-every-package
 // spec: gui-shell/user-updates-the-app-in-place
@@ -674,12 +674,6 @@ func TestGUIReleaseWorkflowBuildsAndChecksPackages(t *testing.T) {
 	for _, id := range []string{"gui-macos-package", "gui-linux-package", "gui-linux-smoke", "gui-matrix-complete", "gui-signability", "gui-update-e2e"} {
 		if _, ok := jobs[id]; !ok {
 			t.Errorf("GUI release workflow is missing job %q", id)
-		}
-	}
-	for _, id := range []string{"gui-macos-package", "gui-linux-package", "gui-linux-smoke", "gui-matrix-complete", "gui-signability", "gui-update-e2e"} {
-		job := getMap(t, jobs, id)
-		if condition, _ := job["if"].(string); !strings.Contains(condition, "needs.changes.outputs.gui_distribution") && !strings.Contains(condition, "github.ref") {
-			t.Errorf("job %s is not selected for GUI changes or release tags: %q", id, condition)
 		}
 	}
 	macos := getMap(t, jobs, "gui-macos-package")
@@ -767,34 +761,21 @@ func TestGUIReleaseWorkflowBuildsAndChecksPackages(t *testing.T) {
 	}
 }
 
-// spec: gui-distribution/tagged-release-publishes-the-gui-package-matrix
-// spec: gui-distribution/pull-request-builds-and-launches-every-package
-// spec: gui-distribution/adding-gui-packages-does-not-change-cli-artifacts
-func TestGUIReleaseJobWaitsForAndPublishesTheCompleteMatrix(t *testing.T) {
+// spec: gui-distribution/tagged-release-publishes-only-the-cli-payload
+func TestTaggedReleaseDoesNotPackageGUI(t *testing.T) {
 	doc := loadCIWorkflow(t)
 	jobs := getMap(t, doc, "jobs")
 	release := getMap(t, jobs, "release")
 	needs := toStringSlice(t, getSlice(t, release, "needs"))
 	for _, id := range []string{"gui-macos-package", "gui-linux-package", "gui-linux-smoke", "gui-matrix-complete", "gui-signability", "gui-update-e2e"} {
-		if !slices.Contains(needs, id) {
-			t.Errorf("release job does not depend on %s: %v", id, needs)
+		if slices.Contains(needs, id) {
+			t.Errorf("release depends on GUI job %s", id)
 		}
-	}
-	run := findStepRun(t, doc, "release", "Assemble and verify GUI assets")
-	for _, required := range []string{"SHA256SUMS", "check-matrix", "compare-cli"} {
-		if !strings.Contains(run, required) {
-			t.Errorf("release assembly lacks %q:\n%s", required, run)
+		condition, _ := getMap(t, jobs, id)["if"].(string)
+		want := "needs.changes.outputs.gui_distribution == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+		if condition != want {
+			t.Errorf("job %s condition = %q, want %q", id, condition, want)
 		}
-	}
-	foundDownload := false
-	for _, raw := range getSlice(t, release, "steps") {
-		step := stepMap(t, raw)
-		if step["uses"] == "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c" {
-			foundDownload = true
-		}
-	}
-	if !foundDownload {
-		t.Error("release job does not download GUI workflow artifacts")
 	}
 }
 
@@ -804,17 +785,6 @@ func TestGUIReleaseWorkflowAuditsSigningMaterial(t *testing.T) {
 	run := findStepRun(t, doc, "gui-matrix-complete", "Audit signing configuration")
 	if !strings.Contains(run, "go run ./tools/gui-release-check audit-signing") {
 		t.Fatalf("workflow does not run the signing-material audit:\n%s", run)
-	}
-}
-
-// spec: gui-distribution/pull-request-builds-and-launches-every-package
-func TestGUIReleasePathsSelectPackageJobs(t *testing.T) {
-	job := getMap(t, getMap(t, loadCIWorkflow(t), "jobs"), "gui-macos-package")
-	condition, _ := job["if"].(string)
-	if !strings.Contains(condition, "needs.changes.outputs.gui_distribution == 'true'") ||
-		!strings.Contains(condition, "github.event_name == 'pull_request'") ||
-		!strings.Contains(condition, "startsWith(github.ref, 'refs/tags/')") {
-		t.Fatalf("package job must run for selected PRs and release tags: %q", condition)
 	}
 }
 
