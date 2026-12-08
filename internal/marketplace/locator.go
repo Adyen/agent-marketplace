@@ -58,6 +58,33 @@ func ParseMarketplaceLocator(raw string) (MarketplaceLocator, error) {
 	return parseAliasLocator(input)
 }
 
+// ParseScopedInstallShorthand parses the short guided-install form
+// "<target-id>.<local-kind>/<name>" (for example "invented-app.mod/sample").
+// It returns ok=false for anything that is not exactly that shape so ordinary
+// resource names, alias locators, URLs, and multi-token input keep their
+// existing handling.
+func ParseScopedInstallShorthand(raw string) (MarketplaceLocator, bool) {
+	input := strings.TrimSpace(raw)
+	if input == "" || hasControl(input) {
+		return MarketplaceLocator{}, false
+	}
+	if strings.Contains(input, ":") || strings.Contains(input, "@") {
+		return MarketplaceLocator{}, false
+	}
+	kindToken, name, ok := strings.Cut(input, "/")
+	if !ok {
+		return MarketplaceLocator{}, false
+	}
+	kind, ok := nameutil.ParsePlaceKindDisplay(kindToken)
+	if !ok {
+		return MarketplaceLocator{}, false
+	}
+	if !nameutil.IsPlacePackageName(name) {
+		return MarketplaceLocator{}, false
+	}
+	return MarketplaceLocator{Kind: kind, Name: name}, true
+}
+
 // NormalizeMarketplaceURL canonicalizes an endpoint URL for Marketplace
 // identity comparisons. It accepts only HTTP(S) endpoint URLs, removes a
 // trailing slash, and normalizes scheme and host casing. Browser route paths

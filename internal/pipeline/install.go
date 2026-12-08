@@ -61,7 +61,11 @@ type InstallOptions struct {
 	AcceptRisk              bool   // --accept-risk/--yes for Marketplace installs
 	Marketplace             string // --marketplace alias or endpoint selector
 	ExactMarketplaceLocator *marketplace.MarketplaceLocator
-	CatalogOption           []catalog.LoadOption
+	// ConfirmAdapterTrust displays the existing adapter trust preview and
+	// returns after the user confirms or refuses. The CLI only sets it when
+	// stdin is an interactive terminal; nil means headless.
+	ConfirmAdapterTrust func(DeployedPlaceTrustPreview) error
+	CatalogOption       []catalog.LoadOption
 
 	// LocalConfigDir overrides the directory where the local config
 	// (config.local.yaml) is written. Set by the Install function when
@@ -166,6 +170,9 @@ func Install(ctx context.Context, opts InstallOptions) (result *InstallResult, r
 		return nil, err
 	}
 	opts.workspace = &workspace
+	if locator, guided := guidedInstallLocator(opts); guided {
+		return installGuidedPlace(ctx, workspace, opts, locator)
+	}
 	marketplaceInstallRequested := isMarketplaceInstall(opts) && !marketplaceEndpointRequested
 	if marketplaceInstallRequested {
 		prepared, err := PrepareMarketplaceInstall(ctx, opts)
