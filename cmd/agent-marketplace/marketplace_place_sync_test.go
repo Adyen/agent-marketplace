@@ -32,6 +32,7 @@ import (
 // spec: target-profile-place/changed-xdg-state-root-reports-ownership-unavailable
 // spec: target-profile-place/direct-selection-of-a-disabled-target-refuses-without-writes
 // spec: target-profile-place/a-mismatched-state-root-produces-no-receipt
+// spec: target-profile-place/adapter-only-configuration-syncs-without-coding-agent-harnesses
 func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 	if isolateCommandTest(t) {
 		return

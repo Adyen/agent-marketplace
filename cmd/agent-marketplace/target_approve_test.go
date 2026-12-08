@@ -610,6 +610,89 @@ func TestTargetApprovalForChangedRootKeepsOldInstallation(t *testing.T) {
 	}
 }
 
+// spec: target-profile-place/verify-and-retire-default-to-the-sole-active-installation-and-refuse-ambiguity
+func TestAdapterCommandsRefuseAmbiguousInstallation(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	ctx := context.Background()
+	fixture, oldBinding, marker, targetPath, _, _ := newInstalledTargetVerificationFixture(t)
+	files, pkg := resolvedTargetApprovalPackage(t, fixture)
+	newRoot := filepath.Join(fixture.home, ".config", "new-invented-app")
+	if err := os.Mkdir(newRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INVENTED_APP_HOME", newRoot)
+
+	newBinding, err := pipeline.PrepareDeployedPlaceApproval(ctx, mustTargetWorkspace(t, fixture), fixture.identity.TargetID)
+	if err != nil {
+		t.Fatalf("prepare approval for second root: %v", err)
+	}
+	oldID := pipeline.PlaceInstallationID(oldBinding)
+	newID := pipeline.PlaceInstallationID(newBinding)
+	if newID == oldID {
+		t.Fatalf("second root produced the same installation ID %q", newID)
+	}
+	if err := targetprofile.RecordApproval(newBinding); err != nil {
+		t.Fatalf("record second root approval: %v", err)
+	}
+	if _, err := pipeline.CommitPlaceUpserts(
+		ctx, newBinding, fixture.profileBytes, targetApprovalEnvironment(t, fixture),
+		[]marketplace.ResolvedPlacePackage{pkg},
+	); err != nil {
+		t.Fatalf("install package at second root: %v", err)
+	}
+	newTargetPath := filepath.Join(newRoot, filepath.FromSlash(files[0].DestinationPath))
+	if _, err := os.Stat(newTargetPath); err != nil {
+		t.Fatalf("second root placed file missing: %v", err)
+	}
+
+	// Both commands without an explicit installation refuse and name both IDs.
+	verifyOut, verifyErr := executeCommand("resource", "verify", "invented-app.mod/sample")
+	if verifyErr == nil || !strings.Contains(verifyErr.Error(), "place-installation-ambiguous") ||
+		!strings.Contains(verifyErr.Error(), oldID) || !strings.Contains(verifyErr.Error(), newID) {
+		t.Fatalf("ambiguous resource verify = %v\n%s", verifyErr, verifyOut)
+	}
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Fatalf("ambiguous verify invoked the check: %v", err)
+	}
+	stdout, stderr, retireErr := executeTargetApprovalAtTerminal(
+		t, "yes\n", nil, "adapter", "retire", fixture.identity.TargetID,
+	)
+	if retireErr == nil || !strings.Contains(retireErr.Error(), "place-installation-ambiguous") ||
+		!strings.Contains(retireErr.Error(), oldID) || !strings.Contains(retireErr.Error(), newID) {
+		t.Fatalf("ambiguous adapter retire = %v\nstdout=%s\nstderr=%s", retireErr, stdout, stderr)
+	}
+	for _, path := range []string{targetPath, newTargetPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("ambiguous retirement removed %q: %v", path, err)
+		}
+	}
+
+	// Explicit installation IDs still work and resolve exactly one installation.
+	stdout, stderr, err = executeTargetApprovalAtTerminal(
+		t, "yes\n", nil, "adapter", "retire", oldID,
+	)
+	if err != nil {
+		t.Fatalf("explicit adapter retire %s: %v\nstdout=%s\nstderr=%s", oldID, err, stdout, stderr)
+	}
+	if _, err := os.Stat(targetPath); !os.IsNotExist(err) {
+		t.Fatalf("explicit retire left the old installation's owned file: %v", err)
+	}
+	if _, err := os.Stat(newTargetPath); err != nil {
+		t.Fatalf("explicit retire of the old installation removed the new root: %v", err)
+	}
+
+	// With one installation left, verify infers it and invokes the check. The
+	// fixture host script only passes for the original root, so a check-failed
+	// outcome here proves the inferred installation reached execution.
+	verifyOut, verifyErr = executeCommand("resource", "verify", "invented-app.mod/sample")
+	if verifyErr == nil || !strings.Contains(verifyErr.Error(), "target.place.check-failed") ||
+		strings.Contains(verifyErr.Error(), "installation") {
+		t.Fatalf("sole-installation verify did not resolve and run the check: %v\n%s", verifyErr, verifyOut)
+	}
+}
+
 // spec: target-profile-place/consumer-config-and-cli-accept-dot-separated-scoped-kinds-without-percent-encoding
 // spec: target-profile-place/target-verify-runs-only-the-named-check
 func TestTargetVerifyRunsOnlyNamedCheck(t *testing.T) {
