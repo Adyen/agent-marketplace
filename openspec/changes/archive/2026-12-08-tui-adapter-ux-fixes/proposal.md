@@ -19,7 +19,7 @@ Interactive user testing of the adapter/resource TUI surfaces revealed six sharp
 - Count matched adapter rows in the TUI search bar match count.
 - Preserve leading indentation on wrapped list continuation lines.
 
-## Release notes
+## Release note
 
 - Preserve configured adapter IDs when saving target harnesses from the TUI harness modal (`H`).
 - Show accurate adapter/resource kinds, owned-file drift indicators, search match counts, and hanging list indentation in the TUI, and prevent unsupported `Space` toggles on adapter rows.
