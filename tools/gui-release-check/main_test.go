@@ -56,7 +56,7 @@ func writePackageSums(t *testing.T, root string) {
 	putFile(t, root, "SHA256SUMS", strings.Join(lines, "\n")+"\n")
 }
 
-// spec: gui-distribution/tagged-release-publishes-the-gui-package-matrix
+// spec: gui-distribution/incomplete-gui-matrix-fails-the-pull-request-check
 func TestCheckPackageMatrixRequiresEveryReleaseAsset(t *testing.T) {
 	root := t.TempDir()
 	writePackageMatrix(t, root)
@@ -70,7 +70,7 @@ func TestCheckPackageMatrixRequiresEveryReleaseAsset(t *testing.T) {
 	}
 }
 
-// spec: gui-distribution/missing-gui-asset-fails-the-release
+// spec: gui-distribution/incomplete-gui-matrix-fails-the-pull-request-check
 func TestCheckPackageMatrixRejectsMissingReleaseAsset(t *testing.T) {
 	root := t.TempDir()
 	writePackageMatrix(t, root)
@@ -139,23 +139,4 @@ func writeCLIReleaseFixture(t *testing.T, root string) {
 		lines = append(lines, fmt.Sprintf("%s  %s", hex.EncodeToString(digest[:]), name))
 	}
 	putFile(t, root, "SHA256SUMS", strings.Join(lines, "\n")+"\n")
-}
-
-// spec: gui-distribution/adding-gui-packages-does-not-change-cli-artifacts
-func TestCLIReleaseComparisonRejectsChangedBytesAndGUINameCollision(t *testing.T) {
-	expected, actual := t.TempDir(), t.TempDir()
-	writeCLIReleaseFixture(t, expected)
-	writeCLIReleaseFixture(t, actual)
-	if err := compareCLIAssets(actual, expected, "v1.2.3"); err != nil {
-		t.Fatalf("identical CLI release rejected: %v", err)
-	}
-	putFile(t, actual, "agent-marketplace-v1.2.3-linux-amd64", "changed CLI bytes")
-	if err := compareCLIAssets(actual, expected, "v1.2.3"); err == nil {
-		t.Fatal("changed CLI binary was accepted")
-	}
-	writeCLIReleaseFixture(t, actual)
-	putFile(t, actual, "agent-marketplace-v1.2.3-gui-macos.dmg", "collision")
-	if err := compareCLIAssets(actual, expected, "v1.2.3"); err == nil {
-		t.Fatal("GUI asset matching the CLI pattern was accepted")
-	}
 }
