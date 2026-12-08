@@ -158,9 +158,6 @@ type ResolveResult struct {
 	// SelectedCollections are display-only collection roots that were
 	// selected but expanded into members in Resolved. Never materialize them.
 	SelectedCollections []resolver.ResolvedArtifact
-	// ConfigReadPaths lists every config, included fragment, and lock file path
-	// read during LoadEffective.
-	ConfigReadPaths []string
 }
 
 // DisplayArtifacts returns the materializable artifacts followed by the
@@ -519,13 +516,6 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 	result.RepoCfg = ec.Repo.Config
 	result.LocalCfg = ec.Local
 	result.Managed = ec.Managed
-	for _, layer := range []config.LayerResult{ec.Organization, ec.User, ec.Repo, ec.LocalLayer} {
-		for _, read := range layer.Reads {
-			if read.Path != "" {
-				result.ConfigReadPaths = append(result.ConfigReadPaths, read.Path)
-			}
-		}
-	}
 
 	config.LogManagedDiagnostics(ec.Diagnostics)
 

@@ -6,14 +6,77 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/cache"
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
+
+func TestRunCacheNamespaceInitialParentAliasSupportsConcurrentSkills(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+
+	base := filepath.Join(cache.CacheDir(), "compiled", string(hcc.TargetFactory))
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var resolved []resolver.ResolvedArtifact
+	for _, name := range []string{"first", "second"} {
+		source := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(source, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		skillPath := filepath.Join(source, "SKILL.md")
+		if err := os.WriteFile(skillPath, []byte("---\nname: "+name+"\ndescription: "+name+"\n---\n\n"+name+" body\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resource := ir.NewSkill(name, name, name+" body", nil, nil, ir.SourceRef{File: skillPath, Line: 1})
+		resolved = append(resolved, resolver.ResolvedArtifact{
+			Entry:     catalog.Entry{Name: name, Path: skillPath, Resource: resource},
+			Source:    config.RepoCommitted,
+			Harnesses: []hcc.Target{hcc.TargetFactory},
+		})
+	}
+	for _, resource := range resolved {
+		parent := filepath.Dir(cachedSkillDir(hcc.TargetFactory, resource, nil))
+		target := filepath.Join(filepath.Dir(base), "factory-target", filepath.Base(parent))
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, parent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := Run(t.Context(), repo, resolved)
+	if err != nil {
+		t.Fatalf("Run with an initial cache-parent alias: %+v %v", report, err)
+	}
+	if report == nil {
+		t.Fatal("Run returned no materialization report")
+	}
+	for _, name := range []string{"first", "second"} {
+		installed := filepath.Join(repo, ".factory", "skills", name, "SKILL.md")
+		data, err := os.ReadFile(installed)
+		if err != nil || !strings.Contains(string(data), name+" body") {
+			t.Fatalf("skill %q content was not materialized: %q %v", name, data, err)
+		}
+	}
+	for _, resource := range resolved {
+		parent := filepath.Dir(cachedSkillDir(hcc.TargetFactory, resource, nil))
+		if info, err := os.Lstat(parent); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("selected cache-parent alias at %q was not preserved: %v %v", parent, info, err)
+		}
+	}
+}
 
 type cacheNamespaceObserver struct {
 	slog.Handler

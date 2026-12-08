@@ -46,7 +46,7 @@ func readExactGitTrackedTreeLocal(gitDir, algorithm, commitHex, configuredRoot s
 	if err != nil {
 		return nil, false
 	}
-	objType, commitData, ok := store.readObject(commitOID)
+	objType, commitData, ok := store.readObject(commitOID, 0)
 	if !ok || objType != "commit" {
 		return nil, false
 	}
@@ -135,7 +135,10 @@ func (r *localGitObjectReader) verifyOID(objType string, data []byte, want []byt
 	return bytes.Equal(sum, want)
 }
 
-func (r *localGitObjectReader) readObject(oid []byte) (string, []byte, bool) {
+func (r *localGitObjectReader) readObject(oid []byte, depth int) (string, []byte, bool) {
+	if depth > 64 {
+		return "", nil, false
+	}
 	if objType, data, ok := r.readLoose(oid); ok {
 		return objType, data, true
 	}
@@ -148,7 +151,7 @@ func (r *localGitObjectReader) readObject(oid []byte) (string, []byte, bool) {
 		if !found {
 			continue
 		}
-		objType, data, ok := r.readPackObject(p, offset, 0)
+		objType, data, ok := r.readPackObject(p, offset, depth)
 		if !ok {
 			return "", nil, false
 		}
@@ -228,9 +231,19 @@ func (r *localGitObjectReader) loadPacks() {
 		for i := range 256 {
 			fanout[i] = binary.BigEndian.Uint32(idxData[8+i*4 : 12+i*4])
 		}
+		valid := true
+		for i := range 256 {
+			if i > 0 && fanout[i] < fanout[i-1] {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
 		count := fanout[255]
-		minLen := 8 + 256*4 + int(count)*(20+4+4) + 40
-		if len(idxData) < minLen {
+		minLen := uint64(8+256*4) + uint64(count)*uint64(20+4+4) + 40
+		if minLen > uint64(len(idxData)) {
 			continue
 		}
 		packFile, err := os.Open(packPath)
@@ -255,25 +268,34 @@ func (p *localGitPack) findOffset(oid []byte) (int64, bool) {
 		lo = p.fanout[oid[0]-1]
 	}
 	hi := p.fanout[oid[0]]
-	oidTable := 8 + 256*4
+	if lo > hi || hi > p.count {
+		return 0, false
+	}
+	const oidTable uint64 = 8 + 256*4
 	for lo < hi {
 		mid := lo + (hi-lo)/2
-		pos := oidTable + int(mid)*20
-		cmp := bytes.Compare(p.idxData[pos:pos+20], oid)
+		pos := oidTable + uint64(mid)*20
+		if pos+20 > uint64(len(p.idxData)) {
+			return 0, false
+		}
+		cmp := bytes.Compare(p.idxData[int(pos):int(pos+20)], oid)
 		if cmp == 0 {
-			offTable := oidTable + int(p.count)*20 + int(p.count)*4
-			offPos := offTable + int(mid)*4
-			off32 := binary.BigEndian.Uint32(p.idxData[offPos : offPos+4])
+			offTable := oidTable + uint64(p.count)*24
+			offPos := offTable + uint64(mid)*4
+			if offPos+4 > uint64(len(p.idxData)) {
+				return 0, false
+			}
+			off32 := binary.BigEndian.Uint32(p.idxData[int(offPos):int(offPos+4)])
 			if off32&0x80000000 == 0 {
 				return int64(off32), true
 			}
 			idx64 := off32 & 0x7fffffff
-			off64Table := offTable + int(p.count)*4
-			off64Pos := off64Table + int(idx64)*8
-			if off64Pos+8 > len(p.idxData) {
+			off64Table := offTable + uint64(p.count)*4
+			off64Pos := off64Table + uint64(idx64)*8
+			if off64Pos+8 > uint64(len(p.idxData)) {
 				return 0, false
 			}
-			return int64(binary.BigEndian.Uint64(p.idxData[off64Pos : off64Pos+8])), true
+			return int64(binary.BigEndian.Uint64(p.idxData[int(off64Pos):int(off64Pos+8)])), true
 		}
 		if cmp < 0 {
 			lo = mid + 1
@@ -359,7 +381,7 @@ func (r *localGitObjectReader) readPackObject(p *localGitPack, offset int64, dep
 		if !ok {
 			return "", nil, false
 		}
-		baseType, baseData, ok := r.readObject(baseOID)
+		baseType, baseData, ok := r.readObject(baseOID, depth+1)
 		if !ok {
 			return "", nil, false
 		}
@@ -469,16 +491,23 @@ func applyGitDelta(base, delta []byte) ([]byte, bool) {
 			if cpSize == 0 {
 				cpSize = 0x10000
 			}
-			if uint64(cpOff)+uint64(cpSize) > uint64(len(base)) {
+			if uint64(cpSize) > dstSize-uint64(len(out)) {
 				return nil, false
 			}
-			out = append(out, base[cpOff:cpOff+cpSize]...)
+			start := uint64(cpOff)
+			end := start + uint64(cpSize)
+			if end > uint64(len(base)) {
+				return nil, false
+			}
+			out = append(out, base[int(start):int(end)]...)
 		} else if cmd > 0 {
-			if pos+int(cmd) > len(delta) {
+			literalSize := uint64(cmd)
+			if literalSize > dstSize-uint64(len(out)) || literalSize > uint64(len(delta)-pos) {
 				return nil, false
 			}
-			out = append(out, delta[pos:pos+int(cmd)]...)
-			pos += int(cmd)
+			end := pos + int(literalSize)
+			out = append(out, delta[pos:end]...)
+			pos = end
 		} else {
 			return nil, false
 		}
@@ -490,7 +519,7 @@ func applyGitDelta(base, delta []byte) ([]byte, bool) {
 }
 
 func (r *localGitObjectReader) lookupTreeChild(treeOID []byte, wantName string) ([]byte, bool, bool) {
-	objType, data, ok := r.readObject(treeOID)
+	objType, data, ok := r.readObject(treeOID, 0)
 	if !ok || objType != "tree" {
 		return nil, false, false
 	}
@@ -524,7 +553,7 @@ func (r *localGitObjectReader) walkTree(treeOID []byte, prefix string, out map[s
 	if depth > 256 {
 		return false
 	}
-	objType, data, ok := r.readObject(treeOID)
+	objType, data, ok := r.readObject(treeOID, 0)
 	if !ok || objType != "tree" {
 		return false
 	}

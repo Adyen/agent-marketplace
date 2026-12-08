@@ -1590,10 +1590,6 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		// exact instead of tracking the ref.
 		if ok && !upgrade && hasFormat {
 			job.pinned = &locked
-		} else if ok && upgrade && !hasFormat {
-			lockedCopy := locked
-			job.existing = &lockedCopy
-			job.rootRequirements = rootRequirements
 		}
 		acquisitions = append(acquisitions, job)
 	}
@@ -1605,7 +1601,7 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		acquired = make([]AcquiredRegistry, len(acquisitions))
 		err := runRegistryJobs(len(acquisitions), func(i int) error {
 			job := acquisitions[i]
-			result, err := acquireLockedRegistryJob(ctx, job)
+			result, err := AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, job.pinned)
 			acquired[i] = result
 			return err
 		})
@@ -1672,31 +1668,8 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 }
 
 type registryAcquireJob struct {
-	group            remoteGroup
-	pinned           *lockfile.GitRegistry
-	existing         *lockfile.GitRegistry
-	rootRequirements []lockfile.GitRootRequirement
-}
-
-func acquireLockedRegistryJob(ctx context.Context, job registryAcquireJob) (AcquiredRegistry, error) {
-	if job.pinned == nil && job.existing != nil {
-		if existingOID, err := cache.ParseGitOID(job.existing.Commit.String()); err == nil {
-			resolved, err := cache.ResolveExactGitRefWithHintContext(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, existingOID)
-			if err != nil {
-				return AcquiredRegistry{}, fmt.Errorf("resolve exact Git ref %s@%s: %w", job.group.canonical, job.group.ref, err)
-			}
-			// Reuse the already-resolved commit OID without fetching again,
-			// while still rebuilding the source revision manifest once so
-			// explicit `lock --upgrade` / `update` regenerates stale manifests.
-			commit, err := lockfile.ParseGitOID(resolved.String())
-			if err != nil {
-				return AcquiredRegistry{}, err
-			}
-			pinned := lockfile.GitRegistry{URL: job.group.canonical, Ref: job.group.ref, Commit: commit}
-			return AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, &pinned)
-		}
-	}
-	return AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, job.pinned)
+	group  remoteGroup
+	pinned *lockfile.GitRegistry
 }
 
 type AcquiredRegistry struct {

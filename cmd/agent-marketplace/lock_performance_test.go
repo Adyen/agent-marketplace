@@ -57,7 +57,7 @@ func TestSyncIndependentRegistriesOverlap(t *testing.T) {
 			} else {
 				// Append a benign comment to each snapshot's .git/config so
 				// warm sync exercises the full git ls-tree verification path
-				// (bypassing the canonical local reader and convergence stamp)
+				// (bypassing the canonical local reader)
 				// and proves independent registries verify concurrently.
 				snapsDir := filepath.Join(cache.CacheDir(), "exact-git", "snapshots")
 				entries, readErr := os.ReadDir(snapsDir)
@@ -203,9 +203,8 @@ func testSyncWarmLockVerifiesSnapshotOnce(t *testing.T, alias bool) {
 	lockPath := filepath.Join(repo, ".agents", "lock.yaml")
 	before, _ := readLifecycleLock(t, lockPath)
 	// Append a benign comment to each snapshot's .git/config so this test
-	// exercises the full warm git ls-tree + ingest path (bypassing both the
-	// convergence stamp and the canonical local tree reader) and proves each
-	// runs exactly once.
+	// exercises the full warm git ls-tree + ingest path (bypassing the
+	// canonical local tree reader) and proves each runs exactly once.
 	snapsDir := filepath.Join(cache.CacheDir(), "exact-git", "snapshots")
 	if entries, readErr := os.ReadDir(snapsDir); readErr == nil {
 		for _, e := range entries {

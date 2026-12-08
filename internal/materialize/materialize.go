@@ -6611,36 +6611,6 @@ func prepareSkillLinkCaches(links []skillLink, dryRun bool) error {
 		}
 		return nil
 	}
-	// Pre-capture each distinct base directory (e.g. ~/.cache/.../compiled/<target>)
-	// once so workers open each link's <hash> parent with one openat instead of
-	// walking from "/" for every link.
-	baseDirs := make(map[string]*fsboundary.Dir)
-	defer func() {
-		for _, dir := range baseDirs {
-			_ = dir.Close()
-		}
-	}()
-	for _, link := range links {
-		if len(link.artifacts) == 0 {
-			continue
-		}
-		cacheDir := link.cacheDir
-		if cacheDir == "" {
-			cacheDir = link.target
-		}
-		absDir, err := filepath.Abs(cacheDir)
-		if err != nil {
-			continue
-		}
-		basePath := filepath.Dir(filepath.Dir(absDir))
-		if _, exists := baseDirs[basePath]; exists {
-			continue
-		}
-		captured, err := harness.CaptureDestinationPath(true, "", basePath, basePath, ".", true)
-		if err == nil {
-			baseDirs[basePath] = captured
-		}
-	}
 	workers := min(max(runtime.GOMAXPROCS(0), 1), len(links), 12)
 	errs := make([]error, len(links))
 	var failed atomic.Bool
@@ -6656,7 +6626,7 @@ func prepareSkillLinkCaches(links []skillLink, dryRun bool) error {
 				if i >= len(links) {
 					return
 				}
-				if err := prepareSkillLinkCacheWithBase(links[i], baseDirs); err != nil {
+				if err := prepareSkillLinkCache(links[i]); err != nil {
 					errs[i] = err
 					failed.Store(true)
 					return
@@ -6773,10 +6743,6 @@ func removeCapturedDirectoryContents(dir *fsboundary.Dir) (err error) {
 }
 
 func prepareSkillLinkCache(link skillLink) (err error) {
-	return prepareSkillLinkCacheWithBase(link, nil)
-}
-
-func prepareSkillLinkCacheWithBase(link skillLink, baseDirs map[string]*fsboundary.Dir) (err error) {
 	if len(link.artifacts) == 0 {
 		return nil
 	}
@@ -6789,13 +6755,7 @@ func prepareSkillLinkCacheWithBase(link skillLink, baseDirs map[string]*fsbounda
 		return err
 	}
 	parentPath := filepath.Dir(cacheDir)
-	baseDir := baseDirs[filepath.Dir(parentPath)]
-	var parent *fsboundary.Dir
-	if baseDir != nil {
-		parent, err = baseDir.EnsurePath(filepath.Base(parentPath))
-	} else {
-		parent, err = harness.CaptureDestinationPath(true, "", parentPath, parentPath, ".", true)
-	}
+	parent, err := harness.CaptureDestinationPath(true, "", parentPath, parentPath, ".", true)
 	if err != nil {
 		return err
 	}
@@ -6815,21 +6775,15 @@ func prepareSkillLinkCacheWithBase(link skillLink, baseDirs map[string]*fsbounda
 	}()
 	namespace := &destinationBoundary{capturedRoot: parent, capturedRootPath: parentPath}
 	slog.Debug("cache namespace admitted", "path", parentPath, "phase", "cache-namespace")
+	if err := namespace.directory(parentPath, false); err != nil {
+		return err
+	}
 	cacheName := filepath.Base(cacheDir)
 	if compared, current := skillLinkCacheCurrent(link, parent, native, cacheName); current {
 		if skillLinkCacheCompareHook != nil {
 			skillLinkCacheCompareHook(cacheDir)
 		}
-		parentStillSame := false
-		if baseDir != nil {
-			if fresh, openErr := baseDir.OpenPath(filepath.Base(parentPath)); openErr == nil {
-				parentStillSame = fresh.Identity().SameObject(parent.Identity())
-				_ = fresh.Close()
-			}
-		} else {
-			parentStillSame = namespace.directory(parentPath, false) == nil
-		}
-		if parentStillSame && cacheGenerationUnchanged(native, cacheName, compared) {
+		if namespace.directory(parentPath, false) == nil && cacheGenerationUnchanged(native, cacheName, compared) {
 			slog.Debug("skill link cache already current", "path", cacheDir, "phase", "cache-current")
 			return nil
 		}

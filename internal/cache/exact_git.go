@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
-	"github.com/Adyen/agent-marketplace/internal/processstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -94,12 +93,10 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 		if err != nil {
 			return fmt.Errorf("validate git object store: %w", err)
 		}
-		justCloned := false
 		if !exists {
 			if err := cloneExactGitObjectStoreWithContext(ctx, fetchURL, store); err != nil {
 				return err
 			}
-			justCloned = true
 		}
 		if err := sanitizeExactGitConfigWithContext(ctx, store); err != nil {
 			return fmt.Errorf("sanitize git object store config: %w", err)
@@ -111,27 +108,6 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 			format, err = exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
 			if err != nil {
 				return fmt.Errorf("query git object format: %w", err)
-			}
-		}
-		// A fresh --mirror clone already fetched every remote ref; skip a
-		// redundant immediate second fetch when ref resolves unambiguously as
-		// a branch (and no same-named tag exists, since git prefers tags).
-		if justCloned && !strings.HasPrefix(ref, "refs/") {
-			_, hasTag := resolveLocalGitDirRefCommit(store, "refs/tags/"+ref)
-			if !hasTag {
-				if _, revErr := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", "refs/tags/"+ref); revErr == nil {
-					hasTag = true
-				}
-			}
-			if !hasTag {
-				if localHex, ok := resolveLocalGitDirRefCommit(store, "refs/heads/"+ref); ok {
-					oid, err = ParseGitOID(format + ":" + localHex)
-					return err
-				}
-				if raw, revErr := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", "refs/heads/"+ref+"^{commit}"); revErr == nil && raw != "" {
-					oid, err = ParseGitOID(format + ":" + raw)
-					return err
-				}
 			}
 		}
 		const resolvedRef = "refs/agent-marketplace/resolved"
@@ -154,106 +130,6 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 	}
 	slog.Debug("resolved exact git ref", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", oid.Algorithm())
 	return oid, nil
-}
-
-// ResolveExactGitRefWithHintContext resolves ref against fetchURL, using a
-// lightweight ls-remote check when hintOID is already known so unchanged refs
-// avoid fetching objects or acquiring the object-store lock. Any mismatch,
-// ambiguity, or error falls back to ResolveExactGitRefWithContext.
-// ResolveExactGitRefWithHintContext resolves ref against fetchURL, checking
-// local file:// repositories directly and using a lightweight ls-remote check
-// for remote repositories when hintOID is already known so unchanged refs avoid
-// fetching objects or acquiring the object-store lock. Any mismatch, ambiguity,
-// or error falls back to ResolveExactGitRefWithContext.
-func ResolveExactGitRefWithHintContext(ctx context.Context, canonicalSource, fetchURL, ref string, hintOID GitOID) (GitOID, error) {
-	if err := ctx.Err(); err != nil {
-		return GitOID{}, err
-	}
-	if validateGitOID(hintOID) == nil && validateExactGitInputs(canonicalSource, fetchURL) == nil && validateGitRef(ref) == nil {
-		if localHex, ok := ResolveLocalFileRefCommit(fetchURL, ref); ok {
-			if localHex == hintOID.Hex() {
-				slog.Debug("resolved exact git ref (unchanged via local ref)", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", hintOID.Algorithm())
-				return hintOID, nil
-			}
-			// Local ref moved; fall straight through to full fetch without extra ls-remote.
-			return ResolveExactGitRefWithContext(ctx, canonicalSource, fetchURL, ref)
-		}
-		if matched, ok := lsRemoteMatchesCommitOID(ctx, fetchURL, ref, hintOID.Hex()); ok && matched {
-			slog.Debug("resolved exact git ref (unchanged via ls-remote)", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", hintOID.Algorithm())
-			return hintOID, nil
-		}
-	}
-	return ResolveExactGitRefWithContext(ctx, canonicalSource, fetchURL, ref)
-}
-
-// RemoteRefMatchesCommitOID reports whether fetchURL's ref currently resolves
-// unambiguously to wantHex. Local file:// URLs are resolved in pure Go without
-// spawning git; remote URLs use a single lightweight git ls-remote check.
-func RemoteRefMatchesCommitOID(ctx context.Context, fetchURL, ref, wantHex string) bool {
-	if localHex, ok := ResolveLocalFileRefCommit(fetchURL, ref); ok {
-		return localHex == wantHex
-	}
-	matched, ok := lsRemoteMatchesCommitOID(ctx, fetchURL, ref, wantHex)
-	return ok && matched
-}
-
-func lsRemoteMatchesCommitOID(ctx context.Context, fetchURL, ref, wantHex string) (bool, bool) {
-	var patterns []string
-	if strings.HasPrefix(ref, "refs/") {
-		patterns = []string{ref, ref + "^{}"}
-	} else {
-		patterns = []string{"refs/heads/" + ref, "refs/tags/" + ref, "refs/tags/" + ref + "^{}"}
-	}
-	env, _, err := gitAuthEnvironment(ctx, "", gitEnv(), fetchURL)
-	if err != nil {
-		return false, false
-	}
-	env, publicSource, err := gitCredentialEnvironment(env, fetchURL)
-	if err != nil {
-		return false, false
-	}
-	cmdArgs := []string{
-		"-c", "protocol.ext.allow=never",
-		"-c", "protocol.remote.allow=never",
-		"-c", "protocol.file.allow=always",
-		"-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath=/dev/null",
-		"ls-remote", "--", publicSource,
-	}
-	cmdArgs = append(cmdArgs, patterns...)
-	cmd := processstart.Detached(ctx, "git", cmdArgs...)
-	cmd.Dir = os.TempDir()
-	cmd.Env = env
-	output, err := cmd.Output()
-	if err != nil {
-		return false, false
-	}
-	direct := make(map[string]string)
-	peeled := make(map[string]string)
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		if line == "" {
-			continue
-		}
-		oidHex, refName, ok := strings.Cut(line, "\t")
-		if !ok || oidHex == "" || refName == "" {
-			return false, false
-		}
-		if base, isPeeled := strings.CutSuffix(refName, "^{}"); isPeeled {
-			peeled[base] = oidHex
-		} else {
-			direct[refName] = oidHex
-		}
-	}
-	if len(direct) != 1 {
-		return false, false
-	}
-	for base, oidHex := range direct {
-		if p, hasPeeled := peeled[base]; hasPeeled {
-			oidHex = p
-		}
-		return oidHex == wantHex, true
-	}
-	return false, false
 }
 
 func removeExactGitLooseRef(store, refName string) {

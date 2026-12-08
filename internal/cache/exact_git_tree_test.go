@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
 
 func TestReadExactGitTrackedTreeLocalMatchesLsTree(t *testing.T) {
@@ -108,131 +110,100 @@ func TestReadExactGitTrackedTreeLocalMatchesLsTree(t *testing.T) {
 	}
 }
 
-func TestResolveExactGitRefWithHintContext(t *testing.T) {
+func TestResolveExactGitRefRequiresAdvertisedRef(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
 	t.Setenv("HOME", t.TempDir())
-	count := installCountingGit(t)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(os.Getenv("HOME"), "cache"))
 	repo := newExactGitRepository(t, "sha1")
-	canonical := "https://example.invalid/hint-test"
-
-	initialOID := resolveExactGitRefForTest(t, canonical, repo, "main")
-
-	// Unchanged local ref should resolve directly in pure Go with zero git subprocesses.
-	beforeFetch := count("fetch")
-	beforeLsRemote := count("ls-remote")
-	got, err := ResolveExactGitRefWithHintContext(context.Background(), canonical, repo, "main", initialOID)
+	fetchURL := "file://" + filepath.ToSlash(repo)
+	canonical := "https://example.invalid/advertised-ref"
+	want := resolveExactGitRefByNamedFetch(t, fetchURL, "main")
+	visible, err := ResolveExactGitRefWithContext(context.Background(), canonical, fetchURL, "main")
 	if err != nil {
-		t.Fatalf("ResolveExactGitRefWithHintContext unchanged: %v", err)
+		t.Fatalf("resolve visible ref: %v", err)
 	}
-	if got.String() != initialOID.String() {
-		t.Fatalf("got %s, want %s", got, initialOID)
+	if visible.Hex() != want {
+		t.Fatalf("visible ref OID = %s, named fetch got %s", visible.Hex(), want)
 	}
-	if gotLs := count("ls-remote") - beforeLsRemote; gotLs != 0 {
-		t.Fatalf("ls-remote calls on local unchanged ref = %d, want 0", gotLs)
-	}
-	if gotFetch := count("fetch") - beforeFetch; gotFetch != 0 {
-		t.Fatalf("fetch calls on unchanged ref = %d, want 0", gotFetch)
-	}
-
-	// Push a new commit: hint mismatches and falls back to fetch.
-	work := t.TempDir()
-	run := func(dir string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_CONFIG_GLOBAL="+os.DevNull,
-			"GIT_CONFIG_NOSYSTEM=1",
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("", "clone", "-b", "main", repo, work)
-	if err := os.WriteFile(filepath.Join(work, "resource.txt"), []byte("updated\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run(work, "add", ".")
-	run(work, "-c", "commit.gpgsign=false", "commit", "-m", "update")
-	run(work, "push", "origin", "HEAD:main")
-
-	beforeFetch = count("fetch")
-	updated, err := ResolveExactGitRefWithHintContext(context.Background(), canonical, repo, "main", initialOID)
-	if err != nil {
-		t.Fatalf("ResolveExactGitRefWithHintContext changed: %v", err)
-	}
-	if updated.String() == initialOID.String() {
-		t.Fatalf("expected updated OID to differ from %s", initialOID)
-	}
-	if gotFetch := count("fetch") - beforeFetch; gotFetch == 0 {
-		t.Fatalf("expected fallback fetch on changed ref")
+	gitTest(t, "", "-C", repo, "config", "uploadpack.hideRefs", "refs/heads/main")
+	got, err := ResolveExactGitRefWithContext(context.Background(), canonical, fetchURL, "main")
+	if err == nil || got.String() == visible.String() {
+		t.Fatalf("resolver returned previously visible pin after the ref was hidden: %s, %v", got, err)
 	}
 }
 
-func TestResolveExactGitRefFreshClonePrefersTagLikeGit(t *testing.T) {
+func resolveExactGitRefByNamedFetch(t testing.TB, fetchURL, ref string) string {
+	t.Helper()
+	consumer := t.TempDir()
+	gitTest(t, "", "init", "--initial-branch=oracle", consumer)
+	gitTest(t, consumer, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", fetchURL, ref+":refs/test/oracle")
+	return strings.TrimSpace(gitTest(t, consumer, "rev-parse", "refs/test/oracle^{commit}"))
+}
+
+func newExactGitRefPrecedenceRepository(t testing.TB, tag, qualifiedRef bool) string {
+	t.Helper()
+	testutil.IsolateGitEnvironment(t)
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
 	bare := filepath.Join(root, "origin.git")
-	t.Setenv("HOME", filepath.Join(root, "home"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
-
-	runGit := func(dir string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_CONFIG_GLOBAL="+os.DevNull,
-			"GIT_CONFIG_NOSYSTEM=1",
-			"GIT_AUTHOR_NAME=Test",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(work, "init", "--initial-branch=main")
+	gitTest(t, "", "init", "--initial-branch=main", work)
+	gitTest(t, work, "config", "user.name", "Test")
+	gitTest(t, work, "config", "user.email", "test@example.invalid")
 	if err := os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(work, "add", ".")
-	runGit(work, "-c", "commit.gpgsign=false", "commit", "-m", "v1")
-	runGit(work, "tag", "v2")
-	tagCommit := runGit(work, "rev-parse", "HEAD")
-
-	// Also create a branch named "v2" pointing to a different commit.
-	runGit(work, "checkout", "-b", "v2")
+	gitTest(t, work, "add", ".")
+	gitTest(t, work, "commit", "-m", "v1")
+	firstCommit := strings.TrimSpace(gitTest(t, work, "rev-parse", "HEAD"))
+	if tag {
+		gitTest(t, work, "tag", "v2")
+	}
+	gitTest(t, work, "checkout", "-b", "v2")
 	if err := os.WriteFile(filepath.Join(work, "f.txt"), []byte("branch-v2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(work, "add", ".")
-	runGit(work, "-c", "commit.gpgsign=false", "commit", "-m", "branch v2")
-	branchCommit := runGit(work, "rev-parse", "HEAD")
-	if branchCommit == tagCommit {
-		t.Fatal("expected distinct branch and tag commits")
+	gitTest(t, work, "add", ".")
+	gitTest(t, work, "commit", "-m", "branch v2")
+	gitTest(t, "", "clone", "--bare", work, bare)
+	if qualifiedRef {
+		gitTest(t, "", "-C", bare, "update-ref", "refs/v2", firstCommit)
 	}
-	runGit(root, "clone", "--bare", work, bare)
+	return bare
+}
 
-	fetchURL := "file://" + filepath.ToSlash(bare)
-	first, err := ResolveExactGitRefWithContext(context.Background(), fetchURL, fetchURL, "v2")
+func TestResolveExactGitRefFreshClonePrefersTagLikeGit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(os.Getenv("HOME"), "cache"))
+	repo := newExactGitRefPrecedenceRepository(t, true, false)
+	fetchURL := "file://" + filepath.ToSlash(repo)
+	canonical := "https://example.invalid/tag-branch-precedence"
+	want := resolveExactGitRefByNamedFetch(t, fetchURL, "v2")
+	first, err := ResolveExactGitRefWithContext(context.Background(), canonical, fetchURL, "v2")
 	if err != nil {
-		t.Fatalf("first ResolveExactGitRefWithContext: %v", err)
+		t.Fatalf("cold ResolveExactGitRefWithContext: %v", err)
 	}
-	second, err := ResolveExactGitRefWithContext(context.Background(), fetchURL, fetchURL, "v2")
+	second, err := ResolveExactGitRefWithContext(context.Background(), canonical, fetchURL, "v2")
 	if err != nil {
-		t.Fatalf("second ResolveExactGitRefWithContext: %v", err)
+		t.Fatalf("warm ResolveExactGitRefWithContext: %v", err)
 	}
-	if first.String() != second.String() {
-		t.Fatalf("fresh clone resolved %s, subsequent fetch resolved %s", first, second)
+	if first.Hex() != want || second.Hex() != want {
+		t.Fatalf("named fetch OID = %s; cold resolver = %s, warm resolver = %s", want, first.Hex(), second.Hex())
+	}
+}
+
+func TestResolveExactGitRefFreshCloneHonorsRefsNamespace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(os.Getenv("HOME"), "cache"))
+	repo := newExactGitRefPrecedenceRepository(t, false, true)
+	fetchURL := "file://" + filepath.ToSlash(repo)
+	canonical := "https://example.invalid/ref-namespace-precedence"
+	want := resolveExactGitRefByNamedFetch(t, fetchURL, "v2")
+	cold, coldErr := ResolveExactGitRefWithContext(context.Background(), canonical, fetchURL, "v2")
+	warm, warmErr := ResolveExactGitRefWithContext(context.Background(), canonical, fetchURL, "v2")
+	if coldErr != nil || warmErr != nil {
+		t.Fatalf("resolve shorthand competing refs: cold=%v warm=%v", coldErr, warmErr)
+	}
+	if cold.Hex() != want || warm.Hex() != want {
+		t.Fatalf("named fetch OID = %s; cold resolver = %s, warm resolver = %s", want, cold.Hex(), warm.Hex())
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -27,7 +26,6 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/internal/sourcerevision"
-	"github.com/Adyen/agent-marketplace/internal/telemetry"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
@@ -53,13 +51,11 @@ func newSyncCmd() *cobra.Command {
 			if locked && pruneStale {
 				return fmt.Errorf("--prune-stale cannot be used with --locked: locked mode forbids config writes")
 			}
-			if len(allowRevoked) > 0 {
-				parsedPolicy, err := marketplace.NewRevocationOverridePolicy(allowRevoked)
-				if err != nil {
-					return fmt.Errorf("invalid --allow-revoked value: %w", err)
-				}
-				policy = parsedPolicy
+			parsedPolicy, err := marketplace.NewRevocationOverridePolicy(allowRevoked)
+			if err != nil {
+				return fmt.Errorf("invalid --allow-revoked value: %w", err)
 			}
+			policy = parsedPolicy
 			if checkOnly && len(allowRevoked) > 0 {
 				return fmt.Errorf("--allow-revoked cannot be used with --check: revoked overrides are execution-only and checks must remain unhealthy")
 			}
@@ -107,26 +103,13 @@ var ensureGlobalConfigForSync = config.EnsureGlobalConfig
 
 var runSyncCheckMaterialize = materialize.Run
 
-func reflectFuncPtr(fn any) uintptr {
-	if fn == nil {
-		return 0
-	}
-	return reflect.ValueOf(fn).Pointer()
-}
-
-func syncFastPathAllowed(ctx context.Context) bool {
-	return !telemetry.InventoryEnabled(ctx) &&
-		lifecycle.LockSnapshotAcquiredHook == nil &&
-		reflectFuncPtr(discoverSyncWorkspace) == reflectFuncPtr(pipeline.DiscoverWorkspace) &&
-		reflectFuncPtr(ensureGlobalConfigForSync) == reflectFuncPtr(config.EnsureGlobalConfig)
-}
-
-func syncCheckFastPathAllowed(ctx context.Context) bool {
-	return syncFastPathAllowed(ctx) &&
-		reflectFuncPtr(runSyncCheckMaterialize) == reflectFuncPtr(materialize.Run)
-}
-
 func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict bool, pruneStale bool, verbose bool, offline bool, lockOpts ...lockRunOptions) (retErr error) {
+	ctx, closeRevisionSession := sourcerevision.WithSession(ctx)
+	defer func() {
+		if closeErr := closeRevisionSession(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 	locked := len(lockOpts) > 0 && lockOpts[0].locked
 	var noConfigBackup bool
 	var marketplacePolicy resolver.MarketplaceRevocationPolicy
@@ -138,25 +121,6 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	if err != nil {
 		return err
 	}
-	depTxnDir, _ := lifecycle.DependencyStateDir()
-	if syncFastPathAllowed(ctx) && marketplacePolicy == nil {
-		if _, hit := pipeline.CheckSyncConvergence(pipeline.ConvergenceCheckOptions{
-			Workspace:           ws,
-			Version:             version,
-			DepTxnDir:           depTxnDir,
-			RequireGlobalConfig: !offline && !locked,
-			AllowMachineBackup:  noBackup,
-		}); hit {
-			style := newSyncOutputStyle(out)
-			return writeSyncSummary(out, style, 0, 0, 0, 0)
-		}
-	}
-	ctx, closeRevisionSession := sourcerevision.WithSession(ctx)
-	defer func() {
-		if closeErr := closeRevisionSession(); closeErr != nil {
-			retErr = errors.Join(retErr, closeErr)
-		}
-	}()
 	var userConfig *pipeline.UserConfigSnapshot
 	if len(lockOpts) > 0 {
 		userConfig = lockOpts[0].userConfig
@@ -217,10 +181,6 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 		MarketplaceRevocationPolicy:           marketplacePolicy,
 		MarketplaceLockEvidenceStrict:         locked,
 		MarketplaceReportArchiveEvidenceDrift: !locked && !offline,
-	}
-	var convPreState []pipeline.ConvergenceWatch
-	if !locked && !offline && syncFastPathAllowed(ctx) {
-		convPreState = pipeline.CaptureConvergencePreState(ws)
 	}
 	syncResult := pipeline.Sync(ctx, resolveOpts)
 	syncResult.Warnings = append(lockWarnings, syncResult.Warnings...)
@@ -446,17 +406,6 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	}
 
 	if len(errs) == 0 {
-		if !locked && !offline && syncFastPathAllowed(ctx) {
-			pipeline.SaveSyncConvergence(pipeline.ConvergenceSaveInput{
-				Workspace:           ws,
-				Version:             version,
-				DepTxnDir:           depTxnDir,
-				GlobalConfigEnsured: true,
-				PreState:            convPreState,
-				SyncResult:          syncResult,
-				LockMetadata:        lockMetadata,
-			})
-		}
 		return nil
 	}
 	if _, err := fmt.Fprintln(out); err != nil {
@@ -553,18 +502,6 @@ func runSyncCheck(ctx context.Context, out io.Writer, strict bool, offline ...bo
 	ws, err := discoverSyncWorkspace()
 	if err != nil {
 		return err
-	}
-	if syncCheckFastPathAllowed(ctx) {
-		depTxnDir, _ := lifecycle.DependencyStateDir()
-		if _, hit := pipeline.CheckSyncConvergence(pipeline.ConvergenceCheckOptions{
-			Workspace:           ws,
-			Version:             version,
-			DepTxnDir:           depTxnDir,
-			RequireGlobalConfig: false,
-			AllowMachineBackup:  true,
-		}); hit {
-			return nil
-		}
 	}
 	repoRoot := ws.RepoRoot()
 	localDir := ws.LocalConfigDir()

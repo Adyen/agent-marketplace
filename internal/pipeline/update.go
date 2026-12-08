@@ -141,7 +141,6 @@ type UpdateDependencyReconciler func(context.Context, string, string, []RefBump,
 // UpdateResult holds the outcome of an update operation.
 type UpdateResult struct {
 	Report                 *materialize.Report
-	SyncResult             *SyncResult
 	Warnings               []error
 	UpdatedRegistries      int
 	Bumps                  []RefBump
@@ -325,7 +324,6 @@ func Update(ctx context.Context, opts UpdateOptions) (result *UpdateResult, retE
 	synced, syncErr := silentSyncCollect(ctx, ws, syncOpts...)
 	result = updateResult(updatedRegistries, bumps, plans)
 	result.Report = synced.Report
-	result.SyncResult = &synced
 	result.Warnings = append(result.Warnings, synced.Warnings...)
 	result.SkippedBumps = skippedBumps
 	if err := syncErr; err != nil {

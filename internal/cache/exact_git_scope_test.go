@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
 
 // installCountingGit prepends a git wrapper to PATH that appends one
@@ -79,23 +81,26 @@ func acquireScopedSnapshot(t *testing.T, ctx context.Context, canonical, repo st
 }
 
 func TestExactGitVerificationScopeVerifiesOncePerScope(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
 	t.Setenv("HOME", t.TempDir())
-	count := installCountingGit(t)
+	countVerify := installCountingVerifier(t)
 	repo := newExactGitRepository(t, "sha1")
 	canonical := "https://example.invalid/scoped"
 	ctx := WithExactGitVerificationScope(context.Background())
-	oid, path := acquireScopedSnapshot(t, ctx, canonical, repo)
-	lsTree := func() int { return count(resolvedPWDMatcher(t, path), "ls-tree") }
+	oid, _ := acquireScopedSnapshot(t, ctx, canonical, repo)
+	if got := countVerify(".snapshot-stage-"); got != 1 {
+		t.Fatalf("initial snapshot publication ran %d stage verifications, want 1", got)
+	}
 
-	before := lsTree()
+	beforeVerify := countVerify("")
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("first scoped open: %v", err)
 	}
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("second scoped open: %v", err)
 	}
-	if got := lsTree() - before; got != 0 {
-		t.Fatalf("two scoped opens ran %d extra verifications, want 0", got)
+	if got := countVerify("") - beforeVerify; got != 0 {
+		t.Fatalf("two scoped opens ran %d extra Go verifications, want 0", got)
 	}
 }
 
