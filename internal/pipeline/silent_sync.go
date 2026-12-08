@@ -115,7 +115,7 @@ func silentSyncCollect(ctx context.Context, ws Workspace, opts ...silentSyncOpt)
 		dependencyWarnings = view.Warnings
 		o.DependencyCommitted = true
 	}
-	resolveOpts := ResolveOptions{Workspace: ws, IgnoreBlockedRegistries: o.IgnoreBlockedRegistries, CatalogMode: o.CatalogMode, CatalogOption: o.CatalogOption, ExactLockLease: o.ExactLockLease, LockMetadata: o.LockMetadata, MarketplaceMode: o.MarketplaceMode, marketplaceInstall: o.marketplaceInstall, marketplaceInstallSource: o.marketplaceInstallSource, verifiedMarketplaceRevisions: o.verifiedMarketplaceRevisions}
+	resolveOpts := ResolveOptions{Workspace: ws, IgnoreBlockedRegistries: o.IgnoreBlockedRegistries, CatalogMode: o.CatalogMode, CatalogOption: o.CatalogOption, ExactLockLease: o.ExactLockLease, LockMetadata: o.LockMetadata, MarketplaceMode: o.MarketplaceMode, EnablePlaceSync: true, marketplaceInstall: o.marketplaceInstall, marketplaceInstallSource: o.marketplaceInstallSource, verifiedMarketplaceRevisions: o.verifiedMarketplaceRevisions}
 	syncResult := Sync(ctx, resolveOpts)
 	if o.resolved != nil {
 		*o.resolved = syncResult.Resolved

@@ -216,10 +216,11 @@ func resolvePriorAndDesired(ctx context.Context, ws pipeline.Workspace, offline 
 		}
 	}
 	priorOptions := pipeline.ResolveOptions{
-		Workspace:     ws,
-		SkipInventory: true,
-		CatalogOption: []catalog.LoadOption{catalog.WithVerifiedExactSnapshots(priorLookup, priorSet.catalogs)},
-		LockMetadata:  snapshotLockMetadata(priorJobs),
+		Workspace:       ws,
+		SkipInventory:   true,
+		EnablePlaceSync: true,
+		CatalogOption:   []catalog.LoadOption{catalog.WithVerifiedExactSnapshots(priorLookup, priorSet.catalogs)},
+		LockMetadata:    snapshotLockMetadata(priorJobs),
 	}
 	if priorMarketplaceFromCache {
 		// Read the previously pinned Marketplace revisions from the verified
@@ -240,11 +241,12 @@ func resolvePriorAndDesired(ctx context.Context, ws pipeline.Workspace, offline 
 		desiredOverlays[path] = data
 	}
 	desired := pipeline.Resolve(ctx, pipeline.ResolveOptions{
-		Workspace:     ws,
-		SkipInventory: true,
-		CatalogOption: []catalog.LoadOption{catalog.WithVerifiedExactSnapshots(lookup(desiredSet, nil), desiredSet.catalogs)},
-		LockMetadata:  snapshotLockMetadata(desiredJobs),
-		EffectiveOpts: config.LoadEffectiveOptions{RepoRoot: ws.RepoRoot(), LocalConfigDir: ws.LocalConfigDir(), FileOverlays: desiredOverlays},
+		Workspace:       ws,
+		SkipInventory:   true,
+		EnablePlaceSync: true,
+		CatalogOption:   []catalog.LoadOption{catalog.WithVerifiedExactSnapshots(lookup(desiredSet, nil), desiredSet.catalogs)},
+		LockMetadata:    snapshotLockMetadata(desiredJobs),
+		EffectiveOpts:   config.LoadEffectiveOptions{RepoRoot: ws.RepoRoot(), LocalConfigDir: ws.LocalConfigDir(), FileOverlays: desiredOverlays},
 	})
 	return resolvedUpdateSides{prior: prior, desired: desired, priorSet: priorSet, desiredSet: desiredSet, loadErrors: loadErrors}, nil
 }
