@@ -34,6 +34,8 @@ The URL may use `http` or `https`, and the endpoint may have a path prefix befor
 
 Adapter resource locators use `<adapter-id>.<local-kind>` for the kind, such as `herdr-app.mod`. This applies to compact and URL-form locators. For example, `team:shared-agents/herdr-app.mod/pane-switcher` and `https://marketplace.example.com/r/shared-agents/herdr-app.mod/pane-switcher`. Marketplace HTTP routes still encode the structured kind slash as `%2F`; that encoding is not used in human-entered locators. The CLI parses URL-form locators locally and does not fetch the URL.
 
+`install` also accepts a short selector for a scoped adapter resource, `<adapter-id>.<local-kind>/<name>` (for example `herdr-app.mod/pane-switcher`), with no alias or registry. The selector resolves across the configured Marketplaces and is user-scope only; when it matches resources on more than one Marketplace, `install` refuses and asks for a full `registry/kind/name` locator.
+
 ## Exact revision
 
 Without a revision, the CLI resolves the latest usable revision and pins its digest. To install one specific revision, add its content digest.

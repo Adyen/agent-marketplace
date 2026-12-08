@@ -8,5 +8,6 @@
 ## 2. Tests and Docs
 
 - [x] 2.1 Add annotated command and E2E tests for all changed scenarios and failure paths.
-- [ ] 2.2 Update consumer tutorial, how-to guide, and CLI reference, then run `make spec-check && make validate && make validate-e2e`.
-- [ ] 2.3 Run `openspec archive target-consumer-ergonomics --yes`.
+- [x] 2.2 Update consumer tutorial, how-to guide, and CLI reference.
+- [ ] 2.2a Run `make spec-check && make validate && make validate-e2e` on the archived candidate (parent-owned full gates; `make spec-check` and `git diff --check` ran at archive time).
+- [x] 2.3 Run `openspec archive target-consumer-ergonomics --yes`.
