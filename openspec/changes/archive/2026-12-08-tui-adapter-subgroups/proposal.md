@@ -14,3 +14,7 @@ When multiple adapters or many resources for an adapter (such as Herdr App mods 
 - Affected specs: `tui-navigation`
 - Affected code: `internal/tui/flatitems.go`, `internal/tui/place_view.go`, `internal/tui/place_view_test.go`
 - Affected TUI QA: `tools/tui-qa/tests/herdr-app-place.spec.ts`, `tools/tui-qa/README.md`
+
+## Release note
+
+Grouped adapter status and resource rows into foldable per-adapter subgroups beneath `Adapters` in the TUI, with independent folding per adapter and search filtering that preserves pre-search fold state.
