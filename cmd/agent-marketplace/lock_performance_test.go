@@ -54,6 +54,26 @@ func TestSyncIndependentRegistriesOverlap(t *testing.T) {
 				if err := os.Remove(lockPath); err != nil {
 					t.Fatal(err)
 				}
+			} else {
+				// Append a benign comment to each snapshot's .git/config so
+				// warm sync exercises the full git ls-tree verification path
+				// (bypassing the canonical local reader)
+				// and proves independent registries verify concurrently.
+				snapsDir := filepath.Join(cache.CacheDir(), "exact-git", "snapshots")
+				entries, readErr := os.ReadDir(snapsDir)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				for _, e := range entries {
+					cfgPath := filepath.Join(snapsDir, e.Name(), ".git", "config")
+					raw, cfgErr := os.ReadFile(cfgPath)
+					if cfgErr != nil {
+						t.Fatal(cfgErr)
+					}
+					if err := os.WriteFile(cfgPath, append(raw, []byte("# non-canonical-barrier\n")...), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			barrier := t.TempDir()
 			t.Setenv("AM_TEST_BARRIER", barrier)
@@ -182,6 +202,20 @@ func testSyncWarmLockVerifiesSnapshotOnce(t *testing.T, alias bool) {
 	}
 	lockPath := filepath.Join(repo, ".agents", "lock.yaml")
 	before, _ := readLifecycleLock(t, lockPath)
+	// Append a benign comment to each snapshot's .git/config so this test
+	// exercises the full warm git ls-tree + ingest path (bypassing the
+	// canonical local tree reader) and proves each runs exactly once.
+	snapsDir := filepath.Join(cache.CacheDir(), "exact-git", "snapshots")
+	if entries, readErr := os.ReadDir(snapsDir); readErr == nil {
+		for _, e := range entries {
+			cfgPath := filepath.Join(snapsDir, e.Name(), ".git", "config")
+			if raw, cfgErr := os.ReadFile(cfgPath); cfgErr == nil {
+				if err := os.WriteFile(cfgPath, append(raw, []byte("# warm-verify-once\n")...), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
 	bin := instrumentSyncGit(t, "printf '%s\\n' \"$*\" >> \"$AM_TEST_GIT_LOG\"\n")
 	log := filepath.Join(bin, "invocations")
 	ingestLog := filepath.Join(bin, "sync.log")

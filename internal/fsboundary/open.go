@@ -10,6 +10,10 @@ import (
 // asked not to follow one.
 var ErrLink = errors.New("fsboundary: path is a link")
 
+// OpenNonblocking opens path read-only without blocking on a FIFO or another
+// special file, following links as os.Open does.
+func OpenNonblocking(path string) (*os.File, error) { return openNonblocking(path) }
+
 // OpenNoFollow opens path like os.OpenFile but never follows a link at the final
 // component: it fails with an error satisfying ErrLink instead. Ancestors are
 // resolved normally, so use a captured Dir where those must be pinned too.

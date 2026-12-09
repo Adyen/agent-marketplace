@@ -250,6 +250,11 @@ func identityFromStat(st *unix.Stat_t) Identity {
 	}
 }
 
+// openNonblocking opens path read-only so a FIFO cannot block the open.
+func openNonblocking(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+}
+
 // restoreBlocking returns a descriptor opened nonblocking to blocking mode.
 func restoreBlocking(file *os.File) error { return unix.SetNonblock(int(file.Fd()), false) }
 

@@ -217,9 +217,14 @@ func TestPluginLifecycleDoesNotRunPackageScripts(t *testing.T) {
 	}
 	defer func() { processstart.Command = original }()
 
+	// Remove the lockfile so sync exercises real Git acquisition while the
+	// process-start recorder is active and verifies only git runs.
+	if err := os.Remove(filepath.Join(root, "repo", ".agents", "lock.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
-		{"list"}, {"inspect", "plugin/local-kit"}, {"lock", "--check"},
-		{"sync", "--no-backup"}, {"status"},
+		{"sync", "--no-backup"}, {"list"}, {"inspect", "plugin/local-kit"}, {"lock", "--check"},
+		{"status"},
 		{"export", "plugin/local-kit", "--format", "agent-plugin", "--out", filepath.Join(root, "exported"), "--allow-loss"},
 	} {
 		output, err := run(args...)

@@ -3,10 +3,13 @@ package config
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
 
 func TestFailedGitDiscoveryDoesNotAdoptParent(t *testing.T) {
-	for _, kind := range []string{"broken-gitdir", "empty-git-dir", "corrupt-head"} {
+	testutil.IsolateGitEnvironment(t)
+	for _, kind := range []string{"broken-gitdir", "empty-git-dir", "corrupt-head", "malformed-config", "unsupported-config", "bare-descendant"} {
 		t.Run(kind, func(t *testing.T) {
 			ResetRepoRootCache()
 			t.Cleanup(ResetRepoRootCache)
@@ -24,7 +27,19 @@ func TestFailedGitDiscoveryDoesNotAdoptParent(t *testing.T) {
 			case "corrupt-head":
 				runGit(t, child, "init")
 				mustWriteFile(t, filepath.Join(child, ".git", "HEAD"), []byte("invalid-head\n"))
+			case "malformed-config":
+				runGit(t, child, "init")
+				mustWriteFile(t, filepath.Join(child, ".git", "config"), []byte("[core\n"))
+			case "unsupported-config":
+				runGit(t, child, "init")
+				mustWriteFile(t, filepath.Join(child, ".git", "config"), []byte("[core]\n\trepositoryformatversion = 2\n"))
+			case "bare-descendant":
+				bare := filepath.Join(child, "bare")
+				runGit(t, "", "init", "--bare", bare)
+				mustMkdirAll(t, filepath.Join(bare, "nested", "sub"))
+				cwd = filepath.Join(bare, "nested", "sub")
 			}
+			cwd = canonicalPath(t, cwd)
 			if root, valid := probeGitRoot(cwd); valid || root != "" {
 				t.Errorf("malformed Git boundary accepted: %q %t", root, valid)
 			}

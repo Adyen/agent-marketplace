@@ -454,6 +454,9 @@ func openNoFollow(path string, flag int, perm os.FileMode, _ bool) (*os.File, er
 	return os.NewFile(uintptr(handle), path), nil
 }
 
+// openNonblocking is os.Open: a path on disk cannot be a FIFO on Windows.
+func openNonblocking(path string) (*os.File, error) { return os.Open(path) }
+
 func restoreBlocking(*os.File) error { return nil }
 
 // syncDir cannot flush a directory handle on Windows; NTFS journals metadata.
