@@ -123,6 +123,16 @@ func RequireApproval(binding ApprovalBinding) error {
 	if err != nil {
 		return err
 	}
+	// A truly absent state root means no receipt can exist; it is not an
+	// unsafe existing root. Only trust the absence when the first existing
+	// ancestor is a real canonical directory: dangling links, non-directory
+	// or symlinked ancestors, and permission failures still fail closed.
+	if _, statErr := os.Lstat(binding.CanonicalStateRoot); errors.Is(statErr, os.ErrNotExist) {
+		if err := openApprovalTargetRoot(binding); err != nil {
+			return err
+		}
+		return absentStateRootError(binding.CanonicalStateRoot)
+	}
 	state, err := openApprovalStateRoot(binding, false)
 	if err != nil {
 		return err
@@ -259,15 +269,45 @@ func approvalRootsOverlap(a, b string) bool {
 	return within(a, b) || within(b, a)
 }
 
-func openApprovalStateRoot(binding ApprovalBinding, createStateRoot bool) (*fsboundary.Dir, error) {
+// absentStateRootError walks the ancestors of a missing state root. The first
+// existing ancestor must be a genuine directory at its canonical path for the
+// absence to mean "no receipt"; anything else fails closed.
+func absentStateRootError(stateRoot string) error {
+	invalid := fmt.Errorf("target.approval.state-root-invalid: state root is not canonical and available")
+	for ancestor := filepath.Dir(stateRoot); ; ancestor = filepath.Dir(ancestor) {
+		info, err := os.Lstat(ancestor)
+		if err == nil {
+			canonical, evalErr := filepath.EvalSymlinks(ancestor)
+			if !info.IsDir() || evalErr != nil || canonical != ancestor {
+				return invalid
+			}
+			return ErrApprovalRequired
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return invalid
+		}
+		if parent := filepath.Dir(ancestor); parent == ancestor {
+			return invalid
+		}
+	}
+}
+
+func openApprovalTargetRoot(binding ApprovalBinding) error {
 	root, err := fsboundary.OpenDir(binding.CanonicalRoot)
 	if err != nil || root.Path() != binding.CanonicalRoot {
 		if root != nil {
 			_ = root.Close()
 		}
-		return nil, fmt.Errorf("target.approval.root-invalid: target root is not canonical and available")
+		return fmt.Errorf("target.approval.root-invalid: target root is not canonical and available")
 	}
 	_ = root.Close()
+	return nil
+}
+
+func openApprovalStateRoot(binding ApprovalBinding, createStateRoot bool) (*fsboundary.Dir, error) {
+	if err := openApprovalTargetRoot(binding); err != nil {
+		return nil, err
+	}
 	if createStateRoot {
 		if _, statErr := os.Lstat(binding.CanonicalStateRoot); errors.Is(statErr, os.ErrNotExist) {
 			if mkErr := os.MkdirAll(binding.CanonicalStateRoot, 0o700); mkErr != nil {

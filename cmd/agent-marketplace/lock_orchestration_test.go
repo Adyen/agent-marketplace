@@ -27,7 +27,7 @@ func emptyGCReachability(context.Context) (cache.GCReachability, error) {
 func dependencyReadOnlyEntrypoints() map[string]func() error {
 	entries := map[string]func() error{
 		"direct-list":   func() error { return runList(context.Background(), io.Discard, io.Discard, "") },
-		"direct-status": func() error { return runStatus(context.Background(), io.Discard, time.Now()) },
+		"direct-status": func() error { return runStatus(context.Background(), io.Discard, time.Now(), statusOutputOptions{}) },
 		"direct-check":  func() error { return runSyncCheck(context.Background(), io.Discard, false) },
 	}
 	for _, args := range [][]string{{"sync", "--locked"}, {"sync", "--offline"}, {"sync", "--locked", "--offline"}, {"sync", "--check"}, {"lock", "--check"}, {"list"}, {"status"}, {"update", "--dry-run"}, {"update", "--dry-run", "--include-diff"}} {

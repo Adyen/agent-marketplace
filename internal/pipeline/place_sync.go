@@ -234,7 +234,7 @@ func syncPlaceUpserts(
 			}
 		}
 		committed, ceded, err := commitPlaceChanges(
-			ctx, group.binding, group.profile, environment, placePackages, pruneDeselected, reads...,
+			ctx, group.binding, group.profile, environment, placePackages, pruneDeselected, true, reads...,
 		)
 		if err != nil {
 			return result, fmt.Errorf("commit place upserts for target %s: %w", group.identity.TargetID, err)
@@ -569,12 +569,13 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 			}
 		}
 		prepared, err := preparePlaceChanges(
-			ctx, group.binding, group.profile, environment, placePackages, pruneDeselected, preapproval,
+			ctx, group.binding, group.profile, environment, placePackages, pruneDeselected, preapproval, true,
 		)
 		if err != nil {
 			return result, fmt.Errorf("check place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		if registerDrift || prepared.changed || len(prepared.profileAggregates.Refused) != 0 {
+		if registerDrift || prepared.changed || len(prepared.profileAggregates.Refused) != 0 ||
+			len(prepared.placeRefusals) != 0 {
 			result.Drift = append(result.Drift, group.identity.TargetID)
 		}
 	}

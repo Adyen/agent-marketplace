@@ -129,7 +129,9 @@ resources:
 	t.Cleanup(func() { runStatusMaterialize = previous })
 
 	statusDone := make(chan error, 1)
-	go func() { statusDone <- runStatus(context.Background(), &bytes.Buffer{}, time.Now()) }()
+	go func() {
+		statusDone <- runStatus(context.Background(), &bytes.Buffer{}, time.Now(), statusOutputOptions{})
+	}()
 	<-entered
 	gcDone := make(chan error, 1)
 	go func() {

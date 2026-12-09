@@ -7,6 +7,7 @@ import process from "node:process";
 
 import { defineFixture, locate, step, waitForExit } from "./helpers.js";
 import { createMarketplaceStub, type MarketplaceStub } from "./marketplace-stub.js";
+import { runAM } from "./process-helpers.js";
 
 const journey = defineFixture("herdr-app-place", ["tui"], 80, 24);
 let marketplaceStub: MarketplaceStub | undefined;
@@ -451,8 +452,107 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.deepEqual(fs.readFileSync(userLockPath), userLock);
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
+  await step("clear the settled queue-board filter", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "/ queue-board").expect({ not: true });
+  });
+  // Seed a clean selected sibling and one unowned destination, then run a real
+  // sync: the clean resource must place and appear while the colliding bytes
+  // stay refused and untouched.
+  const collisionPackage = (name: string) => {
+    const packageRoot = path.join(reviewSource, "resources", "herdr-app", "mod", name);
+    fs.mkdirSync(path.join(packageRoot, "payload"), { recursive: true });
+    fs.writeFileSync(
+      path.join(packageRoot, "agent-marketplace.yaml"),
+      `{adapter_id: herdr-app, kind: herdr-app/mod, name: ${name}, files: [{source_path: main.js, destination_path: mods/${name}/main.js}]}\n`,
+    );
+    fs.writeFileSync(path.join(packageRoot, "payload", "main.js"), `export const ${name.replace(/-/g, "")} = true\n`);
+  };
+  collisionPackage("collision-sibling");
+  collisionPackage("collision-blocked");
+  const blockedPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "collision-blocked", "main.js");
+  fs.mkdirSync(path.dirname(blockedPath), { recursive: true });
+  const blockedBytes = Buffer.from("unmanaged blocked bytes\n");
+  fs.writeFileSync(blockedPath, blockedBytes);
+  // The fixture's seeded ownership record has no proven parents, so dropping
+  // its packages from the selection would force an unprovable retirement;
+  // reset that record and leave the seeded files as unmanaged content. The
+  // separately recorded adapter approval is unaffected.
+  const canonicalTarget = fs.realpathSync(fixture.env.HERDR_APP_HOME!);
+  const canonicalState = fs.realpathSync(fixture.stateDir);
+  for (const entry of fs.readdirSync(path.join(canonicalState, "ownership"))) {
+    const recordDir = path.join(canonicalState, "ownership", entry);
+    const recordPath = path.join(recordDir, "state.json");
+    if (!fs.existsSync(recordPath)) {
+      continue;
+    }
+    const record = JSON.parse(fs.readFileSync(recordPath, "utf8"));
+    if (record.canonical_root === canonicalTarget) {
+      fs.rmSync(recordDir, { recursive: true, force: true });
+    }
+  }
+  // Minimal fixture-only selection: no hosted pins and no intentionally
+  // missing resources remain configured for the real sync.
+  fs.writeFileSync(userConfigPath, `apiVersion: agent-marketplace/v4
+targets: [factory, herdr-app]
+sources:
+  review: {directory: ${JSON.stringify(reviewSource)}}
+resources:
+  review:
+    include:
+      - herdr-app.mod/collision-sibling
+      - herdr-app.mod/collision-blocked
+`);
+  const collisionSync = await runAM(fixture, ["sync"], 60_000);
+  assert.equal(collisionSync.status, 0, collisionSync.stderr || collisionSync.stdout);
+  assert.match(`${collisionSync.stdout}\n${collisionSync.stderr}`, /collision-blocked|unowned path is occupied/,
+    "sync must report the refused collision");
+  assert.deepEqual(fs.readFileSync(blockedPath), blockedBytes);
+  assert.equal(
+    fs.readFileSync(path.join(fixture.env.HERDR_APP_HOME!, "mods", "collision-sibling", "main.js"), "utf8"),
+    "export const collisionsibling = true\n",
+  );
+  await step("reload after collision-isolated sync", () => terminal.write("r"), async () => {
+    await locate(terminal, "collision-sibling").expect({ timeout: 30_000 });
+  });
+  await step("open collision sibling search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter the placed sibling", () => terminal.write("collision-sibling"), async () => {
+    await locate(terminal, "/ collision-sibling").unique().expect();
+  });
+  await step("confirm the sibling deployed alongside the refusal", () => terminal.write("\r"), async () => {
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
+    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, "collision-sibling").expect();
+    await locate(terminal, /unowned\s+collision/).expect({ not: true });
+  });
+  await step("inspect the deployed sibling evidence", () => terminal.write("\r"), async () => {
+    await locate(terminal, "placement: placed").unique().expect();
+    await locate(terminal, /passe\s+d/).unique().expect();
+    await locate(terminal, "runtime evidence: not exercised").unique().expect();
+  });
+  await step("return to the list", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Adapters").unique().expect();
+  });
+  await step("clear sibling search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "/ collision-sibling").expect({ not: true });
+  });
+  await step("open blocked resource search", () => terminal.write("/"), async () => {
+    await locate(terminal, /\/ {20,}/).unique().expect();
+  });
+  await step("filter the refused resource", () => terminal.write("collision-blocked"), async () => {
+    await locate(terminal, "/ collision-blocked").unique().expect();
+  });
+  await step("confirm the refusal is not conflated with other warnings", () => terminal.write("\r"), async () => {
+    await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
+    await locate(terminal, "collision-blocked").expect();
+    await locate(terminal, /unowned\s+collision/).expect();
+    assert.deepEqual(fs.readFileSync(blockedPath), blockedBytes);
+    assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
+  });
   await step("quit", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
+    assert.deepEqual(fs.readFileSync(blockedPath), blockedBytes);
   });
 });

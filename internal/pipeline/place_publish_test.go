@@ -87,7 +87,7 @@ func TestCommitPlacePackagesOrdersIndexedPrerequisites(t *testing.T) {
 	}
 
 	pruned, _, err := commitPlaceChanges(
-		context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true,
+		context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true, false,
 	)
 	if err != nil {
 		t.Fatalf("prune dependent packages: %v", err)
@@ -182,7 +182,7 @@ func TestCommitPlaceFragmentOnlyAggregateCedesAndRetires(t *testing.T) {
 	if err != nil || len(projection.ProfileEntries) != 0 || len(projection.CededProfileEntries) != 1 {
 		t.Fatalf("ceded ownership = %#v, %v", projection, err)
 	}
-	_, _, err = commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
+	_, _, err = commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true, false)
 	if err != nil {
 		t.Fatalf("retire aggregate-only package: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestCommitPlaceFragmentOnlyAggregateCedesAndRetires(t *testing.T) {
 	if err := os.WriteFile(aggregatePath, diskEdit, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	committed, ceded, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true)
+	committed, ceded, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true, false)
 	if err != nil || len(ceded) != 0 {
 		t.Fatalf("deselection package cessions=%v, err=%v; aggregate cessions belong in warnings", ceded, err)
 	}
@@ -723,7 +723,7 @@ func TestPreparePlaceChangesWithTwoAggregatesIsSteady(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepared, err := preparePlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env,
-		[]marketplace.ResolvedPlacePackage{pkg}, false, nil)
+		[]marketplace.ResolvedPlacePackage{pkg}, false, nil, false)
 	if err != nil || prepared.changed {
 		t.Fatalf("steady aggregate preparation changed=%v, err=%v", prepared.changed, err)
 	}
@@ -1328,7 +1328,7 @@ func TestPlaceDeselectionDoesNotRetireAnotherProfileRevision(t *testing.T) {
 	if err := targetprofile.RecordApproval(newBinding); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := commitPlaceChanges(context.Background(), newBinding, newProfileBytes, fixture.env, nil, true); err != nil {
+	if _, _, err := commitPlaceChanges(context.Background(), newBinding, newProfileBytes, fixture.env, nil, true, false); err != nil {
 		t.Fatalf("deselect exact new profile revision: %v", err)
 	}
 	after, err := os.ReadFile(aggregatePath)
@@ -2543,7 +2543,7 @@ func TestCommitPlaceDeselectionPrunesOnlyEmptyRecordedDirectories(t *testing.T) 
 
 			result, ceded, err := commitPlaceChanges(
 				context.Background(), fixture.binding, fixture.raw, fixture.env,
-				[]marketplace.ResolvedPlacePackage{selected}, true,
+				[]marketplace.ResolvedPlacePackage{selected}, true, false,
 			)
 			if test.replaced {
 				if err == nil || !strings.Contains(err.Error(), "target.place.retirement-unproven") {
@@ -2632,7 +2632,7 @@ func TestCommitPlaceDeselectionPrunesOnlyEmptyRecordedDirectories(t *testing.T) 
 				}
 				repeated, cededAgain, err := commitPlaceChanges(
 					context.Background(), fixture.binding, fixture.raw, fixture.env,
-					[]marketplace.ResolvedPlacePackage{selected}, true,
+					[]marketplace.ResolvedPlacePackage{selected}, true, false,
 				)
 				stateAfterRepeat, readErr := os.ReadFile(statePath)
 				if err != nil || len(repeated.Changed) != 0 || len(cededAgain) != 0 ||
@@ -2668,7 +2668,7 @@ func TestCommitPlaceDeselection(t *testing.T) {
 		removePath := filepath.Join(fixture.root, "mods", "sample", "remove.md")
 		_, ceded, err := commitPlaceChanges(
 			context.Background(), fixture.binding, fixture.raw, fixture.env,
-			[]marketplace.ResolvedPlacePackage{selected}, true,
+			[]marketplace.ResolvedPlacePackage{selected}, true, false,
 		)
 		if err != nil {
 			t.Fatalf("commit deselection: %v", err)
@@ -2692,7 +2692,7 @@ func TestCommitPlaceDeselection(t *testing.T) {
 		}
 		repeated, cededAgain, err := commitPlaceChanges(
 			context.Background(), fixture.binding, fixture.raw, fixture.env,
-			[]marketplace.ResolvedPlacePackage{selected}, true,
+			[]marketplace.ResolvedPlacePackage{selected}, true, false,
 		)
 		if err != nil || len(repeated.Changed) != 0 || len(cededAgain) != 0 {
 			t.Fatalf("repeat deselection commit = %#v ceded=%v err=%v", repeated, cededAgain, err)
@@ -2750,7 +2750,7 @@ func TestCommitPlaceDeselection(t *testing.T) {
 		})
 		_, _, err = commitPlaceChanges(
 			context.Background(), fixture.binding, fixture.raw, fixture.env,
-			[]marketplace.ResolvedPlacePackage{collision}, true,
+			[]marketplace.ResolvedPlacePackage{collision}, true, false,
 		)
 		if err == nil {
 			t.Fatal("selected upsert adopted a retiring package path")
@@ -2792,7 +2792,7 @@ func TestCommitPlaceDeselection(t *testing.T) {
 					binding.Profile.RevisionDigest = "sha256:" + strings.Repeat("9", 64)
 				}
 				_, _, err = commitPlaceChanges(
-					context.Background(), binding, fixture.raw, fixture.env, nil, true,
+					context.Background(), binding, fixture.raw, fixture.env, nil, true, false,
 				)
 				if err == nil {
 					t.Fatal("invalid retirement authority was accepted")
@@ -2817,7 +2817,7 @@ func TestCommitPlaceDeselection(t *testing.T) {
 			t.Fatalf("upsert-only empty input changed installation: %v", err)
 		}
 		if _, ceded, err := commitPlaceChanges(
-			context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true,
+			context.Background(), fixture.binding, fixture.raw, fixture.env, nil, true, false,
 		); err != nil || len(ceded) != 0 {
 			t.Fatalf("explicit empty-selection commit ceded=%v err=%v", ceded, err)
 		}
@@ -3018,6 +3018,78 @@ func openPlacePublishOwnership(t *testing.T, fixture placeAdmissionFixture) (*ow
 		t.Fatal(err)
 	}
 	return store, snapshot
+}
+
+func TestSyncPlaceCommitToleratesUnownedCollision(t *testing.T) {
+	fixture := newPlaceAdmissionFixture(t)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	// collide is already owned at v1; v2 adds a path that an unmanaged file
+	// occupies, so the whole resource must roll back to its prior owner.
+	collideV1 := resolvedPlacePackageNamedForPublish(t, fixture, "collide", []targetprofile.PackageFile{
+		{SourcePath: "payload/keep.md", DestinationPath: "mods/collide/keep.md", Mode: 0o644, Bytes: []byte("keep\n")},
+	})
+	if _, err := CommitPlaceUpserts(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{collideV1}); err != nil {
+		t.Fatalf("seed prior collide owner: %v", err)
+	}
+	colliding := filepath.Join(fixture.root, "mods", "collide", "guide.md")
+	if err := os.WriteFile(colliding, []byte("unmanaged bytes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	collide := resolvedPlacePackageNamedForPublish(t, fixture, "collide", []targetprofile.PackageFile{
+		{SourcePath: "payload/keep.md", DestinationPath: "mods/collide/keep.md", Mode: 0o644, Bytes: []byte("keep\n")},
+		{SourcePath: "payload/collide.md", DestinationPath: "mods/collide/guide.md", Mode: 0o644, Bytes: []byte("collide\n")},
+	})
+	sibling := resolvedPlacePackageNamedForPublish(t, fixture, "sibling", []targetprofile.PackageFile{
+		{SourcePath: "payload/sibling.md", DestinationPath: "mods/sibling/guide.md", Mode: 0o644, Bytes: []byte("sibling\n")},
+	})
+
+	// Direct publish keeps the whole-resource refusal.
+	if _, _, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{collide, sibling}, true, false); err == nil ||
+		!strings.Contains(err.Error(), "place upsert refused") {
+		t.Fatalf("direct publish collision error = %v; want place upsert refused", err)
+	}
+
+	committed, _, err := commitPlaceChanges(context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{collide, sibling}, true, true)
+	if err != nil {
+		t.Fatalf("sync collision commit = %v", err)
+	}
+	if !slices.Contains(committed.Changed, "mods/sibling/guide.md") || slices.Contains(committed.Changed, "mods/collide/guide.md") {
+		t.Fatalf("sync collision changed paths = %#v; want sibling only", committed.Changed)
+	}
+	collideID := placePackageID(collide.Entry.URL, store.ResourceCoordinate{
+		Marketplace: store.MarketplaceID(collide.Entry.InstanceID), Registry: store.RegistryID(collide.Pin.RegistryID),
+		Kind: collide.Pin.Kind, Name: collide.Pin.Name,
+	})
+	if len(committed.refused[collideID]) == 0 {
+		t.Fatalf("sync collision refusals = %#v; want %s recorded", committed.refused, collideID)
+	}
+	if !slices.ContainsFunc(committed.Warnings, func(w string) bool {
+		return strings.Contains(w, "target.place.collision:") && strings.Contains(w, collideID)
+	}) {
+		t.Fatalf("sync collision warnings = %#v; want target.place.collision evidence", committed.Warnings)
+	}
+	assertPlacePublishFile(t, colliding, []byte("unmanaged bytes\n"), 0o644)
+	assertPlacePublishFile(t, filepath.Join(fixture.root, "mods", "sibling", "guide.md"), []byte("sibling\n"), 0o644)
+	owner, snapshot := openPlacePublishOwnership(t, fixture)
+	projection, err := owner.PlaceFromSnapshot(snapshot)
+	if err != nil || len(projection.Packages) != 2 {
+		t.Fatalf("post-collision ownership = %#v, %v; want prior collide and sibling", projection, err)
+	}
+	var restored *ownership.PlacePackage
+	for i := range projection.Packages {
+		if projection.Packages[i].Name == "collide" {
+			restored = &projection.Packages[i]
+		}
+	}
+	if restored == nil || len(restored.Files) != 1 || restored.Files[0].Path != "mods/collide/keep.md" {
+		t.Fatalf("refused collide projection = %#v; want prior v1 owner with keep.md only", restored)
+	}
 }
 
 func TestVerifyGuidedPlaceOwnershipRequiresExactBinding(t *testing.T) {

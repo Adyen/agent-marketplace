@@ -413,9 +413,14 @@ Reports the effective configuration, selected resources, target harnesses, outpu
 agent-marketplace status
 ```
 
+| Flag | Type | Required | Default | Effect |
+|---|---|---|---|---|
+| `--verbose` | boolean | no | `false` | Adds per-row adapter evidence (canonical root, installation ID, revisions, host-version status, and named file drift) to adapter rows. |
+| `--json` | boolean | no | `false` | Emits the adapter resource evidence as `adapter_resources` JSON records instead of the human report. |
+
 The report prints these sections in this order. Sections other than `TARGET HARNESS SET`, `SYNCED RESOURCES`, and `DRIFT` appear only when they have content.
 
-The optional `PLACE PACKAGES` section covers enabled adapters selected from built-in, Git, local-directory, or hosted Marketplace adapters, and installations at each adapter's current root. Git content uses deployed lock evidence; local-directory content is read live. Recorded verification is historical evidence for the installed generation and is shown separately from current file drift; status never runs the host executable or probes its version.
+The optional `ADAPTER RESOURCES` section covers enabled adapters selected from built-in, Git, local-directory, or hosted Marketplace adapters, and installations at each adapter's current root. Git content uses deployed lock evidence; local-directory content is read live. Recorded verification is historical evidence for the installed generation and is shown separately from current file drift; status never runs the host executable or probes its version.
 
 | Section | Contents |
 |---|---|
@@ -424,7 +429,7 @@ The optional `PLACE PACKAGES` section covers enabled adapters selected from buil
 | `EXACT REGISTRY LOCKS` | Source layer, canonical Git origin, declared ref, exact commit, and whether the cached snapshot is `available` or `missing`. |
 | `SYNCED RESOURCES` | Resource kind, name, harness, source, collection and prerequisite origin (`VIA`, including `requires <kind>:<name>` for selected resources with recorded requirement provenance, whether selected directly, through a collection, or transitively), target path, registry, ref, and cache state. |
 | `MARKETPLACE PINS` | Endpoint identity, registry, resource coordinate, installed name, exact revision and digest, acquisition mode, source layer, revocation and current state, cache state, and update availability. |
-| `PLACE PACKAGES` | Current-root installed packages, installation ID, recorded verification (`passed`, `failed`, pending, or unknown) with named check scope, recorded host-version status, pending `manual_setup`, unmet declared `requires`, runtime-evidence state, and independently checked owned-file drift. |
+| `ADAPTER RESOURCES` | Current-root installed adapter resources, installation ID, recorded verification (`passed`, `failed`, pending, or unknown) with named check scope, recorded host-version status, pending `manual_setup`, unmet declared `requires`, runtime-evidence state, and independently checked owned-file drift. |
 | `HARNESS TARGETS` | Target capabilities and resolved repository and machine roots. |
 | `LOCAL REGISTRIES` | Registry entries declared in repository-personal configuration. |
 | `ORPHANED FILES` | Generated files that a sync would remove. |

@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"path"
+	"sort"
 
 	"github.com/Adyen/agent-marketplace/internal/cache"
 	"github.com/Adyen/agent-marketplace/internal/config"
@@ -263,6 +266,156 @@ func withDirectSourceRoot(
 		}
 		return consume(root)
 	})
+}
+
+// AdapterResourceListing is one adapter resource: configured through a v4
+// place request or available in a configured direct source tree. Kind is the
+// canonical scoped kind (<adapter>/<local-kind>) and Source identifies the
+// direct source root it belongs to.
+type AdapterResourceListing struct {
+	Kind     string
+	Name     string
+	Source   string
+	Selected bool
+}
+
+// ListAdapterResources enumerates configured adapter resources — scoped
+// marketplace pins and direct-source requests — and the resources available
+// inside the trees of configured direct directory and pinned-Git adapter
+// sources. It is read-only and never fetches: Git sources open through exact
+// deployed lock evidence, and configured rows remain even when a source
+// cannot be opened.
+func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]AdapterResourceListing, error) {
+	cfg := resolved.placeConfig
+	if cfg == nil {
+		return nil, nil
+	}
+	type key struct{ kind, name, source string }
+	listings := make(map[key]AdapterResourceListing)
+	add := func(kind, name, source string, selected bool) {
+		k := key{kind, name, source}
+		if existing, ok := listings[k]; ok {
+			existing.Selected = existing.Selected || selected
+			listings[k] = existing
+			return
+		}
+		listings[k] = AdapterResourceListing{Kind: kind, Name: name, Source: source, Selected: selected}
+	}
+	for _, entry := range cfg.Registries {
+		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
+			continue
+		}
+		var configured []config.V4ResourceRequest
+		var adapterIDs []string
+		for _, request := range entry.V4PlaceRequests {
+			if _, _, scoped := nameutil.SplitPlaceKind(request.Kind); scoped {
+				configured = append(configured, request)
+				continue
+			}
+			if request.Kind == nameutil.TargetProfileKind && nameutil.IsTargetIdentifier(request.Name) {
+				adapterIDs = append(adapterIDs, request.Name)
+			}
+		}
+		sourceLabel := entry.URL
+		if len(adapterIDs) != 0 &&
+			(entry.V4Kind == config.V4SourceDirectory || entry.V4Kind == config.V4SourceGit) {
+			err := withDirectSourceRoot(ctx, entry, resolved.placeEvidence, func(root *fsboundary.Dir) error {
+				sourceLabel = directSourceLabel(entry, root)
+				resources, err := root.OpenPath("resources")
+				if err != nil {
+					if errors.Is(err, fs.ErrNotExist) {
+						return nil
+					}
+					return err
+				}
+				defer func() { _ = resources.Close() }()
+				native, err := resources.NativeRoot()
+				if err != nil {
+					return err
+				}
+				defer func() { _ = native.Close() }()
+				resourceFS := native.FS()
+				for _, adapterID := range adapterIDs {
+					kindDirs, err := fs.ReadDir(resourceFS, adapterID)
+					if err != nil {
+						if errors.Is(err, fs.ErrNotExist) {
+							continue
+						}
+						return err
+					}
+					for _, kindDir := range kindDirs {
+						if !kindDir.IsDir() || !nameutil.IsTargetIdentifier(kindDir.Name()) {
+							continue
+						}
+						kind := adapterID + "/" + kindDir.Name()
+						resourceDirs, err := fs.ReadDir(resourceFS, path.Join(adapterID, kindDir.Name()))
+						if err != nil {
+							if errors.Is(err, fs.ErrNotExist) {
+								continue
+							}
+							return err
+						}
+						for _, resourceDir := range resourceDirs {
+							if resourceDir.IsDir() && nameutil.IsPlacePackageName(resourceDir.Name()) {
+								add(kind, resourceDir.Name(), sourceLabel, false)
+							}
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+		}
+		for _, request := range configured {
+			add(request.Kind, request.Name, sourceLabel,
+				!resolver.DirectPlaceRequestExcluded(entry, request, cfg.Registries))
+		}
+	}
+	for _, entry := range cfg.Marketplaces {
+		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
+			continue
+		}
+		for _, pin := range entry.Resources {
+			if _, _, scoped := nameutil.SplitPlaceKind(pin.Kind); !scoped {
+				continue
+			}
+			if cfg.MarketplacePinExcluded(entry, pin) {
+				continue
+			}
+			add(pin.Kind, marketplaceInstalledName(pin), entry.URL, true)
+		}
+	}
+	ordered := make([]AdapterResourceListing, 0, len(listings))
+	for _, listing := range listings {
+		ordered = append(ordered, listing)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Kind != ordered[j].Kind {
+			return ordered[i].Kind < ordered[j].Kind
+		}
+		if ordered[i].Name != ordered[j].Name {
+			return ordered[i].Name < ordered[j].Name
+		}
+		return ordered[i].Source < ordered[j].Source
+	})
+	return ordered, nil
+}
+
+// directSourceLabel identifies a configured direct source for display;
+// directory labels need the captured canonical root, Git labels the canonical
+// origin, and anything else falls back to the configured URL.
+func directSourceLabel(entry config.RegistryEntry, root *fsboundary.Dir) string {
+	if entry.V4Kind == config.V4SourceDirectory {
+		return targetprofile.DirectoryPackageSourceID(root.Path())
+	}
+	if origin, err := gitidentity.CanonicalV1(entry.URL); err == nil {
+		return fmt.Sprintf("git:%s@%s#%s", origin, entry.Ref, entry.Path)
+	}
+	return entry.URL
 }
 
 func directGitCommit(evidence config.Evidence, entry config.RegistryEntry) (string, cache.GitOID, error) {

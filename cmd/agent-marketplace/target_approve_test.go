@@ -853,7 +853,7 @@ func TestPlaceCommandsRefuseCaseVariantRoot(t *testing.T) {
 	}
 	installationID := pipeline.PlaceInstallationID(binding)
 	for _, needle := range []string{
-		"PLACE PACKAGES", "verification-pending", "in-sync", "invented-app",
+		"ADAPTER RESOURCES", "verification-pending", "in-sync", "invented-app",
 		"invented-app.mod/sample", installationID,
 	} {
 		if !strings.Contains(baseline, needle) {
@@ -1247,7 +1247,7 @@ func TestStatusReportsPlaceVerificationAndFileDrift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status before explicit verification: %v\n%s", err, pendingOutput)
 	}
-	for _, needle := range []string{"PLACE PACKAGES", "verification-pending", "in-sync",
+	for _, needle := range []string{"ADAPTER RESOURCES", "verification-pending", "in-sync",
 		"invented-app.mod/sample", "sample", pipeline.PlaceInstallationID(binding)} {
 		if !strings.Contains(pendingOutput, needle) {
 			t.Fatalf("pre-verification status missing %q:\n%s", needle, pendingOutput)

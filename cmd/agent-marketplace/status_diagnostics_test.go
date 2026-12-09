@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/materialize"
+	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 )
 
@@ -71,5 +73,54 @@ func TestStatusSortsMaterializationDiagnostics(t *testing.T) {
 			t.Fatal("diagnostic order changed rendered status")
 		}
 		previous = text
+	}
+}
+
+func TestStatusAdapterResourcesSectionAndDrift(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	row := pipeline.PlaceStatusRow{
+		TargetID: "invented-app", Kind: "invented-app/mod", Name: "sample",
+		ApprovalStatus: "trusted", InstallationID: "inst-1",
+		PackageRevision: "rev", Placement: "place",
+		Drift: []string{"mods/sample/guide.md"},
+	}
+	view := statusView{placePackages: []pipeline.PlaceStatusRow{row}, dryRunReport: &materialize.Report{}}
+	var concise bytes.Buffer
+	if err := writeStatusSections(&concise, view); err != nil {
+		t.Fatal(err)
+	}
+	out := concise.String()
+	if !strings.Contains(out, "ADAPTER RESOURCES") || strings.Contains(out, "PLACE PACKAGES") {
+		t.Fatalf("adapter resources section missing: %s", out)
+	}
+	if strings.Contains(out, "canonical root:") {
+		t.Fatalf("default output leaked verbose evidence: %s", out)
+	}
+	if !strings.Contains(out, "1 adapter file(s) drifted") || strings.Contains(out, "In sync") {
+		t.Fatalf("drift summary wrong: %s", out)
+	}
+	var verbose bytes.Buffer
+	if err := writeStatusSections(&verbose, statusView{placePackages: []pipeline.PlaceStatusRow{row}, dryRunReport: &materialize.Report{}, verbose: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(verbose.String(), "file drift: mods/sample/guide.md") {
+		t.Fatalf("verbose evidence missing drift: %s", verbose.String())
+	}
+	var jsonOut bytes.Buffer
+	if err := writeStatusPlaceJSON(&jsonOut, []pipeline.PlaceStatusRow{row}); err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		AdapterResources []struct {
+			Adapter string   `json:"adapter"`
+			Name    string   `json:"name"`
+			Drift   []string `json:"drift"`
+		} `json:"adapter_resources"`
+	}
+	if err := json.Unmarshal(jsonOut.Bytes(), &decoded); err != nil || len(decoded.AdapterResources) != 1 ||
+		decoded.AdapterResources[0].Adapter != "invented-app" || len(decoded.AdapterResources[0].Drift) != 1 {
+		t.Fatalf("json evidence = %v, %#v", err, decoded.AdapterResources)
 	}
 }

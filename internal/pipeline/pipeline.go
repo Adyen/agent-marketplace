@@ -626,6 +626,9 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 		result.Errors = ec.Errors
 		return result, releaseExactLease
 	}
+	if opts.EnablePlaceSync {
+		result.placeEvidence = deployedEvidence
+	}
 	if opts.EnablePlaceSync && len(ec.PlaceTargets) > 0 {
 		if !deployedEvidenceCaptured {
 			err := fmt.Errorf("deployed place lock evidence was not captured")
@@ -636,7 +639,6 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 		result.placeTargets = append([]string(nil), ec.PlaceTargets...)
 		result.placeProfileReader = deployedPlaceProfileReader(deployedIntent, deployedEvidence, ec.Merged, marketplace.DefaultCache())
 		result.placeProfileSelector = deployedPlaceProfileSelector(deployedIntent, deployedEvidence, ec.Merged, marketplace.DefaultCache())
-		result.placeEvidence = deployedEvidence
 		if opts.MarketplaceSourceFilter == nil &&
 			effectiveOpts.FileOverlays == nil &&
 			transientOrganizationMarketplaceLock == transientOrganizationMarketplaceLockUnused {
