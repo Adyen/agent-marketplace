@@ -176,3 +176,120 @@ func parseCanonicalExactGitConfig(raw []byte) (objectFormat, coreBare string, ok
 	}
 	return "", "", false
 }
+
+// sanitizeCanonicalExactGitConfigLocal handles freshly initialized or cloned
+// exact-git repositories without spawning git subprocesses. It verifies
+// directory/file ownership and permissions, strips an allowlisted
+// [remote "origin"] section if present, verifies every remaining key is in the
+// canonical allowlist, and removes FETCH_HEAD. Returns false on any
+// non-canonical form so the caller falls back to subprocess sanitization.
+func sanitizeCanonicalExactGitConfigLocal(repo string, bare bool) bool {
+	euid := uint32(os.Geteuid())
+	dirOwnedByEUID := func(path string) bool {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		return ok && stat.Uid == euid
+	}
+	if !dirOwnedByEUID(repo) {
+		return false
+	}
+	gitDir := repo
+	if !bare {
+		gitDir = filepath.Join(repo, ".git")
+		if info, err := os.Lstat(gitDir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		if _, err := os.Lstat(filepath.Join(gitDir, "commondir")); err == nil {
+			return false
+		}
+	}
+	if !dirOwnedByEUID(gitDir) {
+		return false
+	}
+	configPath := filepath.Join(gitDir, "config")
+	info, err := os.Lstat(configPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != euid {
+		return false
+	}
+	if info.Size() <= 0 || info.Size() > 1<<20 {
+		return false
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil || len(raw) == 0 || raw[len(raw)-1] != '\n' || bytes.IndexByte(raw, '\r') >= 0 {
+		return false
+	}
+	lines := strings.Split(string(raw), "\n")
+	var kept []string
+	section := ""
+	hasOrigin := false
+	for i, line := range lines {
+		if line == "" {
+			if i != len(lines)-1 {
+				return false
+			}
+			continue
+		}
+		switch line {
+		case "[core]", "[extensions]":
+			section = line[1 : len(line)-1]
+			kept = append(kept, line)
+			continue
+		case `[remote "origin"]`:
+			section = "remote.origin"
+			hasOrigin = true
+			continue
+		}
+		if !strings.HasPrefix(line, "\t") || section == "" {
+			return false
+		}
+		key, value, found := strings.Cut(line[1:], " = ")
+		if !found {
+			return false
+		}
+		if section == "remote.origin" {
+			switch key {
+			case "url", "fetch", "mirror", "tagopt":
+				continue
+			default:
+				return false
+			}
+		}
+		if !exactGitConfigAllowedKeys[section][key] || !exactGitConfigValuePattern.MatchString(value) {
+			return false
+		}
+		kept = append(kept, line)
+	}
+	cleaned := []byte(strings.Join(kept, "\n") + "\n")
+	_, configBare, ok := parseCanonicalExactGitConfig(cleaned)
+	if !ok || configBare != strconv.FormatBool(bare) {
+		return false
+	}
+	if hasOrigin {
+		tmp, err := os.CreateTemp(gitDir, ".config-sanitize-*")
+		if err != nil {
+			return false
+		}
+		tmpName := tmp.Name()
+		_, wErr := tmp.Write(cleaned)
+		chmodErr := tmp.Chmod(0o600)
+		closeErr := tmp.Close()
+		if wErr != nil || chmodErr != nil || closeErr != nil {
+			_ = os.Remove(tmpName)
+			return false
+		}
+		if err := os.Rename(tmpName, configPath); err != nil {
+			_ = os.Remove(tmpName)
+			return false
+		}
+	}
+	if err := os.Remove(filepath.Join(gitDir, "FETCH_HEAD")); err != nil && !os.IsNotExist(err) {
+		return false
+	}
+	return true
+}

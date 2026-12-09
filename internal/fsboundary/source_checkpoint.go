@@ -36,6 +36,9 @@ func (s *SourceFS) CaptureCheckpoint() (checkpoint SourceCheckpoint, err error) 
 		if name == "." {
 			return nil
 		}
+		if name == ".git" && entry.IsDir() {
+			return fs.SkipDir
+		}
 		info, err := entry.Info()
 		if err != nil {
 			return fmt.Errorf("%w: inspect source entry %q: %w", ErrGenerationConflict, name, err)

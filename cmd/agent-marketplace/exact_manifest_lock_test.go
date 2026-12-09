@@ -44,6 +44,66 @@ resources:
 	return repoRoot, origin, working, lockPath
 }
 
+func TestLockUpgradeAnnotatedTagWithColdCache(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	origin, working := createBareRepoWithWorkingClone(t, "annotated-tag.git")
+	writeSkill(t, working, "alpha", "Alpha", nil)
+	commitAndPushAll(t, working, "alpha")
+	runGit(t, working, "tag", "-a", "release-v1", "-m", "release v1")
+	runGit(t, working, "push", "origin", "refs/tags/release-v1")
+
+	repo := t.TempDir()
+	writeConfig(t, filepath.Join(repo, ".agents", "config.yaml"), `
+apiVersion: agent-marketplace/v4
+harnesses: [factory]
+sources:
+  origin: {git: file://`+origin+`, ref: release-v1}
+resources:
+  origin: [skill/alpha]
+`)
+	withWorkingDir(t, repo)
+	if output, err := executeCommand("lock", "--scope", "repo"); err != nil {
+		t.Fatalf("initial annotated-tag lock: %v\n%s", err, output)
+	}
+	lockPath := filepath.Join(repo, ".agents", "lock.yaml")
+	before := readExactManifestLock(t, lockPath).Registries[0]
+
+	coldHome := t.TempDir()
+	t.Setenv("HOME", coldHome)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(coldHome, "cache"))
+	instrumentSyncGit(t, `printf '%s\n' "$*" >> "$AM_TEST_GIT_LOG"`)
+	output, err := executeCommand("lock", "--scope", "repo", "--upgrade")
+	if err != nil {
+		t.Fatalf("lock --upgrade with a cold cache: %v\n%s", err, output)
+	}
+	after := readExactManifestLock(t, lockPath).Registries[0]
+	if after.Commit != before.Commit {
+		t.Fatalf("unchanged annotated tag moved from %s to %s", before.Commit, after.Commit)
+	}
+	invocations, err := os.ReadFile(os.Getenv("AM_TEST_GIT_LOG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedFetch := false
+	for _, invocation := range strings.Split(string(invocations), "\n") {
+		if strings.Contains(invocation, "fetch ") && strings.Contains(invocation, "release-v1:refs/agent-marketplace/resolved") {
+			namedFetch = true
+		}
+		if strings.Contains(invocation, "fetch ") && strings.Contains(invocation, origin) && strings.Contains(invocation, before.Commit.Hex()) {
+			t.Fatalf("cold-cache lock upgrade fetched the old commit by OID: %s", invocation)
+		}
+	}
+	if !namedFetch {
+		t.Fatalf("cold-cache lock upgrade did not use the annotated ref in a named fetch:\n%s", invocations)
+	}
+}
+
 func TestLegacyRevisionRetainedUntilExplicitUpgrade(t *testing.T) {
 	if isolateCommandTest(t) {
 		return

@@ -10,6 +10,13 @@ const journey = defineFixture("toggle-reload-notice-expiry", ["tui"]);
 before(async () => {
   await journey.setup();
   const fixture = journey.current();
+  // Exercise the Git fallback so the wrapper can gate the authoritative reload.
+  const snapshots = path.join(fixture.cacheDir, "exact-git", "snapshots");
+  const entries = fs.readdirSync(snapshots, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  assert.ok(entries.length > 0, "fixture has no exact snapshot to gate");
+  for (const entry of entries) {
+    fs.appendFileSync(path.join(snapshots, entry.name, ".git", "config"), "\n# use Git for the reload gate\n");
+  }
   const bin = path.join(fixture.root, "bin");
   write(path.join(bin, "git"), `#!/bin/sh
 root=$(dirname "$0")/..
