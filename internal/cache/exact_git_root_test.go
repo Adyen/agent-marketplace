@@ -86,6 +86,61 @@ func exactGitSnapshotFiles(t *testing.T, root string) []string {
 	return files
 }
 
+func TestExactGitLocalObjectOperations(t *testing.T) {
+	for _, algorithm := range []string{"sha1", "sha256"} {
+		t.Run(algorithm, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			repo := newExactGitRepository(t, algorithm)
+			work := filepath.Join(filepath.Dir(repo), "work")
+			const root = "skills/nested"
+			const file = root + "/skill.md"
+			if err := os.MkdirAll(filepath.Join(work, root), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(work, file), []byte("scoped skill\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitTest(t, work, "add", file)
+			gitTest(t, work, "commit", "-m", "scoped skill")
+			gitTest(t, work, "push", "origin", "HEAD:main")
+			commit := strings.TrimSpace(gitTest(t, repo, "rev-parse", "refs/heads/main"))
+			oid := exactGitOIDForTest(t, algorithm+":"+commit)
+			const canonical = "https://example.invalid/local-object-operations"
+			store := exactGitObjectStorePath(canonical)
+			count := installCountingGit(t)
+			ctx := context.Background()
+
+			if _, err := AcquireExactGitWithContext(ctx, canonical, repo, oid); err != nil {
+				t.Fatalf("acquire with a new store: %v", err)
+			}
+			if got := count("init --bare", store); got != 0 {
+				t.Errorf("native bare-store init calls = %d, want 0", got)
+			}
+			storePWD := resolvedPWDMatcher(t, store)
+			if got := count(storePWD, "fetch --force"); got != 1 {
+				t.Errorf("cold native fetch calls = %d, want 1", got)
+			}
+			beforeCat, beforeRev := count(storePWD, "cat-file"), count(storePWD, "rev-parse")
+			path, err := AcquireExactGitWithRootContext(ctx, canonical, repo+".offline", oid, root)
+			if err != nil {
+				t.Fatalf("acquire a new root using only local objects: %v", err)
+			}
+			if got := count(storePWD, "cat-file") - beforeCat; got != 0 {
+				t.Errorf("native store cat-file calls for existing commit and scoped root = %d, want 0", got)
+			}
+			if got := count(storePWD, "rev-parse") - beforeRev; got != 0 {
+				t.Errorf("native store rev-parse calls for existing commit = %d, want 0", got)
+			}
+			if got := exactGitSnapshotFiles(t, path); !reflect.DeepEqual(got, []string{file}) {
+				t.Errorf("scoped snapshot files = %v, want only %s", got, file)
+			}
+			if got := strings.TrimSpace(gitTest(t, store, "rev-parse", "--show-object-format", "--is-bare-repository", oid.Hex()+"^{commit}")); got != algorithm+"\ntrue\n"+oid.Hex() {
+				t.Errorf("native Git store format, bare status, and commit = %q", got)
+			}
+		})
+	}
+}
+
 func exactGitOIDForTest(t testing.TB, value string) GitOID {
 	t.Helper()
 	oid, err := ParseGitOID(value)

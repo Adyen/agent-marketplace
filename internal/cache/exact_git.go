@@ -525,7 +525,7 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 			if err := prepareExactGitDirectory(filepath.Dir(store)); err != nil {
 				return err
 			}
-			if err := runExactGitWithContext(ctx, "", "init", "--bare", "--object-format="+oid.Algorithm(), store); err != nil {
+			if err := initExactGitObjectStore(ctx, store, oid.Algorithm()); err != nil {
 				return fmt.Errorf("initialize git object store: %w", err)
 			}
 			if scope := exactGitVerificationScopeFrom(ctx); scope != nil {
@@ -535,10 +535,9 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 		if err := sanitizeExactGitConfigWithContext(ctx, store); err != nil {
 			return fmt.Errorf("sanitize git object store config: %w", err)
 		}
-		var format string
-		if state, ok := readExactGitLocalState(store, true); ok {
-			format = state.objectFormat
-		} else {
+		state, canonical := readExactGitLocalState(store, true)
+		format := state.objectFormat
+		if !canonical {
 			format, err = exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
 			if err != nil {
 				return fmt.Errorf("query git object format: %w", err)
@@ -547,13 +546,23 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 		if format != oid.Algorithm() {
 			return fmt.Errorf("%w: repository uses %s, lock declares %s", ErrGitOIDMismatch, format, oid.Algorithm())
 		}
-		if _, err := exactGitOutputWithContext(ctx, store, "cat-file", "-e", oid.Hex()+"^{commit}"); err == nil {
-			return nil
-		} else if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+		if exists {
+			if inspectExactGitLocalObject(ctx, state, oid, "") {
+				return ctx.Err()
+			}
+			if _, err := exactGitOutputWithContext(ctx, store, "cat-file", "-e", oid.Hex()+"^{commit}"); err == nil {
+				return nil
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := runExactGitWithContext(ctx, store, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", fetchURL, oid.Hex()); err != nil {
 			return fmt.Errorf("fetch exact git object %s: %w", oid.String(), err)
+		}
+		state, _ = readExactGitLocalState(store, true)
+		if inspectExactGitLocalObject(ctx, state, oid, "") {
+			return ctx.Err()
 		}
 		got, err := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", oid.Hex()+"^{commit}")
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -1412,6 +1421,9 @@ func NormalizeExactGitRoot(root string) (string, error) {
 func exactGitObjectRootIsTreeWithContext(ctx context.Context, store string, oid GitOID, root string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
+	}
+	if state, ok := readExactGitLocalState(store, true); ok && inspectExactGitLocalObject(ctx, state, oid, root) {
+		return true, ctx.Err()
 	}
 	kind, err := exactGitOutputWithContext(ctx, store, "cat-file", "-t", oid.Hex()+":"+root)
 	if err != nil {
