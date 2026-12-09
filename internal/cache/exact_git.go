@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/giturl"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"golang.org/x/sys/unix"
 )
@@ -73,6 +74,12 @@ func ResolveExactGitRef(canonicalSource, fetchURL, ref string) (GitOID, error) {
 }
 
 func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchURL, ref string) (GitOID, error) {
+	return ResolveExactGitRefWithPreviousCommit(ctx, canonicalSource, fetchURL, ref, GitOID{})
+}
+
+// ResolveExactGitRefWithPreviousCommit may reuse a verified local commit only
+// after the native transport confirms the named ref still resolves to it.
+func ResolveExactGitRefWithPreviousCommit(ctx context.Context, canonicalSource, fetchURL, ref string, previous GitOID) (GitOID, error) {
 	if err := ctx.Err(); err != nil {
 		return GitOID{}, err
 	}
@@ -102,8 +109,12 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 			return fmt.Errorf("sanitize git object store config: %w", err)
 		}
 		var format string
-		if state, ok := readExactGitLocalState(store, true); ok {
+		if state, local := readExactGitLocalState(store, true); local {
 			format = state.objectFormat
+			if exists && previous.Algorithm() == format && exactGitRefStillAt(ctx, state, fetchURL, ref, previous) {
+				oid = previous
+				return nil
+			}
 		} else {
 			format, err = exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
 			if err != nil {
@@ -130,6 +141,40 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 	}
 	slog.Debug("resolved exact git ref", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", oid.Algorithm())
 	return oid, nil
+}
+
+func exactGitRefStillAt(ctx context.Context, state exactGitLocalState, fetchURL, ref string, previous GitOID) bool {
+	switch ref {
+	case "HEAD", "@", "AUTO_MERGE", "BISECT_EXPECTED_REV", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF":
+		return false
+	}
+	if giturl.IsFullObjectID(ref) || strings.HasPrefix(ref, "+") || !strings.Contains(ref, "/") && strings.HasSuffix(ref, "_HEAD") {
+		return false
+	}
+	patterns := []string{ref, "refs/" + ref, "refs/tags/" + ref, "refs/heads/" + ref, "refs/remotes/" + ref, "refs/remotes/" + ref + "/HEAD"}
+	out, err := exactGitBytesWithContext(ctx, state.gitDir, append([]string{"ls-remote", "--refs", "--", fetchURL}, patterns...)...)
+	lines, terminated := strings.CutSuffix(string(out), "\n")
+	if err != nil || ctx.Err() != nil || !terminated {
+		return false
+	}
+	matched := false
+	for line := range strings.SplitSeq(lines, "\n") {
+		raw, name, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasPrefix(name, "refs/") || validateGitRef(name) != nil {
+			return false
+		}
+		oid, err := ParseGitOID(previous.Algorithm() + ":" + raw)
+		if err != nil {
+			return false
+		}
+		if slices.Contains(patterns, name) {
+			if matched || oid != previous {
+				return false
+			}
+			matched = true
+		}
+	}
+	return matched && inspectExactGitLocalObject(ctx, state, previous, "") && ctx.Err() == nil
 }
 
 func removeExactGitLooseRef(store, refName string) {
