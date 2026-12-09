@@ -167,6 +167,11 @@ button:disabled,
   scrollbar-width: thin;
 }
 
+.marketplace-record__relation-scroll:focus-visible {
+  outline: 2px solid var(--am-color-action-focus-ring);
+  outline-offset: -2px;
+}
+
 .marketplace-record__relation-list {
   border-top: var(--am-marketplace-rule);
 }

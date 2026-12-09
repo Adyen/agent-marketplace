@@ -338,7 +338,7 @@ function formatValue(value: unknown): string {
             <span data-testid="requires-count" class="marketplace-record__pane-count">{{ resource.requires?.length ?? 0 }}</span>
           </div>
           <ResourceRelationPage v-if="resource.requires?.length" v-slot="{ entries, start }" :items="resource.requires" label="prerequisites">
-            <div class="marketplace-record__relation-scroll">
+            <div class="marketplace-record__relation-scroll" tabindex="0" role="group" aria-labelledby="requires-heading">
               <ul class="marketplace-record__relation-list">
                 <li v-for="(requirement, index) in entries" :key="start + index" class="marketplace-record__relation-item">
                   <div class="flex min-w-0 items-center gap-2.5">
@@ -364,14 +364,14 @@ function formatValue(value: unknown): string {
             <span v-if="resource.required_by" data-testid="required-by-count" class="marketplace-record__pane-count">{{ resource.required_by.length }}</span>
           </div>
           <ResourceRelationPage v-if="resource.required_by?.length" v-slot="{ entries }" :items="resource.required_by" label="dependents">
-            <div class="marketplace-record__relation-scroll">
+            <div class="marketplace-record__relation-scroll" tabindex="0" role="group" aria-labelledby="required-by-heading">
               <ul class="marketplace-record__relation-list">
                 <li v-for="dependent in entries" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="marketplace-record__relation-item">
                   <div class="flex min-w-0 items-center gap-2.5">
                     <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(dependent.kind) }}</span>
                     <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
                     <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
-                    <span v-if="dependent.registry && dependent.registry !== registry" class="ml-auto shrink-0 truncate font-mono text-xs text-muted">{{ dependent.registry }}</span>
+                    <span v-if="dependent.registry && dependent.registry !== registry" class="ml-auto min-w-0 max-w-[40%] truncate font-mono text-xs text-muted">{{ dependent.registry }}</span>
                   </div>
                 </li>
               </ul>
