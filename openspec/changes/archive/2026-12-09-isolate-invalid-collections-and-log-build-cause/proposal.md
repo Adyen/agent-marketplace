@@ -13,3 +13,7 @@ In production, a single `COLLECTION.yaml` in `awesome-ai` referencing an externa
 - **Code:** `pkg/marketplace/ingest/ingest.go` (plus sentinel error for author-invalid collections), `pkg/marketplace/worker/managed.go`, and their unit tests.
 - **Specs:** `openspec/specs/marketplace-publication/spec.md`.
 - **Non-goals:** Supporting cross-registry/external-ref collections, editing `awesome-ai`, or changing static-mode worker metrics/alerts.
+
+## Release note
+
+For managed registry refreshes, worker warnings and admin attempt records now distinguish revision build failures from stored archive reuse failures without exposing the underlying error text.
