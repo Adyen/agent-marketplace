@@ -11,4 +11,4 @@
 
 ## 3. Validation & archive
 
-- [ ] 3.1 Run `make validate` and `make spec-check`, and archive `isolate-invalid-collections-and-log-build-cause` before final merge.
+- [x] 3.1 Run `make validate` and `make spec-check`, and archive `isolate-invalid-collections-and-log-build-cause` before final merge.
