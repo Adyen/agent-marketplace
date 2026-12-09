@@ -146,6 +146,10 @@ func (m *MarketplaceLayerMutation) removeMarketplacePin(entry config.Marketplace
 }
 
 func MutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) ([]error, error) {
+	return mutateMarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, true, mutate, sync)
+}
+
+func mutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, seedUserDefaults bool, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) ([]error, error) {
 	if mutate == nil {
 		return nil, errors.New("marketplace layer mutation callback is required")
 	}
@@ -158,10 +162,10 @@ func MutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, confi
 	if _, err := config.LoadV4ConfigIfPresent(configPath, source); err != nil {
 		return nil, err
 	}
-	return mutateV4MarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, mutate, sync)
+	return mutateV4MarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, seedUserDefaults, mutate, sync)
 }
 
-func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) (warnings []error, retErr error) {
+func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, seedUserDefaults bool, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) (warnings []error, retErr error) {
 	// Rollback validation must reuse this invocation's organization evidence,
 	// never start fresh acquisition after the install has already failed.
 	ctx = WithTransientOrganizationMarketplaceLockCache(ctx)
@@ -178,7 +182,7 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 		return nil, err
 	}
 	target := config.LayerTarget{Source: source, StagedPath: staged, DeclaringPath: configPath}
-	if err := seedMissingLayerRoot(target); err != nil {
+	if err := seedMissingLayerRoot(target, seedUserDefaults); err != nil {
 		return nil, err
 	}
 	editor, err := config.OpenLayerEditor(target)

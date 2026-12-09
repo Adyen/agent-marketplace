@@ -99,7 +99,7 @@ Next:
   agent-marketplace sync
 ```
 
-The installation ID identifies this approved root; the remaining steps do not need it because `resource verify` and `adapter retire` resolve a single recorded installation on their own.
+Save the installation ID. It identifies this approved root. You only need to pass it explicitly when the current state root contains multiple recorded installations for this adapter.
 
 Now enable `herdr-app` and run `sync`:
 
@@ -131,6 +131,12 @@ agent-marketplace sync --check
 agent-marketplace resource verify herdr-app.mod/night-light
 ```
 
+If the command lists multiple installation IDs, pass the saved ID for your current trusted root:
+
+```bash
+agent-marketplace resource verify herdr-app.mod/night-light --installation <installation-id>
+```
+
 `sync --check` exits with status `0` without writing files. `resource verify` runs only the profile's approved check for the installed package and prints a one-line summary:
 
 ```text
@@ -157,6 +163,12 @@ Retire the recorded installation in a terminal. With a single active installatio
 
 ```bash
 agent-marketplace adapter retire herdr-app
+```
+
+If the command lists multiple installation IDs, pass the ID for the recorded root you intend to retire:
+
+```bash
+agent-marketplace adapter retire <installation-id>
 ```
 
 The command previews every file it will remove or cede and asks you to confirm:

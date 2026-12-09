@@ -154,7 +154,7 @@ func EditLayerAtPath(target config.LayerTarget, mutate func(*LayerMutation) erro
 	}
 	_, statErr := os.Stat(target.StagedPath)
 	seeded := errors.Is(statErr, os.ErrNotExist)
-	if err := seedMissingLayerRoot(target); err != nil {
+	if err := seedMissingLayerRoot(target, true); err != nil {
 		return err
 	}
 	editor, err := config.OpenLayerEditor(target)
@@ -182,7 +182,7 @@ func EditLayerAtPath(target config.LayerTarget, mutate func(*LayerMutation) erro
 	return nil
 }
 
-func seedMissingLayerRoot(target config.LayerTarget) error {
+func seedMissingLayerRoot(target config.LayerTarget, seedUserDefaults bool) error {
 	info, err := os.Stat(target.StagedPath)
 	if err == nil {
 		if !info.Mode().IsRegular() {
@@ -196,7 +196,10 @@ func seedMissingLayerRoot(target config.LayerTarget) error {
 	var body string
 	switch target.Source {
 	case config.UserPersonal:
-		body = "apiVersion: agent-marketplace/v4\nharnesses: [" + strings.Join(config.DefaultHarnesses(), ", ") + "]\n"
+		body = "apiVersion: agent-marketplace/v4\n"
+		if seedUserDefaults {
+			body += "harnesses: [" + strings.Join(config.DefaultHarnesses(), ", ") + "]\n"
+		}
 	case config.RepoCommitted, config.RepoPersonal:
 		body = "apiVersion: agent-marketplace/v4\n"
 	default:

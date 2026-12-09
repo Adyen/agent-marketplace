@@ -154,14 +154,10 @@ func installGuidedPlace(ctx context.Context, ws Workspace, opts InstallOptions, 
 			return nil, fmt.Errorf("target.approval.context-changed: %w", err)
 		}
 	}
-	var baseline []string
-	userLayer := intent.Layers[config.UserPersonal]
-	if userLayer.Present() {
-		userSettings := userLayer.Settings()
+	baseline := intent.Layers[config.Organization].Settings().Harnesses
+	userSettings := intent.Layers[config.UserPersonal].Settings()
+	if userSettings.HasTargets || len(userSettings.Harnesses) > 0 {
 		baseline = userSettings.Harnesses
-		if !userSettings.HasTargets && len(userSettings.Harnesses) == 0 {
-			baseline = intent.Layers[config.Organization].Settings().Harnesses
-		}
 	}
 	configPath, err := ScopedConfigPath(ws.RepoRoot(), ScopeUser)
 	if err != nil {
@@ -216,7 +212,7 @@ func installGuidedPlace(ctx context.Context, ws Workspace, opts InstallOptions, 
 		return nil, err
 	}
 	var synced SyncResult
-	_, err = MutateMarketplaceLayer(ctx, ws.RepoRoot(), ws.LocalConfigDir(), configPath, config.UserPersonal, func(m *MarketplaceLayerMutation) error {
+	_, err = mutateMarketplaceLayer(ctx, ws.RepoRoot(), ws.LocalConfigDir(), configPath, config.UserPersonal, false, func(m *MarketplaceLayerMutation) error {
 		return m.IncludeGuidedPlaceInstall(prepared.Entry, place)
 	}, func() ([]error, error) {
 		current, err := PrepareDeployedPlaceApproval(ctx, ws, targetID)

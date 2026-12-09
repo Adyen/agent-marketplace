@@ -224,6 +224,8 @@ A Marketplace install resolves and verifies the exact artifact before it changes
 
 When the verified artifact has security findings and standard input is a terminal, the command prints the preview and asks `Install despite these risks? [y/N]:`. Accepting installs the exact prepared revision. Without a terminal, pass `--accept-risk` or `--yes` to accept the findings for that one invocation. Capabilities are shown, but on their own they never require consent.
 
+Guided adapter-resource installs do not show the package-risk prompt. If an eligible resource has findings that require acceptance, rerun with `--accept-risk`. This accepts package risk only. If the adapter still needs trust, confirm it separately in a terminal.
+
 A successful Marketplace install prints a short confirmation:
 
 ```text

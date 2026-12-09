@@ -1067,6 +1067,64 @@ func TestGuidedMarketplaceAdapterInstall(t *testing.T) {
 	}
 }
 
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+func TestGuidedMarketplaceAdapterInstallFromUnregisteredEndpoint(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture := newTargetApprovalFixture(t)
+	hosted := newHostedPlaceFixture(t, fixture)
+	if err := os.Remove(fixture.userConfig); err != nil {
+		t.Fatalf("remove fixture user config: %v", err)
+	}
+	if err := os.Remove(fixture.userLock); err != nil {
+		t.Fatalf("remove fixture user lock: %v", err)
+	}
+	organizationConfig := filepath.Join(fixture.home, "organization.yaml")
+	if err := os.WriteFile(organizationConfig, []byte("apiVersion: agent-marketplace/v4\ntargets: [codex]\nsources: {}\n"), 0o600); err != nil {
+		t.Fatalf("write organization config: %v", err)
+	}
+	config.SetTestOrganizationConfigPath(t, organizationConfig)
+
+	repoConfig := config.ProjectConfigPath(fixture.repo)
+	if _, err := os.Lstat(repoConfig); !os.IsNotExist(err) {
+		t.Fatalf("repository config unexpectedly exists before install: %v", err)
+	}
+	locator := fmt.Sprintf("%s/r/tools/invented-app.mod/sample", hosted.server.URL)
+	stdout, stderr, err := executeTargetApprovalAtTerminal(
+		t, "yes\n", nil, "install", "--scope", "user", locator,
+	)
+	if err != nil {
+		t.Fatalf("install from unregistered endpoint: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "Type yes to trust:") ||
+		!strings.Contains(stderr, fixture.targetRoot) ||
+		!strings.Contains(stderr, shortDigest(fixture.identity.RevisionDigest)) {
+		t.Fatalf("guided install did not show the exact trust prompt:\n%s", stderr)
+	}
+	assertHostedLifecycleLock(t, fixture, hosted.server.URL, fixture.identity, *hosted.binding,
+		hosted.packageDigest, hosted.archiveDigest, hosted.assessmentDigest)
+	configBytes, err := os.ReadFile(fixture.userConfig)
+	if err != nil {
+		t.Fatalf("read guided user config: %v", err)
+	}
+	v4, err := config.LoadV4ConfigFromPath(fixture.userConfig)
+	if err != nil {
+		t.Fatalf("parse guided user config: %v\n%s", err, configBytes)
+	}
+	if !v4.HasHarnesses || !reflect.DeepEqual(v4.Harnesses, []string{"codex", "invented-app"}) {
+		t.Fatalf("guided config selection = has-list:%v list:%v; want exactly [codex, invented-app]:\n%s",
+			v4.HasHarnesses, v4.Harnesses, configBytes)
+	}
+	if got, err := os.ReadFile(filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")); err != nil ||
+		!bytes.Equal(got, hosted.files[0].Bytes) {
+		t.Fatalf("guided installed file = %q, %v", got, err)
+	}
+	if _, err := os.Lstat(repoConfig); !os.IsNotExist(err) {
+		t.Fatalf("user-scoped install changed repository config: %v", err)
+	}
+}
+
 func newGuidedMarketplaceInstallFixture(t *testing.T) (targetApprovalFixture, *hostedPlaceFixture, string) {
 	t.Helper()
 	fixture := newTargetApprovalFixture(t)

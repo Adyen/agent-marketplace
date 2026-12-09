@@ -243,7 +243,7 @@ func Install(ctx context.Context, opts InstallOptions) (result *InstallResult, r
 					break
 				}
 				if opts.DependencyReconcile == nil {
-					if err := seedMissingLayerRoot(config.LayerTarget{Source: config.RepoCommitted, StagedPath: cwdProjectConfig}); err != nil {
+					if err := seedMissingLayerRoot(config.LayerTarget{Source: config.RepoCommitted, StagedPath: cwdProjectConfig}, true); err != nil {
 						return nil, fmt.Errorf("create skeleton config: %w", err)
 					}
 				}

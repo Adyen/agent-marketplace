@@ -656,6 +656,17 @@ func TestAdapterCommandsRefuseAmbiguousInstallation(t *testing.T) {
 	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 		t.Fatalf("ambiguous verify invoked the check: %v", err)
 	}
+	t.Setenv("INVENTED_APP_HOME", fixture.targetRoot)
+	verifyOut, verifyErr = executeCommand(
+		"resource", "verify", "invented-app.mod/sample", "--installation", oldID,
+	)
+	if verifyErr != nil || !strings.Contains(verifyOut, "Verified invented-app.mod/sample with check initial-load: pass") {
+		t.Fatalf("explicit verify for old installation %s = %v\n%s", oldID, verifyErr, verifyOut)
+	}
+	if got, err := os.ReadFile(marker); err != nil || !bytes.Equal(got, []byte("invoked")) {
+		t.Fatalf("explicit old-root verify marker = %q, %v; want invoked", got, err)
+	}
+	t.Setenv("INVENTED_APP_HOME", newRoot)
 	stdout, stderr, retireErr := executeTargetApprovalAtTerminal(
 		t, "yes\n", nil, "adapter", "retire", fixture.identity.TargetID,
 	)

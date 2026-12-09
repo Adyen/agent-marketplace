@@ -384,7 +384,7 @@ A failed check SHALL keep the placed projection and its generation reference and
 
 ### Requirement: Target verify runs only the named approved check
 
-`resource verify <locator> [--installation <installation-id>]` SHALL run only the named trusted check and, when declared and trusted by the adapter, its `version_probe`, and record exact revisions, host-version status, the result and its evidence source, without installing, activating or repairing anything. When `--installation` is omitted, the CLI MUST infer the installation ID for the adapter's current trusted root. When resource files have drifted, it MUST report the drift and refuse without running a check or writing anything.
+`resource verify <locator> [--installation <installation-id>]` SHALL run only the named trusted check and, when declared and trusted by the adapter, its `version_probe`, and record exact revisions, host-version status, the result and its evidence source, without installing, activating or repairing anything. When `--installation` is omitted, the CLI MUST infer the ID only when the adapter has exactly one recorded installation in the current state root. Whether explicit or inferred, the ID MUST match the current trusted root. When resource files have drifted, it MUST report the drift and refuse without running a check or writing anything.
 
 #### Scenario: Target verify refuses drifted files without running checks
 
@@ -398,7 +398,7 @@ A failed check SHALL keep the placed projection and its generation reference and
 
 #### Scenario: Resource verify infers active installation ID
 
-- **WHEN** `resource verify <locator>` runs without `--installation` for an unchanged installation under the current trusted root
+- **WHEN** `resource verify <locator>` runs without `--installation` and the adapter has exactly one recorded installation in the current state root, unchanged and under the current trusted root
 - **THEN** it MUST infer the active installation ID for that adapter, run only the named trusted check, and record the verification result
 
 ### Requirement: Marked file mutations must be durable before recovery advances
