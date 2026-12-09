@@ -692,33 +692,121 @@ resources:
 	}
 }
 
-func TestBuildRegistryRevisionRejectsNestedCollectionCycle(t *testing.T) {
+// spec: marketplace-publication/reindex-publishes-valid-content-beside-invalid-resources
+func TestBuildRegistryRevisionReportsInvalidCollectionsWithSafeDiagnostics(t *testing.T) {
 	repoDir := createIngestRepo(t)
-	baseDir := filepath.Join(repoDir, ".agents", "collections", "base")
-	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+	for name, manifest := range map[string]string{
+		"missing-member": `name: missing-member
+resources:
+  - name: absent-skill
+`,
+		"parent": `name: parent
+includes:
+  - name: missing-member
+`,
+	} {
+		dir := filepath.Join(repoDir, ".agents", "collections", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "COLLECTION.yaml"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitAllIngestRepo(t, repoDir, "invalid collections")
+
+	source := store.Registry{
+		ID:          "src-test",
+		Slug:        "example-source",
+		Ref:         "main",
+		Origins:     []string{"file://" + repoDir},
+		Acquisition: store.AcquisitionMirror,
+		License:     "MIT",
+		Roots:       []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}},
+	}
+	rev, err := BuildRegistryRevision(context.Background(), testConfig(t, repoDir), "mp-test", source, repoDir, mustRepoCommit(t, repoDir))
+	if err != nil {
+		t.Fatalf("BuildRegistryRevision: %v", err)
+	}
+	want := map[string]bool{
+		`Skipped collection "missing-member" at ".agents/collections/missing-member/COLLECTION.yaml": invalid collection: member not found in registry`: false,
+		`Skipped collection "parent" at ".agents/collections/parent/COLLECTION.yaml": invalid collection: member not found in registry`:                 false,
+	}
+	for _, diagnostic := range rev.Diagnostics {
+		if diagnostic.Code != invalidCollectionCode {
+			continue
+		}
+		if diagnostic.Root != ".agents" || diagnostic.Error {
+			t.Errorf("invalid collection diagnostic = %#v, want non-fatal .agents diagnostic", diagnostic)
+			continue
+		}
+		if _, ok := want[diagnostic.Message]; !ok {
+			t.Errorf("unexpected invalid collection diagnostic: %#v", diagnostic)
+			continue
+		}
+		want[diagnostic.Message] = true
+	}
+	for message, found := range want {
+		if !found {
+			t.Errorf("missing invalid collection diagnostic %q", message)
+		}
+	}
+}
+
+// spec: marketplace-publication/no-valid-resources-preserves-publication
+func TestBuildRegistryRevisionWithOnlyInvalidCollectionsReturnsNoValidResources(t *testing.T) {
+	repoDir := createIngestRepo(t)
+	makeIngestRootCollectionOnly(t, repoDir)
+	collectionPath := filepath.Join(repoDir, ".agents", "collections", "defaults", "COLLECTION.yaml")
+	if err := os.WriteFile(collectionPath, []byte(`name: defaults
+resources:
+  - name: absent-skill
+`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(baseDir, "COLLECTION.yaml"), []byte("name: base\nincludes:\n  - name: defaults\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	defaults := filepath.Join(repoDir, ".agents", "collections", "defaults", "COLLECTION.yaml")
-	if err := os.WriteFile(defaults, []byte("name: defaults\nincludes:\n  - name: base\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("git", "add", ".")
-	cmd.Dir = repoDir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git add: %v: %s", err, out)
-	}
-	cmd = exec.Command("git", "commit", "-q", "-m", "cycle")
-	cmd.Dir = repoDir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git commit: %v: %s", err, out)
-	}
+	commitAllIngestRepo(t, repoDir, "only invalid collection")
+
 	source := store.Registry{ID: "src-test", Slug: "example-source", Ref: "main", Origins: []string{"file://" + repoDir}, Acquisition: store.AcquisitionMirror, License: "MIT", Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}}
 	_, err := BuildRegistryRevision(context.Background(), testConfig(t, repoDir), "mp-test", source, repoDir, mustRepoCommit(t, repoDir))
-	if err == nil || !strings.Contains(err.Error(), "cyclic collection reference") {
-		t.Fatalf("cycle error = %v", err)
+	if !errors.Is(err, ErrNoValidResources) {
+		t.Fatalf("BuildRegistryRevision error = %v, want %v", err, ErrNoValidResources)
+	}
+}
+
+// spec: marketplace-publication/ingest-cancellation-remains-fatal
+func TestBuildRegistryRevisionCancellationRemainsFatalAfterInvalidManifestOmission(t *testing.T) {
+	repoDir := createIngestRepo(t)
+	makeIngestRootCollectionOnly(t, repoDir)
+	collectionPath := filepath.Join(repoDir, ".agents", "collections", "defaults", "COLLECTION.yaml")
+	if err := os.WriteFile(collectionPath, []byte("name: [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAllIngestRepo(t, repoDir, "invalid collection manifest")
+
+	source := store.Registry{ID: "src-test", Slug: "example-source", Ref: "main", Origins: []string{"file://" + repoDir}, Acquisition: store.AcquisitionMirror, License: "MIT", Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := BuildRegistryRevision(ctx, testConfig(t, repoDir), "mp-test", source, repoDir, mustRepoCommit(t, repoDir))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("BuildRegistryRevision error = %v, want context.Canceled", err)
+	}
+}
+
+func makeIngestRootCollectionOnly(t *testing.T, repoDir string) {
+	t.Helper()
+	skillPath := filepath.Join(repoDir, ".agents", "skills", "review", "SKILL.md")
+	if err := os.Remove(skillPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Dir(skillPath)); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(repoDir, ".agents", ".factory-plugin")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(`{"name":"fixture","skills":[]}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
