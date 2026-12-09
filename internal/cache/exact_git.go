@@ -576,6 +576,9 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 }
 
 func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store string, oid GitOID, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	parent := filepath.Dir(path)
 	if err := prepareExactGitDirectory(parent); err != nil {
 		return err
@@ -585,6 +588,42 @@ func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store str
 		return fmt.Errorf("create exact git staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
+	if !stageExactGitSnapshotLocal(ctx, stage, store, oid, root) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(stage); err != nil {
+			return fmt.Errorf("discard incomplete exact git stage: %w", err)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		stage, err = os.MkdirTemp(parent, ".snapshot-stage-")
+		if err != nil {
+			return fmt.Errorf("create native exact git staging directory: %w", err)
+		}
+		if err := stageExactGitSnapshotNative(ctx, stage, store, oid, root); err != nil {
+			return err
+		}
+	}
+	if err := verifyExactGitSnapshotForRootWithContext(ctx, stage, oid, root); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := publishRenamedDirectory(stage, path, syncExactGitDirectory); err != nil {
+		return fmt.Errorf("publish exact git snapshot: %w", err)
+	}
+	// The staged directory passed verification above, so the published snapshot
+	// counts as verified for the rest of this command.
+	if scope := exactGitVerificationScopeFrom(ctx); scope != nil {
+		scope.recordSnapshot(path, oid, root)
+	}
+	return nil
+}
+
+func stageExactGitSnapshotNative(ctx context.Context, stage, store string, oid GitOID, root string) error {
 	if err := runExactGitWithContext(ctx, stage, "init", "--object-format="+oid.Algorithm()); err != nil {
 		return fmt.Errorf("initialize exact git staging repository: %w", err)
 	}
@@ -605,20 +644,6 @@ func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store str
 		if err := runExactGitWithContext(ctx, stage, "--literal-pathspecs", "checkout", oid.Hex(), "--", root); err != nil {
 			return fmt.Errorf("checkout exact git root %q: %w", root, err)
 		}
-	}
-	if err := verifyExactGitSnapshotForRootWithContext(ctx, stage, oid, root); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := publishRenamedDirectory(stage, path, syncExactGitDirectory); err != nil {
-		return fmt.Errorf("publish exact git snapshot: %w", err)
-	}
-	// The staged directory passed verification above, so the published snapshot
-	// counts as verified for the rest of this command.
-	if scope := exactGitVerificationScopeFrom(ctx); scope != nil {
-		scope.recordSnapshot(path, oid, root)
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
@@ -23,29 +24,51 @@ func initExactGitObjectStore(ctx context.Context, store, algorithm string) error
 		return err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	format, version, extension := gitformat.SHA1, "0", ""
-	if algorithm == "sha256" {
-		format, version, extension = gitformat.SHA256, "1", "[extensions]\n\tobjectformat = sha256\n"
-	}
-	repo, err := git.PlainInit(stage, true, git.WithObjectFormat(format))
+	repo, err := initExactGitRepository(ctx, stage, algorithm, true)
 	if err != nil {
 		return err
 	}
 	if err := repo.Close(); err != nil {
 		return err
 	}
-	config := filepath.Join(stage, "config")
-	if err := os.Chmod(config, 0o600); err != nil {
-		return err
-	}
-	data := "[core]\n\trepositoryformatversion = " + version + "\n\tfilemode = true\n\tbare = true\n" + extension
-	if err := os.WriteFile(config, []byte(data), 0o600); err != nil {
-		return err
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return publishRenamedDirectory(stage, store, syncExactGitDirectory)
+}
+
+func initExactGitRepository(ctx context.Context, stage, algorithm string, bare bool) (*git.Repository, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	format, version, extension := gitformat.SHA1, "0", ""
+	if algorithm == "sha256" {
+		format, version, extension = gitformat.SHA256, "1", "[extensions]\n\tobjectformat = sha256\n"
+	}
+	repo, err := git.PlainInit(stage, bare, git.WithObjectFormat(format))
+	if err != nil {
+		return nil, err
+	}
+	config := filepath.Join(stage, "config")
+	if !bare {
+		config = filepath.Join(stage, ".git", "config")
+	}
+	data := "[core]\n\trepositoryformatversion = " + version + "\n\tfilemode = true\n\tbare = " + strconv.FormatBool(bare) + "\n" + extension
+	if err := writeExactGitRepositoryConfig(ctx, config, data); err != nil {
+		_ = repo.Close()
+		return nil, err
+	}
+	return repo, nil
+}
+
+func writeExactGitRepositoryConfig(ctx context.Context, config, data string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.Chmod(config, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(config, []byte(data), 0o600)
 }
 
 type verifiedGitObject struct {
@@ -64,55 +87,72 @@ func (o verifiedGitObject) Writer() (io.WriteCloser, error) { return nil, errors
 func (verifiedGitObject) SetType(plumbing.ObjectType)       {}
 func (verifiedGitObject) SetSize(int64)                     {}
 
-func decodeExactGitObject(r *localGitObjectReader, hash plumbing.Hash, kind plumbing.ObjectType, decode func(plumbing.EncodedObject) error) bool {
+func readVerifiedExactGitObject(r *localGitObjectReader, hash plumbing.Hash, kind plumbing.ObjectType) (verifiedGitObject, bool) {
 	if hash.Size() != r.oidBytesLen || hash.IsZero() {
-		return false
+		return verifiedGitObject{}, false
 	}
 	typ, data, ok := r.readObject(hash.Bytes(), 0)
-	return ok && typ == kind.String() && decode(verifiedGitObject{hash, kind, data}) == nil
+	return verifiedGitObject{hash, kind, data}, ok && typ == kind.String()
 }
 
-func inspectExactGitLocalObject(ctx context.Context, state exactGitLocalState, oid GitOID, root string) bool {
+func decodeExactGitObject(r *localGitObjectReader, hash plumbing.Hash, kind plumbing.ObjectType, decode func(plumbing.EncodedObject) error) bool {
+	obj, ok := readVerifiedExactGitObject(r, hash, kind)
+	return ok && decode(obj) == nil
+}
+
+func openExactGitObjectReader(state exactGitLocalState, oid GitOID) (reader *localGitObjectReader) {
 	if state.objectFormat != oid.Algorithm() {
-		return false
+		return nil
 	}
 	dir, err := os.OpenRoot(state.gitDir)
 	if err != nil {
-		return false
+		return nil
 	}
-	defer func() { _ = dir.Close() }()
-	for _, name := range []string{".git", "commondir", "refs/replace"} {
+	defer func() {
+		if reader == nil {
+			_ = dir.Close()
+		}
+	}()
+	for _, name := range []string{".git", "commondir", "refs/replace", "shallow", "info/grafts", "objects/info/http-alternates"} {
 		if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
-			return false
+			return nil
 		}
 	}
 	for _, name := range []string{"objects", "objects/info", "refs"} {
 		if info, err := dir.Lstat(name); err != nil || !info.IsDir() {
-			return false
+			return nil
 		}
 	}
 	if !errors.Is(statExactGitAlternates(dir.Lstat, "objects"), os.ErrNotExist) {
-		return false
+		return nil
 	}
 	boundary, err := fsboundary.RootDirectory(dir)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer func() { _ = boundary.Close() }()
 	packed, _, err := boundary.ReadFile("packed-refs", maxLocalGitObjectBytes)
 	if (err != nil && !errors.Is(err, os.ErrNotExist)) || bytes.Contains(packed, []byte(" refs/replace/")) {
-		return false
+		return nil
 	}
 	head, _, err := boundary.ReadFile("HEAD", 1024)
 	ref, symbolic := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
 	if err != nil || !symbolic || !strings.HasPrefix(ref, "refs/") || plumbing.ReferenceName(ref).Validate() != nil {
+		return nil
+	}
+	return &localGitObjectReader{root: dir, objectsDir: "objects", algorithm: oid.Algorithm(), oidBytesLen: len(oid.Hex()) / 2}
+}
+
+func inspectExactGitLocalObject(ctx context.Context, state exactGitLocalState, oid GitOID, root string) bool {
+	reader := openExactGitObjectReader(state, oid)
+	if reader == nil {
 		return false
 	}
-	hash := plumbing.NewHash(oid.Hex())
-	reader := localGitObjectReader{root: dir, objectsDir: "objects", algorithm: oid.Algorithm(), oidBytesLen: hash.Size()}
+	defer func() { _ = reader.root.Close() }()
 	defer reader.close()
+	hash := plumbing.NewHash(oid.Hex())
 	var commit object.Commit
-	if !decodeExactGitObject(&reader, hash, plumbing.CommitObject, commit.Decode) || commit.TreeHash.Size() != hash.Size() {
+	if !decodeExactGitObject(reader, hash, plumbing.CommitObject, commit.Decode) || commit.TreeHash.Size() != hash.Size() {
 		return false
 	}
 	if root == "" {
@@ -122,7 +162,7 @@ func inspectExactGitLocalObject(ctx context.Context, state exactGitLocalState, o
 	parts := strings.Split(root, "/")
 	for i := 0; ; i++ {
 		var tree object.Tree
-		if ctx.Err() != nil || !decodeExactGitObject(&reader, hash, plumbing.TreeObject, tree.Decode) {
+		if ctx.Err() != nil || !decodeExactGitObject(reader, hash, plumbing.TreeObject, tree.Decode) {
 			return false
 		}
 		if i == len(parts) {
