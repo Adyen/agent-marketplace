@@ -56,7 +56,21 @@ func writePackageSums(t *testing.T, root string) {
 	putFile(t, root, "SHA256SUMS", strings.Join(lines, "\n")+"\n")
 }
 
-// spec: gui-distribution/missing-gui-asset-fails-the-release
+// spec: gui-distribution/incomplete-gui-matrix-fails-the-pull-request-check
+func TestCheckPackageMatrixRequiresEveryReleaseAsset(t *testing.T) {
+	root := t.TempDir()
+	writePackageMatrix(t, root)
+	writePackageSums(t, root)
+	if err := checkMatrix(root, "v1.2.3"); err != nil {
+		t.Fatalf("complete matrix rejected: %v", err)
+	}
+	putFile(t, root, "SHA256SUMS", "0000000000000000000000000000000000000000000000000000000000000000  agent-marketplace-gui-v1.2.3-macos-universal.dmg\n")
+	if err := checkMatrix(root, "v1.2.3"); err == nil {
+		t.Fatal("release matrix with missing or incorrect GUI checksums was accepted")
+	}
+}
+
+// spec: gui-distribution/incomplete-gui-matrix-fails-the-pull-request-check
 func TestCheckPackageMatrixRejectsMissingReleaseAsset(t *testing.T) {
 	root := t.TempDir()
 	writePackageMatrix(t, root)
@@ -65,6 +79,30 @@ func TestCheckPackageMatrixRejectsMissingReleaseAsset(t *testing.T) {
 	}
 	if err := checkMatrix(root, "v1.2.3"); err == nil {
 		t.Fatal("incomplete release matrix was accepted")
+	}
+}
+
+// spec: gui-distribution/workflows-contain-no-signing-material
+func TestSigningAuditAllowsAdHocSigningAndRejectsSigningMaterial(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, ".github/workflows/ci.yml", "run: codesign --force --options runtime -s - app\n")
+	putFile(t, root, "packaging/gui/linux/nfpm.yaml", "contents: []\n")
+	if err := auditSigningMaterial(root); err != nil {
+		t.Fatalf("ad-hoc signing configuration rejected: %v", err)
+	}
+	for _, planted := range []string{
+		"codesign --sign 'Developer ID Application: Example Org'",
+		"APPLE_TEAM_ID: ABCDE12345",
+		"APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}",
+		"signing-key: /private/keys/distribution.p12",
+	} {
+		t.Run(strings.ReplaceAll(planted, " ", "-"), func(t *testing.T) {
+			root := t.TempDir()
+			putFile(t, root, ".github/workflows/ci.yml", planted+"\n")
+			if err := auditSigningMaterial(root); err == nil {
+				t.Fatalf("signing material was accepted: %q", planted)
+			}
+		})
 	}
 }
 

@@ -27,6 +27,13 @@ func combinedReleaseFixture(t *testing.T) string {
 	return dir
 }
 
+func cliReleaseFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeCLIReleaseFixture(t, dir)
+	return dir
+}
+
 func appendReleaseSum(t *testing.T, dir, line string) {
 	t.Helper()
 	path := filepath.Join(dir, "SHA256SUMS")
@@ -40,29 +47,29 @@ func appendReleaseSum(t *testing.T, dir, line string) {
 // spec: windows-contributor-foundation/green-native-ci-does-not-expand-downloads
 // spec: windows-contributor-foundation/unapproved-payload-is-refused-before-upload
 // spec: windows-contributor-foundation/incomplete-parity-blocks-promotion
+// spec: gui-distribution/tagged-release-publishes-only-the-cli-payload
 func TestApprovedReleasePayload(t *testing.T) {
 	const tag = "v1.2.3"
-	t.Run("approved combined payload", func(t *testing.T) {
-		dir := combinedReleaseFixture(t)
+	t.Run("approved CLI payload", func(t *testing.T) {
+		dir := cliReleaseFixture(t)
 		if err := run([]string{"check-release", "--dir", dir, "--tag", tag}); err != nil {
 			t.Fatalf("approved payload rejected: %v", err)
 		}
 	})
-	t.Run("initial windows build even matching preserved copy", func(t *testing.T) {
-		actual, preserved := combinedReleaseFixture(t), t.TempDir()
-		writeCLIReleaseFixture(t, preserved)
+	t.Run("GUI packages even with matching digests", func(t *testing.T) {
+		if err := checkRelease(combinedReleaseFixture(t), tag); err == nil || !strings.Contains(err.Error(), "unexpected release asset") {
+			t.Fatalf("GUI payload error = %v, want unexpected release asset", err)
+		}
+	})
+	t.Run("Windows build with matching checksum", func(t *testing.T) {
+		dir := cliReleaseFixture(t)
 		name := "agent-marketplace-v1.2.3-windows-amd64"
 		content := "unapproved Windows build"
 		digest := sha256.Sum256([]byte(content))
-		for _, dir := range []string{actual, preserved} {
-			putFile(t, dir, name, content)
-			appendReleaseSum(t, dir, fmt.Sprintf("%x  %s", digest, name))
-		}
-		if err := compareCLIAssets(actual, preserved, tag); err != nil {
-			t.Fatalf("comparison should not itself authorize a matching build: %v", err)
-		}
-		if err := checkRelease(actual, tag); err == nil {
-			t.Fatal("unapproved matching Windows build accepted")
+		putFile(t, dir, name, content)
+		appendReleaseSum(t, dir, fmt.Sprintf("%x  %s", digest, name))
+		if err := checkRelease(dir, tag); err == nil || !strings.Contains(err.Error(), "unexpected release asset") {
+			t.Fatalf("Windows payload error = %v, want unexpected release asset", err)
 		}
 	})
 	for _, tc := range []struct {
@@ -109,7 +116,7 @@ func TestApprovedReleasePayload(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := combinedReleaseFixture(t)
+			dir := cliReleaseFixture(t)
 			tc.mutate(t, dir)
 			if err := checkRelease(dir, tag); err == nil {
 				t.Fatal("unapproved release payload accepted")

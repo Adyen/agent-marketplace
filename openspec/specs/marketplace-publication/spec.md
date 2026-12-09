@@ -127,6 +127,7 @@ archive and its placeholder are published instead.
 - **WHEN** a publication stages that resource
 - **THEN** the newly built archive digest MUST be used
 - **AND** the existing archive-digest repair scenario MUST apply
+
 ### Requirement: Publication indexes resource prerequisites
 
 Publication SHALL record, for every skill, command, and subagent revision, the prerequisites declared in its `metadata.requires` in declaration order, using the same prerequisite syntax and malformed-declaration handling as catalog discovery. A malformed declaration MUST NOT fail publication. Hook, MCP server, and collection revisions SHALL record no prerequisites. A revision published before prerequisite indexing SHALL remain unindexed until a later publication of the same content records its prerequisites, and an unindexed revision MUST NOT be reported as having no prerequisites. A later publication that records different prerequisites for an already indexed revision MUST be rejected as conflicting immutable metadata. Recorded `registry` and `path` hints MUST be credential-redacted before storage.
@@ -157,3 +158,25 @@ Publication SHALL record, for every skill, command, and subagent revision, the p
 
 - **WHEN** a published prerequisite has a credential-bearing registry or path hint
 - **THEN** the stored hint MUST be credential-redacted
+
+### Requirement: Invalid resource imports do not block publication
+
+Marketplace registry ingest SHALL report and omit resources with isolated authoring errors it recognizes rather than aborting the registry revision. Mirror collections with malformed manifests, invalid member declarations, unresolved or unsupported references, or cyclic dependencies SHALL be omitted along with collections that depend on them. Each omitted collection SHALL produce a structured warning and a non-fatal catalog diagnostic identifying the collection by name or source path and a safe reason. Independent valid resources and collections SHALL still publish. If no resources remain after these omissions, ingest MUST refuse the revision and preserve the prior publication. Registry-level discovery and source-boundary failures, cancellation, and internal integrity failures remain fatal.
+
+#### Scenario: Reindex publishes valid content beside invalid resources
+
+- **WHEN** a mirror registry reindex contains invalid resource imports beside independent valid resources and collections
+- **THEN** ingest SHALL publish the independent valid resources and collections but omit each invalid resource import and every collection that depends on one
+- **AND** each omitted collection SHALL be named in a structured warning and non-fatal catalog diagnostic with a safe reason
+- **AND** malformed individual resources SHALL be reported without preventing independent valid content from publishing
+
+#### Scenario: No valid resources preserves publication
+
+- **WHEN** mirror ingest omits every resource because of recognized authoring errors
+- **THEN** ingest MUST refuse the registry revision
+- **AND** the previous publication MUST remain current
+
+#### Scenario: Ingest cancellation remains fatal
+
+- **WHEN** ingest is canceled while invalid resource imports are being isolated
+- **THEN** ingest MUST return the cancellation error rather than report a partial revision

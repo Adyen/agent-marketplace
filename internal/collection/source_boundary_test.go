@@ -39,6 +39,13 @@ func TestDiscoverCollectionSourceRefusesForeignPayload(t *testing.T) {
 	if !errors.Is(err, fsboundary.ErrUnsafePath) || len(got) != 0 {
 		t.Fatalf("foreign collection was imported: %+v %v", got, err)
 	}
+	called := false
+	got, err = DiscoverCollectionsWithInvalidManifestHandler(root, "key", "registry", "ref", "scope", func(string, string) {
+		called = true
+	})
+	if !errors.Is(err, fsboundary.ErrUnsafePath) || len(got) != 0 || called {
+		t.Fatalf("invalid-manifest handler suppressed source refusal: %+v %v, called=%t", got, err, called)
+	}
 	if data, err := os.ReadFile(foreign); err != nil || string(data) != string(payload) {
 		t.Fatalf("foreign collection changed: %q %v", data, err)
 	}
