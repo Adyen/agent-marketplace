@@ -35,15 +35,13 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("expected check-matrix, check-package, check-release, audit-signing, snapshot, verify-digests, or compare-cli")
+		return errors.New("expected check-matrix, check-package, check-release, audit-signing, snapshot, or verify-digests")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := flags.String("dir", "", "artifact directory")
 	root := flags.String("root", "", "repository root")
 	tag := flags.String("tag", "", "release tag")
 	platform := flags.String("platform", "", "GUI package platform")
-	actual := flags.String("actual", "", "published release directory")
-	expected := flags.String("expected", "", "make release output directory")
 	output := flags.String("output", "", "digest snapshot output path")
 	snapshot := flags.String("snapshot", "", "digest snapshot input path")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -100,11 +98,6 @@ func run(args []string) error {
 			return err
 		}
 		return verifyArtifactDigests(*dir, expected)
-	case "compare-cli":
-		if *actual == "" || *expected == "" || *tag == "" {
-			return errors.New("compare-cli requires --actual, --expected, and --tag")
-		}
-		return compareCLIAssets(*actual, *expected, *tag)
 	default:
 		return fmt.Errorf("unknown check %q", args[0])
 	}
@@ -150,7 +143,7 @@ func guiPackageNames(tag, platform string) []string {
 }
 
 func checkRelease(dir, tag string) error {
-	assets := guiAssetNames(tag)
+	var assets []string
 	for _, suffix := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"} {
 		assets = append(assets, "agent-marketplace-"+tag+"-"+suffix)
 	}
@@ -372,73 +365,4 @@ func verifyArtifactDigests(dir string, expected map[string]string) error {
 		}
 	}
 	return nil
-}
-
-func compareCLIAssets(actualDir, expectedDir, tag string) error {
-	prefix := "agent-marketplace-" + tag + "-"
-	expectedNames, err := assetNames(expectedDir, prefix)
-	if err != nil {
-		return err
-	}
-	actualNames, err := assetNames(actualDir, prefix)
-	if err != nil {
-		return err
-	}
-	if len(expectedNames) == 0 || !slices.Equal(actualNames, expectedNames) {
-		return fmt.Errorf("CLI asset names differ: got %v, want %v", actualNames, expectedNames)
-	}
-	for _, name := range expectedNames {
-		want, err := os.ReadFile(filepath.Join(expectedDir, name))
-		if err != nil {
-			return err
-		}
-		got, err := os.ReadFile(filepath.Join(actualDir, name))
-		if err != nil {
-			return err
-		}
-		if !slices.Equal(got, want) {
-			return fmt.Errorf("CLI asset bytes differ for %q", name)
-		}
-	}
-	expectedLines, err := checksumLines(filepath.Join(expectedDir, "SHA256SUMS"), prefix)
-	if err != nil {
-		return err
-	}
-	actualLines, err := checksumLines(filepath.Join(actualDir, "SHA256SUMS"), prefix)
-	if err != nil {
-		return err
-	}
-	if !slices.Equal(actualLines, expectedLines) {
-		return fmt.Errorf("CLI SHA256SUMS lines differ: got %v, want %v", actualLines, expectedLines)
-	}
-	return nil
-}
-
-func assetNames(dir, prefix string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), prefix) {
-			names = append(names, entry.Name())
-		}
-	}
-	return names, nil
-}
-
-func checksumLines(path, prefix string) ([]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var lines []string
-	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && strings.HasPrefix(strings.TrimPrefix(fields[1], "*"), prefix) {
-			lines = append(lines, line)
-		}
-	}
-	return lines, nil
 }

@@ -105,6 +105,17 @@ type CollectionInclude struct {
 // parses every COLLECTION.yaml file found. registryURL, ref, and path are
 // stamped on each discovered collection for provenance tracking.
 func DiscoverCollections(skillDir, catalogKey, registryURL, ref, sourcePath string) (results []Collection, err error) {
+	return discoverCollections(skillDir, catalogKey, registryURL, ref, sourcePath, nil)
+}
+
+// DiscoverCollectionsWithInvalidManifestHandler discovers valid collections
+// and reports recognized manifest parse failures without suppressing source
+// boundary or filesystem errors.
+func DiscoverCollectionsWithInvalidManifestHandler(skillDir, catalogKey, registryURL, ref, sourcePath string, onInvalid func(file, reason string)) (results []Collection, err error) {
+	return discoverCollections(skillDir, catalogKey, registryURL, ref, sourcePath, onInvalid)
+}
+
+func discoverCollections(skillDir, catalogKey, registryURL, ref, sourcePath string, onInvalid func(file, reason string)) (results []Collection, err error) {
 	source, err := fsboundary.OpenSourceFS(skillDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) && !fsboundary.IsSourceRefusal(err) {
@@ -118,10 +129,14 @@ func DiscoverCollections(skillDir, catalogKey, registryURL, ref, sourcePath stri
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	return DiscoverCollectionsFS(source, skillDir, catalogKey, registryURL, ref, sourcePath)
+	return discoverCollectionsFS(source, skillDir, catalogKey, registryURL, ref, sourcePath, onInvalid)
 }
 
 func DiscoverCollectionsFS(source fs.FS, skillDir, catalogKey, registryURL, ref, sourcePath string) (results []Collection, err error) {
+	return discoverCollectionsFS(source, skillDir, catalogKey, registryURL, ref, sourcePath, nil)
+}
+
+func discoverCollectionsFS(source fs.FS, skillDir, catalogKey, registryURL, ref, sourcePath string, onInvalid func(file, reason string)) (results []Collection, err error) {
 	collectionsDir := filepath.Join(skillDir, "collections")
 	entries, err := fs.ReadDir(source, "collections")
 	if err != nil {
@@ -140,9 +155,15 @@ func DiscoverCollectionsFS(source fs.FS, skillDir, catalogKey, registryURL, ref,
 			continue
 		}
 
+		file := path.Join("collections", entry.Name(), collectionFileName)
 		yamlPath := filepath.Join(collectionsDir, entry.Name(), collectionFileName)
-		col, err := parseCollectionFile(source, path.Join("collections", entry.Name(), collectionFileName), yamlPath)
+		col, err := parseCollectionFile(source, file, yamlPath)
 		if err != nil {
+			var invalid *invalidManifestError
+			if onInvalid != nil && errors.As(err, &invalid) {
+				onInvalid(file, invalid.reason)
+				continue
+			}
 			return nil, err
 		}
 		if col == nil {
@@ -159,6 +180,19 @@ func DiscoverCollectionsFS(source fs.FS, skillDir, catalogKey, registryURL, ref,
 	return results, nil
 }
 
+type invalidManifestError struct {
+	reason string
+	cause  error
+}
+
+func (e *invalidManifestError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *invalidManifestError) Unwrap() error {
+	return e.cause
+}
+
 func parseCollectionFile(source fs.FS, name, path string) (*Collection, error) {
 	data, err := fs.ReadFile(source, name)
 	if err != nil {
@@ -169,15 +203,24 @@ func parseCollectionFile(source fs.FS, name, path string) (*Collection, error) {
 	}
 
 	if len(data) > MaxManifestBytes {
-		return nil, fmt.Errorf("parse collection file %q: %w", path, ErrManifestTooLarge)
+		return nil, &invalidManifestError{
+			reason: "manifest exceeds the parse limit",
+			cause:  fmt.Errorf("parse collection file %q: %w", path, ErrManifestTooLarge),
+		}
 	}
 	var col Collection
 	if err := yaml.Unmarshal(data, &col); err != nil {
-		return nil, fmt.Errorf("parse collection file %q: %w", path, err)
+		return nil, &invalidManifestError{
+			reason: "invalid collection YAML",
+			cause:  fmt.Errorf("parse collection file %q: %w", path, err),
+		}
 	}
 
 	if strings.TrimSpace(col.Name) == "" {
-		return nil, fmt.Errorf("collection file %q: name is required", path)
+		return nil, &invalidManifestError{
+			reason: "collection name is required",
+			cause:  fmt.Errorf("collection file %q: name is required", path),
+		}
 	}
 
 	return &col, nil

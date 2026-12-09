@@ -563,13 +563,20 @@ func (r *Resolver) prepareLocator(ctx context.Context, entry config.MarketplaceE
 		if err := budget.consume(len(uniqueLeaves)); err != nil {
 			return nil, err
 		}
+		type leafResult struct {
+			plan *PreparedInstall
+			err  error
+		}
+		leafResults := ResolveConcurrently(len(uniqueLeaves), func(i int) leafResult {
+			memberPlan, leafErr := r.prepareCollectionLeaf(ctx, client, cache, canonical, registry, revision, uniqueLeaves[i], targets, policy, lockOnly)
+			return leafResult{plan: memberPlan, err: leafErr}
+		})
 		members := make([]*PreparedInstall, 0, len(uniqueLeaves))
-		for _, member := range uniqueLeaves {
-			memberPlan, err := r.prepareCollectionLeaf(ctx, client, cache, canonical, registry, revision, member, targets, policy, lockOnly)
-			if err != nil {
-				return nil, err
+		for _, res := range leafResults {
+			if res.err != nil {
+				return nil, res.err
 			}
-			members = append(members, memberPlan)
+			members = append(members, res.plan)
 		}
 		slog.Info("marketplace collection install plan prepared", "url", canonical.URL, "instance_id", canonical.InstanceID, "registry_id", registry.ID, "name", locator.Name, "manifest_digest", revision.ContentDigest, "members", len(members))
 		return &PreparedInstall{Entry: canonical, Pin: pin, Revision: revision, CollectionManifest: manifest, CollectionMembers: members, PreparationWork: budget.used}, nil
@@ -667,9 +674,13 @@ func (r *Resolver) verifyNestedCollectionManifests(ctx context.Context, client *
 }
 
 func (r *Resolver) prepareCollectionLeaf(ctx context.Context, client *Client, cache *Cache, entry config.MarketplaceEntry, collectionRegistry store.Registry, collectionRevision store.AssessedResourceRevision, member hccartifact.CollectionMemberEntry, targets []hcc.Target, policy resolver.MarketplaceRevocationPolicy, lockOnly bool) (*PreparedInstall, error) {
-	memberRegistry, err := client.GetRegistry(ctx, member.RegistryID)
-	if err != nil {
-		return nil, fmt.Errorf("resolve collection member registry %q: %w", member.RegistryID, err)
+	memberRegistry := collectionRegistry
+	if member.RegistryID != string(collectionRegistry.ID) {
+		var err error
+		memberRegistry, err = client.GetRegistry(ctx, member.RegistryID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve collection member registry %q: %w", member.RegistryID, err)
+		}
 	}
 	acquisition := config.MarketplaceAcquisitionMirror
 	if memberRegistry.Acquisition == store.AcquisitionIndexOnly {

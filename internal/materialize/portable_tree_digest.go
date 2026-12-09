@@ -21,6 +21,10 @@ func writePortableDigestEntry(h io.Writer, root *fsboundary.Dir, name, rel strin
 			err = errors.Join(err, closeErr)
 		}
 	}()
+	return writePortableDigestEntryWithRoot(h, root, native, name, rel)
+}
+
+func writePortableDigestEntryWithRoot(h io.Writer, root *fsboundary.Dir, native *os.Root, name, rel string) (err error) {
 	info, err := native.Lstat(name)
 	if err != nil {
 		return err
@@ -72,7 +76,7 @@ func writePortableDigestEntry(h io.Writer, root *fsboundary.Dir, name, rel strin
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, entry := range entries {
-			if err := writePortableDigestEntry(h, directory, entry.Name(), filepath.Join(rel, entry.Name())); err != nil {
+			if err := writePortableDigestEntryWithRoot(h, directory, childRoot, entry.Name(), filepath.Join(rel, entry.Name())); err != nil {
 				return err
 			}
 		}
