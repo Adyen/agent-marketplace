@@ -116,6 +116,7 @@ func installGuidedPlace(ctx context.Context, ws Workspace, opts InstallOptions, 
 	}
 	interactive := opts.ConfirmAdapterTrust != nil
 	var deployed targetprofile.ApprovalBinding
+	var approvedProfile *targetprofile.Identity
 	if !interactive {
 		// Headless installs may only proceed for an already deployed, enabled,
 		// exactly approved adapter; anything missing or unapproved cannot start
@@ -130,8 +131,9 @@ func installGuidedPlace(ctx context.Context, ws Workspace, opts InstallOptions, 
 		if err := targetprofile.RequireApproval(deployed); err != nil {
 			return nil, err
 		}
+		approvedProfile = &deployed.Profile
 	}
-	prepared, err := marketplace.NewResolver().PrepareScopedInstall(ctx, effective, opts.Marketplace, locator)
+	prepared, err := marketplace.NewResolver().PrepareScopedInstall(ctx, effective, opts.Marketplace, locator, approvedProfile)
 	if err != nil {
 		return nil, err
 	}

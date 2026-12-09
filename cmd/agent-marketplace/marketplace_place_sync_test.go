@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1123,6 +1124,63 @@ func TestGuidedMarketplaceAdapterInstallFromUnregisteredEndpoint(t *testing.T) {
 	if _, err := os.Lstat(repoConfig); !os.IsNotExist(err) {
 		t.Fatalf("user-scoped install changed repository config: %v", err)
 	}
+}
+
+func TestGuidedMarketplaceAdapterInstallRejectsChangedProfileHeadlessly(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, _, _ := newGuidedMarketplaceInstallFixture(t)
+	stdout, stderr, err := executeTargetApprovalAtTerminal(
+		t, "yes\n", nil, "install", "--scope", "user", "--accept-risk", "invented-app.mod/sample",
+	)
+	if err != nil || !strings.Contains(stderr, "Type yes to trust:") {
+		t.Fatalf("interactive install of approved profile A: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	if output, err := executeCommand("install", "--scope", "user", "--yes", "invented-app.mod/sample"); err != nil {
+		t.Fatalf("headless reinstall of the same profile revision: %v\n%s", err, output)
+	}
+
+	updated := fixture
+	updated.profileBytes = bytes.Replace(
+		fixture.profileBytes, []byte("label: Invented App"), []byte("label: Invented App Updated"), 1,
+	)
+	if bytes.Equal(updated.profileBytes, fixture.profileBytes) {
+		t.Fatal("updated profile bytes did not change the fixture label")
+	}
+	if updated.identity.TargetID != fixture.identity.TargetID || updated.identity.SourceID != fixture.identity.SourceID {
+		t.Fatalf("updated profile identity changed target/source: before=%+v after=%+v", fixture.identity, updated.identity)
+	}
+	updatedDigest := sha256.Sum256(updated.profileBytes)
+	updated.identity.RevisionDigest = fmt.Sprintf("sha256:%x", updatedDigest)
+	alternate := newHostedPlaceFixture(t, updated)
+	locator := fmt.Sprintf("%s/r/tools/invented-app.mod/sample", alternate.server.URL)
+
+	configBefore := snapshotTargetStateTree(t, fixture.userConfig)
+	lockBefore := snapshotTargetStateTree(t, fixture.userLock)
+	stateBefore := snapshotTargetStateTree(t, fixture.stateRoot)
+	targetBefore := snapshotTargetStateTree(t, fixture.targetRoot)
+	cacheRoot := filepath.Join(fixture.home, ".cache")
+	cacheBefore := snapshotTargetStateTree(t, cacheRoot)
+
+	output, err := executeCommand("install", "--scope", "user", "--yes", locator)
+	if err == nil || !strings.Contains(err.Error(), "target.approval.context-changed") {
+		t.Fatalf("headless install of changed profile B = %v\n%s; want target.approval.context-changed", err, output)
+	}
+	if got := alternate.requests.packageRevision.Load(); got == 0 {
+		t.Fatal("changed-profile install did not resolve package metadata")
+	}
+	if profileRevision, profileInspection, profileContent, archive := alternate.requests.profileRevision.Load(),
+		alternate.requests.profileInspection.Load(), alternate.requests.profileContent.Load(), alternate.requests.archive.Load(); profileRevision != 0 ||
+		profileInspection != 0 || profileContent != 0 || archive != 0 {
+		t.Fatalf("changed-profile install fetched profile or package content: profile revision=%d inspection=%d content=%d archive=%d",
+			profileRevision, profileInspection, profileContent, archive)
+	}
+	assertTargetStateTreeUnchanged(t, configBefore, fixture.userConfig)
+	assertTargetStateTreeUnchanged(t, lockBefore, fixture.userLock)
+	assertTargetStateTreeUnchanged(t, stateBefore, fixture.stateRoot)
+	assertTargetStateTreeUnchanged(t, targetBefore, fixture.targetRoot)
+	assertTargetStateTreeUnchanged(t, cacheBefore, cacheRoot)
 }
 
 func newGuidedMarketplaceInstallFixture(t *testing.T) (targetApprovalFixture, *hostedPlaceFixture, string) {

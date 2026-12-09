@@ -7,6 +7,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
@@ -117,7 +118,7 @@ type scopedInstallMatch struct {
 // cache or config writes. A locator with an explicit registry uses only its
 // permitted endpoint and immutable registry; the short form searches the
 // configured endpoints and refuses ambiguity or truncated result pages.
-func (r *Resolver) PrepareScopedInstall(ctx context.Context, ec config.EffectiveConfig, selector string, loc MarketplaceLocator) (PreparedScopedInstall, error) {
+func (r *Resolver) PrepareScopedInstall(ctx context.Context, ec config.EffectiveConfig, selector string, loc MarketplaceLocator, approvedProfile *targetprofile.Identity) (PreparedScopedInstall, error) {
 	fail := func(err error) (PreparedScopedInstall, error) {
 		return PreparedScopedInstall{}, err
 	}
@@ -225,6 +226,9 @@ func (r *Resolver) PrepareScopedInstall(ctx context.Context, ec config.Effective
 		return fail(fmt.Errorf("place revision has no package identity"))
 	}
 	profileIdentity := binding.ProfileIdentity
+	if approvedProfile != nil && profileIdentity != *approvedProfile {
+		return fail(fmt.Errorf("target.approval.context-changed: selected resource requires a different adapter profile"))
+	}
 	profileCoordinate := store.ResourceCoordinate{
 		Marketplace: match.coordinate.Marketplace, Registry: match.coordinate.Registry,
 		Kind: nameutil.TargetProfileKind, Name: targetID,
