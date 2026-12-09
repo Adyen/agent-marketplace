@@ -180,13 +180,15 @@ recover without a new upload. A served version with a different identifier from 
 pending one MUST also be the latest version, carry the archive marker, and name the
 configured API-key actor.
 
-A rate-limited response MUST be honoured by waiting for the interval the response
-names, and the remaining work MUST resume in a later pass without loss. A
-rate-limited write MUST return to the worker rather than bypass write pacing with
-an inline retry.
+A rate-limited GET MAY retry once in the same pass after waiting for the interval
+specified by `Retry-After`. A rate-limited write MUST return to the worker without
+an inline retry. When a throttle reaches the worker, it MUST honour the retry
+interval and resume remaining work in a later pass without losing recorded progress.
 
-Unrecognized component types, reach values, scan statuses, marketplace sources, and
-error codes MUST be treated as opaque values rather than failures.
+The API client MUST treat unrecognized component types, reach values, scan statuses,
+marketplace sources, and error codes as opaque values rather than decoding failures.
+An unrecognized marketplace source does not qualify as `manual`: preflight MUST NOT
+select that marketplace for uploads.
 
 #### Scenario: A pending registration is completed without a duplicate plugin
 
