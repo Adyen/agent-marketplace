@@ -101,6 +101,8 @@ agent-marketplace list [flags]
 
 The table columns are `REGISTRY`, `KIND`, `NAME`, `TAGS (metadata)`, `STATUS`, and a final relationship column. For configured registries it is `VIA`, showing collection provenance and, for selected resources with recorded requirement provenance, `requires <kind>:<name>` provenance; a resource with both shows both. That provenance covers any selected resource another selected resource requires, whether it was selected directly, through a collection, or transitively; only the transitively selected ones are also reported as implied in `install` summaries. With `--from` it is `REQUIRES`, listing the resource's declared prerequisites as `<kind>:<name>` pairs in declaration order; resources with no valid declarations leave the cell empty, and browse still writes no configuration, locks, or output. Resources from configured registries have status `available`, `enabled`, or `required (org)`. A resource that failed validation has status `malformed: <reason>`. Valid ad hoc resources have status `available`, and ones that fail validation show `malformed: <reason>`.
 
+Configured and available adapter resources appear in the same table, one row per resource with the adapter's scoped kind (such as `herdr-app.mod`), its configured source in the `REGISTRY` column, and status `enabled` when selected or `available` otherwise.
+
 When configured output is out of sync, the command appends a summary like this:
 
 ```text
@@ -357,6 +359,8 @@ For an enabled, locally approved Git-backed target, `sync` also deselects instal
 
 For an enabled, locally approved target, mutating `sync` delivers hosted Marketplace packages of `deliver: register` kinds through the profile's declared host commands instead of writing files. Before each `inventory`, `register`, or `unregister` call, sync re-verifies the approved host executable's canonical path and SHA-256 digest and passes literal argv elements with no shell. Install and upgrade transitions journal the exact previous and desired generation paths before invoking the host command and commit durable ownership only after live inventory reports the exact desired `(id, path)` pair. An unregister transition commits removal only after live inventory confirms the registration ID is absent. A path under the package-generation store never proves ownership by itself, and an unowned same-ID registration is preserved untouched. An unexpected live path stops the transition and keeps the journal pending as `target.register.unexpected-inventory-path`. It is not retried or rolled back. Deselecting a register package unregisters only when the target stays enabled and approved and live inventory exactly matches the recorded owned path; disabling the target, removing the profile, or losing approval never unregisters. `sync --check` reports register drift from recorded ownership and planned selections without running host commands. Both `sync` and `sync --check` refuse an approved register package selected directly from Git or a local directory.
 
+On a fresh machine without an Agent Marketplace state directory, `sync` can still install configured harness resources. It reports untrusted adapters as `pending-trust`. A symlinked or group/world-writable state directory still fails closed. If an unowned file blocks an adapter resource, `sync` skips that resource as a whole, leaves the file untouched, and places clean siblings. It does not treat other ownership or integrity errors as skippable collisions.
+
 If an earlier write or register transition was interrupted and left a dependency transaction pending, `sync --locked`, `sync --offline`, `sync --check`, `lock --check`, `gc --dry-run`, `list`, and `status` fail with `dependency.recovery-required` before reading configuration or registries. They leave config, locks, recovery records, and permissions unchanged. A plain `sync` or `lock` (without those flags) attempts recovery before continuing. The failed command can be retried after recovery succeeds; blocked recovery leaves it incomplete. A missing transaction-state directory needs no recovery, and these commands do not create it.
 
 ## `update`
@@ -436,7 +440,7 @@ The optional `ADAPTER RESOURCES` section covers enabled adapters selected from b
 | `NAME COLLISIONS` | Registry overlap and resource-name collision diagnostics. |
 | `UNMET REQUIREMENTS` | Advisory [resource prerequisites](./resource-prerequisites.md) with a typed `REASON` (`not-found`, `excluded`, or `source-not-configured`) and install hints. |
 | `WARNINGS` | Configuration, resolution, and materialization warnings, with a remediation hint where one exists. |
-| `DRIFT` | `In sync`, the number of files to write and remove, `Unknown (exact registry view incomplete)`, or `Unknown (Marketplace cache evidence missing; run 'agent-marketplace sync')` when a selected Marketplace pin lacks verified local cache evidence. |
+| `DRIFT` | `In sync`, the number of files to write and remove, `Unknown (exact registry view incomplete)`, or `Unknown (Marketplace cache evidence missing; run 'agent-marketplace sync')` when a selected Marketplace pin lacks verified local cache evidence. Adapter file drift adds `N adapter file(s) drifted` to the summary or its `Unknown` form, so a drifted adapter file never reports `In sync`. |
 | `ERRORS` | Configuration, catalog, materialization, or drift-inspection failures. |
 
 Fatal resolution and error-severity materialization diagnostics return exit status 1 after the report is printed; warning-severity diagnostics do not affect the exit status.
@@ -642,7 +646,7 @@ Manage local trust receipts and lifecycle for desktop app adapters.
 
 ### `adapter list`
 
-Lists built-in and configured adapters from shipped definitions and already-deployed local lock/cache evidence:
+Lists built-in and configured adapters from shipped definitions, already-deployed Git lock and hosted Marketplace cache evidence, and live local-directory adapter declarations, so configured local-directory and Git adapters appear alongside the built-ins:
 
 ```text
 agent-marketplace adapter list [--json]
