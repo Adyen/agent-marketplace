@@ -2,13 +2,78 @@ package main
 
 import (
 	"fmt"
-	"github.com/Adyen/agent-marketplace/internal/config"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/config"
 )
+
+func BenchmarkSyncLocalGitDiskIONoNetwork(b *testing.B) {
+	for _, warm := range []bool{false, true} {
+		for _, count := range []int{1, 4} {
+			b.Run(fmt.Sprintf("warm=%t/registries=%d", warm, count), func(b *testing.B) {
+				repoRoot := setupLocalGitSyncBenchmark(b, count)
+				runSyncBenchmark(b)
+				lockPath := filepath.Join(repoRoot, ".agents", "lock.yaml")
+				beforeLock, err := os.ReadFile(lockPath)
+				if err != nil && !os.IsNotExist(err) {
+					b.Fatal(err)
+				}
+				b.ReportAllocs()
+				b.ResetTimer()
+				b.StartTimer()
+				for range b.N {
+					if !warm {
+						b.StopTimer()
+						for _, path := range []string{os.Getenv("XDG_CACHE_HOME"), os.Getenv("XDG_STATE_HOME"), filepath.Join(repoRoot, ".factory"), filepath.Join(repoRoot, ".agents", "lock.yaml")} {
+							if err := os.RemoveAll(path); err != nil {
+								b.Fatal(err)
+							}
+						}
+						b.StartTimer()
+					}
+					runSyncBenchmark(b)
+				}
+				b.StopTimer()
+				if warm && beforeLock != nil {
+					afterLock, err := os.ReadFile(lockPath)
+					if err != nil || string(afterLock) != string(beforeLock) {
+						b.Fatalf("unchanged sync changed lock: %v", err)
+					}
+				}
+				for i := range count {
+					if _, err := os.Stat(filepath.Join(repoRoot, ".factory", "skills", fmt.Sprintf("review-%d", i), "SKILL.md")); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkSyncMissingLockWarmCacheDiskIONoNetwork(b *testing.B) {
+	for _, count := range []int{1, 4} {
+		b.Run(fmt.Sprintf("registries=%d", count), func(b *testing.B) {
+			repo := setupLocalGitSyncBenchmark(b, count)
+			runSyncBenchmark(b)
+			lockPath := filepath.Join(repo, ".agents", "lock.yaml")
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.StartTimer()
+			for range b.N {
+				b.StopTimer()
+				if err := os.Remove(lockPath); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+				runSyncBenchmark(b)
+			}
+		})
+	}
+}
 
 func setupLocalGitSyncBenchmark(b *testing.B, count int) string {
 	b.Helper()

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/job"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
@@ -268,7 +267,7 @@ func TestServeReindexDoesNotProcessUnrelatedRefreshJobs(t *testing.T) {
 		MaxAttempts: 1,
 		CreatedAt:   time.Now().Add(-time.Hour),
 	}
-	if err := job.Enqueue(t.Context(), metadata, unrelated); err != nil {
+	if err := metadata.EnqueueJob(t.Context(), unrelated); err != nil {
 		_ = metadata.Close()
 		t.Fatalf("enqueue unrelated refresh job: %v", err)
 	}
