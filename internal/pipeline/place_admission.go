@@ -180,13 +180,14 @@ func preparePlaceAdmission(
 	}
 	resolved, err := packages.ResolvePlacePackages(ctx, cfg, approvedProfiles, mode)
 	if err != nil {
-		return PlaceAdmission{}, fmt.Errorf("resolve approved place packages: %w", err)
+		return admission, fmt.Errorf("resolve approved place packages: %w", err)
 	}
 	admission.Packages = resolved
 	if selectProfile != nil {
 		direct, err := resolveDirectPlacePackages(ctx, cfg, evidence, approvedProfiles)
 		if err != nil {
-			return PlaceAdmission{}, fmt.Errorf("resolve direct place packages: %w", err)
+			admission.Packages = nil
+			return admission, fmt.Errorf("resolve direct place packages: %w", err)
 		}
 		admission.Packages = append(admission.Packages, direct...)
 	}

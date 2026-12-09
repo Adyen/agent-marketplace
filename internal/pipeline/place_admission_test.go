@@ -199,6 +199,62 @@ func TestPreparePlaceAdmissionRequiresReceiptBeforeResolving(t *testing.T) {
 	}
 }
 
+func TestPreparePlaceAdmissionPreservesPendingOnPackageError(t *testing.T) {
+	fixture := newPlaceAdmissionFixture(t)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatalf("record test approval: %v", err)
+	}
+
+	secondRaw := []byte(strings.ReplaceAll(string(fixture.raw), "invented-app", "untrusted-app"))
+	digest := sha256.Sum256(secondRaw)
+	secondIdentity := targetprofile.Identity{
+		TargetID: "untrusted-app", SourceID: fixture.identity.SourceID,
+		RevisionDigest: "sha256:" + hex.EncodeToString(digest[:]),
+	}
+	profiles := map[string]struct {
+		identity targetprofile.Identity
+		raw      []byte
+	}{
+		fixture.identity.TargetID: {identity: fixture.identity, raw: fixture.raw},
+		secondIdentity.TargetID:   {identity: secondIdentity, raw: secondRaw},
+	}
+	selector := func(_ context.Context, targetID string, mode resolver.MarketplaceResolveMode) (targetprofile.Identity, []byte, error) {
+		if mode != resolver.MarketplaceResolveModeCachedNoFetch {
+			t.Fatalf("selector mode = %v, want cached no-fetch", mode)
+		}
+		selected, ok := profiles[targetID]
+		if !ok {
+			t.Fatalf("unexpected profile selection for target %q", targetID)
+		}
+		return selected.identity, append([]byte(nil), selected.raw...), nil
+	}
+
+	admission, err := preparePlaceAdmission(
+		t.Context(), fixture.config, []string{fixture.identity.TargetID, secondIdentity.TargetID},
+		fixture.env, nil, fixture.resolver, resolver.MarketplaceResolveModeCachedNoFetch,
+		true, nil, selector, config.Evidence{},
+	)
+	if err == nil || !strings.Contains(err.Error(), "marketplace.cache.place-metadata-missing") {
+		t.Fatalf("package resolution error = %v, want cache metadata missing", err)
+	}
+	if len(admission.Pending) != 1 || admission.Pending[0] != secondIdentity {
+		t.Fatalf("pending profiles = %#v, want only %#v", admission.Pending, secondIdentity)
+	}
+	if len(admission.Skipped) != 1 {
+		t.Fatalf("skipped errors = %#v, want one pending approval error", admission.Skipped)
+	}
+	var pendingErr *PlaceApprovalPendingError
+	if !errors.As(admission.Skipped[0], &pendingErr) || pendingErr.TargetID != secondIdentity.TargetID {
+		t.Fatalf("skipped error = %v, want pending approval for %s", admission.Skipped[0], secondIdentity.TargetID)
+	}
+	if len(admission.Packages) != 0 {
+		t.Fatalf("failed package resolution returned packages: %#v", admission.Packages)
+	}
+	if requests := fixture.requests.requests.Load(); requests != 0 {
+		t.Fatalf("offline package resolution issued %d HTTP requests", requests)
+	}
+}
+
 func TestPreparePlaceAdmissionReadsRepeatedTargetOnce(t *testing.T) {
 	fixture := newPlaceAdmissionFixture(t)
 	calls := 0

@@ -209,7 +209,6 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 		placeView, placeWarnings := pipeline.InspectDeployedPlaceView(ctx, resolvedResult)
 		base.PlaceView = placeView
 		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placeWarnings...)
-		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placePendingTrustWarnings(placeView)...)
 		base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
 		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
 		base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
@@ -337,16 +336,22 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 	}
 	if driftState == DriftReady {
 		placeCheck, placeErr := pipeline.CheckDeployedPlace(ctx, resolvedResult)
+		for _, skipped := range placeCheck.Skipped {
+			var pending *pipeline.PlaceApprovalPendingError
+			if errors.As(skipped, &pending) {
+				base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, pending)
+			}
+		}
 		if placeErr != nil {
 			// A refused adapter check is not evidence of being in sync: keep
 			// the error visible, keep the partial results the check already
 			// collected for healthy adapter groups, and let s still reach
 			// dependency sync.
 			base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, fmt.Errorf("target.place.check-unavailable: %w", placeErr))
-			base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
-			base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
-			base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
 		}
+		base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
+		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
+		base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
 		driftReport = mergePlaceDrift(driftReport, placeCheck, base.PlaceView)
 		if placeErr != nil && driftReport.InSync() {
 			driftState = DriftFailed

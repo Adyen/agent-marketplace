@@ -541,11 +541,11 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		marketplace.NewResolver(), resolver.MarketplaceResolveModeCachedNoFetch, pruneDeselected, preapproval,
 		resolved.placeProfileSelector, resolved.placeEvidence,
 	)
+	result.Pending = append([]targetprofile.Identity(nil), admission.Pending...)
+	result.Skipped = append([]error(nil), admission.Skipped...)
 	if err != nil {
 		return result, fmt.Errorf("prepare deployed place check: %w", err)
 	}
-	result.Pending = append([]targetprofile.Identity(nil), admission.Pending...)
-	result.Skipped = append([]error(nil), admission.Skipped...)
 	sort.Slice(result.Pending, func(i, j int) bool {
 		return result.Pending[i].TargetID < result.Pending[j].TargetID
 	})

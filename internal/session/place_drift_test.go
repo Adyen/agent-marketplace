@@ -2,14 +2,12 @@ package session
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
-	"github.com/Adyen/agent-marketplace/internal/remedy"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
@@ -52,26 +50,6 @@ func TestMergePlaceDriftCountsAdaptersOnce(t *testing.T) {
 	}
 	if merged.SyncableCount() != 2 {
 		t.Fatalf("SyncableCount = %d, want skill/review plus plan-app pending plan only", merged.SyncableCount())
-	}
-}
-
-// spec: tui-navigation/full-width-adapter-detail-drift-triggered-sync-and-trust-remediation-in-tui
-func TestPlacePendingTrustWarningRemediation(t *testing.T) {
-	warnings := placePendingTrustWarnings(pipeline.DeployedPlaceView{
-		Targets: []pipeline.PlaceTargetView{
-			{TargetID: "pending-app", ApprovalStatus: "pending-trust"},
-			{TargetID: "herdr-app", ApprovalStatus: "trusted"},
-		},
-	})
-	if len(warnings) != 1 {
-		t.Fatalf("pending-trust warnings = %v, want exactly pending-app", warnings)
-	}
-	var remediable remedy.Remediable
-	if !errors.As(warnings[0], &remediable) {
-		t.Fatalf("pending-trust warning %T is not remediable", warnings[0])
-	}
-	if hint := remediable.Remediation(); !strings.Contains(hint, "agent-marketplace adapter trust pending-app --enable") {
-		t.Fatalf("pending-trust remediation = %q, want the adapter trust command", hint)
 	}
 }
 

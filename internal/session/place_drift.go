@@ -35,16 +35,3 @@ func mergePlaceDrift(report materialize.DriftReport, check pipeline.PlaceCheckRe
 	}
 	return report
 }
-
-// placePendingTrustWarnings reports each adapter the read-only place view
-// marks pending-trust as a typed warning whose remediation names the exact
-// `adapter trust` command, instead of generic doctor advice.
-func placePendingTrustWarnings(view pipeline.DeployedPlaceView) []error {
-	var warnings []error
-	for _, target := range view.Targets {
-		if target.ApprovalStatus == "pending-trust" {
-			warnings = append(warnings, &pipeline.PlaceApprovalPendingError{TargetID: target.TargetID})
-		}
-	}
-	return warnings
-}

@@ -35,6 +35,10 @@ before(async () => {
   fixture.env.XDG_STATE_HOME = xdgStateHome;
   fixture.env.HERDR_APP_HOME = targetRoot;
   fixture.env.PATH = `${bin}${path.delimiter}${fixture.env.PATH}`;
+  const organizationConfigPath = path.join(fixture.root, "etc", "agent-marketplace", "config.yaml");
+  fs.mkdirSync(path.dirname(organizationConfigPath), { recursive: true });
+  fs.writeFileSync(organizationConfigPath, "apiVersion: agent-marketplace/v4\n");
+  fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG = organizationConfigPath;
   const repositoryRoot = process.env.AM_TUI_QA_REPO_ROOT;
   if (!repositoryRoot) throw new Error("repository root is unavailable");
   execFileSync("go", [
@@ -83,6 +87,51 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "Adapters").unique().expect();
   });
   const fixture = journey.current();
+  const organizationConfigPath = fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG!;
+  const organizationBaseline = fs.readFileSync(organizationConfigPath);
+  const pendingAppDigest = fs.readFileSync(path.join(fixture.home, ".agents", "lock.yaml"), "utf8").match(
+    /kind: adapter\n\s+name: pending-app\n[\s\S]*?revision_digest: (sha256:[0-9a-f]{64})/,
+  )?.[1];
+  assert.ok(pendingAppDigest, "fixture lock must pin the pending-app adapter identity digest");
+  fs.writeFileSync(organizationConfigPath, `apiVersion: agent-marketplace/v4
+adapter_pretrusts:
+  - os: ${JSON.stringify(process.platform === "darwin" ? "macos" : "linux")}
+    adapter_id: pending-app
+    adapter_digest: ${JSON.stringify(pendingAppDigest)}
+    canonical_root: ${JSON.stringify(path.join(fixture.env.HOME!, "pending-app"))}
+    canonical_state_root: ${JSON.stringify(fs.realpathSync(fixture.stateDir))}
+    executable: no-execution
+`);
+  await step("reload with exact organization pretrust for pending-app", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, /~ \d+ out of sync/).unique().expect();
+  });
+  await step("organization-preapproved adapter advises no trust command", () => terminal.write("e"), async () => {
+    await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+    // The pending-app archive is intentionally uncached: exact org admission
+    // reaches the package planner and fails there, which proves the adapter
+    // was admitted while keeping a visible unrelated warning as the control.
+    let warningsText = "";
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      warningsText = (await terminal.text()).replace(/\s+/g, " ");
+      if (warningsText.includes("place-archive-missing")) break;
+      terminal.write("\x1b[6~");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.match(warningsText, /place-archive-missing/,
+      "the admitted pending-app archive complaint must be the control warning");
+    assert.doesNotMatch(warningsText, /adapter\s+trust\s+pending-app\s+--\s*enable/,
+      "an organization-preapproved adapter must not advise a local trust command");
+  });
+  await step("close pretrust warnings", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Adapters").unique().expect();
+  });
+  fs.writeFileSync(organizationConfigPath, organizationBaseline);
+  await step("reload the restored organization config", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, /~ \d+ out of sync/).unique().expect();
+  });
   const acquisitionRequests = marketplaceStub?.acquisitionDataRequestCount() ?? 0;
   const collisionPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "queue-board", "main.js");
   const unmanaged = fs.readFileSync(collisionPath);
