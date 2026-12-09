@@ -49,7 +49,7 @@ func BenchmarkVerifyExactGitTrackedTreeDiskNoNetwork(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
 				for b.Loop() {
-					if err := verifyExactGitTrackedTreeAtRootWithContext(context.Background(), root, algorithm, ""); err != nil {
+					if err := verifyExactGitTrackedTreeAtRootWithContext(context.Background(), root, algorithm, "."); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -63,7 +63,7 @@ func BenchmarkVerifyExactGitTrackedTreeManyFiles(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := verifyExactGitTrackedTreeAtRootWithContext(context.Background(), root, "sha1", ""); err != nil {
+		if err := verifyExactGitTrackedTreeAtRootWithContext(context.Background(), root, "sha1", "."); err != nil {
 			b.Fatal(err)
 		}
 	}
