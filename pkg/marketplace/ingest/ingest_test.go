@@ -618,6 +618,23 @@ func TestBuildRegistryRevisionCollection(t *testing.T) {
 			t.Fatalf("registry revision manifest exposed collection archive digest: %#v", resource)
 		}
 	}
+
+	t.Run("resolved manifest validation failure is fatal", func(t *testing.T) {
+		badSource := source
+		badSource.ID = "not/a/route-token"
+		_, err := BuildRegistryRevision(ctx, cfg, "mp-test", badSource, repoDir, commit)
+		if err == nil || !strings.Contains(err.Error(), `build collection "defaults": validate collection manifest: leaves[0].registry_id`) {
+			t.Fatalf("expected a fatal resolved manifest validation error, got %v", err)
+		}
+	})
+	t.Run("projection failure is fatal", func(t *testing.T) {
+		// The source files fit; the generated collection document does not.
+		cfg.Policy.Limits.FileBytes = 256
+		_, err := BuildRegistryRevision(ctx, cfg, "mp-test", source, repoDir, commit)
+		if err == nil || !strings.Contains(err.Error(), `inspection projection for collection "defaults": primary content exceeds file limit`) {
+			t.Fatalf("expected a fatal collection projection error, got %v", err)
+		}
+	})
 }
 
 func TestBuildRegistryRevisionNestedCollectionDeduplicatesLeavesAndRetainsPaths(t *testing.T) {
@@ -696,6 +713,10 @@ resources:
 func TestBuildRegistryRevisionReportsInvalidCollectionsWithSafeDiagnostics(t *testing.T) {
 	repoDir := createIngestRepo(t)
 	for name, manifest := range map[string]string{
+		"external-registry": "name: external-registry\nresources:\n  - name: review\n    registry: https://example.invalid/other.git\n",
+		"external-ref":      "name: external-ref\nresources:\n  - name: review\n    ref: another-branch\n",
+		"cycle-a":           "name: cycle-a\nincludes:\n  - name: cycle-b\n",
+		"cycle-b":           "name: cycle-b\nincludes:\n  - name: cycle-a\n",
 		"missing-member": `name: missing-member
 resources:
   - name: absent-skill
@@ -729,8 +750,12 @@ includes:
 		t.Fatalf("BuildRegistryRevision: %v", err)
 	}
 	want := map[string]bool{
-		`Skipped collection "missing-member" at ".agents/collections/missing-member/COLLECTION.yaml": invalid collection: member not found in registry`: false,
-		`Skipped collection "parent" at ".agents/collections/parent/COLLECTION.yaml": invalid collection: member not found in registry`:                 false,
+		`Skipped collection "external-registry" at ".agents/collections/external-registry/COLLECTION.yaml": invalid collection: member references external registry/ref which is not supported`: false,
+		`Skipped collection "external-ref" at ".agents/collections/external-ref/COLLECTION.yaml": invalid collection: member references external registry/ref which is not supported`:           false,
+		`Skipped collection "cycle-a" at ".agents/collections/cycle-a/COLLECTION.yaml": invalid collection: cyclic collection reference`:                                                        false,
+		`Skipped collection "cycle-b" at ".agents/collections/cycle-b/COLLECTION.yaml": invalid collection: cyclic collection reference`:                                                        false,
+		`Skipped collection "missing-member" at ".agents/collections/missing-member/COLLECTION.yaml": invalid collection: member not found in registry`:                                         false,
+		`Skipped collection "parent" at ".agents/collections/parent/COLLECTION.yaml": invalid collection: member not found in registry`:                                                         false,
 	}
 	for _, diagnostic := range rev.Diagnostics {
 		if diagnostic.Code != invalidCollectionCode {
@@ -750,6 +775,11 @@ includes:
 		if !found {
 			t.Errorf("missing invalid collection diagnostic %q", message)
 		}
+	}
+	collection := resourceRevisionFor(t, rev.Resources, "collection")
+	if len(rev.CollectionManifests) != 1 || len(rev.Collections) != 1 || collection.Coordinate.Name != "defaults" ||
+		rev.Collections[0].ManifestDigest != collection.ContentDigest || rev.CollectionManifests[0].Digest != store.ArchiveDigest(collection.ContentDigest) {
+		t.Fatalf("expected only the defaults collection and its manifest; got collections %+v and %d manifests", rev.Collections, len(rev.CollectionManifests))
 	}
 }
 

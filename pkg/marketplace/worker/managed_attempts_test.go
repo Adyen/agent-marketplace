@@ -1,13 +1,17 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,6 +23,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/ingest"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
 // spec: marketplace-worker-telemetry/database-managed-superseded-refresh-does-not-increment-refresh-failures
@@ -199,6 +204,110 @@ func (h *capturedWorkerLogs) Handle(_ context.Context, r slog.Record) error {
 func (h *capturedWorkerLogs) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *capturedWorkerLogs) WithGroup(string) slog.Handler      { return h }
 
+// spec: marketplace-publication/managed-revision-build-failure-records-a-sanitized-cause-without-leaking-secrets
+func TestManagedBuildFailuresRecordSanitizedCause(t *testing.T) {
+	const code = "artifact_verification/scheduled"
+	const token = "ghp_build_secret"
+	const credentials = "build-user:build-password"
+	const stderr = "raw command stderr"
+	repo, cleanup := createTestRepo(t)
+	defer cleanup()
+	commit, err := testCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildDir := filepath.Join(t.TempDir(), token)
+	if err := os.Mkdir(buildDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".agents", filepath.Join(buildDir, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, dir, cause string
+		readError        error
+	}{
+		{name: "build", dir: buildDir, cause: "registry revision build failed: filesystem error"},
+		{
+			name: "reuse", dir: repo, cause: "stored archive reuse failed: permission denied",
+			readError: fmt.Errorf("https://%s@example.invalid %s %s\n%s\n%s: %w",
+				credentials, token, repo, stderr, strings.Repeat("raw output ", 100), fs.ErrPermission),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			deps, _ := managedFixture(t)
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			if err := scheduleManaged(ctx, deps, "scheduled"); err != nil {
+				t.Fatal(err)
+			}
+			j, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			workDeps := deps
+			if tc.readError != nil {
+				workDeps.MetadataStore = failingArchiveLookup{deps.MetadataStore.(*sqlite.Store), tc.readError}
+			}
+			err = processManagedRefresh(ctx, workDeps, j, "worker", func(context.Context, string, string, acquire.Credentials, acquire.Limits, time.Duration, ...string) (*acquire.Result, error) {
+				return &acquire.Result{Dir: tc.dir, Commit: commit}, nil
+			})
+			if !errors.Is(err, ErrManagedRefresh) {
+				t.Fatalf("refresh result: %v, want ErrManagedRefresh", err)
+			}
+
+			attempts, body := readAdminAttempts(t, deps, j.ID)
+			for _, forbidden := range []string{token, credentials, buildDir, repo, stderr, "raw output"} {
+				if strings.Contains(body, forbidden) || strings.Contains(logs.String(), forbidden) {
+					t.Errorf("raw failure detail %q reached admin attempts or worker logs", forbidden)
+				}
+			}
+			var persisted store.ManagedRefreshAttempt
+			for _, attempt := range attempts {
+				if attempt.Outcome == "failed" {
+					persisted = attempt
+				}
+			}
+			if persisted.FailureCode != code || persisted.FailureCause != tc.cause {
+				t.Errorf("persisted failure = %q / %q, want %q / %q", persisted.FailureCode, persisted.FailureCause, code, tc.cause)
+			}
+			decoder := json.NewDecoder(&logs)
+			var warning bool
+			for decoder.More() {
+				var entry struct {
+					Level string `json:"level"`
+					Code  string `json:"failure_code"`
+					Cause string `json:"cause"`
+				}
+				if err := decoder.Decode(&entry); err != nil {
+					t.Fatal(err)
+				}
+				if entry.Level == "WARN" && entry.Code == code {
+					warning = true
+					if entry.Cause != tc.cause {
+						t.Errorf("worker warning cause = %q, want %q", entry.Cause, tc.cause)
+					}
+				}
+			}
+			if !warning {
+				t.Errorf("no worker warning with code %q", code)
+			}
+		})
+	}
+}
+
+type failingArchiveLookup struct {
+	*sqlite.Store
+	err error
+}
+
+func (s failingArchiveLookup) GetResourceRevision(context.Context, store.ResourceCoordinate, store.RevisionDigest) (store.AssessedResourceRevision, error) {
+	return store.AssessedResourceRevision{}, s.err
+}
+
 // spec: marketplace-publication/failed-publication-records-the-conflict-cause
 func TestManagedPublicationConflictRecordsCause(t *testing.T) {
 	ctx := context.Background()
@@ -288,9 +397,23 @@ func TestManagedPublicationConflictRecordsCause(t *testing.T) {
 		t.Fatal("worker log line did not carry the recorded failure code and cause")
 	}
 
+	adminAttempts, body := readAdminAttempts(t, deps, j.ID)
+	adminFound := false
+	for _, attempt := range adminAttempts {
+		if attempt.Outcome == "failed" && attempt.FailureCode == failed.FailureCode && attempt.FailureCause == failed.FailureCause {
+			adminFound = true
+		}
+	}
+	if !adminFound {
+		t.Fatalf("admin surface did not expose the persisted failure: %s", body)
+	}
+}
+
+func readAdminAttempts(t *testing.T, deps Deps, jobID store.JobID) ([]store.ManagedRefreshAttempt, string) {
+	t.Helper()
 	deps.Config.Admin = config.Administration{Enabled: true, TrustedProxies: []string{"127.0.0.1/32"}, Origin: "https://market.example", Issuer: "test", SubjectHeader: "X-Test-Subject", GroupsHeader: "X-Test-Groups", AdminGroups: []string{"operators"}}
 	handler := api.NewServer(deps.Config, deps.MetadataStore, deps.BlobStore).PublicHandler()
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/attempts?job_id="+string(j.ID), nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/attempts?job_id="+string(jobID), nil)
 	request.RemoteAddr = "127.0.0.1:12345"
 	request.Header.Set("Origin", "https://market.example")
 	request.Header.Set("X-Marketplace-Admin", "1")
@@ -307,15 +430,7 @@ func TestManagedPublicationConflictRecordsCause(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	adminFound := false
-	for _, attempt := range body.Attempts {
-		if attempt.Outcome == "failed" && attempt.FailureCode == failed.FailureCode && attempt.FailureCause == failed.FailureCause {
-			adminFound = true
-		}
-	}
-	if !adminFound {
-		t.Fatalf("admin surface did not expose the persisted failure: %s", response.Body.String())
-	}
+	return body.Attempts, response.Body.String()
 }
 
 // spec: marketplace-publication/failed-publication-records-the-conflict-cause
