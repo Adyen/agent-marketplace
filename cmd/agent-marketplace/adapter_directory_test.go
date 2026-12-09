@@ -18,7 +18,7 @@ roots: {user: {override: INVENTED_APP_HOME, default: {macos: {base: home, path: 
 kinds: {mod: {deliver: place, into: [mods/]}}
 `
 
-// spec: target-profile-place/adapter-list-includes-configured-directory-and-git-adapters
+// spec: target-profile-place/complete-cli-adapter-visibility-and-drift-reporting
 func TestAdapterListDiscoversDirectoryAdapter(t *testing.T) {
 	if isolateCommandTest(t) {
 		return
@@ -51,7 +51,7 @@ func TestAdapterListDiscoversDirectoryAdapter(t *testing.T) {
 	}
 }
 
-// spec: target-profile-place/status-default-concise-verbose-json-evidence
+// spec: target-profile-place/complete-cli-adapter-visibility-and-drift-reporting
 func TestStatusVerboseAndJSONFlags(t *testing.T) {
 	if isolateCommandTest(t) {
 		return

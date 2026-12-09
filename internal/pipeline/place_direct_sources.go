@@ -279,10 +279,9 @@ type AdapterResourceListing struct {
 	Selected bool
 }
 
-// ListAdapterResources enumerates configured adapter resources — scoped
-// marketplace pins and direct-source requests — and the resources available
-// inside the trees of configured direct directory and pinned-Git adapter
-// sources. It is read-only and never fetches: Git sources open through exact
+// ListAdapterResources lists configured scoped Marketplace pins and direct-source
+// requests, plus resources available in configured direct sources.
+// It is read-only and never fetches: Git sources open through exact
 // deployed lock evidence, and configured rows remain even when a source
 // cannot be opened.
 func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]AdapterResourceListing, error) {
