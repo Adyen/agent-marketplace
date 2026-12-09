@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -78,21 +80,115 @@ func TestPackFanoutOffsetLookupRejectsOutOfBoundsWideIndex(t *testing.T) {
 	}
 }
 
-func TestReadExactGitObjectRejectsExcessDeltaDepth(t *testing.T) {
+func TestReadExactGitObjectAcceptsIndexedRefDeltaAtDepthBound(t *testing.T) {
 	testutil.IsolateGitEnvironment(t)
-	repo := newExactGitRepository(t, "sha1")
-	commitHex := strings.TrimSpace(gitTest(t, "", "-C", repo, "rev-parse", "refs/heads/main"))
-	commitOID, err := hex.DecodeString(commitHex)
-	if err != nil {
+	repo := filepath.Join(t.TempDir(), "repo")
+	gitTest(t, "", "init", repo)
+	baseContent := []byte(strings.Repeat("function render(value) {\n  return value + ' stable repeated text';\n}\n", 80))
+	deltaContent := []byte(strings.Replace(string(baseContent), "stable repeated text", "updated repeated text", 1))
+	for name, content := range map[string][]byte{"base.txt": baseContent, "delta.txt": deltaContent} {
+		if err := os.WriteFile(filepath.Join(repo, name), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseOID := strings.TrimSpace(gitTest(t, repo, "hash-object", "-w", "base.txt"))
+	deltaOID := strings.TrimSpace(gitTest(t, repo, "hash-object", "-w", "delta.txt"))
+	objectsDir := filepath.Join(t.TempDir(), "objects")
+	packDir := filepath.Join(objectsDir, "pack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	reader := &localGitObjectReader{objectsDir: filepath.Join(repo, "objects"), algorithm: "sha1", oidBytesLen: 20}
-	defer reader.close()
-	if _, _, ok := reader.readObject(commitOID, 0); !ok {
-		t.Fatal("top-level commit object was not readable")
+	packPrefix := filepath.Join(packDir, "pack")
+	packObjects := exec.Command("git", "-C", repo, "pack-objects", "--window=10", "--depth=1", "--no-delta-base-offset", packPrefix)
+	packObjects.Stdin = strings.NewReader(baseOID + "\n" + deltaOID + "\n")
+	packObjects.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	packOutput, err := packObjects.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git pack-objects: %v\n%s", err, packOutput)
 	}
-	if _, _, ok := reader.readObject(commitOID, 65); ok {
-		t.Fatal("object lookup beyond the delta depth bound succeeded")
+	packPath := packPrefix + "-" + strings.TrimSpace(string(packOutput)) + ".pack"
+	gitTest(t, "", "index-pack", "--index-version=2", packPath)
+	verifyOutput := gitTest(t, "", "verify-pack", "-v", strings.TrimSuffix(packPath, ".pack")+".idx")
+	knownContents := map[string]string{baseOID: string(baseContent), deltaOID: string(deltaContent)}
+	var refDeltaOID []byte
+	var wantContent string
+	for _, line := range strings.Split(verifyOutput, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 7 || fields[1] != "blob" {
+			continue
+		}
+		depth, err := strconv.Atoi(fields[5])
+		if err != nil || depth == 0 {
+			continue
+		}
+		content, ok := knownContents[fields[0]]
+		if !ok {
+			t.Fatalf("verify-pack reported unexpected deltified blob %s", fields[0])
+		}
+		refDeltaOID, err = hex.DecodeString(fields[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantContent = content
+		break
+	}
+	if refDeltaOID == nil {
+		t.Fatalf("verify-pack reported no deltified blob:\n%s", verifyOutput)
+	}
+	reader := &localGitObjectReader{objectsDir: objectsDir, algorithm: "sha1", oidBytesLen: 20}
+	defer reader.close()
+	objType, data, ok := reader.readObject(refDeltaOID, 63)
+	if !ok || objType != "blob" || string(data) != wantContent {
+		t.Fatalf("readObject at depth 63 = %q, %q, %t; want blob %q", objType, data, ok, wantContent)
+	}
+	if _, _, ok := reader.readObject(refDeltaOID, 64); ok {
+		t.Fatal("REF_DELTA lookup at depth 64 succeeded")
+	}
+}
+
+func TestReadLooseObjectBounds(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
+	for _, tc := range []struct {
+		name             string
+		content          []byte
+		compressedLarger bool
+	}{
+		{name: "compressed", content: []byte("x"), compressedLarger: true},
+		{name: "inflated", content: []byte(strings.Repeat("x", 128))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "repo")
+			gitTest(t, "", "init", repo)
+			if err := os.WriteFile(filepath.Join(repo, "blob.txt"), tc.content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			oidHex := strings.TrimSpace(gitTest(t, repo, "hash-object", "-w", "blob.txt"))
+			oid, err := hex.DecodeString(oidHex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			objectsDir := filepath.Join(repo, ".git", "objects")
+			raw, err := os.ReadFile(filepath.Join(objectsDir, oidHex[:2], oidHex[2:]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			unpackedSize := len("blob "+strconv.Itoa(len(tc.content))+"\x00") + len(tc.content)
+			if tc.compressedLarger && len(raw) <= unpackedSize {
+				t.Fatalf("compressed size %d, inflated size %d; want compressed size larger", len(raw), unpackedSize)
+			}
+			if !tc.compressedLarger && unpackedSize <= len(raw) {
+				t.Fatalf("inflated size %d, compressed size %d; want inflated size larger", unpackedSize, len(raw))
+			}
+			limit := int64(max(len(raw), unpackedSize))
+			reader := &localGitObjectReader{objectsDir: objectsDir, algorithm: "sha1", oidBytesLen: 20}
+			objType, data, ok := reader.readLoose(oid, limit)
+			if !ok || objType != "blob" || string(data) != string(tc.content) {
+				t.Fatalf("readLoose at exact limit = %q, %q, %t; want blob %q", objType, data, ok, tc.content)
+			}
+			if _, _, ok := reader.readLoose(oid, limit-1); ok {
+				t.Fatalf("readLoose at limit %d succeeded; want a miss", limit-1)
+			}
+		})
 	}
 }
 

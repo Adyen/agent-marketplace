@@ -14,7 +14,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
+
+const maxLocalGitObjectBytes = 64 << 20
 
 // readExactGitTrackedTreeLocal reads and cryptographically verifies the commit
 // and tree objects for commitHex directly from gitDir/objects without spawning
@@ -139,7 +143,7 @@ func (r *localGitObjectReader) readObject(oid []byte, depth int) (string, []byte
 	if depth > 64 {
 		return "", nil, false
 	}
-	if objType, data, ok := r.readLoose(oid); ok {
+	if objType, data, ok := r.readLoose(oid, maxLocalGitObjectBytes); ok {
 		return objType, data, true
 	}
 	if r.algorithm != "sha1" {
@@ -163,10 +167,15 @@ func (r *localGitObjectReader) readObject(oid []byte, depth int) (string, []byte
 	return "", nil, false
 }
 
-func (r *localGitObjectReader) readLoose(oid []byte) (string, []byte, bool) {
+func (r *localGitObjectReader) readLoose(oid []byte, limit int64) (string, []byte, bool) {
 	hexOID := hex.EncodeToString(oid)
 	objPath := filepath.Join(r.objectsDir, hexOID[:2], hexOID[2:])
-	raw, err := os.ReadFile(objPath)
+	f, err := fsboundary.OpenNonblocking(objPath)
+	if err != nil {
+		return "", nil, false
+	}
+	defer func() { _ = f.Close() }()
+	raw, _, err := fsboundary.ReadFile(f, limit)
 	if err != nil {
 		return "", nil, false
 	}
@@ -175,8 +184,8 @@ func (r *localGitObjectReader) readLoose(oid []byte) (string, []byte, bool) {
 		return "", nil, false
 	}
 	defer func() { _ = zr.Close() }()
-	unpacked, err := io.ReadAll(zr)
-	if err != nil {
+	unpacked, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	if err != nil || int64(len(unpacked)) > limit {
 		return "", nil, false
 	}
 	nul := bytes.IndexByte(unpacked, 0)
@@ -393,7 +402,7 @@ func (r *localGitObjectReader) readPackObject(p *localGitPack, offset int64, dep
 }
 
 func inflatePackAt(f *os.File, offset int64, expectedSize uint64) ([]byte, bool) {
-	if expectedSize > 64<<20 {
+	if expectedSize > maxLocalGitObjectBytes {
 		return nil, false
 	}
 	sr := io.NewSectionReader(f, offset, 1<<30)
@@ -430,7 +439,7 @@ func applyGitDelta(base, delta []byte) ([]byte, bool) {
 		return nil, false
 	}
 	dstSize, ok := readVarInt(&pos)
-	if !ok || dstSize > 64<<20 {
+	if !ok || dstSize > maxLocalGitObjectBytes {
 		return nil, false
 	}
 	out := make([]byte, 0, dstSize)

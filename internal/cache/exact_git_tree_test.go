@@ -12,6 +12,7 @@ import (
 )
 
 func TestReadExactGitTrackedTreeLocalMatchesLsTree(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
 	for _, alg := range []string{"sha1", "sha256"} {
 		for _, packed := range []bool{false, true} {
 			name := alg
