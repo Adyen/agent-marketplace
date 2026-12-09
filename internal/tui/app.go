@@ -499,7 +499,18 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height,
 			"list_width", m.resourceListWidth(), "detail_width", m.descriptionWidth(), "visible_height", m.listVisibleHeight())
 		m.previewSel = previewSelection{}
-		if !m.belowMinimumTerminal() && m.pane == paneDetail && previewWidthFor(msg.Width) != m.detailRenderWidth {
+		detailWidth := previewWidthFor(msg.Width)
+		if m.placeDetailActive() {
+			detailWidth = msg.Width
+		}
+		if !m.belowMinimumTerminal() && m.pane == paneDetail && detailWidth != m.detailRenderWidth {
+			if m.placeDetailActive() {
+				if r, found := m.rowByKey(m.detailKey); found {
+					m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(r), msg.Width))
+					m.detailRenderWidth = msg.Width
+				}
+				return m, nil
+			}
 			if rerender := m.rerenderDetailAtWidth(msg.Width); rerender != nil {
 				m.detailStickyBottom = detailAtBottom
 				return m, rerender
@@ -1688,6 +1699,13 @@ func (m *Model) rebuildOpenBundle(previous row, hadPrevious bool) {
 		return
 	}
 	m.detailKey = rowKey(current)
+	if current.PlaceTarget != nil || current.PlacePackage != nil {
+		m.bundle = nil
+		m.detailSelectedPath = ""
+		m.cancelRequest(requestDetail)
+		m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(current), m.width))
+		return
+	}
 	if current.UnavailableReason != "" {
 		m.bundle = nil
 		m.detailSelectedPath = ""
@@ -1928,7 +1946,7 @@ func (m *Model) enterDetailPane() {
 		m.detailKey = rowKey(r)
 		if r.PlaceTarget != nil || r.PlacePackage != nil {
 			m.bundle = nil
-			m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(r), m.previewWidth()))
+			m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(r), m.width))
 		} else if r.PendingVerification {
 			m.bundle = nil
 			m.detailViewport.SetContent("Verification pending: " + sanitizeTerminalData(resourceLabel(r), terminalSingleLine) + "\n\nThis selection is configured, but exact-lock and catalog verification have not completed.")
@@ -1959,6 +1977,9 @@ func (m *Model) enterDetailPane() {
 	m.detailViewport.SetWidth(m.width)
 	m.detailViewport.SetHeight(max(1, m.height-1))
 	m.detailRenderWidth = m.previewWidth()
+	if m.placeDetailActive() {
+		m.detailRenderWidth = m.width
+	}
 	m.detailStickyBottom = false
 	if m.bundle != nil && m.detailSelectedPath != "" {
 		m.detailViewport.SetContent("Loading…")
@@ -1972,6 +1993,17 @@ func previewWidthFor(width int) int {
 }
 
 func (m Model) previewWidth() int { return previewWidthFor(m.width) }
+
+// placeDetailActive reports whether the open detail pane shows an adapter or
+// adapter-resource row. Those rows have no bundle tree, so the detail pane
+// gives the viewport the full terminal width instead of the split layout.
+func (m Model) placeDetailActive() bool {
+	if m.pane != paneDetail {
+		return false
+	}
+	return strings.HasPrefix(m.detailKey, "place-target\x00") ||
+		strings.HasPrefix(m.detailKey, "place-package\x00")
+}
 
 func (m *Model) rerenderDetailAtWidth(width int) tea.Cmd {
 	if m.detailKey == "" {
@@ -2070,8 +2102,14 @@ func (m Model) viewContent() string {
 	case paneConfirm:
 		return fitTerminal(renderConfirm(m), m.width, m.height)
 	case paneDetail:
-		listWidth, previewWidth := paneWidths(m.width)
 		bodyHeight := max(1, m.height-1)
+		if m.placeDetailActive() {
+			preview := m.detailViewport
+			preview.SetWidth(m.width)
+			preview.SetHeight(bodyHeight)
+			return m.applyPreviewSelection(fitTerminalWithFooter(preview.View(), "esc/q back · Ctrl+C quit", m.width, m.height))
+		}
+		listWidth, previewWidth := paneWidths(m.width)
 		preview := m.detailViewport
 		preview.SetWidth(max(1, previewWidth-1))
 		preview.SetHeight(bodyHeight)

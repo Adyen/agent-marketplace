@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -313,6 +315,91 @@ func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 	lines := strings.Split(wrapped, "\n")
 	if len(lines) < 2 || !strings.HasPrefix(lines[1], "    ") {
 		t.Fatalf("wrapped continuation line should preserve 4-space indent:\n%q", wrapped)
+	}
+}
+
+// spec: tui-navigation/full-width-adapter-detail-drift-triggered-sync-and-trust-remediation-in-tui
+func TestPlaceAdapterDetailFullWidthWordWrapAndFooter(t *testing.T) {
+	m := Model{
+		width: 80, height: 24,
+		placeView: pipeline.DeployedPlaceView{
+			Targets: []pipeline.PlaceTargetView{{
+				TargetID: "herdr-app", Enabled: true, ApprovalStatus: "trusted",
+				CanonicalRoot: "/tmp/herdr-app", InstallationID: "install-1", ProfileRevision: "profile-1",
+			}},
+			Packages: []pipeline.PlaceStatusRow{{
+				TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "pane-switcher",
+				Placement: "placed", ProfileRevision: "profile-1", PackageRevision: "package-1",
+				Verification: "passed", Verified: true, RuntimeEvidence: "not exercised",
+			}},
+		},
+	}
+	m.rebuildFlatItems()
+
+	selectPlaceRow(t, &m, "herdr-app", true)
+	m.enterDetailPane()
+	frame := ansi.Strip(m.viewContent())
+	if strings.Contains(frame, "No bundle tree available") {
+		t.Fatalf("adapter detail rendered the empty bundle tree split:\n%s", frame)
+	}
+	for _, want := range []string{"esc/q back", "Ctrl+C quit", "adapter: herdr-app", "canonical root:"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("adapter detail frame is missing %q:\n%s", want, frame)
+		}
+	}
+	if m.bundle != nil {
+		t.Fatal("adapter detail opened a filesystem bundle")
+	}
+	if x0, _, w, _, ok := m.previewSelectionRegion(); !ok || x0 != 0 || w != m.width {
+		t.Fatalf("adapter detail preview selection bounds = (%d,%d,%t), want full pane width %d", x0, w, ok, m.width)
+	}
+
+	// Word wrapping breaks at word boundaries and only splits overlong tokens.
+	if got := fitPlaceDetail("adapter: aaa bbbb cc", 10); got != "adapter:\naaa bbbb\ncc" {
+		t.Fatalf("fitPlaceDetail word wrap = %q", got)
+	}
+	if got := fitPlaceDetail("aaaaaaaaaaaaaaaaaaaa", 10); got != "aaaaaaaaaa\naaaaaaaaaa" {
+		t.Fatalf("fitPlaceDetail overlong token wrap = %q", got)
+	}
+}
+
+// spec: tui-navigation/full-width-adapter-detail-drift-triggered-sync-and-trust-remediation-in-tui
+func TestPlaceAdapterChildRowsTrimScopedKind(t *testing.T) {
+	pkg := pipeline.PlaceStatusRow{
+		TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "pane-switcher",
+		Verification: "passed", RuntimeEvidence: "not exercised",
+	}
+	r := row{PlacePackage: &pkg}
+	if got := placeListRowText(r); !strings.HasPrefix(got, "mod pane-switcher") || strings.Contains(got, "herdr-app/mod") {
+		t.Fatalf("subgroup child row kept the adapter prefix: %q", got)
+	}
+	if got := placeRowSearchText(r); !strings.Contains(got, "herdr-app/mod") {
+		t.Fatalf("search text lost the scoped kind: %q", got)
+	}
+	if got := renderPlaceDetail(r); strings.Contains(got, "mod pane-switcher") {
+		t.Fatalf("detail labels changed: %q", got)
+	}
+}
+
+// spec: tui-navigation/full-width-adapter-detail-drift-triggered-sync-and-trust-remediation-in-tui
+func TestPlaceAdapterDriftKeepsSyncActionable(t *testing.T) {
+	m := NewModel(t.TempDir(), t.TempDir(), WithDependencyLifecycle(DependencyLifecycle{
+		Sync: func(context.Context, pipeline.Workspace) (pipeline.SyncResult, error) {
+			return pipeline.SyncResult{}, nil
+		},
+	}))
+	m.loading = false
+	m.driftAssessment = driftReady
+	m.driftReport = materialize.DriftReport{
+		Missing: []materialize.DriftItem{{Name: "place:herdr-app", Reason: materialize.DriftMissing}},
+		Broken:  []materialize.DriftItem{{Name: "place:pending-app", Reason: materialize.DriftBroken}},
+	}
+	if got := m.driftStatusSegment(); !strings.Contains(ansi.Strip(got), "out of sync") {
+		t.Fatalf("adapter drift did not surface in the status segment: %q", got)
+	}
+	next, cmd := m.dispatchAction(actionSync)
+	if cmd == nil || !next.(Model).syncing {
+		t.Fatal("adapter drift fell through to the already-in-sync toast instead of syncing")
 	}
 }
 
