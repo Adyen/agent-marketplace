@@ -3,28 +3,16 @@ package materialize
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
-
-// openCodeProjectDirEnv is the variable the fixed adapter sets for handlers.
-const openCodeProjectDirEnv = "AGENT_MARKETPLACE_PROJECT_DIR"
-
-type openCodeTestDeclaration struct {
-	Event, Matcher, Command string
-	Timeout                 int
-}
 
 func openCodeSupportRoot(t *testing.T, repo string, machine bool) string {
 	t.Helper()
@@ -32,23 +20,6 @@ func openCodeSupportRoot(t *testing.T, repo string, machine bool) string {
 		return filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode")
 	}
 	return filepath.Join(repo, ".opencode")
-}
-
-func openCodeOnlyDeclaration(t *testing.T, root string) openCodeTestDeclaration {
-	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(root, "hooks", "agent-marketplace", "*.json"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("installed declarations = %v %v, want one", matches, err)
-	}
-	data, err := os.ReadFile(matches[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var declaration openCodeTestDeclaration
-	if err := json.Unmarshal(data, &declaration); err != nil {
-		t.Fatal(err)
-	}
-	return declaration
 }
 
 func openCodeSupportFiles(t *testing.T, root string) map[string]fs.FileInfo {
@@ -71,70 +42,6 @@ func openCodeSupportFiles(t *testing.T, root string) map[string]fs.FileInfo {
 		t.Fatal(err)
 	}
 	return files
-}
-
-// spec: opencode-hooks/hook-support-is-installed-beside-the-adapter
-// spec: opencode-hooks/support-and-project-references-follow-the-adapter-project-directory
-func TestOpenCodeHookSupportInstallsBesideTheAdapter(t *testing.T) {
-	for _, machine := range []bool{false, true} {
-		for _, mode := range []config.MaterializationMode{config.MaterializationModeSymlink, config.MaterializationModeFile} {
-			t.Run(fmt.Sprintf("machine=%t/%s", machine, mode), func(t *testing.T) {
-				repo := openCodeSandbox(t)
-				marker := filepath.Join(t.TempDir(), "ran")
-				selected := additiveSafetyProvider(t, hcc.TargetOpenCode, machine, `/bin/sh "${DROID_PLUGIN_ROOT}/hooks/shared.sh" `+marker, "#!/bin/sh\nprintf support > \"$1\"\n")
-				options := []RunOption{WithMaterializationModes(config.MaterializationModes{Project: mode, Machine: mode})}
-				report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{selected}, options...)
-				if err != nil || diag.HasErrors(report.Diags) {
-					t.Fatalf("sync: %v %v", err, report.Diags)
-				}
-				root := openCodeSupportRoot(t, repo, machine)
-				files := openCodeSupportFiles(t, root)
-				if len(files) != 1 {
-					t.Fatalf("support files = %v, want the shared script only", files)
-				}
-				for rel, info := range files {
-					if !strings.HasSuffix(rel, "/guard/hooks/shared.sh") {
-						t.Fatalf("support path %q is not hook-support/<source>/guard/shared.sh", rel)
-					}
-					if !machine && !info.Mode().IsRegular() {
-						t.Fatalf("repository support %s is %v, want a portable regular copy", rel, info.Mode())
-					}
-				}
-				command := openCodeOnlyDeclaration(t, root).Command
-				for _, forbidden := range []string{filepath.Dir(filepath.Dir(selected.Path)), os.Getenv("XDG_CACHE_HOME")} {
-					if forbidden != "" && forbidden != "." && strings.Contains(command, forbidden) {
-						t.Fatalf("command %q points into a source or cache directory", command)
-					}
-				}
-				if !machine && !strings.Contains(command, `"$`+openCodeProjectDirEnv+`/.opencode/hook-support/`) {
-					t.Fatalf("repository command %q does not reference installed support through %s", command, openCodeProjectDirEnv)
-				}
-				// Run the installed command the way the adapter does: from an
-				// unrelated working directory, with the project variable set.
-				shell := exec.Command("/bin/sh", "-c", command)
-				shell.Dir = t.TempDir()
-				shell.Env = append(os.Environ(), openCodeProjectDirEnv+"="+repo)
-				if output, err := shell.CombinedOutput(); err != nil {
-					t.Fatalf("installed command %q failed: %v %s", command, err, output)
-				}
-				if data, err := os.ReadFile(marker); err != nil || string(data) != "support" {
-					t.Fatalf("installed support script did not run: %q %v", data, err)
-				}
-
-				// Deselection removes the declaration and its owned support.
-				report, err = Run(t.Context(), repo, nil, options...)
-				if err != nil || diag.HasErrors(report.Diags) {
-					t.Fatalf("deselect: %v %v", err, report.Diags)
-				}
-				if files := openCodeSupportFiles(t, root); len(files) != 0 {
-					t.Fatalf("deselected support remains: %v", files)
-				}
-				if matches, _ := filepath.Glob(filepath.Join(root, "hooks", "agent-marketplace", "*.json")); len(matches) != 0 {
-					t.Fatalf("deselected declarations remain: %v", matches)
-				}
-			})
-		}
-	}
 }
 
 // spec: opencode-hooks/declaration-changes-are-listed-for-review

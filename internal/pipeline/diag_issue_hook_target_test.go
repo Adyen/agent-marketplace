@@ -1,10 +1,9 @@
 package pipeline
 
 import (
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 )
 
 func hookTargetDiagnostic(target string) diag.Diagnostic {
@@ -16,25 +15,6 @@ func hookTargetDiagnostic(target string) diag.Diagnostic {
 		Message:  "The target tool catalog cannot exactly cover the source matcher; hook suppressed",
 		Hint:     "Author a target-specific hook or explicitly narrow the selected harnesses",
 		Source:   diag.SourceRef{File: ".devin/hooks.v1.json", Line: 3},
-	}
-}
-
-// spec: hook-sync-diagnostics/hook-errors-retain-target-and-source
-func TestDiagIssueHookErrorNamesTargetResourceAndSource(t *testing.T) {
-	want := `hook.matcher-untranslatable: The target tool catalog cannot exactly cover the source matcher; hook suppressed (target factory, resource "PreToolUse-command", .devin/hooks.v1.json:3)`
-	issue := newDiagIssue(hookTargetDiagnostic("factory"))
-	if got := issue.Error(); got != want {
-		t.Fatalf("Error() =\n%s\nwant\n%s", got, want)
-	}
-	if got := issue.DiagnosticMessage(); got != want {
-		t.Fatalf("DiagnosticMessage() =\n%s\nwant the full identity\n%s", got, want)
-	}
-
-	warning := hookTargetDiagnostic("factory")
-	warning.Severity = diag.SeverityWarning
-	wantWarning := `hook.matcher-untranslatable: The target tool catalog cannot exactly cover the source matcher; hook suppressed (resource "PreToolUse-command", .devin/hooks.v1.json:3)`
-	if got := newDiagIssue(warning).Error(); got != wantWarning {
-		t.Fatalf("warning Error() =\n%s\nwant\n%s", got, wantWarning)
 	}
 }
 

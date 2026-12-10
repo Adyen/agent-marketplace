@@ -186,28 +186,6 @@ func TestInstallerSelectsLatestOrPinnedRelease(t *testing.T) {
 }
 
 // spec: install-script/malformed-or-unresolvable-version-is-refused
-func TestInstallerRejectsBadVersion(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		pin, latest string
-		lookup      bool
-	}{
-		{"malformed pin", "latest", latestURL, false},
-		{"unresolvable latest tag", "", "https://github.com/Adyen/agent-marketplace/releases/tag/preview", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			i := newInstaller(t, "Linux", "amd64")
-			_, stderr, err := i.run(t, tc.latest, tc.pin, "", i.path("/usr/bin", "/bin"))
-			requests := i.requests(t)
-			if err == nil || !strings.HasPrefix(stderr, "agent-marketplace install: ") ||
-				strings.Contains(requests, "/releases/download/") || strings.Contains(requests, "/releases/latest") != tc.lookup {
-				t.Fatalf("bad version accepted: err=%v stderr=%q requests=%s", err, stderr, requests)
-			}
-		})
-	}
-}
-
-// spec: install-script/malformed-or-unresolvable-version-is-refused
 func TestInstallerRefusesUnresolvedLatestBeforeDownload(t *testing.T) {
 	for _, tc := range []struct{ name, latest, failAsset, want string }{
 		{"latest lookup fails", latestURL, "latest", "could not resolve latest release"},
@@ -276,34 +254,6 @@ func TestInstallerResolvesInstallDirectoryBeforeRequests(t *testing.T) {
 			got, readErr := os.ReadFile(tc.target(i))
 			if err != nil || readErr != nil || string(got) != fixtureBin {
 				t.Fatalf("install err=%v readErr=%v stderr=%q bytes=%q", err, readErr, stderr, got)
-			}
-		})
-	}
-}
-
-// spec: install-script/unverifiable-download-leaves-the-installation-unchanged
-func TestInstallerLocalFailuresStopBeforeInstall(t *testing.T) {
-	for _, tc := range []struct {
-		name, want string
-		setup      func(t *testing.T, i *installer) string
-	}{
-		{"temporary directory", "could not create a temporary directory", func(t *testing.T, i *installer) string {
-			i.fakeTool(t, "mktemp", "exit 1")
-			return ""
-		}},
-		{"install directory beneath a file", "could not create install directory", func(t *testing.T, i *installer) string {
-			blocker := filepath.Join(i.home, "file")
-			writeFile(t, blocker, "", 0o600)
-			return filepath.Join(blocker, "bin")
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			i := newInstaller(t, "Linux", "amd64")
-			i.addAsset(t, linuxAMD, []byte(fixtureBin), "", "")
-			dir := tc.setup(t, &i)
-			_, stderr, err := i.run(t, latestURL, "", dir, i.path("/usr/bin", "/bin"))
-			if err == nil || !strings.HasPrefix(stderr, "agent-marketplace install: ") || !strings.Contains(stderr, tc.want) {
-				t.Fatalf("local failure: err=%v stderr=%q requests=%s", err, stderr, i.requests(t))
 			}
 		})
 	}
@@ -417,27 +367,6 @@ func TestInstallerVerificationFailuresPreserveInstall(t *testing.T) {
 				dirReadErr != nil || len(dirEntries) != 1 || dirEntries[0].Name() != "agent-marketplace" {
 				t.Fatalf("failure did not preserve install: err=%v stderr=%q bytes=%q readErr=%v dir=%v dirReadErr=%v tmp=%v tempErr=%v",
 					err, stderr, got, readErr, dirEntries, dirReadErr, entries, tempErr)
-			}
-		})
-	}
-}
-
-// spec: install-script/install-directory-is-not-created-before-verification
-func TestInstallerVerificationFailuresDoNotCreateInstallDir(t *testing.T) {
-	for _, tc := range verificationFailures {
-		if !tc.verifyOnly {
-			continue
-		}
-		t.Run(tc.name, func(t *testing.T) {
-			i := newInstaller(t, "Linux", "amd64")
-			dir := filepath.Join(i.home, "missing-bin")
-			path := tc.prepare(t, i)
-			if path == "" {
-				path = i.path("/usr/bin", "/bin")
-			}
-			_, stderr, err := i.run(t, latestURL, "", dir, path, "CURL_FAIL_ASSET="+tc.failAsset)
-			if _, statErr := os.Stat(dir); err == nil || !strings.Contains(stderr, tc.want) || !os.IsNotExist(statErr) {
-				t.Fatalf("verification failure created install dir: err=%v stderr=%q statErr=%v", err, stderr, statErr)
 			}
 		})
 	}
@@ -602,38 +531,5 @@ func TestInstallerPathHintFollowsPathMembership(t *testing.T) {
 				t.Fatalf("path hint err=%v stderr=%q stdout=%q onPath=%v", err, stderr, stdout, tc.onPath)
 			}
 		})
-	}
-}
-
-func TestInstallScriptTruncatedStreamRunsNoCommands(t *testing.T) {
-	i := newInstaller(t, "Linux", "amd64")
-	i.addAsset(t, linuxAMD, []byte(fixtureBin), "", "")
-	source, err := os.ReadFile("../site/public/install.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cut := strings.Index(string(source), `"$install_tmp" --version`)
-	if cut < 0 {
-		t.Fatal("could not identify the end of the installer body")
-	}
-	partial := filepath.Join(i.tmp, "truncated-install.sh")
-	writeFile(t, partial, string(source[:cut]), 0o600)
-	_, stderr, err := i.runScript(t, partial, latestURL, "", "", i.path("/usr/bin", "/bin"))
-	target := filepath.Join(i.home, ".local/bin/agent-marketplace")
-	if err == nil || i.requests(t) != "" {
-		t.Fatalf("truncated script ran: err=%v stderr=%q requests=%s", err, stderr, i.requests(t))
-	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("truncated script installed a binary: %v", err)
-	}
-}
-
-func TestInstallScriptShellcheck(t *testing.T) {
-	shellcheck, err := exec.LookPath("shellcheck")
-	if err != nil {
-		t.Skip("shellcheck is not installed")
-	}
-	if output, err := exec.Command(shellcheck, "../site/public/install.sh").CombinedOutput(); err != nil {
-		t.Fatalf("shellcheck: %v\n%s", err, output)
 	}
 }

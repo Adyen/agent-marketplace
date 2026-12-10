@@ -94,11 +94,6 @@ func RevalidateStaleFileCandidate(path string, candidate StaleFileCandidate) (bo
 	return after.Mode().IsRegular() && os.SameFile(current, after), nil
 }
 
-func RemoveStaleFileCandidate(path string, candidate StaleFileCandidate) error {
-	_, err := removeStaleFileCandidate(path, candidate, nil)
-	return err
-}
-
 func removeStaleFileCandidate(path string, candidate StaleFileCandidate, beforeRename func() error) (removed bool, err error) {
 	unchanged, err := RevalidateStaleFileCandidate(path, candidate)
 	if err != nil {

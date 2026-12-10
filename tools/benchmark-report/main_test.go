@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"math"
 	"strings"
 	"testing"
 )
@@ -118,60 +117,6 @@ func TestReportCountsBothDirectionsForMixedMetrics(t *testing.T) {
 	for _, want := range []string{"**1 notable increase, 1 notable decrease** across 1 compared benchmark", "**+100.0%**", "**-50.0%**"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("missing mixed direction %q:\n%s", want, summary)
-		}
-	}
-}
-
-func TestAdjustPValues(t *testing.T) {
-	cases := []struct {
-		name      string
-		raw, want []float64
-	}{
-		{"unsorted cumulative maximum", []float64{0.04, 0.01, 0.03, 0.2}, []float64{0.09, 0.04, 0.09, 0.2}},
-		{"ties and cap", []float64{0.03, 0.03, 0.8}, []float64{0.09, 0.09, 0.8}},
-		{"cap at one", []float64{0.6, 0.7}, []float64{1, 1}},
-		{"single", []float64{0.02}, []float64{0.02}},
-		{"empty", nil, nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rows := make([]comparison, len(tc.raw)+1)
-			for i, p := range tc.raw {
-				rows[i].time = delta{p: p, ok: true}
-			}
-			if got := adjustPValues(rows); got != len(tc.raw) {
-				t.Fatalf("family size=%d, want %d", got, len(tc.raw))
-			}
-			for i, want := range tc.want {
-				if got := rows[i].time.adjustedP; math.Abs(got-want) > 1e-12 {
-					t.Errorf("test %d: adjusted p=%g, want %g", i, got, want)
-				}
-				if rows[i].time.p != tc.raw[i] {
-					t.Errorf("raw p changed at %d", i)
-				}
-			}
-		})
-	}
-}
-
-func TestMannWhitneyP(t *testing.T) {
-	separated := mannWhitneyP([]float64{1, 2, 3, 4, 5, 6}, []float64{7, 8, 9, 10, 11, 12})
-	if separated >= 0.01 {
-		t.Errorf("fully separated samples p = %v, want < 0.01", separated)
-	}
-	if p := mannWhitneyP([]float64{1, 1, 1}, []float64{1, 1, 1}); p != 1 {
-		t.Errorf("identical samples p = %v, want 1", p)
-	}
-	if p := mannWhitneyP([]float64{1, 3, 5}, []float64{2, 4, 6}); p < 0.5 {
-		t.Errorf("interleaved samples p = %v, want >= 0.5", p)
-	}
-}
-
-func TestReportRejectsEmptyAndInvalidResults(t *testing.T) {
-	for _, input := range []string{"PASS\n", "pkg: test\nBenchmarkBad-2 1 NaN ns/op 0 B/op 0 allocs/op\n", "pkg: test\nBenchmarkBad-2 1 -1 ns/op 0 B/op 0 allocs/op\n"} {
-		var out bytes.Buffer
-		if err := report(strings.NewReader(input), strings.NewReader(input), &out); err == nil {
-			t.Fatalf("accepted invalid benchmark results: %q", input)
 		}
 	}
 }

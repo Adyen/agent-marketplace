@@ -20,10 +20,6 @@ type workspaceRoot struct {
 	isBundle bool
 }
 
-func LoadWorkspace(src fs.FS, opts LoadOptions) (*ingest.Bundle, error) {
-	return loadWorkspace(src, opts, ".windsurf")
-}
-
 func loadWorkspace(src fs.FS, opts LoadOptions, sourceBase string) (*ingest.Bundle, error) {
 	roots := make([]workspaceRoot, 0, 2)
 	if opts.User != nil {

@@ -563,11 +563,3 @@ func (p *Preview) ResourceChangeCount() int {
 	}
 	return count
 }
-
-func ReadPreviewSupportFile(root, rel string, keepBodies bool) (resourcediff.SupportFile, error) {
-	return readPreviewSupportFile(root, rel, keepBodies)
-}
-
-func PriorRegistries(doc lockfile.Document, url, ref string, bumps []pipeline.RefBump) []lockfile.GitRegistry {
-	return previewPriorRegistries(doc, url, ref, bumps)
-}

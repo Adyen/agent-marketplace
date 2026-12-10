@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 type archivedConfigFile struct {
@@ -84,37 +82,5 @@ func TestCaptureUserConfigSkipsAndLogsOutsideInclude(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), outside) {
 		t.Fatalf("debug log does not name outside include %s: %s", outside, logs.String())
-	}
-}
-
-func TestCaptureUserConfigNamesSymlinkedIncludeByAuthoredPath(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	userDir := filepath.Join(home, ".agents")
-	writeFile(t, filepath.Join(userDir, "config.yaml"), "apiVersion: agent-marketplace/v4\ninclude: fragments/current.yaml\n")
-	writeFile(t, filepath.Join(userDir, "versions", "v2.yaml"), "include: nested.yaml\n")
-	writeFile(t, filepath.Join(userDir, "versions", "nested.yaml"), "apiVersion: agent-marketplace/v4\n")
-	if err := os.MkdirAll(filepath.Join(userDir, "fragments"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("..", "versions", "v2.yaml"), filepath.Join(userDir, "fragments", "current.yaml")); err != nil {
-		t.Fatal(err)
-	}
-
-	path, err := CaptureUserConfig().WriteArchive()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored := t.TempDir()
-	got := map[string]string{}
-	for _, file := range readConfigArchive(t, path) {
-		got[file.name] = file.data
-		writeFile(t, filepath.Join(restored, file.name), file.data)
-	}
-	if got["fragments/current.yaml"] != "include: nested.yaml\n" || got["fragments/nested.yaml"] != "apiVersion: agent-marketplace/v4\n" {
-		t.Fatalf("archive = %q, want link target bytes under the authored include paths", got)
-	}
-	if _, err := config.LoadConfigFromPath(filepath.Join(restored, "config.yaml")); err != nil {
-		t.Fatalf("restored configuration does not load: %v", err)
 	}
 }

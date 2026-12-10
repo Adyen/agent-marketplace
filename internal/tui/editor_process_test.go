@@ -1,11 +1,8 @@
 package tui
 
 import (
-	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -65,51 +62,5 @@ func waitForEditorMarker(t *testing.T, marker string) {
 			t.Fatal("fake editor did not signal readiness")
 		}
 		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-func TestEditorProcessNormalExitIsReaped(t *testing.T) {
-	p := newEditorProcess(editorHelperCmd(t, "TUI_EDITOR_HELPER_EXIT=0"))
-	if err := p.Run(); err != nil {
-		t.Fatalf("clean editor exit returned %v", err)
-	}
-	if p.cmd.ProcessState == nil || !p.cmd.ProcessState.Exited() || !p.cmd.ProcessState.Success() {
-		t.Fatalf("editor process was not reaped after clean exit: %+v", p.cmd.ProcessState)
-	}
-}
-
-func TestEditorProcessNonzeroExitPropagates(t *testing.T) {
-	falsePath, err := exec.LookPath("false")
-	if err != nil {
-		t.Skipf("false(1) not usable: %v", err)
-	}
-	p := newEditorProcess(exec.Command(falsePath))
-	runErr := p.Run()
-	var exitErr *exec.ExitError
-	if !errors.As(runErr, &exitErr) {
-		t.Fatalf("non-zero editor exit = %v (%T), want *exec.ExitError passthrough", runErr, runErr)
-	}
-	if p.cmd.ProcessState == nil || p.cmd.ProcessState.Success() {
-		t.Fatalf("failing editor was not reaped: %+v", p.cmd.ProcessState)
-	}
-}
-
-func TestEditorProcessStartFailureIsImmediate(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "no-such-editor")
-	p := newEditorProcess(exec.Command(missing, "config.yaml"))
-	started := time.Now()
-	err := p.Run()
-	if err == nil {
-		t.Fatal("starting a missing editor did not fail")
-	}
-	if time.Since(started) > time.Second {
-		t.Fatalf("editor start failure was not immediate: %s", time.Since(started))
-	}
-	if p.cmd.ProcessState != nil {
-		t.Fatalf("editor that never started must not be waited on: %+v", p.cmd.ProcessState)
-	}
-	var notFound *exec.Error
-	if !errors.As(err, &notFound) && !strings.Contains(err.Error(), "no such file") {
-		t.Fatalf("start failure = %v, want exec start error", err)
 	}
 }

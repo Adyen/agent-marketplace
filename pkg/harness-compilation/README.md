@@ -278,7 +278,7 @@ These `Option` values are passed to `Compile`, `CompileBundle`, or `Convert`:
 
 - `WithScope(scope)`: selects project or user scope for targets whose layout depends on it
 - `WithPluginRoot(path)`: sets the literal plugin root used by targets that expand `${CLAUDE_PLUGIN_ROOT}` at compile time
-- `WithModelOverride(map)` and `WithToolOverride(map)`: override entries in the model and tool mapping tables
+- `WithModelOverride(map)`: overrides entries in the model mapping table
 
 ### Golden-file testing
 

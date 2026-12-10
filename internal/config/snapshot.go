@@ -36,14 +36,6 @@ func NewConfigFileCommit(data []byte) ConfigFileCommit {
 	return ConfigFileCommit{Bytes: bytes.Clone(data), Generation: "sha256:" + hex.EncodeToString(sum[:])}
 }
 
-func newConfigFileCommit(data []byte) ConfigFileCommit {
-	return NewConfigFileCommit(data)
-}
-
-func (c ConfigFileCommit) matches(data []byte) bool {
-	return c.Generation == newConfigFileCommit(data).Generation && bytes.Equal(c.Bytes, data)
-}
-
 // SnapshotConfigFile snapshots path when it is absent or a regular file. An
 // existing symlink is allowed only when it resolves to a regular file. Other
 // file types are rejected before a caller can mutate the config.
@@ -82,103 +74,4 @@ func SnapshotConfigFile(path string) (*FileSnapshot, error) {
 	snapshot.mode = info.Mode().Perm()
 	snapshot.data = data
 	return snapshot, nil
-}
-
-// Restore restores the exact bytes and permissions captured by SnapshotConfigFile.
-// It fails closed if the path was changed to a symlink or another file type
-// since the snapshot, rather than replacing an unrelated user file.
-func (s *FileSnapshot) Restore() error {
-	if s == nil {
-		return nil
-	}
-	return s.restore()
-}
-
-// RestoreIfCurrent performs a compare-and-swap rollback. It refuses to restore
-// when another writer changed the committed bytes, preserving that writer's
-// update instead of overwriting it.
-func (s *FileSnapshot) RestoreIfCurrent(commit ConfigFileCommit) error {
-	if s == nil {
-		return nil
-	}
-	return withConfigPathLock(s.path, func() error {
-		current, err := os.ReadFile(s.path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return fmt.Errorf("config rollback conflict: config %q disappeared", s.path)
-			}
-			return fmt.Errorf("read config %q during rollback: %w", s.path, err)
-		}
-		if !commit.matches(current) {
-			return fmt.Errorf("config rollback conflict: config %q changed after Marketplace install; refusing to overwrite concurrent writer", s.path)
-		}
-		return s.restore()
-	})
-}
-
-func (s *FileSnapshot) restore() error {
-	if !s.existed {
-		info, err := os.Lstat(s.path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return fmt.Errorf("stat new config %q during rollback: %w", s.path, err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("refusing to remove changed config %q during rollback", s.path)
-		}
-		if err := os.Remove(s.path); err != nil {
-			return fmt.Errorf("remove new config %q during rollback: %w", s.path, err)
-		}
-		return nil
-	}
-
-	currentTarget, err := filepath.EvalSymlinks(s.path)
-	if err != nil {
-		return fmt.Errorf("resolve config %q during rollback: %w", s.path, err)
-	}
-	currentTarget, err = filepath.Abs(currentTarget)
-	if err != nil {
-		return fmt.Errorf("resolve config target %q during rollback: %w", s.path, err)
-	}
-	if filepath.Clean(currentTarget) != filepath.Clean(s.target) {
-		return fmt.Errorf("refusing to replace changed config target %q during rollback", s.path)
-	}
-	info, err := os.Lstat(s.target)
-	if err != nil {
-		return fmt.Errorf("stat config target %q during rollback: %w", s.target, err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("refusing to replace non-regular config target %q during rollback", s.target)
-	}
-	if err := writeSnapshotFile(s.target, s.data, s.mode); err != nil {
-		return fmt.Errorf("restore config %q: %w", s.path, err)
-	}
-	return nil
-}
-
-func writeSnapshotFile(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-rollback-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
 }

@@ -8,7 +8,6 @@ import (
 	"math"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
@@ -43,14 +42,6 @@ type geminiIngester struct{}
 
 func init() {
 	ingest.Register(&geminiIngester{})
-}
-
-func Detect(src fs.FS) bool {
-	return (&geminiIngester{}).Detect(src)
-}
-
-func LoadBundle(src fs.FS) (*ingest.Bundle, error) {
-	return (&geminiIngester{}).LoadBundle(src)
 }
 
 func (g *geminiIngester) Source() ingest.Harness {
@@ -1131,117 +1122,17 @@ func strictStringMap(value any) (map[string]string, error) {
 	return result, nil
 }
 
-func skillPermissions(value any) (ir.Permissions, error) {
-	values, ok := value.(map[string]any)
-	if !ok {
-		return ir.Permissions{}, fmt.Errorf("value must be an object")
-	}
-	result := ir.Permissions{}
-	for key, raw := range values {
-		if key != "allow" && key != "ask" && key != "deny" {
-			if result.Extra == nil {
-				result.Extra = make(map[string]any)
-			}
-			result.Extra[key] = raw
-			continue
-		}
-		list, err := toStringSlice(raw)
-		if err != nil {
-			return ir.Permissions{}, fmt.Errorf("%s: %w", key, err)
-		}
-		switch key {
-		case "allow":
-			result.Allow = list
-		case "ask":
-			result.Ask = list
-		case "deny":
-			result.Deny = list
-		}
-	}
-	return result, nil
-}
-
-func toIntPtr(value any) (*int, error) {
-	if value == nil {
-		return nil, nil
-	}
-	var n int64
-	switch v := value.(type) {
-	case int:
-		return &v, nil
-	case int64:
-		n = v
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, fmt.Errorf("value must be a finite integer")
-		}
-		if v < float64(math.MinInt) || v >= -float64(math.MinInt) {
-			return nil, fmt.Errorf("integer out of range")
-		}
-		if v != math.Trunc(v) {
-			return nil, fmt.Errorf("value must be an integer")
-		}
-		n = int64(v)
-	case string:
-		parsed, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("value must be an integer")
-		}
-		n = parsed
-	default:
-		return nil, fmt.Errorf("value has unsupported type %T", value)
-	}
-	if n < math.MinInt || n > math.MaxInt {
-		return nil, fmt.Errorf("integer out of range")
-	}
-	return intPtr(int(n)), nil
-}
-
-func intPtr(v int) *int { return &v }
-
-func toStringSlice(value any) ([]string, error) {
-	switch typed := value.(type) {
-	case string:
-		return []string{typed}, nil
-	case []string:
-		return append([]string(nil), typed...), nil
-	case []any:
-		result := make([]string, len(typed))
-		for i, item := range typed {
-			s, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("list item %d has unsupported type %T", i, item)
-			}
-			result[i] = s
-		}
-		return result, nil
-	case nil:
-		return nil, fmt.Errorf("value must be a string list, not null")
-	default:
-		return nil, fmt.Errorf("value has unsupported type %T", value)
-	}
-}
+func skillPermissions(value any) (ir.Permissions, error) { return yamlfm.SkillPermissions(value) }
+func toIntPtr(value any) (*int, error)                   { return yamlfm.ToIntPtr(value) }
+func intPtr(v int) *int                                  { return &v }
+func toStringSlice(value any) ([]string, error)          { return yamlfm.ToStringSlice(value) }
 
 func extraFields(fm map[string]any, known []string) map[string]any {
-	if len(fm) == 0 {
-		return nil
-	}
-	knownSet := make(map[string]struct{}, len(known))
+	knownSet := make(map[string]bool, len(known))
 	for _, key := range known {
-		knownSet[key] = struct{}{}
+		knownSet[key] = true
 	}
-
-	extra := make(map[string]any)
-	for key, value := range fm {
-		if _, ok := knownSet[key]; ok {
-			continue
-		}
-		extra[key] = value
-	}
-	if len(extra) == 0 {
-		return nil
-	}
-	return extra
+	return yamlfm.ExtraFields(fm, knownSet)
 }
 
 func normalizeEnvTokens(value string) string {

@@ -186,18 +186,6 @@ func WithFaultHook(hook FaultHook) Option {
 	return func(o *options) { o.fault = hook }
 }
 
-// WithFsyncDir replaces directory syncing for tests that need to exercise a
-// failure after an on-disk rename. The default remains fsyncDir, so callers
-// cannot weaken the transaction's durability unless they explicitly opt into
-// this test seam.
-func WithFsyncDir(syncDir func(string) error) Option {
-	return func(o *options) {
-		if syncDir != nil {
-			o.syncDir = syncDir
-		}
-	}
-}
-
 type journal struct {
 	Version    int                `json:"version"`
 	ID         string             `json:"id"`

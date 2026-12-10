@@ -117,3 +117,16 @@ func TestUpdatePreviewFlagsAgainstMarketplacePins(t *testing.T) {
 	}
 	consumer.MustRunAM("sync", "--check")
 }
+
+func publishRegistryFiles(t *testing.T, env *Env, url string, files map[string]string) {
+	t.Helper()
+	clone := t.TempDir()
+	env.AssertExitCode(env.Exec("git", "clone", url, clone), 0)
+	for path, content := range files {
+		env.WriteFile(clone+"/"+path, content)
+	}
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=E2E Test", "-c", "user.email=e2e@test.local", "commit", "-m", "publish revised fixture"}, {"push", "origin", "main"}} {
+		cmd := append([]string{"git", "-C", clone}, args...)
+		env.AssertExitCode(env.Exec(cmd...), 0)
+	}
+}

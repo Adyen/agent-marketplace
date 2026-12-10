@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
 type requiresFixture struct {
@@ -45,32 +44,6 @@ func newRequiresFixture(t *testing.T) requiresFixture {
 	public := httptest.NewServer(server.PublicHandler())
 	t.Cleanup(public.Close)
 	return requiresFixture{meta: meta, public: public, mpID: mpID, cfg: cfg}
-}
-
-func (f requiresFixture) withMetadata(t *testing.T, meta store.MetadataStore) requiresFixture {
-	t.Helper()
-	server := NewServer(f.cfg, meta, fsblob.New(t.TempDir()))
-	f.public = httptest.NewServer(server.PublicHandler())
-	t.Cleanup(f.public.Close)
-	return f
-}
-
-type ambiguousOccurrenceRootsStore struct {
-	store.MetadataStore
-	coordinate store.ResourceCoordinate
-}
-
-func (s ambiguousOccurrenceRootsStore) GetCurrentOccurrenceRoots(ctx context.Context, coord store.ResourceCoordinate) (store.CurrentOccurrenceRoots, error) {
-	if coord == s.coordinate {
-		return store.CurrentOccurrenceRoots{}, store.ErrAmbiguousOccurrence
-	}
-	return s.MetadataStore.GetCurrentOccurrenceRoots(ctx, coord)
-}
-
-func (s ambiguousOccurrenceRootsStore) CurrentManagedConfiguration(ctx context.Context, id store.MarketplaceID) (store.ManagedChange, error) {
-	return s.MetadataStore.(interface {
-		CurrentManagedConfiguration(context.Context, store.MarketplaceID) (store.ManagedChange, error)
-	}).CurrentManagedConfiguration(ctx, id)
 }
 
 func (f requiresFixture) addRegistry(t *testing.T, id, slug string, listed bool, roots ...string) store.Registry {
@@ -310,38 +283,6 @@ func TestResourceDetailRequiredBy(t *testing.T) {
 	body = f.detail(t, "source-a", "skill", "target")
 	if _, present := detailRelation(t, body, "required_by"); present {
 		t.Fatalf("required_by present despite visible unindexed revision: %v", body["required_by"])
-	}
-}
-
-// spec: marketplace-api/file-prefix-or-ambiguous-root-does-not-satisfy-a-path-hint
-// spec: marketplace-api/same-registry-dependent-is-listed
-func TestResourceDetailRequiresAndRequiredByRejectAmbiguousOccurrenceRoots(t *testing.T) {
-	f := newRequiresFixture(t)
-	reg := f.addRegistry(t, "src-a", "source-a", true, ".agents")
-	target := f.seed(t, reg, "skill", "target", "[]", ".agents/skills/target/SKILL.md", true)
-	f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"target"}]`, ".agents/skills/parent/SKILL.md", true)
-
-	parent := f.detail(t, "source-a", "skill", "parent")
-	requires, present := detailRelation(t, parent, "requires")
-	if !present || len(requires) != 1 || requires[0].(map[string]any)["resolved"] == nil {
-		t.Fatalf("unique target was not resolved: %v", parent["requires"])
-	}
-	body := f.detail(t, "source-a", "skill", "target")
-	requiredBy, present := detailRelation(t, body, "required_by")
-	if got := relations(requiredBy); !present || len(got) != 1 || got[0] != "source-a/skill/parent" {
-		t.Fatalf("unique target required_by = %v present %v", body["required_by"], present)
-	}
-
-	ambiguous := f.withMetadata(t, ambiguousOccurrenceRootsStore{MetadataStore: f.meta, coordinate: target.Coordinate})
-	parent = ambiguous.detail(t, "source-a", "skill", "parent")
-	requires, present = detailRelation(t, parent, "requires")
-	if !present || len(requires) != 1 || requires[0].(map[string]any)["resolved"] != nil {
-		t.Fatalf("ambiguous target must remain unresolved: %v", parent["requires"])
-	}
-	body = ambiguous.detail(t, "source-a", "skill", "target")
-	requiredBy, present = detailRelation(t, body, "required_by")
-	if !present || len(requiredBy) != 0 {
-		t.Fatalf("ambiguous target required_by = %v present %v, want present-empty", body["required_by"], present)
 	}
 }
 

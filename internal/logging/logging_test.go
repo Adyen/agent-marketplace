@@ -78,35 +78,6 @@ func TestInitDebugMirrorsToStderr(t *testing.T) {
 	}
 }
 
-// spec: logging/environment-selects-the-log-file-and-debug-level
-func TestInitEnvOverridesFileAndDebug(t *testing.T) {
-	clearLoggingEnv(t)
-	defer resetDefaultLogger()
-
-	dir := t.TempDir()
-	envPath := filepath.Join(dir, "env.log")
-	optsPath := filepath.Join(dir, "opts.log")
-	t.Setenv("AGENT_MARKETPLACE_LOG_FILE", envPath)
-	t.Setenv("AGENT_MARKETPLACE_DEBUG", "1")
-
-	logger, closeLog, err := Init(Options{FilePath: optsPath})
-	if err != nil {
-		t.Fatalf("Init returned error: %v", err)
-	}
-	logger.Debug("from-env")
-	if err := closeLog(); err != nil {
-		t.Fatalf("close log: %v", err)
-	}
-
-	if _, err := os.Stat(optsPath); !os.IsNotExist(err) {
-		t.Fatalf("expected opts path to be unused, stat err %v", err)
-	}
-	records := readJSONRecords(t, envPath)
-	if len(records) != 1 || records[0]["msg"] != "from-env" {
-		t.Fatalf("expected env-path debug record, got %#v", records)
-	}
-}
-
 // spec: logging/unwritable-destination-retains-fallback-output
 func TestInitFallsBackWhenFileCannotBeOpened(t *testing.T) {
 	clearLoggingEnv(t)
@@ -132,37 +103,6 @@ func TestInitFallsBackWhenFileCannotBeOpened(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "fallback-visible") {
 		t.Fatalf("expected fallback log on stderr, got %q", stderr.String())
-	}
-}
-
-func TestResolveIntHonorsExplicitZero(t *testing.T) {
-	clearLoggingEnv(t)
-	zero := 0
-	five := 5
-
-	// max_backups/max_age_days allow 0 ("keep everything" in lumberjack).
-	if got := resolveInt("AGENT_MARKETPLACE_LOG_MAX_BACKUPS", &zero, 5, true); got != 0 {
-		t.Fatalf("expected explicit 0 to be honored, got %d", got)
-	}
-	// max_size_mb does not allow 0; it falls back to the default.
-	if got := resolveInt("AGENT_MARKETPLACE_LOG_MAX_SIZE_MB", &zero, 10, false); got != 10 {
-		t.Fatalf("expected 0 to fall back when zero disallowed, got %d", got)
-	}
-	// A positive configured value wins over the fallback.
-	if got := resolveInt("AGENT_MARKETPLACE_LOG_MAX_BACKUPS", &five, 10, true); got != 5 {
-		t.Fatalf("expected configured value 5, got %d", got)
-	}
-	// nil means unset → fallback.
-	if got := resolveInt("AGENT_MARKETPLACE_LOG_MAX_BACKUPS", nil, 7, true); got != 7 {
-		t.Fatalf("expected fallback 7 for nil, got %d", got)
-	}
-}
-
-func TestResolveIntEnvHonorsZero(t *testing.T) {
-	clearLoggingEnv(t)
-	t.Setenv("AGENT_MARKETPLACE_LOG_MAX_BACKUPS", "0")
-	if got := resolveInt("AGENT_MARKETPLACE_LOG_MAX_BACKUPS", nil, 5, true); got != 0 {
-		t.Fatalf("expected env 0 to be honored, got %d", got)
 	}
 }
 

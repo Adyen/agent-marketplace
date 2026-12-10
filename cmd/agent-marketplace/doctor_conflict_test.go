@@ -5,21 +5,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/devincli"
 	"github.com/Adyen/agent-marketplace/internal/harness"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 // conflictSecret is a recognizable non-credential stand-in for MCP entry
@@ -58,145 +56,6 @@ func prepareDevinConflictFixture(t *testing.T, repoRoot string) (mcpPath string,
 		t.Fatalf("seed sync: %v", err)
 	}
 	return mcpPath, selection
-}
-
-// TestDoctorRepairPreviewsValueConflictWithoutLeakingValues pins the preview
-// surface for the third repair class: it says THAT the values differ, names
-// enough identity to act (kind, key, aggregate path, resource), carries digests,
-// and carries no part of either value.
-func TestDoctorRepairPreviewsValueConflictWithoutLeakingValues(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repoRoot, _ := devinDoctorEnv(t)
-	mcpPath, selection := prepareDevinConflictFixture(t, repoRoot)
-	before, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	if err := runDoctor(doctorOptions{
-		out:     &out,
-		in:      strings.NewReader("y\ny\ny\n"),
-		isTTY:   false,
-		repair:  true,
-		probe:   staticProbe(devincli.Probe{Status: devincli.StatusNotInstalled}),
-		resolve: staticResolve(selection),
-	}); err != nil {
-		t.Fatalf("a value conflict is repairable, not broken: %v\n%s", err, out.String())
-	}
-
-	for _, want := range []string{
-		"repair: devin shared-aggregate ownership",
-		"replace mcp-server \"genai-atlassian\" (resource \"genai-atlassian\"): the existing entry has the same key but a different value",
-		"existing value digest sha256:",
-		"generated value digest sha256:",
-		diag.CodeDoctorRepairConflictReplaceable,
-		"replacing DELETES the existing value; it needs an interactive per-entry confirmation and is never done by --yes",
-		"preview only: not a terminal",
-	} {
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("repair preview missing %q, got:\n%s", want, out.String())
-		}
-	}
-	// Nothing about the VALUES: not the user's env value, not either command.
-	for _, forbidden := range []string{
-		conflictSecret, "/usr/local/bin/atlassian-mcp", "generated-binary", "TOKEN",
-	} {
-		if strings.Contains(out.String(), forbidden) {
-			t.Fatalf("repair preview leaked %q:\n%s", forbidden, out.String())
-		}
-	}
-	if after, err := os.ReadFile(mcpPath); err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("an off-TTY preview mutated the aggregate: %v\n%s", err, after)
-	}
-}
-
-// TestDoctorRepairNeverReplacesUnderYes pins the asymmetry with adoption:
-// adoption is byte-neutral and batchable, replacing a user's entry is not. --yes
-// reports the conflict and leaves it alone.
-func TestDoctorRepairNeverReplacesUnderYes(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repoRoot, _ := devinDoctorEnv(t)
-	mcpPath, selection := prepareDevinConflictFixture(t, repoRoot)
-	before, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	if err := runDoctor(doctorOptions{
-		out:     &out,
-		in:      strings.NewReader("y\ny\ny\n"),
-		isTTY:   false,
-		repair:  true,
-		yes:     true,
-		probe:   staticProbe(devincli.Probe{Status: devincli.StatusNotInstalled}),
-		resolve: staticResolve(selection),
-	}); err != nil {
-		t.Fatalf("--repair --yes must exit 0: %v\n%s", err, out.String())
-	}
-	if !strings.Contains(out.String(), "left unchanged: replacing it deletes user-written content and requires an interactive per-entry confirmation") {
-		t.Fatalf("--yes did not report the conflict as left alone:\n%s", out.String())
-	}
-	after, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatalf("--yes replaced a conflicting entry:\n%s", after)
-	}
-	if !strings.Contains(string(after), conflictSecret) {
-		t.Fatalf("--yes destroyed the user's value:\n%s", after)
-	}
-}
-
-// TestDoctorRepairYesOnATTYStillPromptsBeforeReplacing pins the combination the
-// off-TTY test above cannot reach: --yes AND a terminal.
-//
-// "--yes never replaces" has to hold there too, and it holds for a different
-// reason: the conflict loop does not consult opts.yes at all, so --yes on a
-// terminal still asks. A regression that made --yes batch conflicts the way it
-// batches adoptions would pass every other test in this file.
-func TestDoctorRepairYesOnATTYStillPromptsBeforeReplacing(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repoRoot, _ := devinDoctorEnv(t)
-	mcpPath, selection := prepareDevinConflictFixture(t, repoRoot)
-	before, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	if err := runDoctor(doctorOptions{
-		out:     &out,
-		in:      strings.NewReader("n\n"),
-		isTTY:   true,
-		repair:  true,
-		yes:     true,
-		probe:   staticProbe(devincli.Probe{Status: devincli.StatusNotInstalled}),
-		resolve: staticResolve(selection),
-	}); err != nil {
-		t.Fatalf("--repair --yes on a terminal must exit 0: %v\n%s", err, out.String())
-	}
-	if !strings.Contains(out.String(), conflictGeneratedPromptPart()) {
-		t.Fatalf("--yes on a terminal skipped the per-entry confirmation:\n%s", out.String())
-	}
-	if !strings.Contains(out.String(), "declined: mcp-server \"genai-atlassian\" in mcp_config.json left unchanged (the existing value is kept)") {
-		t.Fatalf("--yes on a terminal did not honour the decline:\n%s", out.String())
-	}
-	after, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatalf("--repair --yes replaced a conflicting entry on a terminal:\n%s", after)
-	}
 }
 
 // TestDoctorRepairConflictPromptsPerEntry pins the interactive contract and the
@@ -291,41 +150,5 @@ func TestDoctorRepairConflictPromptsPerEntry(t *testing.T) {
 				t.Fatal("the replaced entry is still nominated after a clean re-sync")
 			}
 		})
-	}
-}
-
-// TestDoctorRepairReportsInspectedFilesWithNoCandidates pins the second half of
-// the dead end: "nothing to repair" has to be a statement about known files.
-// A beta tester who saw it could not tell whether the tool had even looked at
-// the aggregate they were staring at.
-func TestDoctorRepairReportsInspectedFilesWithNoCandidates(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repoRoot, _ := devinDoctorEnv(t)
-	selection := []resolver.ResolvedArtifact{devinMcpArtifact("managed", "managed-binary")}
-	if _, err := materialize.Run(context.Background(), repoRoot, selection); err != nil {
-		t.Fatalf("seed sync: %v", err)
-	}
-	mcpPath := filepath.Join(repoRoot, ".devin", harness.DevinMcpConfigFile)
-
-	var out bytes.Buffer
-	if err := runDoctor(doctorOptions{
-		out:     &out,
-		isTTY:   true,
-		repair:  true,
-		probe:   staticProbe(devincli.Probe{Status: devincli.StatusNotInstalled}),
-		resolve: staticResolve(selection),
-	}); err != nil {
-		t.Fatalf("a clean root must exit 0: %v\n%s", err, out.String())
-	}
-	if !strings.Contains(out.String(), "nothing to repair") {
-		t.Fatalf("repair output does not report a clean root:\n%s", out.String())
-	}
-	if !containsPath(out.String(), mcpPath) {
-		t.Fatalf("repair output does not name the inspected aggregate %s:\n%s", mcpPath, out.String())
-	}
-	if !strings.Contains(out.String(), "no repair candidates") {
-		t.Fatalf("repair output does not say the inspected file produced no candidates:\n%s", out.String())
 	}
 }

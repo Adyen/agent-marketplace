@@ -7,17 +7,6 @@ import (
 	"time"
 )
 
-// fakeSecret and friends are recognizable non-credential stand-ins. Every leak
-// assertion in this package searches for these exact strings in state, journals,
-// and backup metadata.
-const (
-	fakeSecret  = "NOT-A-REAL-SECRET-c0ffee"
-	fakeCommand = "/usr/local/bin/leak-me --token=NOT-A-REAL-SECRET-c0ffee"
-	fakePrompt  = "You are a bot. The password is NOT-A-REAL-SECRET-c0ffee."
-	fakeMatcher = "Bash(rm -rf /NOT-A-REAL-SECRET-c0ffee)"
-	fakeHeader  = "Bearer NOT-A-REAL-SECRET-c0ffee"
-)
-
 // fixture is one isolated target root plus its isolated XDG state root.
 type fixture struct {
 	t          *testing.T
@@ -125,26 +114,4 @@ func mustApply(t *testing.T, st *Store, m Mutation) Result {
 		t.Fatalf("Apply: %v", err)
 	}
 	return res
-}
-
-func fileExists(t *testing.T, path string) bool {
-	t.Helper()
-	_, err := os.Lstat(path)
-	if err == nil {
-		return true
-	}
-	if os.IsNotExist(err) {
-		return false
-	}
-	t.Fatal(err)
-	return false
-}
-
-func writeFile(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0o644)
-}
-
-func readFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	return string(data), err
 }

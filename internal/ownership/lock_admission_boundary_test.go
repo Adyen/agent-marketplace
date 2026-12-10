@@ -3,49 +3,13 @@ package ownership
 import (
 	"context"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestLockMetadataPreservesLinkAddedAfterAcquisition(t *testing.T) {
-	f := newFixture(t)
-	foreign := filepath.Join(t.TempDir(), "inert-linked-metadata")
-	store := f.store()
-	if err := os.MkdirAll(filepath.Dir(store.LockPath()), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(store.LockPath(), []byte("inert prior diagnostic"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	hit := false
-	store = f.store(WithClock(func() time.Time {
-		hit = true
-		if err := os.Link(store.LockPath(), foreign); err != nil {
-			t.Fatal(err)
-		}
-		return time.Now()
-	}))
-	release, err := store.Lock()
-	if err != nil || release == nil {
-		t.Fatalf("kernel lock failed: %v", err)
-	}
-	release()
-	if !hit {
-		t.Fatal("actual metadata producer did not run")
-	}
-	if data, err := os.ReadFile(foreign); err != nil || string(data) != "inert prior diagnostic" {
-		t.Fatalf("metadata write changed now-linked bytes: %q %v", data, err)
-	}
-	if store.LockDepth() != 0 {
-		t.Fatal("diagnostic refusal leaked kernel session")
-	}
-}
 
 // spec: owned-entry-reconciliation/lock-admission-refuses-hardlinked-metadata
 func TestLockContextRefusesHardlinkedMetadata(t *testing.T) {

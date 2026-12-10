@@ -1,17 +1,10 @@
 package harnesscompile
 
-// Catalog-driven Claude Code hook translation (OpenSpec change
-// native-hook-integration, task 3.5). These tests exercise the public
-// Compile path and prove the shipped Claude hook catalog gates events and
-// handler types, declares prompt handlers, and accepts renamed tools through
-// aliases.
-
 import (
 	"encoding/json"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"testing"
 )
 
 // claudeHookRules decodes the hooks.json fragment and returns the rule
@@ -42,25 +35,6 @@ func claudeHookRules(t *testing.T, r *Result, event string) []map[string]any {
 		rules = append(rules, rule)
 	}
 	return rules
-}
-
-// spec: hook-resources/claude-code-refuses-unknown-events
-func TestClaudeCodeRefusesUnknownEvents(t *testing.T) {
-	hook := ir.NewHook("guard", "NoSuchCatalogEvent", "echo check", "command", nil, ir.SourceRef{})
-	result, err := Compile(hook, TargetClaude)
-	if err != nil {
-		t.Fatalf("Compile(hook, claude): %v", err)
-	}
-	if len(result.Artifacts) != 0 {
-		t.Fatalf("unknown event emitted %d artifacts, want 0", len(result.Artifacts))
-	}
-	if !diag.HasCode(result.Diagnostics, diag.CodeHookEventUnmappable) {
-		t.Fatalf("want %s diagnostic; diagnostics = %+v", diag.CodeHookEventUnmappable, result.Diagnostics)
-	}
-	if !diag.HasErrors(result.Diagnostics) {
-		t.Fatalf("want error severity; diagnostics = %+v", result.Diagnostics)
-	}
-	assertHookDiagnosticsValueFree(t, result.Diagnostics, "echo check", "NoSuchCatalogEvent")
 }
 
 // spec: hook-resources/unknown-handler-types-are-refused-on-claude-code

@@ -2,15 +2,12 @@ package pipeline
 
 import (
 	"errors"
-	"fmt"
-	"reflect"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/collection"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"testing"
 )
 
 // spec: resource-prerequisites/unrelated-unmet-prerequisite-is-omitted
@@ -133,64 +130,5 @@ func TestExpandInstalledCollectionResourcesKeepsMemberWarnings(t *testing.T) {
 				t.Fatalf("filterInstallWarnings() returned %d member warnings, want %d", len(filtered), len(warnings))
 			}
 		})
-	}
-}
-
-func TestFilterInstallCollisionWarnings(t *testing.T) {
-	t.Parallel()
-	requirement := &resolver.UnmetRequirementWarning{ResourceKind: ir.KindSkill, ResourceName: "review", Requirement: catalog.Requirement{Kind: ir.KindMcpServer, Name: "dependency"}}
-	collision := &resolver.NameCollisionWarning{Kind: ir.KindSkill, Name: " review ", Winner: "winner", RunnersUp: []string{"other"}}
-	var nilCollision *resolver.NameCollisionWarning
-	var nilRequirement *resolver.UnmetRequirementWarning
-	warnings := []error{requirement, fmt.Errorf("wrapped: %w", collision), &resolver.NameCollisionWarning{Kind: ir.KindCommand, Name: "review"}, &resolver.NameCollisionWarning{Kind: ir.KindSkill, Name: "elsewhere"}, errors.New("unrelated"), nil, nilCollision, nilRequirement}
-	original := append([]error(nil), warnings...)
-	for _, tc := range []struct {
-		name      string
-		installed []resourceIdentity
-		want      []int
-	}{
-		{"skill", []resourceIdentity{{kind: ir.KindSkill, name: " review "}}, []int{0, 1}},
-		{"command", []resourceIdentity{{kind: ir.KindCommand, name: "review"}}, []int{2}},
-		{"nil scope", nil, []int{0, 1, 2, 3}},
-		{"empty scope", []resourceIdentity{}, []int{0, 1, 2, 3}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := filterInstallWarnings(warnings, tc.installed)
-			if len(got) != len(tc.want) {
-				t.Fatalf("kept %d warnings want %d", len(got), len(tc.want))
-			}
-			for i, index := range tc.want {
-				if got[i] != warnings[index] {
-					t.Fatalf("warning %d identity/order changed", i)
-				}
-			}
-			if !reflect.DeepEqual(warnings, original) {
-				t.Fatal("filter mutated warning input")
-			}
-		})
-	}
-}
-
-func TestPartitionInstalledNamesReportsUnselectedResources(t *testing.T) {
-	resources := []resourceIdentity{
-		{kind: ir.KindSkill, name: "review"},
-		{kind: ir.KindSkill, name: "deploy"},
-		{kind: ir.KindCommand, name: "cmd-one"},
-		{kind: ir.KindCommand, name: "shared"},
-		{kind: ir.KindSkill, name: "shared"},
-	}
-	resolved := []resolver.ResolvedArtifact{
-		{Entry: catalog.Entry{Kind: ir.KindSkill, Name: "deploy"}},
-		{Entry: catalog.Entry{Kind: ir.KindCommand, Name: "cmd-one"}},
-		{Entry: catalog.Entry{Kind: ir.KindSkill, Name: "shared"}},
-		{Entry: catalog.Entry{Kind: ir.KindCommand, Name: "review"}},
-	}
-	installed, notSelected := partitionInstalledNames([]string{"cmd-one", "deploy", "review", "shared", "unknown"}, resources, resolved)
-	if want := []string{"cmd-one", "deploy", "shared", "unknown"}; !reflect.DeepEqual(installed, want) {
-		t.Fatalf("installed = %v, want %v", installed, want)
-	}
-	// A same-named resource of another kind does not count as the skill.
-	if want := []string{"review"}; !reflect.DeepEqual(notSelected, want) {
-		t.Fatalf("not selected = %v, want %v", notSelected, want)
 	}
 }

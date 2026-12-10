@@ -476,37 +476,6 @@ func catalogPathWithin(root, candidate string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// subPathRel reports whether path starts with prefix as a component-wise
-// prefix. Both are slash-separated relative paths. A path like
-// "go/go-conventions/SKILL.md" has prefix "go" as a component prefix.
-func subPathRel(path, prefix string) bool {
-	if prefix == "" {
-		return true
-	}
-	if !strings.HasPrefix(path, prefix) {
-		return false
-	}
-	if len(path) == len(prefix) {
-		return true
-	}
-	return path[len(prefix)] == '/'
-}
-
-// scanForSubBundles walks downward from dir, looking for subdirectories that
-// contain standard bundle roots (skills/, commands/, agents/, hooks/, mcp.json,
-// or any HCC Autodetect markers). Candidates are loaded once and retained only
-// when they yield resources, warning/error diagnostics, or a load error.
-// Retained candidates own their children; empty candidates are traversed.
-// Results retain the load outcome and are sorted deterministically by path.
-func scanForSubBundles(dir, sourceHarness string, options ...IngestOptions) []subBundle {
-	source, err := fsboundary.OpenSourceFS(dir)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = source.Close() }()
-	return scanSourceSubBundles(source, dir, sourceHarness, options...)
-}
-
 func scanSourceSubBundles(source *fsboundary.SourceFS, dir, sourceHarness string, options ...IngestOptions) []subBundle {
 	var bundles []subBundle
 	var opts IngestOptions
@@ -608,15 +577,6 @@ func rootResourceExample(root string, entries []Entry, bundles []subBundle) stri
 		return fmt.Sprintf("%s %q", entry.Kind, entry.Name)
 	}
 	return "unavailable; inspect the registry entry path"
-}
-
-func loadSubBundle(path, sourceHarness string, options ...IngestOptions) subBundle {
-	var opts IngestOptions
-	if len(options) > 0 {
-		opts = options[0]
-	}
-	cat, err := LoadWithOptions(path, sourceHarness, opts)
-	return subBundle{path: path, catalog: cat, err: err}
 }
 
 func (b subBundle) coveredBy(entries []Entry, dir string) bool {
@@ -749,36 +709,6 @@ var bundleLayoutDirs = map[string]struct{}{
 func hasRootSkill(src fs.FS) bool {
 	info, err := fs.Stat(src, "SKILL.md")
 	return err == nil && !info.IsDir()
-}
-
-// hasBundleRoot reports whether dir contains any standard root directory or file
-// that marks it as a harness bundle. Uses HCC's AutodetectStrict to cover all
-// harness-specific markers (plugin manifests, workspace directories, and bare
-// plugin form with skills/commands/agents/hooks/mcp.json). AutodetectStrict
-// excludes the bare-skills-directory form to prevent individual skill dirs
-// from being treated as sub-bundles, but we re-enable the multi-skill subdir
-// case (dir/*/SKILL.md) so container directories with multiple skills are
-// still recognized.
-func hasBundleRoot(dir string) (bool, error) {
-	srcFS, err := fsboundary.OpenSourceFS(dir)
-	if err != nil {
-		if errors.Is(err, fsboundary.ErrUnsafePath) || errors.Is(err, fsboundary.ErrUnsafeFile) {
-			return false, fmt.Errorf("catalog source refused: %w", err)
-		}
-		// Only a vanished candidate is "no bundle here"; an unreadable one
-		// is a failed candidate that discovery must report.
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
-		}
-		return false, fmt.Errorf("probe sub-bundle %s: %w", dir, err)
-	}
-	defer func() { _ = srcFS.Close() }()
-	matched := hasBundleRootFS(srcFS)
-	// Marker probes that the captured source refused are not absent markers.
-	if refusal := srcFS.Refusal(); refusal != nil {
-		return false, fmt.Errorf("catalog source refused: %w", refusal)
-	}
-	return matched, nil
 }
 
 func hasBundleRootFS(srcFS fs.FS) bool {

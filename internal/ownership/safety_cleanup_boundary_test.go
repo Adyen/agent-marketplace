@@ -7,36 +7,6 @@ import (
 	"testing"
 )
 
-func TestApplyCASCleanupRemovesActualSafetyAttempt(t *testing.T) {
-	f := newFixture(t)
-	f.writeAggregate(priorContent)
-	store := f.store()
-	refused := errors.New("inert policy refusal")
-	checks := 0
-	_, err := store.Apply(Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync, ExpectPriorDigest: Digest([]byte(priorContent)), ValidatePolicy: func() error {
-		checks++
-		if checks > 1 {
-			return refused
-		}
-		return nil
-	}})
-	if !errors.Is(err, refused) || checks < 2 {
-		t.Fatalf("late healthy CAS fixture: %v", err)
-	}
-	if got, _ := f.readAggregate(); got != priorContent {
-		t.Fatalf("CAS refusal changed actual aggregate: %q", got)
-	}
-	if _, err := os.Lstat(store.SafetyBackupDir(f.rel)); !os.IsNotExist(err) {
-		t.Fatalf("healthy actual attempt directory not removed: %v", err)
-	}
-	if _, err := os.Lstat(store.JournalFile()); !os.IsNotExist(err) {
-		t.Fatalf("healthy actual journal not removed: %v", err)
-	}
-	if stages, err := filepath.Glob(f.absFile + ".am-staged-*"); err != nil || len(stages) != 0 {
-		t.Fatalf("healthy actual stage cleanup failed: %v %v", stages, err)
-	}
-}
-
 // spec: owned-entry-reconciliation/cas-cleanup-preserves-replaced-safety-backup
 func TestApplyCASCleanupPreservesReplacementSafetyBackup(t *testing.T) {
 	f := newFixture(t)

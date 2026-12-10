@@ -64,17 +64,11 @@ const (
 // TargetDefinition is the shared metadata declaration for a target.
 type TargetDefinition = targetmeta.Definition
 
-// TargetDefinitions returns the declared targets in stable display order.
-func TargetDefinitions() []TargetDefinition { return targetmeta.Definitions() }
-
 // TargetNames returns the declared target names in stable display order.
 func TargetNames() []string { return targetmeta.Names() }
 
 // Targets returns the declared target identifiers in stable display order.
 func Targets() []Target { return targetmeta.Targets() }
-
-// IsValidTarget reports whether name is a declared target.
-func IsValidTarget(name string) bool { return targetmeta.IsValid(name) }
 
 // ValidateTargetRegistrations checks the integration boundary between the
 // dependency-free target declarations and the explicit compiler/ingester
@@ -1842,9 +1836,6 @@ func compileOptions(cfg *config) []compile.Option {
 	if cfg.modelOverride != nil {
 		copts = append(copts, compile.WithModelOverride(cfg.modelOverride))
 	}
-	if cfg.toolOverride != nil {
-		copts = append(copts, compile.WithToolOverride(cfg.toolOverride))
-	}
 	if cfg.pluginRoot != "" {
 		copts = append(copts, compile.WithPluginRoot(cfg.pluginRoot))
 	}
@@ -1868,7 +1859,6 @@ type Option func(*config)
 
 type config struct {
 	modelOverride            map[string]string
-	toolOverride             map[string]string
 	pluginRoot               string
 	nativeHookGenerationRoot string
 	managedByField           string
@@ -1899,11 +1889,6 @@ func WithScope(scope Scope) Option {
 // WithModelOverride sets a source-to-target mapping override for model IDs.
 func WithModelOverride(m map[string]string) Option {
 	return func(c *config) { c.modelOverride = m }
-}
-
-// WithToolOverride sets a source-to-target mapping override for tool IDs.
-func WithToolOverride(m map[string]string) Option {
-	return func(c *config) { c.toolOverride = m }
 }
 
 // WithPluginRoot sets the literal plugin root used by targets that need

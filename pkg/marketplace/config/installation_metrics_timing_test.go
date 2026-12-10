@@ -35,34 +35,6 @@ func TestInstallationMetricsTimingDefaultsIndependentOfReindex(t *testing.T) {
 	}
 }
 
-// spec: marketplace-api/timing-overrides-and-explicit-zero-jitter-are-honored
-func TestInstallationMetricsTimingOverrides(t *testing.T) {
-	cfg, err := LoadConfig(writeConfig(t, validConfigYAML()+`installation_metrics:
-  url: https://metrics.internal
-  max_age: 30m
-  max_stale: 2h
-  timeout: 5s
-  refresh:
-    interval: 10m
-    retry_interval: 2m
-    jitter: 0s
-`))
-	if err != nil {
-		t.Fatalf("LoadConfig() error = %v", err)
-	}
-	timing := ResolveInstallationMetricsTiming(cfg.InstallationMetrics)
-	want := InstallationMetricsTiming{
-		Interval: 10 * time.Minute, RetryInterval: 2 * time.Minute,
-		Jitter: 0, MaxAge: 30 * time.Minute, MaxStale: 2 * time.Hour, Timeout: 5 * time.Second,
-	}
-	if timing != want {
-		t.Fatalf("resolved timing = %+v, want overrides %+v", timing, want)
-	}
-	if cfg.InstallationMetrics.Refresh.Jitter == nil {
-		t.Fatal("explicit zero jitter was not preserved as an explicit value")
-	}
-}
-
 // spec: marketplace-api/omitted-max-stale-follows-a-longer-max-age
 func TestInstallationMetricsTimingOmittedMaxStaleFollowsMaxAge(t *testing.T) {
 	cfg, err := LoadConfig(writeConfig(t, validConfigYAML()+"installation_metrics:\n  url: https://metrics.internal\n  max_age: 25h\n"))

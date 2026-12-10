@@ -7,40 +7,7 @@ import (
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
-	targetmeta "github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 )
-
-// BenchmarkValidateHarnessTargets measures the target validation performed on
-// every loaded config layer.
-func BenchmarkValidateHarnessTargets(b *testing.B) {
-	compilerNames := targetmeta.CompilerNames()
-	ingesterNames := targetmeta.IngesterNames()
-	if len(compilerNames) == 0 || len(ingesterNames) == 0 {
-		b.Fatal("target registry must declare compiler and ingester targets")
-	}
-
-	cfg := Config{
-		APIVersion: APIVersionV4,
-		Harnesses:  append([]string(nil), compilerNames...),
-		Registries: make([]RegistryEntry, 20),
-	}
-	for i := range cfg.Registries {
-		cfg.Registries[i] = RegistryEntry{
-			URL:           fmt.Sprintf("git@example.com:registry-%d.git", i),
-			Ref:           "main",
-			Harnesses:     append([]string(nil), compilerNames...),
-			SourceHarness: ingesterNames[i%len(ingesterNames)],
-		}
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if err := cfg.ValidateWithoutHarnesses(); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
 
 // BenchmarkMergeLayersLargeConfig measures the cost of merging many layers
 // each with many registry entries.
@@ -122,37 +89,6 @@ func BenchmarkLoadConfigFromPathLargeYAML(b *testing.B) {
 				if err != nil || cfg == nil || len(cfg.Registries) != c.entries {
 					b.Fatalf("load %d entries: config=%#v, err=%v", c.entries, cfg, err)
 				}
-			}
-		})
-	}
-}
-
-// BenchmarkValidateRegistryURLsLargePolicy measures the cost of validating
-// many registry URLs against a policy pattern set.
-func BenchmarkValidateRegistryURLsLargePolicy(b *testing.B) {
-	cases := []struct {
-		name    string
-		entries int
-	}{
-		{"50_entries", 50},
-		{"200_entries", 200},
-		{"1000_entries", 1000},
-	}
-
-	for _, c := range cases {
-		b.Run(c.name, func(b *testing.B) {
-			entries := make([]RegistryEntry, c.entries)
-			for e := 0; e < c.entries; e++ {
-				entries[e] = RegistryEntry{
-					URL: fmt.Sprintf("https://gitlab.example.com/team-%d/repo.git", e),
-					Ref: "main",
-				}
-			}
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				_ = ValidateRegistryURLs(entries, DefaultAllowedRegistries)
 			}
 		})
 	}

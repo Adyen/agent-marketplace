@@ -11,20 +11,36 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
+func joinClose(err *error, closer io.Closer) {
+	if closeErr := closer.Close(); closeErr != nil {
+		*err = errors.Join(*err, closeErr)
+	}
+}
+
+func verifyDirUnchanged(parent *fsboundary.Dir, reopen func() (*fsboundary.Dir, error), wrapConflict bool) error {
+	fresh, err := reopen()
+	if err != nil {
+		if wrapConflict {
+			return errors.Join(fsboundary.ErrGenerationConflict, err)
+		}
+		return err
+	}
+	unchanged := fresh.Identity().SameObject(parent.Identity())
+	if closeErr := fresh.Close(); closeErr != nil {
+		return closeErr
+	}
+	if !unchanged {
+		return fsboundary.ErrGenerationConflict
+	}
+	return nil
+}
+
 func publishRestoredFile(parent *fsboundary.Dir, name string, reader io.Reader, mode os.FileMode, validators ...func() error) (err error) {
 	file, err := fsboundary.CaptureDestination(parent, name, fsboundary.LinkPolicyRepository)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			if err != nil {
-				err = errors.Join(err, closeErr)
-			} else {
-				err = closeErr
-			}
-		}
-	}()
+	defer joinClose(&err, file)
 	if file.Link() != nil {
 		return fsboundary.ErrUnsafeFile
 	}
@@ -36,13 +52,7 @@ func publishRestoredFile(parent *fsboundary.Dir, name string, reader io.Reader, 
 	stagedClosed := false
 	defer func() {
 		if !stagedClosed {
-			if closeErr := staged.Close(); closeErr != nil {
-				if err != nil {
-					err = errors.Join(err, closeErr)
-				} else {
-					err = closeErr
-				}
-			}
+			joinClose(&err, staged)
 		}
 	}()
 	defer func() {
@@ -56,9 +66,7 @@ func publishRestoredFile(parent *fsboundary.Dir, name string, reader io.Reader, 
 				err = errors.Join(err, removeErr)
 			}
 		}
-		if closeErr := native.Close(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
+		joinClose(&err, native)
 	}()
 	created, err = staged.Stat()
 	if err != nil {
@@ -82,15 +90,7 @@ func publishRestoredFile(parent *fsboundary.Dir, name string, reader io.Reader, 
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := snapshot.Close(); closeErr != nil {
-			if err != nil {
-				err = errors.Join(err, closeErr)
-			} else {
-				err = closeErr
-			}
-		}
-	}()
+	defer joinClose(&err, snapshot)
 	if snapshot.Link() != nil || !snapshot.Identity().SameState(written) {
 		return fsboundary.ErrGenerationConflict
 	}
@@ -119,11 +119,7 @@ func publishRestoredFile(parent *fsboundary.Dir, name string, reader io.Reader, 
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := native.Close(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
-	}()
+	defer joinClose(&err, native)
 	for _, validate := range validators {
 		if err := validate(); err != nil {
 			return err
@@ -146,27 +142,11 @@ func publishRestoredFile(parent *fsboundary.Dir, name string, reader io.Reader, 
 			return err
 		}
 	}
-	fresh, err := file.StagingDir()
-	if err != nil {
+	if err := verifyDirUnchanged(parent, file.StagingDir, false); err != nil {
 		return err
 	}
-	unchanged := fresh.Identity().SameObject(parent.Identity())
-	if closeErr := fresh.Close(); closeErr != nil {
-		return closeErr
-	}
-	if !unchanged {
-		return fsboundary.ErrGenerationConflict
-	}
-	fresh, err = fsboundary.OpenDir(parent.Path())
-	if err != nil {
-		return errors.Join(fsboundary.ErrGenerationConflict, err)
-	}
-	unchanged = fresh.Identity().SameObject(parent.Identity())
-	if closeErr := fresh.Close(); closeErr != nil {
-		return closeErr
-	}
-	if !unchanged {
-		return fsboundary.ErrGenerationConflict
+	if err := verifyDirUnchanged(parent, func() (*fsboundary.Dir, error) { return fsboundary.OpenDir(parent.Path()) }, true); err != nil {
+		return err
 	}
 	if !file.Exists() {
 		if _, statErr := native.Lstat(name); !errors.Is(statErr, fs.ErrNotExist) {

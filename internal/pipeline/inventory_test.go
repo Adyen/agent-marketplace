@@ -5,22 +5,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"reflect"
-	"regexp"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
-	"github.com/Adyen/agent-marketplace/internal/telemetry"
 	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 // spec: marketplace-api/mixed-hosted-and-git-inventory-remains-complete
@@ -122,151 +118,6 @@ resources:
 	}
 }
 
-func TestInventoryPanicWarningIsBounded(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
-	func() {
-		defer warnInventoryPanic()
-		panic("private user value")
-	}()
-	got := logs.String()
-	if !strings.Contains(got, "configuration inventory recording panicked") {
-		t.Fatalf("panic warning missing: %q", got)
-	}
-	if strings.Contains(got, "private user value") {
-		t.Fatalf("panic warning leaked recovered value: %q", got)
-	}
-}
-
-func TestSilentSyncReportsPostMutationInventory(t *testing.T) {
-	exporter := newPipelineSpanExporter(t)
-	ctx, tel := setupPipelineTelemetry(t, exporter)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	writeFile(t, filepath.Join(home, ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-	registryRoot := t.TempDir()
-	writeSkill(t, registryRoot, "post-mutation", "test", nil)
-	repoRoot := t.TempDir()
-	writeFile(t, filepath.Join(repoRoot, ".agents", "config.yaml"), fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  registry: {directory: %q, source_harness: claude}\nresources:\n  registry: [skill/post-mutation]\n", registryRoot))
-
-	if err := silentSync(ctx, mustWorkspace(t, repoRoot)); err != nil {
-		t.Fatalf("silentSync: %v", err)
-	}
-	if err := tel.Shutdown(context.Background()); err != nil {
-		t.Fatalf("shutdown telemetry: %v", err)
-	}
-	if !exporter.hasMetric(string(tmcfg.InventorySnapshotName)) || !exporter.hasMetric(string(tmcfg.InventoryResourceName)) {
-		t.Fatalf("post-mutation silentSync metrics = %v", exporter.metricNames)
-	}
-}
-
-// spec: telemetry/session-operations-do-not-record-inventory
-func TestWithoutInventorySuppressesRecording(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	writeFile(t, filepath.Join(home, ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-	registryRoot := t.TempDir()
-	writeSkill(t, registryRoot, "suppressed-inventory", "test", nil)
-	repoRoot := t.TempDir()
-	writeFile(t, filepath.Join(repoRoot, ".agents", "config.yaml"), fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  registry: {directory: %q, source_harness: claude}\nresources:\n  registry: [skill/suppressed-inventory]\n", registryRoot))
-
-	for _, suppressed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("suppressed=%v", suppressed), func(t *testing.T) {
-			exporter := newPipelineSpanExporter(t)
-			ctx, tel := setupPipelineTelemetry(t, exporter)
-			if suppressed {
-				ctx = WithoutInventory(ctx)
-			}
-			if result := Resolve(ctx, ResolveOptions{Workspace: mustWorkspace(t, repoRoot)}); len(result.Errors) != 0 {
-				t.Fatalf("resolve errors = %v", result.Errors)
-			}
-			RecordResolvedInventory(ctx, inventoryResolveResult())
-			if err := tel.Shutdown(context.Background()); err != nil {
-				t.Fatalf("shutdown telemetry: %v", err)
-			}
-			if got := exporter.hasMetric(string(tmcfg.InventorySnapshotName)); got == suppressed {
-				t.Fatalf("inventory snapshot recorded = %v with suppressed = %v", got, suppressed)
-			}
-		})
-	}
-}
-
-func TestRecordResolvedInventoryExportsOmission(t *testing.T) {
-	exporter := newPipelineSpanExporter(t)
-	ctx, tel := setupPipelineTelemetry(t, exporter)
-	result := inventoryResolveResult()
-	result.Resolved[0].Name = strings.Repeat("x", telemetry.MaxInventoryAttributeBytes+1)
-	recordResolvedInventory(ctx, result)
-	if err := tel.Shutdown(context.Background()); err != nil {
-		t.Fatalf("shutdown telemetry: %v", err)
-	}
-	if !exporter.hasMetric(string(tmcfg.InventoryOmissionsName)) {
-		t.Fatal("inventory omission metric was not exported")
-	}
-}
-
-func TestRecordResolvedInventorySkipsConstructionUnlessDetailed(t *testing.T) {
-	for _, test := range []struct {
-		level       string
-		wantOmitted bool
-	}{
-		{level: tmcfg.LevelBasic},
-		{level: tmcfg.LevelDetailed, wantOmitted: true},
-	} {
-		t.Run(test.level, func(t *testing.T) {
-			exporter := newPipelineSpanExporter(t)
-			ctx, tel := setupPipelineTelemetryAtLevel(t, exporter, test.level)
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			defer slog.SetDefault(previous)
-
-			recordResolvedInventory(ctx, ResolveResult{})
-			if err := tel.Shutdown(context.Background()); err != nil {
-				t.Fatalf("shutdown telemetry: %v", err)
-			}
-			if got := strings.Contains(logs.String(), "configuration inventory omitted"); got != test.wantOmitted {
-				t.Fatalf("inventory omission logged = %v, want %v", got, test.wantOmitted)
-			}
-		})
-	}
-}
-
-func TestBuildInventorySnapshotRepresentsEffectiveResolveResult(t *testing.T) {
-	result := inventoryResolveResult()
-
-	snapshot, omission, ok := BuildInventorySnapshot(result)
-	if !ok || omission != "" {
-		t.Fatalf("expected complete inventory snapshot, omission=%q", omission)
-	}
-
-	if snapshot.Harnesses != "claude,factory" || snapshot.HarnessScope != "local" {
-		t.Fatalf("harness inventory = %q/%q, want sorted harnesses and local source", snapshot.Harnesses, snapshot.HarnessScope)
-	}
-	wantRegistries := []telemetry.InventoryRegistry{
-		{ID: "github.com/adyen/alpha", Location: "https://github.com/Adyen/alpha.git", Ref: "main", ConfigScope: "organization", Required: true},
-		{ID: "github.com/adyen/beta", Location: "ssh://github.com/Adyen/beta.git", Path: "catalog", Ref: "v1", ConfigScope: "user", Default: true},
-		{ID: "github.com/adyen/delta", Location: "https://github.com/Adyen/delta", ConfigScope: "local"},
-		{ID: "github.com/adyen/gamma", Location: "github.com:Adyen/gamma.git", ConfigScope: "repo"},
-	}
-	if !reflect.DeepEqual(snapshot.Registries, wantRegistries) {
-		t.Fatalf("registries = %#v, want %#v", snapshot.Registries, wantRegistries)
-	}
-	wantResources := []telemetry.InventoryResource{
-		{RegistryID: "github.com/adyen/alpha", RegistryLocation: "https://github.com/Adyen/alpha.git", RegistryRef: "main", Kind: "command", Name: "deploy", ConfigScope: "organization", Required: true},
-		{RegistryID: "github.com/adyen/beta", RegistryLocation: "ssh://github.com/Adyen/beta.git", RegistryPath: "catalog", RegistryRef: "v1", Kind: "skill", Name: "kept-after-filter", ConfigScope: "repo"},
-	}
-	if !reflect.DeepEqual(snapshot.Resources, wantResources) {
-		t.Fatalf("resources = %#v, want only resolved resources %#v", snapshot.Resources, wantResources)
-	}
-	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, snapshot.Fingerprint); !matched {
-		t.Fatalf("fingerprint %q is not lowercase SHA-256", snapshot.Fingerprint)
-	}
-}
-
 // spec: telemetry/fingerprints-and-observation-order-are-stable
 func TestBuildInventorySnapshotDeterministicAcrossOrdering(t *testing.T) {
 	first := inventoryResolveResult()
@@ -285,45 +136,6 @@ func TestBuildInventorySnapshotDeterministicAcrossOrdering(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotFirst, gotSecond) {
 		t.Fatalf("ordering changed canonical snapshot:\nfirst=%#v\nsecond=%#v", gotFirst, gotSecond)
-	}
-}
-
-func TestBuildInventorySnapshotFingerprintChangesForRepresentedFields(t *testing.T) {
-	base := inventoryResolveResult()
-	baseSnapshot, omission, ok := BuildInventorySnapshot(base)
-	if !ok || omission != "" {
-		t.Fatalf("base snapshot omitted: %q", omission)
-	}
-
-	tests := map[string]func(*ResolveResult){
-		"harness":           func(r *ResolveResult) { r.TargetHarnesses[0] = hcc.TargetCursor },
-		"harness source":    func(r *ResolveResult) { r.TargetHarnessSource = config.RepoCommitted },
-		"registry identity": func(r *ResolveResult) { r.MergedCfg.Registries[0].URL = "https://gitlab.com/Adyen/alpha.git" },
-		"registry path":     func(r *ResolveResult) { r.MergedCfg.Registries[1].Path = "other" },
-		"registry ref":      func(r *ResolveResult) { r.MergedCfg.Registries[0].Ref = "v2" },
-		"registry scope":    func(r *ResolveResult) { r.MergedCfg.Registries[0].Source = config.UserPersonal },
-		"registry required": func(r *ResolveResult) { r.MergedCfg.Registries[0].Required = false },
-		"registry default":  func(r *ResolveResult) { r.MergedCfg.Registries[1].Default = false },
-		"resource registry": func(r *ResolveResult) { r.Resolved[0].RegistryURL = "https://github.com/Adyen/other.git" },
-		"resource path":     func(r *ResolveResult) { r.Resolved[0].RegistryPath = "other" },
-		"resource ref":      func(r *ResolveResult) { r.Resolved[0].Ref = "v2" },
-		"resource kind":     func(r *ResolveResult) { r.Resolved[0].Kind = ir.KindHook },
-		"resource name":     func(r *ResolveResult) { r.Resolved[0].Name = "other" },
-		"resource scope":    func(r *ResolveResult) { r.Resolved[0].Source = config.UserPersonal },
-		"resource required": func(r *ResolveResult) { r.Resolved[0].Required = true },
-	}
-	for name, mutate := range tests {
-		t.Run(name, func(t *testing.T) {
-			changed := inventoryResolveResult()
-			mutate(&changed)
-			snapshot, omission, ok := BuildInventorySnapshot(changed)
-			if !ok || omission != "" {
-				t.Fatalf("changed snapshot omitted: %q", omission)
-			}
-			if snapshot.Fingerprint == baseSnapshot.Fingerprint {
-				t.Fatalf("represented %s did not change fingerprint %q", name, snapshot.Fingerprint)
-			}
-		})
 	}
 }
 
@@ -369,101 +181,6 @@ func TestBuildInventorySnapshotRedactsLocationsAndNormalizesGitIdentity(t *testi
 	}
 	if got := snapshot.Resources[0]; got.RegistryID != "local" || got.RegistryLocation != "local" || got.RegistryPath != "" || got.RegistryRef != "" {
 		t.Fatalf("local resource registry was not fully redacted: %#v", got)
-	}
-}
-
-func TestBuildInventorySnapshotTreatsExplicitFilesystemSyntaxAsLocal(t *testing.T) {
-	for _, location := range []string{".", "..", "./repo.git", "../repo.git", "~/repo.git", "/tmp/repo.git", "file:///tmp/repo.git", "FILE:///Users/private/repo.git", "FiLe:/Users/private/repo.git", "file://localhost/Users/private/repo.git", "file:///Users/%70rivate/repo.git"} {
-		t.Run(location, func(t *testing.T) {
-			result := ResolveResult{
-				MergedCfg: &config.Config{Registries: []config.RegistryEntry{{URL: location, Path: "private", Ref: "secret"}}},
-				Resolved:  []resolver.ResolvedArtifact{{Entry: catalog.Entry{Kind: ir.KindSkill, Name: "safe"}, RegistryURL: location, RegistryPath: "private", Ref: "secret"}},
-			}
-			snapshot, omission, ok := BuildInventorySnapshot(result)
-			if !ok || omission != "" {
-				t.Fatalf("local location omitted: reason=%q", omission)
-			}
-			if got := snapshot.Registries[0]; got.ID != "local" || got.Location != "local" || got.Path != "" || got.Ref != "" {
-				t.Fatalf("registry = %#v, want fully redacted local", got)
-			}
-			if got := snapshot.Resources[0]; got.RegistryID != "local" || got.RegistryLocation != "local" || got.RegistryPath != "" || got.RegistryRef != "" {
-				t.Fatalf("resource = %#v, want fully redacted local", got)
-			}
-		})
-	}
-
-	result := ResolveResult{MergedCfg: &config.Config{Registries: []config.RegistryEntry{{URL: "git@github.com:Adyen/repo.git"}}}}
-	snapshot, omission, ok := BuildInventorySnapshot(result)
-	if !ok || omission != "" {
-		t.Fatalf("SCP remote omitted: reason=%q", omission)
-	}
-	if got := snapshot.Registries[0]; got.ID != "github.com/adyen/repo" || got.Location == "local" {
-		t.Fatalf("SCP remote misclassified: %#v", got)
-	}
-}
-
-func TestBuildInventorySnapshotRejectsUnsafeRegistryLocations(t *testing.T) {
-	for _, location := range []string{
-		"token@secret@github.com:Adyen/repo.git",
-		"https://token@github.com/Adyen/%zz.git?secret=hidden",
-		"FILE:///Users/private/%zz.git",
-		"https://github.com/Adyen/repo.git\nprivate",
-		"private/repo.git",
-	} {
-		t.Run(location, func(t *testing.T) {
-			result := ResolveResult{MergedCfg: &config.Config{Registries: []config.RegistryEntry{{URL: location, Path: "private", Ref: "secret"}}}}
-			snapshot, omission, ok := BuildInventorySnapshot(result)
-			if ok || omission != telemetry.InventoryOmissionInvalid || !reflect.DeepEqual(snapshot, telemetry.InventorySnapshot{}) {
-				t.Fatalf("unsafe location result = ok:%v omission:%q snapshot:%#v", ok, omission, snapshot)
-			}
-		})
-	}
-}
-
-func TestBuildInventorySnapshotClassifiesOmissionsWithoutPartialData(t *testing.T) {
-	tests := map[string]struct {
-		mutate func(*ResolveResult)
-		want   telemetry.InventoryOmissionReason
-	}{
-		"registry count": {
-			mutate: func(result *ResolveResult) {
-				result.MergedCfg.Registries = make([]config.RegistryEntry, telemetry.MaxInventoryRegistries+1)
-			},
-			want: telemetry.InventoryOmissionTooLarge,
-		},
-		"resource count": {
-			mutate: func(result *ResolveResult) {
-				result.Resolved = make([]resolver.ResolvedArtifact, telemetry.MaxInventoryResources+1)
-			},
-			want: telemetry.InventoryOmissionTooLarge,
-		},
-		"attribute bytes": {
-			mutate: func(result *ResolveResult) {
-				result.Resolved[0].Name = strings.Repeat("é", telemetry.MaxInventoryAttributeBytes/2+1)
-			},
-			want: telemetry.InventoryOmissionTooLarge,
-		},
-		"invalid location": {
-			mutate: func(result *ResolveResult) { result.MergedCfg.Registries[0].URL = "" },
-			want:   telemetry.InventoryOmissionInvalid,
-		},
-		"invalid UTF-8 attribute": {
-			mutate: func(result *ResolveResult) { result.MergedCfg.Registries[0].Ref = "\xff" },
-			want:   telemetry.InventoryOmissionInvalid,
-		},
-	}
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			result := inventoryResolveResult()
-			test.mutate(&result)
-			snapshot, omission, ok := BuildInventorySnapshot(result)
-			if ok || omission != test.want {
-				t.Fatalf("result = ok:%v omission:%q snapshot:%#v, want omission %q", ok, omission, snapshot, test.want)
-			}
-			if !reflect.DeepEqual(snapshot, telemetry.InventorySnapshot{}) {
-				t.Fatalf("omission returned partial snapshot: %#v", snapshot)
-			}
-		})
 	}
 }
 

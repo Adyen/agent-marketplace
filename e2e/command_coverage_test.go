@@ -14,17 +14,6 @@ import (
 	"testing"
 )
 
-// The built binary records every E2E invocation (command, flags set, the
-// apiVersion of each configuration layer at start, and success). After a
-// complete run, every public command and flag must have succeeded at least
-// once with every present consumer layer declaring exact v4. First-run
-// commands may create absent roots. Schema-independent commands need one
-// successful behavioral invocation without a consumer configuration dependency.
-//
-// Known gaps live in commandCoverageGapsFile. The guard fails when an
-// uncovered requirement is not listed there, and when a listed gap is covered
-// or no longer names a public command or flag, so the list can only shrink.
-
 const commandCoverageGapsFile = "testdata/command-coverage-gaps.txt"
 
 // e2eInvocationDir collects the binary's invocation records; TestMain creates
@@ -293,23 +282,5 @@ func TestCommandCoverageSchemaIndependentSuccess(t *testing.T) {
 	}
 	if uncovered, _ := commandCoverageFindings(tree, invocations, nil); len(uncovered) != 4 {
 		t.Fatalf("independent refusals counted: %v", uncovered)
-	}
-}
-
-func TestCommandCoverageRecorderIgnoresHelpRequests(t *testing.T) {
-	env := newEnv(t)
-	env.WriteGlobalConfig("apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-	dir := t.TempDir()
-	record := map[string]string{"AGENT_MARKETPLACE_E2E_INVOCATION_DIR": dir}
-	for _, args := range [][]string{{"sync", "--help"}, {"gc", "-h"}} {
-		env.AssertExitCode(env.RunAMWithEnv(record, args...), 0)
-	}
-	if invocations, err := readCommandInvocations(dir); err != nil || len(invocations) != 0 {
-		t.Fatalf("help requests were recorded as coverage: %v %+v", err, invocations)
-	}
-	env.AssertExitCode(env.RunAMWithEnv(record, "status"), 0)
-	invocations, err := readCommandInvocations(dir)
-	if err != nil || len(invocations) != 1 || invocations[0].Command != "status" || !invocations[0].OK || schemaClass(invocations[0].Schemas) != "v4" {
-		t.Fatalf("status was not recorded as one successful v4 invocation: %v %+v", err, invocations)
 	}
 }

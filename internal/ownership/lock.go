@@ -404,11 +404,6 @@ func (s *Store) LockContext(ctx context.Context) (release func(), err error) {
 	return s.releaser(), nil
 }
 
-// WithLock runs fn with the per-root lock held, releasing it however fn returns.
-func (s *Store) WithLock(fn func() error) error {
-	return s.WithLockContext(context.Background(), fn)
-}
-
 // WithLockContext is [Store.WithLock] with cancellation. See [Store.LockContext].
 func (s *Store) WithLockContext(ctx context.Context, fn func() error) error {
 	release, err := s.LockContext(ctx)

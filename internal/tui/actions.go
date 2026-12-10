@@ -3,9 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
+
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -178,23 +176,6 @@ type detailContentMsg struct {
 }
 
 type snapshotStreamClosedMsg struct{}
-
-// ReadSkillMarkdown reads the SKILL.md content for a given resolved skill path.
-func ReadSkillMarkdown(path string) (string, error) {
-	if info, err := os.Stat(path); err == nil && !info.IsDir() {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", fmt.Errorf("read resource source: %w", err)
-		}
-		return string(data), nil
-	}
-	mdPath := filepath.Join(path, "SKILL.md")
-	data, err := os.ReadFile(mdPath)
-	if err != nil {
-		return "", fmt.Errorf("read SKILL.md: %w", err)
-	}
-	return string(data), nil
-}
 
 // loadDetailContent reads and glamour-renders a skill's SKILL.md in a
 // background goroutine so the TUI can transition to the detail pane

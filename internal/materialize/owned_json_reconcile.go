@@ -1013,10 +1013,6 @@ func nativeOwnedJSONMutation(rel, abs string, raw []byte, readErr error, next []
 	}
 }
 
-func nativeOwnedJSONTxnPlan(store *ownership.Store, rel, abs string, raw []byte, readErr error, next []byte, changed bool, plan ownedJSONPatch, proof ownership.Proof, originalSnapshots ...*nativeHookAggregateSnapshot) ([]dependencytxn.DesiredFile, error) {
-	return nativeOwnedJSONTxnPlanWithBatch(context.Background(), store, rel, abs, raw, readErr, next, changed, plan, proof, nil, originalSnapshots...)
-}
-
 func nativeOwnedJSONTxnPlanWithBatch(ctx context.Context, store *ownership.Store, rel, abs string, raw []byte, readErr error, next []byte, changed bool, plan ownedJSONPatch, proof ownership.Proof, batch *pluginInstanceBatch, originalSnapshots ...*nativeHookAggregateSnapshot) ([]dependencytxn.DesiredFile, error) {
 	var live []byte
 	var liveGen dependencytxn.Generation

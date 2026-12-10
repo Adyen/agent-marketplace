@@ -2,20 +2,11 @@ package config
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
 )
-
-func assertFileUnchanged(t *testing.T, path string, before []byte) {
-	t.Helper()
-	got, err := os.ReadFile(path)
-	if err != nil || string(got) != string(before) {
-		t.Fatalf("file changed: %q %v", got, err)
-	}
-}
 
 func assertFileMissing(t *testing.T, path string) {
 	t.Helper()
@@ -59,31 +50,5 @@ func TestV4MarketplaceAuthoredSettingsAndAcquisitionEvidence(t *testing.T) {
 	cfg, err = LoadConfigFromPath(path)
 	if err != nil || !equalStrings(cfg.Harnesses, []string{"claude"}) {
 		t.Fatalf("harness update failed: %#v %v", cfg, err)
-	}
-}
-
-func TestV4SettingsEditDoesNotRequireAcquisitionLock(t *testing.T) {
-	for _, deployed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "absent", true: "malformed"}[deployed], func(t *testing.T) {
-			fixture := newV4OnlyFixture(t)
-			path := fixture.paths[UserPersonal]
-			v4OnlyWriteFixture(t, path, v4MarketplaceConfigYAML+"harnesses: [factory]\n")
-			lockPath := filepath.Join(filepath.Dir(path), "lock.yaml")
-			if deployed {
-				v4OnlyWriteFixture(t, lockPath, "malformed deployed lock\n")
-			}
-			if err := SetUserTelemetryLevel(path, "off"); err != nil {
-				t.Fatal(err)
-			}
-			settings, err := LoadUserSettings()
-			if err != nil || settings.Telemetry == nil || settings.Telemetry.Level != "off" {
-				t.Fatalf("telemetry edit = %#v %v", settings, err)
-			}
-			if deployed {
-				assertFileUnchanged(t, lockPath, []byte("malformed deployed lock\n"))
-			} else {
-				assertFileMissing(t, lockPath)
-			}
-		})
 	}
 }

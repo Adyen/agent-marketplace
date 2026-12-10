@@ -501,17 +501,3 @@ var catalog = map[string]hintFunc{
 	"v4.undefined-source":                configurationHint("Declare the source referenced by this resource selection"),
 	"v4.unknown-field":                   configurationHint("Remove or rename the unsupported field in the v4 configuration"),
 }
-
-// SampleHints renders one representative, non-organization hint for every code.
-func SampleHints() map[string]string {
-	ctx := hintContext{
-		File: "/workspace/.agents/config.yaml", Line: 7, Scope: "repo",
-		Path: "/workspace/.agents/lock.yaml", LockFile: ".agents/lock.yaml",
-		Locator: "awesome-ai/collection/coderabbit-skills",
-	}
-	hints := make(map[string]string, len(catalog))
-	for code, entry := range catalog {
-		hints[code] = entry(ctx)
-	}
-	return hints
-}

@@ -58,13 +58,6 @@ func pluginDeliveryBlocked(code string, targetHarness target.Target, message str
 	}}
 }
 
-func (r PluginDeliveryResolution) DiagnosticCode() string {
-	if r.Diagnostic == nil {
-		return ""
-	}
-	return r.Diagnostic.Code
-}
-
 func (r PluginDeliveryResolution) String() string {
 	if r.Diagnostic != nil {
 		return fmt.Sprintf("blocked (%s)", r.Diagnostic.Code)

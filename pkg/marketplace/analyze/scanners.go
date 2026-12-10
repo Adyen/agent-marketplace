@@ -74,35 +74,35 @@ func isZeroWidth(r rune) bool {
 	return false
 }
 
-// ScanZeroWidth finds zero-width / invisible Unicode characters.
-func ScanZeroWidth(content, file, analyzer string) []Finding {
+func scanRuneRuns(content, file, analyzer, code, label string, match func(int, rune) bool) []Finding {
 	var findings []Finding
 	ranges := sourceRangeCursor{content: content}
-	start := -1
-	runeCount := 0
-	for i, r := range content {
-		if i == 0 && r == '\uFEFF' {
-			continue
+	start, runeCount := -1, 0
+	flush := func() {
+		if start != -1 {
+			findings = append(findings, NewFinding(code, fmt.Sprintf("%s (%d runes)", label, runeCount), analyzer, ranges.at(file, start)))
+			start, runeCount = -1, 0
 		}
-		if isZeroWidth(r) {
+	}
+	for i, r := range content {
+		if match(i, r) {
 			if start == -1 {
 				start = i
 			}
 			runeCount++
-			continue
-		}
-		if start != -1 {
-			msg := fmt.Sprintf("zero-width/invisible characters (%d runes)", runeCount)
-			findings = append(findings, NewFinding(FindingZeroWidth, msg, analyzer, ranges.at(file, start)))
-			start = -1
-			runeCount = 0
+		} else {
+			flush()
 		}
 	}
-	if start != -1 {
-		msg := fmt.Sprintf("zero-width/invisible characters (%d runes)", runeCount)
-		findings = append(findings, NewFinding(FindingZeroWidth, msg, analyzer, ranges.at(file, start)))
-	}
+	flush()
 	return findings
+}
+
+// ScanZeroWidth finds zero-width / invisible Unicode characters.
+func ScanZeroWidth(content, file, analyzer string) []Finding {
+	return scanRuneRuns(content, file, analyzer, FindingZeroWidth, "zero-width/invisible characters", func(i int, r rune) bool {
+		return (i != 0 || r != '\uFEFF') && isZeroWidth(r)
+	})
 }
 
 // isUnsafeBidi reports whether r is a bidirectional override character.
@@ -118,30 +118,9 @@ func isUnsafeBidi(r rune) bool {
 
 // ScanUnsafeBidi finds bidirectional override characters.
 func ScanUnsafeBidi(content, file, analyzer string) []Finding {
-	var findings []Finding
-	ranges := sourceRangeCursor{content: content}
-	start := -1
-	runeCount := 0
-	for i, r := range content {
-		if isUnsafeBidi(r) {
-			if start == -1 {
-				start = i
-			}
-			runeCount++
-			continue
-		}
-		if start != -1 {
-			msg := fmt.Sprintf("bidirectional override characters (%d runes)", runeCount)
-			findings = append(findings, NewFinding(FindingUnsafeBidi, msg, analyzer, ranges.at(file, start)))
-			start = -1
-			runeCount = 0
-		}
-	}
-	if start != -1 {
-		msg := fmt.Sprintf("bidirectional override characters (%d runes)", runeCount)
-		findings = append(findings, NewFinding(FindingUnsafeBidi, msg, analyzer, ranges.at(file, start)))
-	}
-	return findings
+	return scanRuneRuns(content, file, analyzer, FindingUnsafeBidi, "bidirectional override characters", func(_ int, r rune) bool {
+		return isUnsafeBidi(r)
+	})
 }
 
 // ScanTerminalControl finds C0 control bytes (except tab/newline/cr), DEL,
@@ -899,55 +878,8 @@ func isTokenChar(b byte) bool {
 	return false
 }
 
-// decodeURLToken decodes percent, HTML entity and backslash-hex escapes inside
-// a token and returns the decoded bytes, an offset map and whether any
-// decoding happened. The offset map has length len(decoded)+1, where
-// offsets[i] is the original byte offset of decoded byte i.
 func decodeURLToken(tok string) (string, []int, bool) {
-	var out strings.Builder
-	offsets := make([]int, 0, len(tok)+1)
-	changed := false
-	i := 0
-	for i < len(tok) {
-		switch {
-		case i+2 < len(tok) && tok[i] == '%' && isHex(tok[i+1]) && isHex(tok[i+2]):
-			b, _ := hexByte(tok[i+1], tok[i+2])
-			out.WriteByte(b)
-			offsets = append(offsets, i)
-			changed = true
-			i += 3
-		case i+3 < len(tok) && tok[i] == '\\' && tok[i+1] == 'x' && isHex(tok[i+2]) && isHex(tok[i+3]):
-			b, _ := hexByte(tok[i+2], tok[i+3])
-			out.WriteByte(b)
-			offsets = append(offsets, i)
-			changed = true
-			i += 4
-		case tok[i] == '&':
-			end := findEntityEnd(tok, i)
-			if end > i {
-				entity := tok[i:end]
-				repl := html.UnescapeString(entity)
-				if repl != entity {
-					out.WriteString(repl)
-					for j := 0; j < len(repl); j++ {
-						offsets = append(offsets, i)
-					}
-					changed = true
-					i = end
-					continue
-				}
-			}
-			out.WriteByte(tok[i])
-			offsets = append(offsets, i)
-			i++
-		default:
-			out.WriteByte(tok[i])
-			offsets = append(offsets, i)
-			i++
-		}
-	}
-	offsets = append(offsets, len(tok))
-	return out.String(), offsets, changed
+	return decodeTokenEscapes(tok, false)
 }
 
 // decodeObfuscatedToken decodes the common encodings used in obfuscated code.
@@ -988,13 +920,17 @@ func decodeObfuscatedToken(tok string) (string, []int, bool) {
 // hex escapes inside a token. It returns the decoded string, an offset map
 // whose length is len(decoded)+1, and whether any decoding happened.
 func decodeSegmentEncodings(tok string) (string, []int, bool) {
+	return decodeTokenEscapes(tok, true)
+}
+
+func decodeTokenEscapes(tok string, allowHexBlock bool) (string, []int, bool) {
 	var out bytes.Buffer
 	offsets := make([]int, 0, len(tok)+1)
 	changed := false
 	i := 0
 	for i < len(tok) {
 		switch {
-		case tryDecodeHexBlock(tok, &i, &out, &offsets):
+		case allowHexBlock && tryDecodeHexBlock(tok, &i, &out, &offsets):
 			changed = true
 		case i+2 < len(tok) && tok[i] == '%' && isHex(tok[i+1]) && isHex(tok[i+2]):
 			b, _ := hexByte(tok[i+1], tok[i+2])

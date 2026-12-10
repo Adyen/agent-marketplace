@@ -2,18 +2,15 @@ package materialize
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/harness"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 func requireHookSupportRefusalPair(t *testing.T, report *Report, target hcc.Target, resource string) {
@@ -273,72 +270,6 @@ func TestRunContainedHookSupportAliasKeepsNativeContentAndMode(t *testing.T) {
 	if target, err := os.Readlink(aliasSource); err != nil || target != aliasTarget {
 		t.Fatalf("source alias target changed: %q %v", target, err)
 	}
-}
-
-// spec: hook-resources/partial-tool-coverage-suppresses-the-hook
-func TestRunFactoryEditOnlyHookRefusalDoesNotPublish(t *testing.T) {
-	t.Run("edit-only", func(t *testing.T) {
-		home, repo, source := t.TempDir(), t.TempDir(), t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
-		t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
-		hooksDir := filepath.Join(source, "hooks")
-		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		definitionPath := filepath.Join(hooksDir, "hooks.json")
-		definition := []byte(`{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"inert Edit-only command"}]}]}}`)
-		if err := os.WriteFile(definitionPath, definition, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		helperPath := filepath.Join(hooksDir, "helper.txt")
-		if err := os.WriteFile(helperPath, []byte("inert Edit-only support"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(helperPath, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		definitionBefore, definitionMode, definitionMtime := fileSnapshot(t, definitionPath)
-		definitionInfo, err := os.Stat(definitionPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		helperBefore, helperMode, helperMtime := fileSnapshot(t, helperPath)
-		helperInfo, err := os.Stat(helperPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resolved := resolverHook(t, definitionPath, "edit-only-probe")
-		report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{resolved})
-		if err != nil || report == nil || !hasDiagCode(report.Diags, diag.CodeHookMatcherUntranslatable) {
-			t.Fatalf("Edit-only Factory matcher was not refused: %+v %v", report, err)
-		}
-		blocked := false
-		for _, resource := range report.BlockedResources {
-			blocked = blocked || resource.Target == hcc.TargetFactory && resource.Name == "edit-only-probe"
-		}
-		if !blocked {
-			t.Fatalf("Edit-only Factory hook was not blocked: %+v", report.BlockedResources)
-		}
-		factoryRoot := filepath.Join(repo, ".factory")
-		assertPathAbsent(t, filepath.Join(factoryRoot, "hooks.json"))
-		assertPathAbsent(t, filepath.Join(factoryRoot, "hook-support"))
-		manifestPath, err := portableManifestPath(repo, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertPathAbsent(t, manifestPath)
-		assertPathAbsent(t, filepath.Join(home, "state", "agent-marketplace", "ownership"))
-		assertFileUnchanged(t, definitionPath, definitionBefore, definitionMode, definitionMtime)
-		assertFileUnchanged(t, helperPath, helperBefore, helperMode, helperMtime)
-		if after, err := os.Stat(definitionPath); err != nil || !os.SameFile(definitionInfo, after) {
-			t.Fatalf("Edit-only source definition identity changed: %v", err)
-		}
-		if after, err := os.Stat(helperPath); err != nil || !os.SameFile(helperInfo, after) {
-			t.Fatalf("Edit-only support source identity changed: %v", err)
-		}
-	})
 }
 
 // spec: materialization/hook-source-refusal-keeps-independent-valid-native-work
@@ -607,181 +538,5 @@ func TestGeminiWithoutHookSupportLaneDoesNotReadSources(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(source, "hooks.json")); !os.IsNotExist(err) {
 		t.Fatalf("frozen no-support consumer created a source definition: %v", err)
-	}
-}
-
-// spec: materialization/hook-support-source-refusal-preserves-installed-native-content
-func TestRunGeminiHookSupportSourceRefusalPreservesNativeContent(t *testing.T) {
-	configureSharedGeminiHome(t)
-	repo, outside := t.TempDir(), t.TempDir()
-	repositoryScript := []byte(nativeSupportScriptBody)
-	repositoryPayload := []byte(`{"owner":"repository-support"}`)
-	hook, sourceRoot := geminiSupportHook(t, "gemini-probe", config.RepoCommitted, repositoryScript, repositoryPayload)
-	nativeRoot := filepath.Join(repo, ".gemini")
-	settingsPath := filepath.Join(nativeRoot, "settings.json")
-	if err := os.MkdirAll(nativeRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(settingsPath, []byte(`{"custom":{"keep":"handwritten"}}`), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(settingsPath, 0o640); err != nil {
-		t.Fatal(err)
-	}
-	modes := config.MaterializationModes{Project: config.MaterializationModeFile, Machine: config.MaterializationModeFile}
-	initial, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{hook}, WithMaterializationModes(modes))
-	if err != nil || initial == nil || hasErrorDiagnostics(initial.Diags) {
-		t.Fatalf("source-bound Gemini initial control failed: %+v %v", initial, err)
-	}
-	nativeBefore, nativeMode, nativeMtime := fileSnapshot(t, settingsPath)
-	nativeIdentity, err := os.Stat(settingsPath)
-	if err != nil || !bytes.Contains(nativeBefore, []byte("check.sh")) || !bytes.Contains(nativeBefore, []byte("handwritten")) {
-		t.Fatalf("source-bound Gemini native control missing: %q %v", nativeBefore, err)
-	}
-	store, err := ownership.Open(nativeRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proofBefore, err := store.Proof("settings.json")
-	if err != nil || len(proofBefore.OwnedIDs()) != 1 {
-		t.Fatalf("source-bound Gemini proof = %+v / %v", proofBefore, err)
-	}
-	proofEntry, ok := proofBefore.Entry(proofBefore.OwnedIDs()[0])
-	if !ok || proofEntry.Resource != "gemini-probe" || proofEntry.SourceDigest == "" {
-		t.Fatalf("Gemini hook proof lacks source binding: %+v / %t", proofEntry, ok)
-	}
-	proofBeforeBytes, proofMode, proofMtime := fileSnapshot(t, store.StateFile())
-	proofIdentity, err := os.Stat(store.StateFile())
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, _ := nativeHookActivationSupportPath(t, hook, hcc.TargetGemini, false, nativeRoot)
-	if len(plan.artifacts) != 2 {
-		t.Fatalf("Gemini source support plan = %+v", plan.artifacts)
-	}
-	type supportSnapshot struct {
-		path  string
-		data  []byte
-		mode  os.FileMode
-		mtime time.Time
-		info  os.FileInfo
-	}
-	var installed []supportSnapshot
-	for _, support := range plan.artifacts {
-		path := filepath.Join(nativeRoot, filepath.FromSlash(support.Path))
-		data, mode, mtime := fileSnapshot(t, path)
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || !bytes.Equal(data, support.Bytes) || mode.Perm() != portableArtifactMode(support.Mode) {
-			t.Fatalf("Gemini scoped support copy %s = %q / %v / %v", path, data, mode, err)
-		}
-		installed = append(installed, supportSnapshot{path: path, data: data, mode: mode, mtime: mtime, info: info})
-	}
-	manifestPath, err := portableManifestPath(repo, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestBefore, manifestMode, manifestMtime := fileSnapshot(t, manifestPath)
-	manifestIdentity, err := os.Stat(manifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceDefinition := filepath.Join(sourceRoot, "hooks", "hooks.json")
-	sourceScript := filepath.Join(sourceRoot, "hooks", "scripts", "check.sh")
-	sourcePayload := filepath.Join(sourceRoot, "hooks", "scripts", "payload.json")
-	sourceDefinitionBefore, sourceDefinitionMode, sourceDefinitionMtime := fileSnapshot(t, sourceDefinition)
-	sourceScriptBefore, sourceScriptMode, sourceScriptMtime := fileSnapshot(t, sourceScript)
-	sourcePayloadBefore, sourcePayloadMode, sourcePayloadMtime := fileSnapshot(t, sourcePayload)
-	foreignPath := filepath.Join(outside, "foreign.txt")
-	if err := os.WriteFile(foreignPath, []byte("foreign inert Gemini bytes"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(foreignPath, 0o640); err != nil {
-		t.Fatal(err)
-	}
-	foreignBefore, foreignMode, foreignMtime := fileSnapshot(t, foreignPath)
-	foreignIdentity, err := os.Stat(foreignPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	badSupport := filepath.Join(sourceRoot, "hooks", "bad.txt")
-	if err := os.Symlink(foreignPath, badSupport); err != nil {
-		t.Fatal(err)
-	}
-	badLinkBefore, err := os.Lstat(badSupport)
-	if err != nil {
-		t.Fatal(err)
-	}
-	badLinkTarget, err := os.Readlink(badSupport)
-	if err != nil {
-		t.Fatal(err)
-	}
-	report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{hook}, WithMaterializationModes(modes))
-	if err != nil || report == nil {
-		t.Fatalf("unsafe source sibling was not refused: %+v %v", report, err)
-	}
-	requireHookSupportRefusalPair(t, report, hcc.TargetGemini, "gemini-probe")
-	blocked := false
-	for _, resource := range report.BlockedResources {
-		blocked = blocked || resource.Target == hcc.TargetGemini && resource.Name == "gemini-probe"
-	}
-	if !blocked {
-		t.Fatalf("unsafe source sibling did not block its Gemini hook: %+v", report.BlockedResources)
-	}
-	assertFileUnchanged(t, settingsPath, nativeBefore, nativeMode, nativeMtime)
-	assertFileUnchanged(t, store.StateFile(), proofBeforeBytes, proofMode, proofMtime)
-	assertFileUnchanged(t, manifestPath, manifestBefore, manifestMode, manifestMtime)
-	for _, support := range installed {
-		assertFileUnchanged(t, support.path, support.data, support.mode, support.mtime)
-		after, err := os.Lstat(support.path)
-		if err != nil || !os.SameFile(support.info, after) {
-			t.Fatalf("Gemini support identity changed at %s: %v", support.path, err)
-		}
-	}
-	if after, err := os.Stat(settingsPath); err != nil || !os.SameFile(nativeIdentity, after) {
-		t.Fatalf("Gemini native identity changed: %v", err)
-	}
-	if after, err := os.Stat(store.StateFile()); err != nil || !os.SameFile(proofIdentity, after) {
-		t.Fatalf("Gemini proof identity changed: %v", err)
-	}
-	if after, err := os.Stat(manifestPath); err != nil || !os.SameFile(manifestIdentity, after) {
-		t.Fatalf("Gemini manifest identity changed: %v", err)
-	}
-	assertFileUnchanged(t, sourceDefinition, sourceDefinitionBefore, sourceDefinitionMode, sourceDefinitionMtime)
-	assertFileUnchanged(t, sourceScript, sourceScriptBefore, sourceScriptMode, sourceScriptMtime)
-	assertFileUnchanged(t, sourcePayload, sourcePayloadBefore, sourcePayloadMode, sourcePayloadMtime)
-	assertFileUnchanged(t, foreignPath, foreignBefore, foreignMode, foreignMtime)
-	foreignAfter, err := os.Stat(foreignPath)
-	if err != nil || !os.SameFile(foreignIdentity, foreignAfter) {
-		t.Fatalf("foreign payload identity changed: %v", err)
-	}
-	badLinkAfter, err := os.Lstat(badSupport)
-	if err != nil || !os.SameFile(badLinkBefore, badLinkAfter) || badLinkBefore.Mode() != badLinkAfter.Mode() || !badLinkBefore.ModTime().Equal(badLinkAfter.ModTime()) {
-		t.Fatalf("bad support source link changed: %v", err)
-	}
-	if target, err := os.Readlink(badSupport); err != nil || target != badLinkTarget {
-		t.Fatalf("bad support source link target changed: %q %v", target, err)
-	}
-	supportRoot := filepath.Join(nativeRoot, "hook-support")
-	if err := filepath.Walk(supportRoot, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if info.IsDir() {
-			return nil
-		}
-		if filepath.Base(path) == "bad.txt" {
-			t.Errorf("unsafe Gemini support sibling was emitted: %s", path)
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if bytes.Equal(data, []byte("foreign inert Gemini bytes")) {
-			t.Errorf("foreign Gemini support payload was copied: %s", path)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 }

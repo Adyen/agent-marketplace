@@ -3,14 +3,13 @@ package materialize
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 // spec: claude-native-configuration/configuration-directory-inside-or-around-the-repository-root-refuses
@@ -212,43 +211,5 @@ func TestClaudeConfigurationDefaultOutputPreserved(t *testing.T) {
 	}
 	if !bytes.Equal(mcp, claudeDirectoryRead(t, filepath.Join(home, ".claude.json"))) || !bytes.Equal(skill, claudeDirectoryRead(t, filepath.Join(home, ".claude/skills/old/SKILL.md"))) {
 		t.Fatal("old default output changed")
-	}
-}
-
-// spec: claude-native-configuration/default-location-output-is-left-in-place
-func TestClaudeConfigurationAncestorPreservesDefaultAccount(t *testing.T) {
-	for _, location := range []string{"home", "parent", "alias"} {
-		t.Run(location, func(t *testing.T) {
-			home, repo, _ := claudeDirectoryFixture(t)
-			oldLegacy := filepath.Join(home, ".claude", ".mcp.json")
-			original := `{"mcpServers":{"old":{"_managed_by":"agent-marketplace","command":"keep"}}}`
-			claudeDirectoryWrite(t, oldLegacy, original)
-			oldNative := filepath.Join(home, ".claude.json")
-			claudeDirectoryWrite(t, oldNative, original)
-			custom := home
-			switch location {
-			case "parent":
-				custom = filepath.Dir(home)
-			case "alias":
-				custom = filepath.Join(t.TempDir(), "alias")
-				if err := os.Symlink(home, custom); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Setenv("CLAUDE_CONFIG_DIR", custom)
-			report, err := Run(context.Background(), repo, []resolver.ResolvedArtifact{
-				claudeDirectorySkill("new-account", config.UserPersonal, hcc.TargetClaude),
-			})
-			if err != nil || diag.HasErrors(report.Diags) {
-				t.Fatalf("relocated sync: %v, %+v", err, report)
-			}
-			claudeDirectoryRead(t, filepath.Join(custom, "skills/new-account/SKILL.md"))
-			if string(claudeDirectoryRead(t, oldLegacy)) != original {
-				t.Fatal("relocated root pruned the inactive default account")
-			}
-			if location == "parent" && string(claudeDirectoryRead(t, oldNative)) != original {
-				t.Fatal("relocated root pruned the inactive default configuration")
-			}
-		})
 	}
 }

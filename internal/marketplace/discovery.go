@@ -152,10 +152,6 @@ func (c *DiscoveryCache) catalogPath(ep config.MarketplaceEntry, limit int) stri
 	return filepath.Join(c.root, hex.EncodeToString(epSum[:]), c.catalogKey(ep, limit)+".json")
 }
 
-func (c *DiscoveryCache) Load(ep config.MarketplaceEntry, query, kind string, limit int) (DiscoveryOutcome, bool) {
-	return c.load(ep, query, kind, "", limit)
-}
-
 func (c *DiscoveryCache) load(ep config.MarketplaceEntry, query, kind, includeKind string, limit int) (DiscoveryOutcome, bool) {
 	if c == nil {
 		return DiscoveryOutcome{}, false
@@ -263,10 +259,6 @@ func (c *DiscoveryCache) storeRecord(out DiscoveryOutcome, query, kind, includeK
 	})
 }
 
-func (c *DiscoveryCache) storeLocked(endpoint config.MarketplaceEntry, query, kind, includeKind string, limit int, data []byte) error {
-	return c.storeLockedPath(endpoint, query, kind, includeKind, limit, data, false)
-}
-
 func (c *DiscoveryCache) storeLockedPath(endpoint config.MarketplaceEntry, query, kind, includeKind string, limit int, data []byte, catalog bool) error {
 	path := c.path(endpoint, query, kind, includeKind, limit)
 	if catalog {
@@ -367,10 +359,6 @@ func readDirWithinCapacity(path string, limit int) ([]os.DirEntry, error) {
 		return nil, errors.New("discovery cache directory capacity exceeded")
 	}
 	return entries, nil
-}
-
-func (c *DiscoveryCache) retain(dir string) error {
-	return c.withFilesystemLock(false, func() error { return c.retainLocked(dir) })
 }
 
 func (c *DiscoveryCache) retainLocked(dir string) error {
@@ -758,19 +746,6 @@ func DiscoverUpdates(ctx context.Context, ec config.EffectiveConfig, query strin
 	return updates, nil
 }
 
-// Discover returns the final deterministic endpoint-granular snapshot.
-func Discover(ctx context.Context, ec config.EffectiveConfig, query string, opts DiscoveryOptions) ([]DiscoveryOutcome, error) {
-	updates, err := DiscoverUpdates(ctx, ec, query, opts)
-	if err != nil {
-		return nil, err
-	}
-	var outcomes []DiscoveryOutcome
-	for update := range updates {
-		outcomes = update
-	}
-	return outcomes, ctx.Err()
-}
-
 func validateDiscoveryPage(items []mpapi.ResourceListItem, total, limit int) error {
 	if limit <= 0 || limit > DiscoveryPageLimit || total < 0 || len(items) > limit || len(items) > total {
 		return errors.New("discovery page exceeds bounds")
@@ -848,10 +823,6 @@ func logDiscoveryCompletion(started time.Time, outcomes []DiscoveryOutcome) {
 		}
 	}
 	slog.Info("marketplace discovery completed", "endpoints", len(outcomes), "failures", failures, "results", results, "truncated_endpoints", truncated, "cache_miss", miss, "cache_fresh", fresh, "cache_stale", stale, "duration_ms", time.Since(started).Milliseconds())
-}
-
-func discoverOne(ctx context.Context, ep config.MarketplaceEntry, verify bool, query string, opts DiscoveryOptions, limit int) (DiscoveryOutcome, error) {
-	return discoverOneWithProgress(ctx, ep, verify, query, opts, limit, nil)
 }
 
 func discoverOneWithProgress(ctx context.Context, ep config.MarketplaceEntry, verify bool, query string, opts DiscoveryOptions, limit int, progress func(DiscoveryOutcome) bool) (DiscoveryOutcome, error) {

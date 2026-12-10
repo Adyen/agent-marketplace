@@ -294,9 +294,13 @@ func setupWarmLockedGitSyncBenchmark(b *testing.B) (repoRoot, lockPath string) {
 	runSyncBenchmark(b)
 
 	lockPath = filepath.Join(repoRoot, ".agents", "lock.yaml")
-	doc, err := lockfile.Read(lockPath)
+	rawLock, err := lockfile.ReadBytes(lockPath)
 	if err != nil {
 		b.Fatalf("read seeded exact lock: %v", err)
+	}
+	doc, err := lockfile.Decode(rawLock)
+	if err != nil {
+		b.Fatalf("decode seeded exact lock: %v", err)
 	}
 	if len(doc.Registries) != 1 || len(doc.Registries[0].Roots) != 1 || len(doc.Registries[0].Roots[0].Resources) != 1 {
 		b.Fatalf("seeded lock lacks exact registry inventory: %+v", doc.Registries)

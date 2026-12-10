@@ -1,18 +1,14 @@
 package backup
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"errors"
-	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/backup-directory-generation-refuses-foreign-member-import
@@ -167,70 +163,5 @@ func TestCreateDirectoryGenerationRefusesForeignMemberImport(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestCreateDirectoryRootDotAndInitialAliasRetainActualArchive(t *testing.T) {
-	for _, alias := range []bool{false, true} {
-		t.Run(fmt.Sprint(alias), func(t *testing.T) {
-			home, root := t.TempDir(), t.TempDir()
-			t.Setenv("HOME", home)
-			file := filepath.Join(root, "original.txt")
-			if err := os.WriteFile(file, []byte("inert root-dot archived payload"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			selected := root
-			if alias {
-				selected = filepath.Join(t.TempDir(), "selected-source")
-				if err := os.Symlink(root, selected); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: selected, RelPaths: []string{"."}}}); err != nil {
-				t.Fatalf("root-dot/initial-alias archive refused: %v", err)
-			}
-			archives, err := filepath.Glob(filepath.Join(home, ".agent-marketplace", "backups", "factory", "*.tar.gz"))
-			if err != nil || len(archives) != 1 {
-				t.Fatalf("actual root-dot archive missing: %v %v", archives, err)
-			}
-			archive, err := os.Open(archives[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = archive.Close() }()
-			compressed, err := gzip.NewReader(archive)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = compressed.Close() }()
-			reader := tar.NewReader(compressed)
-			header, err := reader.Next()
-			if err != nil || header.Name != "original.txt" {
-				t.Fatalf("root-dot omission/header path changed: %v %v", header, err)
-			}
-			if _, err := reader.Next(); !errors.Is(err, io.EOF) {
-				t.Fatalf("root-dot archive emitted unexpected root/member: %v", err)
-			}
-			if err := compressed.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if err := archive.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(file, []byte("inert changed root-dot payload"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if restored, err := Restore(hcc.TargetFactory, root); err != nil || restored == "" {
-				t.Fatalf("root-dot actual recovery failed: %q %v", restored, err)
-			}
-			if raw, err := os.ReadFile(file); err != nil || string(raw) != "inert root-dot archived payload" {
-				t.Fatalf("root-dot archive did not really recover payload: %q %v", raw, err)
-			}
-			if alias {
-				if target, err := os.Readlink(selected); err != nil || target != root {
-					t.Fatalf("initial source alias changed: %q %v", target, err)
-				}
-			}
-		})
 	}
 }

@@ -558,73 +558,6 @@ func BenchmarkEnsureSkillFrontmatter(b *testing.B) {
 	}
 }
 
-// BenchmarkEnsureSymlinkPathUserOwnedSkip measures the cost of the
-// user-owned check (isManagedSymlink) when the link path is occupied
-// by a non-cache symlink that must be skipped.
-func BenchmarkEnsureSymlinkPathUserOwnedSkip(b *testing.B) {
-	b.Run("user_symlink_skip", func(b *testing.B) {
-		dir := b.TempDir()
-		linkPath := filepath.Join(dir, "link")
-		target := filepath.Join(dir, "target")
-		// Pre-create user-owned symlink.
-		if err := os.Symlink("/some/user/path", linkPath); err != nil {
-			b.Fatal(err)
-		}
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			result := ensureSymlinkPath(linkPath, target, false)
-			if !result.skippedUserOwned {
-				b.Fatal("expected skippedUserOwned=true")
-			}
-		}
-	})
-
-	b.Run("user_directory_skip", func(b *testing.B) {
-		dir := b.TempDir()
-		linkPath := filepath.Join(dir, "link")
-		target := filepath.Join(dir, "target")
-		// Pre-create user-owned directory.
-		if err := os.MkdirAll(linkPath, 0o755); err != nil {
-			b.Fatal(err)
-		}
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			result := ensureSymlinkPath(linkPath, target, false)
-			if !result.skippedUserOwned {
-				b.Fatal("expected skippedUserOwned=true")
-			}
-		}
-	})
-}
-
-// BenchmarkCopySupportFilesRecursive for skill support trees with 10, 100, 100,
-// and 1000 nested files.
-func BenchmarkCopySupportFilesRecursive(b *testing.B) {
-	cases := []int{10, 100, 1000}
-
-	for _, n := range cases {
-		b.Run(fmt.Sprintf("%d_files", n), func(b *testing.B) {
-			srcDir := b.TempDir()
-			if err := createNestedFiles(srcDir, n); err != nil {
-				b.Fatal(err)
-			}
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				b.StopTimer()
-				dstDir := b.TempDir()
-				b.StartTimer()
-				if err := copySupportFiles(srcDir, dstDir); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
-}
-
 // --- helpers ---
 
 func makeArtifacts(n int) []artifact.Artifact {
@@ -655,26 +588,6 @@ func makeSkillLinks(n int) []skillLink {
 		}
 	}
 	return links
-}
-
-func createNestedFiles(dir string, n int) error {
-	dirsPerLevel := 3
-	if n > 100 {
-		dirsPerLevel = 10
-	}
-	created := 0
-	for created < n {
-		subDir := filepath.Join(dir, fmt.Sprintf("d-%d", created%dirsPerLevel))
-		if err := os.MkdirAll(subDir, 0o755); err != nil {
-			return err
-		}
-		fileName := filepath.Join(subDir, fmt.Sprintf("f-%d.txt", created))
-		if err := os.WriteFile(fileName, []byte("data"), 0o644); err != nil {
-			return err
-		}
-		created++
-	}
-	return nil
 }
 
 func copyDirContents(src, dst string) error {

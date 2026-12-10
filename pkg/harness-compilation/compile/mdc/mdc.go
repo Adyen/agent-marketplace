@@ -15,18 +15,6 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
-// Render returns the full .mdc file content for a rule: YAML frontmatter
-// followed by the Markdown body, terminated with a trailing newline.
-//
-// The frontmatter always carries alwaysApply (a meaningful boolean, default
-// false); description and globs are emitted only when set. Globs are joined
-// into Cursor's native comma-separated form. Preserved extra frontmatter keys
-// are appended in sorted order.
-func Render(r *ir.Rule) (string, error) {
-	body, _, err := RenderWithDiagnostics(r, compile.TargetCursor)
-	return body, err
-}
-
 // RenderWithDiagnostics renders an MDC rule and reports canonical-extra
 // conflicts for the requested target.
 func RenderWithDiagnostics(r *ir.Rule, target compile.Target) (string, []diag.Diagnostic, error) {
