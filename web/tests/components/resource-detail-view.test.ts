@@ -911,4 +911,34 @@ describe('ResourceDetailView', () => {
     expect(notice.text()).toContain('Not available')
     expect(notice.text()).toContain('This revision has been revoked and can no longer be installed.')
   })
+
+  // spec: marketplace-web-ui/requires-and-required-by-appear-in-top-split-panes-above-tabs
+  it('presents requires and required-by in the top split panes above the tabs across tab switches', async () => {
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: {
+          ...resource,
+          requires: [{ kind: 'skill', name: 'lint', resolved: { kind: 'skill', name: 'lint', registry: 'team-tools' } }],
+          required_by: [{ kind: 'collection', name: 'bundle', registry: 'other-registry' }],
+        },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+      },
+      global: { stubs },
+    })
+
+    const topPanes = wrapper.get('[data-testid="resource-top-panes"]')
+    expect(topPanes.find('[data-testid="installation-panel"]').exists()).toBe(true)
+    expect(topPanes.find('[data-testid="requires-section"]').exists()).toBe(true)
+    expect(topPanes.find('[data-testid="required-by-section"]').exists()).toBe(true)
+    expect(topPanes.get('[data-testid="requires-count"]').text()).toBe('1')
+    expect(topPanes.get('[data-testid="required-by-count"]').text()).toBe('1')
+
+    const html = wrapper.html()
+    expect(html.indexOf('data-testid="requires-section"')).toBeLessThan(html.indexOf('role="tablist"'))
+    expect(html.indexOf('data-testid="required-by-section"')).toBeLessThan(html.indexOf('role="tablist"'))
+
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    expect(wrapper.find('[data-testid="requires-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="required-by-section"]').exists()).toBe(true)
+  })
 })
