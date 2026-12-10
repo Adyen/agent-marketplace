@@ -14,6 +14,69 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
 
+func TestExactGitRootedPackScanChargesRejectedIndexes(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
+	repo := newExactGitRepository(t, "sha1")
+	gitTest(t, repo, "repack", "-ad")
+	indexes, err := filepath.Glob(filepath.Join(repo, "objects", "pack", "*.idx"))
+	if err != nil || len(indexes) != 1 {
+		t.Fatalf("fixture pack indexes = %v, %v; want one", indexes, err)
+	}
+	index, err := os.ReadFile(indexes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPath := t.TempDir()
+	objects := filepath.Join(rootPath, "objects")
+	packDir := filepath.Join(objects, "pack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.idx", "b.idx"} {
+		if err := os.WriteFile(filepath.Join(packDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, err := os.Open(packDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil || len(slots) != 2 {
+		t.Fatalf("fixture index slots = %v, %v; want two", slots, err)
+	}
+	if err := os.Truncate(filepath.Join(packDir, slots[0].Name()), maxLocalGitObjectBytes-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packDir, slots[1].Name()), index, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packPath := strings.TrimSuffix(indexes[0], ".idx") + ".pack"
+	if err := os.Rename(packPath, filepath.Join(packDir, strings.TrimSuffix(slots[1].Name(), ".idx")+".pack")); err != nil {
+		t.Fatal(err)
+	}
+	oid, err := hex.DecodeString(strings.TrimSpace(gitTest(t, repo, "rev-parse", "refs/heads/main")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	unrooted := &localGitObjectReader{objectsDir: objects, algorithm: "sha1", oidBytesLen: len(oid)}
+	defer unrooted.close()
+	if kind, _, ok := unrooted.readObject(oid, 0); !ok || kind != "commit" {
+		t.Fatalf("unrooted reader missed the valid packed commit: kind = %q, ok = %v", kind, ok)
+	}
+	rooted := &localGitObjectReader{root: root, objectsDir: "objects", algorithm: "sha1", oidBytesLen: len(oid)}
+	defer rooted.close()
+	if _, _, ok := rooted.readObject(oid, 0); ok {
+		t.Fatal("rooted reader found the valid packed commit after the rejected index spent the byte budget")
+	}
+}
+
 func TestPackFanoutRejectsNonMonotoneTable(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
