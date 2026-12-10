@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -765,6 +766,10 @@ func assertWorkerMetricsHaveSafeLabels(t *testing.T, metrics *Metrics, secret st
 				case "operation":
 					if label.GetValue() != "observation" && label.GetValue() != "refresh" {
 						t.Fatalf("%s has unexpected operation label %q", family.GetName(), label.GetValue())
+					}
+				case "state":
+					if family.GetName() != "agent_marketplace_claude_delivery_plugins" || !slices.Contains([]string{"published", "retired", "skipped", "conflict", "failed"}, label.GetValue()) {
+						t.Fatalf("%s has unexpected state label %q", family.GetName(), label.GetValue())
 					}
 				default:
 					t.Fatalf("%s has unexpected worker label %s=%q", family.GetName(), label.GetName(), label.GetValue())
