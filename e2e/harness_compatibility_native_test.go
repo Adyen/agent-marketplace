@@ -171,7 +171,9 @@ func (n *compatibilityNative) verify(t *testing.T, e *Env, f compatibilityFixtur
 			if err == nil && row.Harness == "gemini" && probe.kind == "skill" {
 				err = requireCompatibilityObservation(&command, false, f.description("skill"))
 				if err == nil && regexp.MustCompile(`(?im)^\s*(?:location|path):`).MatchString(command.output) {
-					err = requireCompatibilitySource(&command, paths[probe.kind][0])
+					err = requireCompatibilitySource(&command, paths[probe.kind][0], func(candidate string) bool {
+						return strings.Contains(command.output, candidate)
+					})
 				}
 			}
 			row.Commands = append(row.Commands, command)
@@ -203,7 +205,7 @@ func (n *compatibilityNative) verify(t *testing.T, e *Env, f compatibilityFixtur
 				detail := runCompatibilityCommand(e, n.binary, args, 20*time.Second)
 				err := requireCompatibilityObservation(&detail, false, values...)
 				if err == nil && probe.kind != "mcp" {
-					err = requireCompatibilitySource(&detail, paths[probe.kind][0])
+					err = requireDevinCompatibilitySource(&detail, e, paths[probe.kind][0])
 				}
 				row.Commands = append(row.Commands, detail)
 				if err != nil {
@@ -262,15 +264,46 @@ func configureCompatibilityRuntime(e *Env, target string) error {
 	return root.WriteFile(path, append(data, '\n'), 0o600)
 }
 
-func requireCompatibilitySource(command *compatibilityCommand, path string) error {
+func requireDevinCompatibilitySource(command *compatibilityCommand, e *Env, path string) error {
+	output := strings.ReplaceAll(command.output, "\r\n", "\n")
+	_, details, _ := strings.Cut(strings.TrimSpace(output), "\n\n")
+	header, _, _ := strings.Cut(details, "\n\n")
+	location := ""
+	for line := range strings.SplitSeq(header, "\n") {
+		if value, ok := strings.CutPrefix(line, "  Location "); ok {
+			location = strings.TrimSpace(value)
+			break
+		}
+	}
+	var root string
+	switch {
+	case strings.HasPrefix(location, "./"):
+		root = e.workspace
+	case strings.HasPrefix(location, "~/"):
+		root = e.home
+	}
+	canonical := ""
+	if root != "" {
+		rel := location[2:]
+		location = filepath.Join(root, rel)
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			canonical = filepath.Join(resolved, rel)
+		}
+	}
+	return requireCompatibilitySource(command, path, func(candidate string) bool {
+		return location == candidate || canonical == candidate
+	})
+}
+
+func requireCompatibilitySource(command *compatibilityCommand, path string, matches func(string) bool) error {
 	for _, candidate := range []string{path, filepath.Dir(path)} {
-		if strings.Contains(command.output, candidate) {
+		if matches(candidate) {
 			command.Observed = append(command.Observed, "source: "+candidate)
 			return nil
 		}
 	}
 	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil && (strings.Contains(command.output, resolved) || strings.Contains(command.output, filepath.Dir(resolved))) {
+	if err == nil && (matches(resolved) || matches(filepath.Dir(resolved))) {
 		command.Observed = append(command.Observed, "resolved source: "+resolved)
 		return nil
 	}

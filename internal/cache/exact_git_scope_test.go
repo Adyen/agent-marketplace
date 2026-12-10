@@ -15,7 +15,7 @@ import (
 // installCountingGit prepends a git wrapper to PATH that appends one
 // "PWD|args" line per invocation, then execs the real git. The returned
 // counter reports how many recorded lines contain every given substring.
-func installCountingGit(t *testing.T) func(contains ...string) int {
+func installCountingGit(t *testing.T, beforeExec ...string) func(contains ...string) int {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
@@ -23,7 +23,8 @@ func installCountingGit(t *testing.T) func(contains ...string) int {
 	}
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "git.log")
-	script := "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$AM_TEST_GIT_LOG\"\nexec \"$AM_TEST_REAL_GIT\" \"$@\"\n"
+	script := "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$AM_TEST_GIT_LOG\"\n" +
+		strings.Join(beforeExec, "\n") + "\nexec \"$AM_TEST_REAL_GIT\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
