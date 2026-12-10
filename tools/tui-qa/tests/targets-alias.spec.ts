@@ -138,7 +138,7 @@ emptyTargets.test("an authored targets list can be emptied and reloads with no m
     await locate(terminal, /Effective:\s+none/).unique().expect();
   });
   await step("close the harness editor", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, /e errors/).unique().expect();
+    await locate(terminal, "Target harnesses").unique().expect({ not: true });
   });
   await quitTui(terminal);
 });

@@ -685,7 +685,7 @@ func TestClientRejectsNonCanonicalResourceMetadata(t *testing.T) {
 		t.Fatalf("collection archive revision validation = %v", err)
 	}
 	item := mpapi.ResourceListItem{RegistryID: "source", Kind: "skill", Name: "review", Revision: "refs/heads/main", ContentDigest: digest}
-	if err := validateAPIResourceListItem(item); err == nil {
+	if err := validateAPIResourceListItem(item, true); err == nil {
 		t.Fatal("resource list item accepted a symbolic revision")
 	}
 }

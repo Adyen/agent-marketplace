@@ -80,7 +80,12 @@ func fetchPlaceRevision(ctx context.Context, c *Client, coordinate store.Resourc
 
 func fetchPlaceRevisionMetadata(ctx context.Context, c *Client, coordinate store.ResourceCoordinate, revision store.RevisionDigest) (store.AssessedResourceRevision, error) {
 	var response resourceRevisionResponse
-	requestURL := c.requestURL([]string{"api", "v1", "resources", string(coordinate.Registry), coordinate.Kind, coordinate.Name, "revisions", string(revision)}, nil)
+	segments := []string{"api", "v1", "resources", string(coordinate.Registry), coordinate.Kind, coordinate.Name}
+	want := revision
+	if revision != "" {
+		segments = append(segments, "revisions", string(revision))
+	}
+	requestURL := c.requestURL(segments, nil)
 	if err := c.getJSONMode(ctx, requestURL, &response, false, mpapi.TargetProfilePlaceFeature); err != nil {
 		return store.AssessedResourceRevision{}, err
 	}
@@ -88,7 +93,10 @@ func fetchPlaceRevisionMetadata(ctx context.Context, c *Client, coordinate store
 	if err != nil {
 		return store.AssessedResourceRevision{}, err
 	}
-	if err := validateAPIResourceRevisionMatchesFor(rev, coordinate, revision, true); err != nil {
+	if want == "" {
+		want = rev.ContentDigest
+	}
+	if err := validateAPIResourceRevisionMatchesFor(rev, coordinate, want, true); err != nil {
 		return store.AssessedResourceRevision{}, fmt.Errorf("invalid Marketplace place revision: %w", err)
 	}
 	if rev.Revocation != nil {

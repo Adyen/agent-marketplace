@@ -151,7 +151,7 @@ agent-marketplace search [query] [flags]
 | `--limit` | non-negative integer | no | server default `100` | Maximum results after combining endpoint responses. |
 | `--offset` | non-negative integer | no | `0` | Result offset after combining endpoint responses. |
 
-Table output has `MARKETPLACE`, `SOURCE`, `KIND`, `NAME`, and `DESCRIPTION` columns. Results are ordered by relevance, but the scores are not printed. When you search several endpoints, each failed endpoint prints `warning: <marketplace>: <error>` and appears under `errors` in JSON. The command fails only when no endpoint returned results and at least one endpoint reported an error. When you select a single endpoint with `--marketplace` and it fails, the command returns that error.
+Table output has `MARKETPLACE`, `SOURCE`, `KIND`, `NAME`, and `DESCRIPTION` columns. Endpoints that advertise adapter support also return adapters (kind `adapter`) and their scoped resources by default; scoped kinds print in the dot form `<adapter-id>.<local-kind>` (for example `example-app.mod`). Results are ordered by relevance, but the scores are not printed. When you search several endpoints, each failed endpoint prints `warning: <marketplace>: <error>` and appears under `errors` in JSON. The command fails only when no endpoint returned results and at least one endpoint reported an error. When you select a single endpoint with `--marketplace` and it fails, the command returns that error.
 
 ## `install`
 
@@ -179,12 +179,15 @@ agent-marketplace install --from https://github.com/example/resources.git fronte
 
 The shared `--scope`, `--kind`, `--ref`, and `--path` options apply to every name. A repeated name is installed once, in the order you first gave it. If a requested name is missing, malformed, ambiguous, or not allowed in the target scope, the command fails before writing configuration, acquisition lock, or materialization changes. Marketplace endpoint registration and locators remain single-resource operations and cannot be combined with other names.
 
-Marketplace [locators](../glossary.md#locator) have one of these forms:
+Marketplace [locators](../glossary.md#locator) have one of these forms, and scoped adapter resources additionally accept a short selector:
 
 ```text
 alias:registry/kind/name[@sha256:<64 lowercase hex>]
 https://host/r/registry/kind/name[/revisions/sha256:<64 lowercase hex>]
+<adapter-id>.<local-kind>/<name>
 ```
+
+The short selector (for example `example-app.mod/sample`) selects a scoped adapter resource in user scope only; `--scope repo` or `--scope local`, `--as`, and `--kind` are refused for it. When the same scoped resource is offered by several configured Marketplaces, the command refuses and asks for a full `registry/kind/name` locator — an alias locator or URL, optionally carrying an exact `sha256:` revision. For an admitted and available adapter, install verifies the resource, prompts for interactive trust when the adapter is not yet trusted for the current root, writes exact config and lock entries, enables only that adapter, and syncs; no coding-agent harness is required. `--yes` and piped input never grant adapter trust; without a terminal the install proceeds only for an already enabled adapter whose exact current binding is trusted, and declining trust leaves trust, configuration, locks, and installed files unchanged.
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
@@ -220,6 +223,8 @@ Registering a Marketplace endpoint checks the endpoint's well-known identity and
 A Marketplace install resolves and verifies the exact artifact before it changes any config. The default output summarizes the source, security findings, capabilities, and up to ten collection members. `--verbose` shows all members, the digest, license, provenance, and acquisition mode. Rejected and revoked resources cannot be installed.
 
 When the verified artifact has security findings and standard input is a terminal, the command prints the preview and asks `Install despite these risks? [y/N]:`. Accepting installs the exact prepared revision. Without a terminal, pass `--accept-risk` or `--yes` to accept the findings for that one invocation. Capabilities are shown, but on their own they never require consent.
+
+Guided adapter-resource installs do not show the package-risk prompt. If an eligible resource has findings that require acceptance, rerun with `--accept-risk`. This accepts package risk only. If the adapter still needs trust, confirm it separately in a terminal.
 
 A successful Marketplace install prints a short confirmation:
 
@@ -695,7 +700,7 @@ Removes an adapter from the user target list without changing its source selecti
 agent-marketplace adapter retire <adapter-id-or-installation-id>
 ```
 
-Retires an installation recorded in the current XDG state root. You may pass either the 64-hex installation ID or an `<adapter-id>` when that adapter has a single active installation. The command shows what it will remove on standard error and requires typing `yes` in a terminal; `--yes` is rejected. Target selection, trust receipts, and deployed locks are left intact. A still-enabled adapter can be installed again by a later sync.
+Retires an installation recorded in the current XDG state root. You may pass either the 64-hex installation ID or an `<adapter-id>` when that adapter has a single active installation; when several installations match, the refusal lists the candidate installation IDs. The command shows what it will remove on standard error and requires typing `yes` in a terminal; `--yes` is rejected. Target selection, trust receipts, and deployed locks are left intact. A still-enabled adapter can be installed again by a later sync.
 
 For a place-only installation, the adapter need not still be selected and the root override may have changed. The preview lists the recorded root, removable files, and ceded files. Retirement removes only unchanged files whose recorded parent identity is still proven and refuses if a recorded parent cannot be proven. It prunes unchanged, proven-owned aggregate entries, clears ceded tombstones, and preserves edited and unmanaged files and entries. Files, aggregate entries, and ownership are updated transactionally. Caches and directories are left intact.
 
@@ -747,9 +752,9 @@ agent-marketplace resource verify <adapter-id>.<local-kind>/<name> [--installati
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
-| `--installation` | string | no | active installation | Explicit 64-hex installation ID; inferred from the active installation for `<adapter-id>` when omitted. |
+| `--installation` | string | no | active installation | Explicit 64-hex installation ID; inferred from the sole recorded installation for `<adapter-id>` when omitted. |
 
-Runs only the named trusted check for an already-installed resource. It records the exact resource and adapter revisions, generation, and check result without installing, activating, repairing, or synchronizing resources. When `--installation` is omitted, the command infers the active installation for `<adapter-id>` from the current configuration and XDG state root. When the adapter declares a trusted `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.
+Runs only the named trusted check for an already-installed resource. It records the exact resource and adapter revisions, generation, and check result without installing, activating, repairing, or synchronizing resources. When `--installation` is omitted, the command infers the active installation for `<adapter-id>` from the current configuration and XDG state root; when several installations match, the refusal lists the candidate installation IDs. An explicit `--installation` must still match the current trusted root. When the adapter declares a trusted `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.
 
 ## `telemetry`
 

@@ -27,6 +27,7 @@ type MarketplaceLayerMutation struct {
 	pinsS       bool
 	strip       []config.MarketplaceResourcePin
 	removesPins bool
+	place       *preparedGuidedPlaceInstall
 }
 
 func (m *MarketplaceLayerMutation) EnsureEndpoint(entry config.MarketplaceEntry) error {
@@ -145,6 +146,10 @@ func (m *MarketplaceLayerMutation) removeMarketplacePin(entry config.Marketplace
 }
 
 func MutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) ([]error, error) {
+	return mutateMarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, true, mutate, sync)
+}
+
+func mutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, seedUserDefaults bool, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) ([]error, error) {
 	if mutate == nil {
 		return nil, errors.New("marketplace layer mutation callback is required")
 	}
@@ -157,13 +162,16 @@ func MutateMarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, confi
 	if _, err := config.LoadV4ConfigIfPresent(configPath, source); err != nil {
 		return nil, err
 	}
-	return mutateV4MarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, mutate, sync)
+	return mutateV4MarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, seedUserDefaults, mutate, sync)
 }
 
-func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) (warnings []error, retErr error) {
+func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, seedUserDefaults bool, mutate func(*MarketplaceLayerMutation) error, sync func() ([]error, error)) (warnings []error, retErr error) {
 	// Rollback validation must reuse this invocation's organization evidence,
 	// never start fresh acquisition after the install has already failed.
 	ctx = WithTransientOrganizationMarketplaceLockCache(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	staging, err := newConfigStagingManager()
 	if err != nil {
 		return nil, err
@@ -174,7 +182,7 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 		return nil, err
 	}
 	target := config.LayerTarget{Source: source, StagedPath: staged, DeclaringPath: configPath}
-	if err := seedMissingLayerRoot(target); err != nil {
+	if err := seedMissingLayerRoot(target, seedUserDefaults); err != nil {
 		return nil, err
 	}
 	editor, err := config.OpenLayerEditor(target)
@@ -195,9 +203,19 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 		}
 		return sync()
 	}
+	if m.place != nil {
+		var renderErr error
+		candidate, renderErr = renderGuidedPlaceCandidate(configPath, candidate, m.place)
+		if renderErr != nil {
+			return nil, renderErr
+		}
+	}
 	candidateV4 := editor.RenderedV4()
 	if candidateV4 == nil {
 		return nil, errors.New("marketplace v4 candidate is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if err := os.WriteFile(staged, candidate.Bytes, candidate.Mode); err != nil {
 		return nil, fmt.Errorf("write staged config %s: %w", staged, err)
@@ -211,6 +229,9 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 	}
 	configEdit := edits[0]
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
 		return nil, err
 	}
@@ -242,7 +263,12 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 			return nil, err
 		}
 	}
-	exact, err := marketplacelock.MergePinsToV4(candidateV4, lockDoc, mergeEntry, m.pins, marketplace.DefaultCache())
+	var exact lockfile.Document
+	if m.place != nil {
+		exact, err = marketplacelock.MergePlaceRecordsToV4(candidateV4, lockDoc, mergeEntry, m.place.records)
+	} else {
+		exact, err = marketplacelock.MergePinsToV4(candidateV4, lockDoc, mergeEntry, m.pins, marketplace.DefaultCache())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +297,13 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 	if err != nil {
 		return nil, err
 	}
+	commitReads := reads
+	if m.place != nil {
+		commitReads, err = mergeGuidedPlaceReadAssertions(reads, m.place.reads)
+		if err != nil {
+			return nil, err
+		}
+	}
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return nil, err
@@ -286,7 +319,18 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 		{Path: configEdit.Path, Expected: configEdit.Expected, ExpectedMode: configExpectedMode, Bytes: configEdit.Bytes, Mode: configEdit.Mode},
 		{Path: lockPath, Expected: lockGeneration, ExpectedMode: lockMode, Bytes: lockData, Mode: lockFileMode},
 	}
-	if _, err := dependencytxn.Commit(ctx, stateDir, desired, dependencytxn.WithReadAssertions(reads)); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if m.place != nil {
+		if err := m.place.checkBinding(); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := dependencytxn.Commit(ctx, stateDir, desired, dependencytxn.WithReadAssertions(commitReads)); err != nil {
 		return nil, fmt.Errorf("commit Marketplace config and lock: %w", err)
 	}
 	if sync == nil {

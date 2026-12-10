@@ -39,7 +39,16 @@ func VerifyDeployedPlace(
 	if err != nil {
 		return ownership.PlaceVerification{}, err
 	}
-	if installationID != "" && PlaceInstallationID(prepared.binding) != installationID {
+	if installationID == "" {
+		root, foundTarget, err := ownership.FindPlaceInstallation(ctx, prepared.binding.CanonicalStateRoot, func(_, target string) bool {
+			return target == targetID
+		})
+		if err != nil {
+			return ownership.PlaceVerification{}, err
+		}
+		installationID = placeInstallationID(foundTarget, root, prepared.binding.CanonicalStateRoot)
+	}
+	if PlaceInstallationID(prepared.binding) != installationID {
 		return ownership.PlaceVerification{}, fmt.Errorf("target.place.installation-unavailable: installation ID does not match the current trusted root")
 	}
 	return runPlaceVerification(ctx, prepared.binding, prepared.raw, prepared.environment, ws.RepoRoot(), kind, name)

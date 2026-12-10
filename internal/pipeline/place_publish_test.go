@@ -3019,3 +3019,45 @@ func openPlacePublishOwnership(t *testing.T, fixture placeAdmissionFixture) (*ow
 	}
 	return store, snapshot
 }
+
+func TestVerifyGuidedPlaceOwnershipRequiresExactBinding(t *testing.T) {
+	fixture := newPlaceAdmissionFixture(t)
+	setPlacePublishEnvironment(t, fixture)
+	if err := targetprofile.RecordApproval(fixture.binding); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := targetprofile.Parse(fixture.raw, fixture.identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := resolvedPlacePackageForPublish(t, fixture)
+	prepared := marketplace.PreparedScopedInstall{Entry: pkg.Entry, Resource: pkg.Revision}
+	place := &preparedGuidedPlaceInstall{binding: fixture.binding, profile: profile}
+
+	// Before any real commit there is no owned package to project.
+	if err := verifyGuidedPlaceOwnership("invented-app", "mod", prepared, place); err == nil ||
+		!strings.Contains(err.Error(), "target.place.install-incomplete") {
+		t.Fatalf("pre-commit ownership verify = %v; want target.place.install-incomplete", err)
+	}
+
+	if _, err := CommitPlaceUpserts(
+		context.Background(), fixture.binding, fixture.raw, fixture.env,
+		[]marketplace.ResolvedPlacePackage{pkg},
+	); err != nil {
+		t.Fatalf("commit selected package: %v", err)
+	}
+	if err := verifyGuidedPlaceOwnership("invented-app", "mod", prepared, place); err != nil {
+		t.Fatalf("exact ownership verify after commit: %v", err)
+	}
+
+	// The identical coordinate and installation with a different verified
+	// package binding must be refused.
+	mismatched := prepared
+	altered := *prepared.Resource.Assessment.HostPackageIdentity
+	altered.PackageContentDigest = "sha256:" + strings.Repeat("9", 64)
+	mismatched.Resource.Assessment.HostPackageIdentity = &altered
+	if err := verifyGuidedPlaceOwnership("invented-app", "mod", mismatched, place); err == nil ||
+		!strings.Contains(err.Error(), "target.place.install-incomplete") {
+		t.Fatalf("binding-mismatched ownership verify = %v; want target.place.install-incomplete", err)
+	}
+}
