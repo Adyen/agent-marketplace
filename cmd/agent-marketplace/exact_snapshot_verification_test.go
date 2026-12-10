@@ -189,6 +189,42 @@ func TestSyncCheckRejectsTamperingInsideConfiguredRoot(t *testing.T) {
 	}
 }
 
+// spec: exact-snapshot-verification/snapshot-tampered-between-commands-is-rejected-by-the-next-read-only-command
+func TestWarmSyncCheckRequiresSnapshotObjects(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	repo, _, _, lockPath := setupPathScopedExactRegistry(t)
+	for _, args := range [][]string{{"sync"}, {"sync"}, {"sync", "--check"}} {
+		if output, err := executeCommand(args...); err != nil {
+			t.Fatalf("%s: %v\n%s", strings.Join(args, " "), err, output)
+		}
+	}
+
+	lockBytes, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateBefore := stateTreeSnapshot(t, repo)
+	snapshot := exactRootSnapshot(t, []string{"skills/locked-skill/SKILL.md"}, []string{"commands/outside.md", "outside/README.md"})
+	objects := filepath.Join(snapshot, ".git", "objects")
+	heldObjects := filepath.Join(snapshot, ".git", "objects.held")
+	if err := os.Rename(objects, heldObjects); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := executeCommand("sync", "--check")
+	if err == nil || !strings.Contains(output+err.Error(), "lock.snapshot-unavailable") {
+		t.Fatalf("sync --check did not refuse the missing snapshot objects: %v\n%s", err, output)
+	}
+	if after, err := os.ReadFile(lockPath); err != nil || string(after) != string(lockBytes) {
+		t.Fatalf("sync --check changed the acquisition lock: %v", err)
+	}
+	if after := stateTreeSnapshot(t, repo); after != stateBefore {
+		t.Fatalf("sync --check changed configuration, ownership, or output:\nbefore:\n%s\nafter:\n%s", stateBefore, after)
+	}
+}
+
 // spec: exact-snapshot-verification/content-outside-the-configured-root-is-not-consumed
 func TestSyncCheckIgnoresContentOutsideConfiguredRoot(t *testing.T) {
 	if isolateCommandTest(t) {

@@ -21,11 +21,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -6815,7 +6817,7 @@ func skillLinkCacheCurrent(link skillLink, parent *fsboundary.Dir, native *os.Ro
 		return fsboundary.Identity{}, false
 	}
 	h := sha256.New()
-	if err := writePortableDigestEntry(h, parent, name, ""); err != nil {
+	if err := writePortableDigestEntryWithRoot(h, parent, native, name, ""); err != nil {
 		return compared, false
 	}
 	desired, support, err := portableSkillVirtualDigestWithSupport(link)
@@ -7147,6 +7149,7 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		}
 	}
 
+	var pendingDryRunChecks []string
 	for name, targetPath := range desired {
 		linkPath := filepath.Join(skillsDir, name)
 		manifestPath := filepath.ToSlash(filepath.Join(reportPrefix, name))
@@ -7213,17 +7216,11 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		}
 		if result.alreadySynced {
 			if dryRun {
-				changed, err := linkedCacheChanged(linkMeta[name])
-				if err != nil {
-					return report, err
-				}
-				if changed {
-					report.Written = append(report.Written, name)
-					continue
-				}
+				pendingDryRunChecks = append(pendingDryRunChecks, name)
+				continue
 			}
 			report.Skipped = append(report.Skipped, name)
-			if state != nil && !dryRun {
+			if state != nil {
 				state.remove(target, manifestPath)
 			}
 			continue
@@ -7231,6 +7228,53 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		report.Written = append(report.Written, name)
 		if state != nil && !dryRun {
 			state.remove(target, manifestPath)
+		}
+	}
+	if len(pendingDryRunChecks) > 0 {
+		sort.Strings(pendingDryRunChecks)
+		type checkResult struct {
+			changed bool
+			err     error
+		}
+		results := make([]checkResult, len(pendingDryRunChecks))
+		if len(pendingDryRunChecks) == 1 {
+			changed, err := linkedCacheChanged(linkMeta[pendingDryRunChecks[0]])
+			results[0] = checkResult{changed: changed, err: err}
+		} else {
+			workers := min(max(runtime.GOMAXPROCS(0), 1), len(pendingDryRunChecks), 12)
+			var failed atomic.Bool
+			var next atomic.Int64
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Go(func() {
+					for {
+						if failed.Load() {
+							return
+						}
+						i := int(next.Add(1) - 1)
+						if i >= len(pendingDryRunChecks) {
+							return
+						}
+						changed, err := linkedCacheChanged(linkMeta[pendingDryRunChecks[i]])
+						results[i] = checkResult{changed: changed, err: err}
+						if err != nil {
+							failed.Store(true)
+							return
+						}
+					}
+				})
+			}
+			wg.Wait()
+		}
+		for i, name := range pendingDryRunChecks {
+			if results[i].err != nil {
+				return report, results[i].err
+			}
+			if results[i].changed {
+				report.Written = append(report.Written, name)
+			} else {
+				report.Skipped = append(report.Skipped, name)
+			}
 		}
 	}
 

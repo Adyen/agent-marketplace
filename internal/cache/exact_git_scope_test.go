@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
 
 // installCountingGit prepends a git wrapper to PATH that appends one
 // "PWD|args" line per invocation, then execs the real git. The returned
 // counter reports how many recorded lines contain every given substring.
-func installCountingGit(t *testing.T) func(contains ...string) int {
+func installCountingGit(t *testing.T, beforeExec ...string) func(contains ...string) int {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
@@ -21,7 +23,8 @@ func installCountingGit(t *testing.T) func(contains ...string) int {
 	}
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "git.log")
-	script := "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$AM_TEST_GIT_LOG\"\nexec \"$AM_TEST_REAL_GIT\" \"$@\"\n"
+	script := "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$AM_TEST_GIT_LOG\"\n" +
+		strings.Join(beforeExec, "\n") + "\nexec \"$AM_TEST_REAL_GIT\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -79,99 +82,121 @@ func acquireScopedSnapshot(t *testing.T, ctx context.Context, canonical, repo st
 }
 
 func TestExactGitVerificationScopeVerifiesOncePerScope(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
 	t.Setenv("HOME", t.TempDir())
-	count := installCountingGit(t)
+	countVerify := installCountingVerifier(t)
 	repo := newExactGitRepository(t, "sha1")
 	canonical := "https://example.invalid/scoped"
 	ctx := WithExactGitVerificationScope(context.Background())
-	oid, path := acquireScopedSnapshot(t, ctx, canonical, repo)
-	lsTree := func() int { return count(resolvedPWDMatcher(t, path), "ls-tree") }
+	oid, _ := acquireScopedSnapshot(t, ctx, canonical, repo)
+	if got := countVerify(".snapshot-stage-"); got != 1 {
+		t.Fatalf("initial snapshot publication ran %d stage verifications, want 1", got)
+	}
 
-	before := lsTree()
+	beforeVerify := countVerify("")
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("first scoped open: %v", err)
 	}
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("second scoped open: %v", err)
 	}
-	if got := lsTree() - before; got != 0 {
-		t.Fatalf("two scoped opens ran %d extra verifications, want 0", got)
+	if got := countVerify("") - beforeVerify; got != 0 {
+		t.Fatalf("two scoped opens ran %d extra Go verifications, want 0", got)
+	}
+}
+
+func installCountingVerifier(t *testing.T) func(contains string) int {
+	t.Helper()
+	var paths []string
+	prev := exactGitVerifyHook
+	exactGitVerifyHook = func(p string) {
+		paths = append(paths, p)
+	}
+	t.Cleanup(func() { exactGitVerifyHook = prev })
+	return func(contains string) int {
+		n := 0
+		for _, p := range paths {
+			if strings.Contains(p, contains) {
+				n++
+			}
+		}
+		return n
 	}
 }
 
 func TestExactGitWithoutVerificationScopeVerifiesEveryOpen(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	count := installCountingGit(t)
+	countVerify := installCountingVerifier(t)
 	repo := newExactGitRepository(t, "sha1")
 	canonical := "https://example.invalid/unscoped"
 	oid, path := acquireScopedSnapshot(t, context.Background(), canonical, repo)
-	lsTree := func() int { return count(resolvedPWDMatcher(t, path), "ls-tree") }
+	verifies := func() int { return countVerify(path) }
 
-	before := lsTree()
+	before := verifies()
 	for i := 0; i < 2; i++ {
 		if _, err := OpenExactGitReadOnlyWithContext(context.Background(), canonical, oid); err != nil {
 			t.Fatalf("unscoped open %d: %v", i, err)
 		}
 	}
-	if got := lsTree() - before; got != 2 {
+	if got := verifies() - before; got != 2 {
 		t.Fatalf("two unscoped opens ran %d verifications, want 2", got)
 	}
 }
 
 func TestExactGitVerificationScopeFailedOpenReverifies(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	count := installCountingGit(t)
+	countVerify := installCountingVerifier(t)
 	repo := newExactGitRepository(t, "sha1")
 	canonical := "https://example.invalid/scope-failed"
 	ctx := WithExactGitVerificationScope(context.Background())
 	oid, path := acquireScopedSnapshot(t, context.Background(), canonical, repo)
-	lsTree := func() int { return count(resolvedPWDMatcher(t, path), "ls-tree") }
+	verifies := func() int { return countVerify(path) }
 
 	tracked := filepath.Join(path, "resource.txt")
 	original := readExactFile(t, path, "resource.txt")
 	if err := os.WriteFile(tracked, []byte("tampered\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before := lsTree()
+	before := verifies()
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); !errors.Is(err, ErrExactGitSnapshotUntrusted) {
 		t.Fatalf("tampered scoped open error = %v, want ErrExactGitSnapshotUntrusted", err)
 	}
-	if got := lsTree() - before; got != 1 {
+	if got := verifies() - before; got != 1 {
 		t.Fatalf("failed open ran %d verifications, want 1", got)
 	}
 	if err := os.WriteFile(tracked, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before = lsTree()
+	before = verifies()
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("restored open did not re-verify cleanly: %v", err)
 	}
-	if got := lsTree() - before; got != 1 {
+	if got := verifies() - before; got != 1 {
 		t.Fatalf("open after a failure reused verification: %d runs, want 1", got)
 	}
-	before = lsTree()
+	before = verifies()
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("open after re-verification: %v", err)
 	}
-	if got := lsTree() - before; got != 0 {
+	if got := verifies() - before; got != 0 {
 		t.Fatalf("re-verified snapshot ran %d extra verifications, want 0", got)
 	}
 }
 
 func TestExactGitVerificationScopeRepublishReverifies(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	count := installCountingGit(t)
+	countVerify := installCountingVerifier(t)
 	repo := newExactGitRepository(t, "sha1")
 	canonical := "https://example.invalid/scope-republish"
 	ctx := WithExactGitVerificationScope(context.Background())
 	oid, path := acquireScopedSnapshot(t, context.Background(), canonical, repo)
-	lsTree := func() int { return count(resolvedPWDMatcher(t, path), "ls-tree") }
-	stageLsTree := func() int { return count(".snapshot-stage-", "ls-tree") }
+	verifies := func() int { return countVerify(path) }
+	stageVerifies := func() int { return countVerify(".snapshot-stage-") }
 
 	if err := os.WriteFile(filepath.Join(path, "resource.txt"), []byte("tampered\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before, beforeStage := lsTree(), stageLsTree()
+	before, beforeStage := verifies(), stageVerifies()
 	republished, err := AcquireExactGitWithContext(ctx, canonical, repo, oid)
 	if err != nil {
 		t.Fatalf("republish after quarantine: %v", err)
@@ -179,17 +204,17 @@ func TestExactGitVerificationScopeRepublishReverifies(t *testing.T) {
 	if republished != path {
 		t.Fatalf("republished snapshot path = %q, want %q", republished, path)
 	}
-	if got := lsTree() - before; got != 1 {
+	if got := verifies() - before; got != 1 {
 		t.Fatalf("tampered snapshot was not re-verified before quarantine: %d runs, want 1", got)
 	}
-	if got := stageLsTree() - beforeStage; got != 1 {
+	if got := stageVerifies() - beforeStage; got != 1 {
 		t.Fatalf("republished snapshot was not verified during publish: %d runs, want 1", got)
 	}
-	before = lsTree()
+	before = verifies()
 	if _, err := OpenExactGitReadOnlyWithContext(ctx, canonical, oid); err != nil {
 		t.Fatalf("open after republish: %v", err)
 	}
-	if got := lsTree() - before; got != 0 {
+	if got := verifies() - before; got != 0 {
 		t.Fatalf("snapshot verified during publish re-verified in the same scope: %d", got)
 	}
 }
