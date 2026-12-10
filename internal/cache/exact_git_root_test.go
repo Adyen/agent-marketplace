@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/testutil"
 )
 
 func exactGitRootFixture(t *testing.T) (string, string, GitOID) {
 	t.Helper()
+	testutil.IsolateGitEnvironment(t)
 	t.Setenv("HOME", t.TempDir())
 	repo := newExactGitRepository(t, "sha1")
 	work := filepath.Join(filepath.Dir(repo), "work")
@@ -103,6 +105,7 @@ func exactGitSnapshotFiles(t *testing.T, root string) []string {
 }
 
 func TestExactGitLocalObjectOperations(t *testing.T) {
+	testutil.IsolateGitEnvironment(t)
 	for _, algorithm := range []string{"sha1", "sha256"} {
 		t.Run(algorithm, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
