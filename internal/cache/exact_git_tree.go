@@ -289,8 +289,24 @@ func (r *localGitObjectReader) loadPacks() {
 		if !strings.HasSuffix(name, ".idx") {
 			continue
 		}
-		idxData, err := r.readPackIndex(filepath.Join("pack", name), remaining)
-		if err != nil || len(idxData) < 8+256*4 {
+		limit := remaining
+		if r.root != nil {
+			if remaining <= 0 {
+				break
+			}
+			limit--
+		}
+		idxData, err := r.readPackIndex(filepath.Join("pack", name), limit)
+		if err != nil {
+			if r.root != nil {
+				break
+			}
+			continue
+		}
+		if r.root != nil {
+			remaining -= int64(len(idxData))
+		}
+		if len(idxData) < 8+256*4 {
 			continue
 		}
 		// Require pack index v2: magic \xfftOc and version 2.
@@ -323,9 +339,6 @@ func (r *localGitObjectReader) loadPacks() {
 		packFile, err := openPack(packPath)
 		if err != nil {
 			continue
-		}
-		if r.root != nil {
-			remaining -= int64(len(idxData))
 		}
 		r.packs = append(r.packs, &localGitPack{
 			idxData:  idxData,

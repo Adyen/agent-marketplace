@@ -633,19 +633,28 @@ func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store str
 		return fmt.Errorf("create exact git staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if !stageExactGitSnapshotLocal(ctx, stage, store, oid, root) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := os.RemoveAll(stage); err != nil {
-			return fmt.Errorf("discard incomplete exact git stage: %w", err)
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		stage, err = os.MkdirTemp(parent, ".snapshot-stage-")
-		if err != nil {
-			return fmt.Errorf("create native exact git staging directory: %w", err)
+	if err := initExactGitSnapshotStage(ctx, stage, oid); err != nil {
+		return err
+	}
+	_, attributesErr := os.Lstat(filepath.Join(stage, ".git", "info", "attributes"))
+	if tryLocal := errors.Is(attributesErr, os.ErrNotExist); !tryLocal || !stageExactGitSnapshotLocal(ctx, stage, store, oid, root) {
+		if tryLocal {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(stage); err != nil {
+				return fmt.Errorf("discard incomplete exact git stage: %w", err)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			stage, err = os.MkdirTemp(parent, ".snapshot-stage-")
+			if err != nil {
+				return fmt.Errorf("create native exact git staging directory: %w", err)
+			}
+			if err := initExactGitSnapshotStage(ctx, stage, oid); err != nil {
+				return err
+			}
 		}
 		if err := stageExactGitSnapshotNative(ctx, stage, store, oid, root); err != nil {
 			return err
@@ -668,13 +677,17 @@ func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store str
 	return nil
 }
 
-func stageExactGitSnapshotNative(ctx context.Context, stage, store string, oid GitOID, root string) error {
+func initExactGitSnapshotStage(ctx context.Context, stage string, oid GitOID) error {
 	if err := runExactGitWithContext(ctx, stage, "init", "--object-format="+oid.Algorithm()); err != nil {
 		return fmt.Errorf("initialize exact git staging repository: %w", err)
 	}
 	if err := sanitizeExactGitConfigWithContext(ctx, stage); err != nil {
 		return fmt.Errorf("sanitize exact git staging config: %w", err)
 	}
+	return nil
+}
+
+func stageExactGitSnapshotNative(ctx context.Context, stage, store string, oid GitOID, root string) error {
 	if err := runExactGitWithContext(ctx, stage, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", store, oid.Hex()); err != nil {
 		return fmt.Errorf("copy exact git object into snapshot: %w", err)
 	}

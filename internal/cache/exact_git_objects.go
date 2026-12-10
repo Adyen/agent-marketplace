@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
@@ -24,7 +23,7 @@ func initExactGitObjectStore(ctx context.Context, store, algorithm string) error
 		return err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	repo, err := initExactGitRepository(ctx, stage, algorithm, true)
+	repo, err := initExactGitRepository(ctx, stage, algorithm)
 	if err != nil {
 		return err
 	}
@@ -37,7 +36,7 @@ func initExactGitObjectStore(ctx context.Context, store, algorithm string) error
 	return publishRenamedDirectory(stage, store, syncExactGitDirectory)
 }
 
-func initExactGitRepository(ctx context.Context, stage, algorithm string, bare bool) (*git.Repository, error) {
+func initExactGitRepository(ctx context.Context, stage, algorithm string) (*git.Repository, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -45,15 +44,12 @@ func initExactGitRepository(ctx context.Context, stage, algorithm string, bare b
 	if algorithm == "sha256" {
 		format, version, extension = gitformat.SHA256, "1", "[extensions]\n\tobjectformat = sha256\n"
 	}
-	repo, err := git.PlainInit(stage, bare, git.WithObjectFormat(format))
+	repo, err := git.PlainInit(stage, true, git.WithObjectFormat(format))
 	if err != nil {
 		return nil, err
 	}
 	config := filepath.Join(stage, "config")
-	if !bare {
-		config = filepath.Join(stage, ".git", "config")
-	}
-	data := "[core]\n\trepositoryformatversion = " + version + "\n\tfilemode = true\n\tbare = " + strconv.FormatBool(bare) + "\n" + extension
+	data := "[core]\n\trepositoryformatversion = " + version + "\n\tfilemode = true\n\tbare = true\n" + extension
 	if err := writeExactGitRepositoryConfig(ctx, config, data); err != nil {
 		_ = repo.Close()
 		return nil, err

@@ -71,7 +71,7 @@ func stageExactGitSnapshotLocal(ctx context.Context, stage, store string, oid Gi
 	if !exactGitExternalAttributesAbsent(ctx, paths) {
 		return false
 	}
-	repo, err := initExactGitRepository(ctx, stage, oid.Algorithm(), false)
+	repo, err := git.PlainOpen(stage)
 	if err != nil {
 		return false
 	}
@@ -86,7 +86,9 @@ func stageExactGitSnapshotLocal(ctx context.Context, stage, store string, oid Gi
 		return false
 	}
 	if root == "." {
-		return exactGitExternalAttributesAbsent(ctx, paths) && worktree.Checkout(&git.CheckoutOptions{Hash: hash, Force: true}) == nil
+		return exactGitExternalAttributesAbsent(ctx, paths) &&
+			worktree.Checkout(&git.CheckoutOptions{Hash: hash, Force: true}) == nil &&
+			exactGitExternalAttributesAbsent(ctx, paths)
 	}
 	commit, err := repo.CommitObject(hash)
 	if err != nil {
@@ -107,7 +109,7 @@ func stageExactGitSnapshotLocal(ctx context.Context, stage, store string, oid Gi
 	// tree entry above, then include the separator so siblings cannot match.
 	return exactGitExternalAttributesAbsent(ctx, paths) && worktree.Reset(&git.ResetOptions{
 		Commit: hash, Mode: git.MergeReset, SparseDirs: []string{root + "/"}, SkipSparseDirValidation: true,
-	}) == nil
+	}) == nil && exactGitExternalAttributesAbsent(ctx, paths)
 }
 
 type exactGitTreeSize struct{ depth, entries int }
@@ -160,12 +162,13 @@ func (c *exactGitStageCopy) history(head plumbing.Hash) bool {
 }
 
 func (c *exactGitStageCopy) tree(hash plumbing.Hash, depth int) bool {
+	const maxEntries = maxLocalGitObjectBytes / 32
 	if depth+c.trees[hash].depth > 256 {
 		return false
 	}
 	return c.object(hash, plumbing.TreeObject, func(obj verifiedGitObject) bool {
 		var tree object.Tree
-		if tree.Decode(obj) != nil || tree.Validate() != nil {
+		if tree.Decode(obj) != nil || len(tree.Entries) > maxEntries || tree.Validate() != nil {
 			return false
 		}
 		names := make(map[string]struct{}, len(tree.Entries))
@@ -202,7 +205,7 @@ func (c *exactGitStageCopy) tree(hash plumbing.Hash, depth int) bool {
 			}
 			// Bound expansion of shared subtrees before go-git builds its
 			// path index. Even the smallest index entry takes > 32 bytes.
-			if size.entries > maxLocalGitObjectBytes/32 {
+			if size.entries > maxEntries {
 				return false
 			}
 		}

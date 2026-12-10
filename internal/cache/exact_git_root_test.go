@@ -60,11 +60,21 @@ func exactGitRootFixture(t *testing.T) (string, string, GitOID) {
 	return "https://example.invalid/root-scoped", repo, oid
 }
 
-func installExactGitStageCountingGit(t *testing.T, config string) func(...string) int {
+func installExactGitStageCountingGit(t *testing.T, config string, beforeExec ...string) func(...string) int {
 	t.Helper()
 	t.Setenv("AM_TEST_ATTR_SYSTEM", filepath.Join(t.TempDir(), "attributes"))
 	t.Setenv("AM_TEST_ATTR_GLOBAL", filepath.Join(config, "git", "attributes"))
-	return installCountingGit(t, `case " $* " in *" --git-dir=/dev/null var -l "*) printf 'GIT_ATTR_SYSTEM=%s\nGIT_ATTR_GLOBAL=%s\n' "$AM_TEST_ATTR_SYSTEM" "$AM_TEST_ATTR_GLOBAL"; exit 0 ;; esac`)
+	return installCountingGit(t, append([]string{`case " $* " in *" --git-dir=/dev/null var -l "*) printf 'GIT_ATTR_SYSTEM=%s\nGIT_ATTR_GLOBAL=%s\n' "$AM_TEST_ATTR_SYSTEM" "$AM_TEST_ATTR_GLOBAL"; exit 0 ;; esac`}, beforeExec...)...)
+}
+
+func assertExactGitLocalStageCalls(t *testing.T, count func(...string) int, wantInits int) {
+	t.Helper()
+	inits := count(".snapshot-stage-", " init --object-format=")
+	fetches := count(".snapshot-stage-", " fetch ")
+	checkouts := count(".snapshot-stage-", " checkout ")
+	if inits != wantInits || fetches != 0 || checkouts != 0 {
+		t.Errorf("native staging calls = %d init, %d fetch, %d checkout; want %d init and no fetch or checkout", inits, fetches, checkouts, wantInits)
+	}
 }
 
 func exactGitSnapshotFiles(t *testing.T, root string) []string {
@@ -122,9 +132,7 @@ func TestExactGitLocalObjectOperations(t *testing.T) {
 			if err != nil {
 				t.Fatalf("acquire with a new store: %v", err)
 			}
-			if got := count(".snapshot-stage-", "|"); got != 0 {
-				t.Errorf("native Git calls during whole staging = %d, want 0", got)
-			}
+			assertExactGitLocalStageCalls(t, count, 1)
 			if got := count("init --bare", store); got != 0 {
 				t.Errorf("native bare-store init calls = %d, want 0", got)
 			}
@@ -137,9 +145,7 @@ func TestExactGitLocalObjectOperations(t *testing.T) {
 			if err != nil {
 				t.Fatalf("acquire a new root using only local objects: %v", err)
 			}
-			if got := count(".snapshot-stage-", "|"); got != 0 {
-				t.Errorf("native Git calls after whole and nested staging = %d, want 0", got)
-			}
+			assertExactGitLocalStageCalls(t, count, 2)
 			if got := count("--git-dir=/dev/null var -l"); got != 1 {
 				t.Errorf("native attribute policy probes across two publications = %d, want 1", got)
 			}
@@ -242,15 +248,15 @@ func TestExactGitRootPublicationChecksOutOnlyConfiguredRoot(t *testing.T) {
 	if got := exactGitSnapshotFiles(t, snapshot); !reflect.DeepEqual(got, []string{"skills/alias", "skills/run.sh", "skills/skill.md"}) {
 		t.Fatalf("published snapshot files = %v, want only the configured root", got)
 	}
-	if got := count(".snapshot-stage-", "|"); got != 0 {
-		t.Fatalf("native Git calls during scoped staging = %d, want 0", got)
-	}
+	assertExactGitLocalStageCalls(t, count, 1)
 	if got := count("--git-dir=/dev/null var -l"); got != 1 {
 		t.Fatalf("native attribute policy probes without a verification scope = %d, want 1", got)
 	}
 }
 
 func TestExactGitRootPublicationRetainsNativeAttributeConversion(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
 	source, repo, _ := exactGitRootFixture(t)
 	work := filepath.Join(filepath.Dir(repo), "work")
 	if err := os.WriteFile(filepath.Join(work, ".gitattributes"), []byte("skills/skill.md text eol=crlf\n"), 0o644); err != nil {
@@ -260,13 +266,48 @@ func TestExactGitRootPublicationRetainsNativeAttributeConversion(t *testing.T) {
 	gitTest(t, work, "commit", "-m", "checkout conversion")
 	gitTest(t, work, "push", "origin", "HEAD:main")
 	oid := exactGitOIDForTest(t, "sha1:"+strings.TrimSpace(gitTest(t, work, "rev-parse", "HEAD")))
-	count := installCountingGit(t)
+	count := installExactGitStageCountingGit(t, config)
 	path, err := AcquireExactGitWithContext(context.Background(), source, repo, oid)
 	if path != "" || !errors.Is(err, ErrExactGitSnapshotUntrusted) {
 		t.Fatalf("acquire with converted tracked bytes = %q, %v; want untrusted snapshot and no publication", path, err)
 	}
 	if got := count(".snapshot-stage-", "checkout --detach --force "+oid.Hex()); got != 1 {
 		t.Fatalf("native whole checkouts for tracked attributes = %d, want 1", got)
+	}
+}
+
+func TestExactGitRootPublicationRetainsNativeTemplateAttributes(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	source, repo, oid := exactGitRootFixture(t)
+	template := t.TempDir()
+	if err := os.Mkdir(filepath.Join(template, "info"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(template, "info", "attributes"), []byte("skills/skill.md text eol=crlf\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AM_TEST_GIT_TEMPLATE", template)
+	count := installExactGitStageCountingGit(t, config, `
+case "${PWD##*/}: $* " in
+  .snapshot-stage-*:*\ init\ --object-format=*) export GIT_TEMPLATE_DIR="$AM_TEST_GIT_TEMPLATE" ;;
+esac`)
+	path, err := AcquireExactGitWithContext(context.Background(), source, repo, oid)
+	if path != "" || !errors.Is(err, ErrExactGitSnapshotUntrusted) {
+		t.Fatalf("acquire with template attributes = %q, %v; want untrusted snapshot and no publication", path, err)
+	}
+	snapshot := exactGitSnapshotPath(source, oid)
+	if _, err := os.Lstat(snapshot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot exists after refused publication: %v", err)
+	}
+	if stages, err := filepath.Glob(filepath.Join(filepath.Dir(snapshot), ".snapshot-stage-*")); err != nil || len(stages) != 0 {
+		t.Fatalf("staging residue after refused publication = %v, %v", stages, err)
+	}
+	if got := count(".snapshot-stage-", " init --object-format="); got != 1 {
+		t.Errorf("native stage inits = %d, want 1", got)
+	}
+	if got := count(".snapshot-stage-", "checkout --detach --force "+oid.Hex()); got != 1 {
+		t.Errorf("native whole checkouts for template attributes = %d, want 1", got)
 	}
 }
 
