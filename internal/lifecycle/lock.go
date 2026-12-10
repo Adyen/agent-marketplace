@@ -1594,6 +1594,9 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		if ok && !upgrade && hasFormat {
 			job.pinned = &locked
 		}
+		if ok && upgrade {
+			job.previous = locked.Commit
+		}
 		acquisitions = append(acquisitions, job)
 	}
 	var acquired []AcquiredRegistry
@@ -1604,7 +1607,7 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		acquired = make([]AcquiredRegistry, len(acquisitions))
 		err := runRegistryJobs(len(acquisitions), func(i int) error {
 			job := acquisitions[i]
-			result, err := AcquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, job.pinned)
+			result, err := acquireLockedRegistry(ctx, job.group.canonical, job.group.fetchURL, job.group.ref, job.group.entries, job.pinned, job.previous)
 			acquired[i] = result
 			return err
 		})
@@ -1671,8 +1674,9 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 }
 
 type registryAcquireJob struct {
-	group  remoteGroup
-	pinned *lockfile.GitRegistry
+	group    remoteGroup
+	pinned   *lockfile.GitRegistry
+	previous lockfile.GitOID
 }
 
 type AcquiredRegistry struct {
@@ -1730,6 +1734,10 @@ func groupRemoteEntries(entries []config.RegistryEntry) map[string]remoteGroup {
 }
 
 func AcquireLockedRegistry(ctx context.Context, canonical, fetchURL, ref string, entries []config.RegistryEntry, pinned *lockfile.GitRegistry) (AcquiredRegistry, error) {
+	return acquireLockedRegistry(ctx, canonical, fetchURL, ref, entries, pinned, lockfile.GitOID{})
+}
+
+func acquireLockedRegistry(ctx context.Context, canonical, fetchURL, ref string, entries []config.RegistryEntry, pinned *lockfile.GitRegistry, previous lockfile.GitOID) (AcquiredRegistry, error) {
 	if err := ctx.Err(); err != nil {
 		return AcquiredRegistry{}, err
 	}
@@ -1742,7 +1750,7 @@ func AcquireLockedRegistry(ctx context.Context, canonical, fetchURL, ref string,
 		oid = parsed
 		ref = pinned.Ref
 	} else {
-		resolved, err := cache.ResolveExactGitRefWithContext(ctx, canonical, fetchURL, ref)
+		resolved, err := cache.ResolveExactGitRefWithPreviousCommit(ctx, canonical, fetchURL, ref, previous)
 		if err != nil {
 			return AcquiredRegistry{}, fmt.Errorf("resolve exact Git ref %s@%s: %w", canonical, ref, err)
 		}
