@@ -36,14 +36,15 @@ func exactGitAttributePaths(ctx context.Context) (paths [2]string) {
 	return paths
 }
 
-func exactGitExternalAttributesAbsent(ctx context.Context) bool {
-	var paths [2]string
+func exactGitStageAttributePaths(ctx context.Context) [2]string {
 	if scope := exactGitVerificationScopeFrom(ctx); scope != nil {
 		scope.attributeProbe.Do(func() { scope.attributePaths = exactGitAttributePaths(ctx) })
-		paths = scope.attributePaths
-	} else {
-		paths = exactGitAttributePaths(ctx)
+		return scope.attributePaths
 	}
+	return exactGitAttributePaths(ctx)
+}
+
+func exactGitExternalAttributesAbsent(ctx context.Context, paths [2]string) bool {
 	for _, path := range paths {
 		if path == "" {
 			return false
@@ -66,6 +67,10 @@ func stageExactGitSnapshotLocal(ctx context.Context, stage, store string, oid Gi
 	}
 	defer func() { _ = reader.root.Close() }()
 	defer reader.close()
+	paths := exactGitStageAttributePaths(ctx)
+	if !exactGitExternalAttributesAbsent(ctx, paths) {
+		return false
+	}
 	repo, err := initExactGitRepository(ctx, stage, oid.Algorithm(), false)
 	if err != nil {
 		return false
@@ -81,7 +86,7 @@ func stageExactGitSnapshotLocal(ctx context.Context, stage, store string, oid Gi
 		return false
 	}
 	if root == "." {
-		return exactGitExternalAttributesAbsent(ctx) && worktree.Checkout(&git.CheckoutOptions{Hash: hash, Force: true}) == nil
+		return exactGitExternalAttributesAbsent(ctx, paths) && worktree.Checkout(&git.CheckoutOptions{Hash: hash, Force: true}) == nil
 	}
 	commit, err := repo.CommitObject(hash)
 	if err != nil {
@@ -100,7 +105,7 @@ func stageExactGitSnapshotLocal(ctx context.Context, stage, store string, oid Gi
 	}
 	// The library matches sparse directories by prefix. Validate the exact
 	// tree entry above, then include the separator so siblings cannot match.
-	return exactGitExternalAttributesAbsent(ctx) && worktree.Reset(&git.ResetOptions{
+	return exactGitExternalAttributesAbsent(ctx, paths) && worktree.Reset(&git.ResetOptions{
 		Commit: hash, Mode: git.MergeReset, SparseDirs: []string{root + "/"}, SkipSparseDirValidation: true,
 	}) == nil
 }

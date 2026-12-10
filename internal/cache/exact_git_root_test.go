@@ -60,6 +60,13 @@ func exactGitRootFixture(t *testing.T) (string, string, GitOID) {
 	return "https://example.invalid/root-scoped", repo, oid
 }
 
+func installExactGitStageCountingGit(t *testing.T, config string) func(...string) int {
+	t.Helper()
+	t.Setenv("AM_TEST_ATTR_SYSTEM", filepath.Join(t.TempDir(), "attributes"))
+	t.Setenv("AM_TEST_ATTR_GLOBAL", filepath.Join(config, "git", "attributes"))
+	return installCountingGit(t, `case " $* " in *" --git-dir=/dev/null var -l "*) printf 'GIT_ATTR_SYSTEM=%s\nGIT_ATTR_GLOBAL=%s\n' "$AM_TEST_ATTR_SYSTEM" "$AM_TEST_ATTR_GLOBAL"; exit 0 ;; esac`)
+}
+
 func exactGitSnapshotFiles(t *testing.T, root string) []string {
 	t.Helper()
 	var files []string
@@ -89,7 +96,8 @@ func TestExactGitLocalObjectOperations(t *testing.T) {
 	for _, algorithm := range []string{"sha1", "sha256"} {
 		t.Run(algorithm, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			config := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", config)
 			repo := newExactGitRepository(t, algorithm)
 			work := filepath.Join(filepath.Dir(repo), "work")
 			const root = "skills/nested"
@@ -107,7 +115,7 @@ func TestExactGitLocalObjectOperations(t *testing.T) {
 			oid := exactGitOIDForTest(t, algorithm+":"+commit)
 			const canonical = "https://example.invalid/local-object-operations"
 			store := exactGitObjectStorePath(canonical)
-			count := installCountingGit(t)
+			count := installExactGitStageCountingGit(t, config)
 			ctx := WithExactGitVerificationScope(context.Background())
 
 			whole, err := AcquireExactGitWithContext(ctx, canonical, repo, oid)
@@ -215,8 +223,9 @@ func TestExactGitRootSnapshotContainsAndVerifiesOnlyConfiguredFiles(t *testing.T
 
 func TestExactGitRootPublicationChecksOutOnlyConfiguredRoot(t *testing.T) {
 	source, repo, oid := exactGitRootFixture(t)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	count := installCountingGit(t)
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	count := installExactGitStageCountingGit(t, config)
 
 	snapshot, err := AcquireExactGitWithRootContext(context.Background(), source, repo, oid, "skills")
 	if err != nil {
@@ -235,6 +244,9 @@ func TestExactGitRootPublicationChecksOutOnlyConfiguredRoot(t *testing.T) {
 	}
 	if got := count(".snapshot-stage-", "|"); got != 0 {
 		t.Fatalf("native Git calls during scoped staging = %d, want 0", got)
+	}
+	if got := count("--git-dir=/dev/null var -l"); got != 1 {
+		t.Fatalf("native attribute policy probes without a verification scope = %d, want 1", got)
 	}
 }
 
@@ -262,7 +274,7 @@ func TestExactGitRootPublicationRechecksNativeAttributeFiles(t *testing.T) {
 	source, repo, oid := exactGitRootFixture(t)
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	count := installCountingGit(t)
+	count := installExactGitStageCountingGit(t, config)
 	ctx := WithExactGitVerificationScope(context.Background())
 	if _, err := AcquireExactGitWithContext(ctx, source, repo, oid); err != nil {
 		t.Fatalf("acquire before attributes exist: %v", err)
@@ -279,6 +291,9 @@ func TestExactGitRootPublicationRechecksNativeAttributeFiles(t *testing.T) {
 	}
 	if got := count(".snapshot-stage-", "checkout --detach --force "+oid.Hex()); got != 1 {
 		t.Errorf("native checkouts across both acquisitions = %d, want only the attribute-aware checkout", got)
+	}
+	if got := count("--git-dir=/dev/null var -l"); got != 1 {
+		t.Errorf("native attribute policy probes across both acquisitions = %d, want 1", got)
 	}
 }
 
