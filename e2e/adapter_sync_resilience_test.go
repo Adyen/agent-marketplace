@@ -229,7 +229,7 @@ func newAdapterResilienceFixture(t *testing.T) (*Env, map[string]string, string,
 		t.Fatal(err)
 	}
 	env.WriteFile("/root/.agents/config.yaml", fmt.Sprintf(`apiVersion: agent-marketplace/v4
-targets: [herdr-app, invented-local, invented-git]
+targets: [factory, herdr-app, invented-local, invented-git]
 sources:
   local: {directory: %q}
   remote: {git: %q, ref: main, path: nested-registry}
