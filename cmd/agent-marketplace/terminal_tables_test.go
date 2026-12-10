@@ -79,6 +79,7 @@ func TestStatusEscapesPlaceManualSetup(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if err := writeStatusSections(&out, statusView{
+		verbose: true,
 		placePackages: []pipeline.PlaceStatusRow{{
 			TargetID: "herdr-app", Kind: "herdr-app/mod", Name: "link-opener",
 			ApprovalStatus: "approved", Placement: "installed",

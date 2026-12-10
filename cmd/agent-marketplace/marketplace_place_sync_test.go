@@ -622,7 +622,7 @@ func assertHostedInstallationUnavailableAtChangedStateRoot(
 	if err != nil || !strings.Contains(statusOutput, "target.place.ownership-unavailable") {
 		t.Fatalf("status with changed state root = %v\n%s; want target.place.ownership-unavailable", err, statusOutput)
 	}
-	if rows := statusSection(statusOutput, "PLACE PACKAGES"); strings.Contains(rows, "invented-app.mod/sample") {
+	if rows := statusSection(statusOutput, "ADAPTER RESOURCES"); strings.Contains(rows, "invented-app.mod/sample") {
 		t.Fatalf("status claimed the old package at the changed state root:\n%s", rows)
 	}
 	assertUnchanged()

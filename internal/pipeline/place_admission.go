@@ -134,7 +134,7 @@ func preparePlaceAdmission(
 		approvalErr := preapproval.requireApproval(binding)
 		if errors.Is(approvalErr, targetprofile.ErrApprovalRequired) || errors.Is(approvalErr, errPreapprovalStateRootMismatch) {
 			admission.Pending = append(admission.Pending, identity)
-			reason := fmt.Errorf("target.approval.required: target %s is pending local approval", targetID)
+			reason := fmt.Errorf("target.approval.required: adapter %s is pending-trust", targetID)
 			if errors.Is(approvalErr, errPreapprovalStateRootMismatch) {
 				reason = fmt.Errorf("%w: %w", reason, errPreapprovalStateRootMismatch)
 			}

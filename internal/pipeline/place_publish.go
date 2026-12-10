@@ -48,6 +48,7 @@ type preparedPlaceUpserts struct {
 	plan                     dependencytxn.PlacePlan
 	changed                  bool
 	profileAggregates        materialize.ProfileAggregatePlan
+	placeRefusals            map[string][]string
 	aggregateGenerations     map[string]dependencytxn.Generation
 	aggregateModes           map[string]fs.FileMode
 	aggregateParents         map[string]fsboundary.Identity
@@ -84,10 +85,13 @@ func CommitPlaceUpserts(
 	environment targetprofile.ApprovalEnvironment,
 	packages []marketplace.ResolvedPlacePackage,
 ) (dependencytxn.PlaceResult, error) {
-	committed, _, err := commitPlaceChanges(ctx, binding, profileBytes, environment, packages, false)
+	committed, _, err := commitPlaceChanges(ctx, binding, profileBytes, environment, packages, false, false)
 	return committed.PlaceResult, err
 }
 
+// commitPlaceChanges commits the planned upsert set. tolerateUnownedCollisions
+// is set only by deployed adapter sync: an unowned path collision then refuses
+// only the colliding resource while clean siblings still commit.
 func commitPlaceChanges(
 	ctx context.Context,
 	binding targetprofile.ApprovalBinding,
@@ -95,6 +99,7 @@ func commitPlaceChanges(
 	environment targetprofile.ApprovalEnvironment,
 	packages []marketplace.ResolvedPlacePackage,
 	pruneDeselected bool,
+	tolerateUnownedCollisions bool,
 	assertions ...dependencytxn.ReadAssertion,
 ) (result placeCommitResult, ceded []string, retErr error) {
 	slog.Debug("place upsert transaction started", "target_id", binding.Profile.TargetID, "packages", len(packages))
@@ -103,13 +108,13 @@ func commitPlaceChanges(
 			slog.Warn("place upsert transaction failed", "target_id", binding.Profile.TargetID, "error", retErr)
 		}
 	}()
-	prepared, err := preparePlaceChanges(ctx, binding, profileBytes, environment, packages, pruneDeselected, nil)
+	prepared, err := preparePlaceChanges(ctx, binding, profileBytes, environment, packages, pruneDeselected, nil, tolerateUnownedCollisions)
 	if err != nil {
 		return placeCommitResult{}, nil, err
 	}
 	if !prepared.changed {
-		result.Warnings = placeAggregateWarnings(prepared.profileAggregates)
-		result.refused = prepared.profileAggregates.Refused
+		result.Warnings = placeCommitWarnings(prepared)
+		result.refused = preparedRefusals(prepared)
 		return result, append([]string(nil), prepared.ceded...), nil
 	}
 	if len(assertions) > 0 {
@@ -162,11 +167,33 @@ func commitPlaceChanges(
 	if err != nil {
 		return placeCommitResult{}, nil, err
 	}
-	result.Warnings = placeAggregateWarnings(prepared.profileAggregates)
-	result.refused = prepared.profileAggregates.Refused
+	result.Warnings = placeCommitWarnings(prepared)
+	result.refused = preparedRefusals(prepared)
 	ceded = placeCededPaths(prepared.ceded, prepared.plan.Prunes, result.Retained)
 	slog.Info("place upsert transaction committed", "target_id", binding.Profile.TargetID, "packages", len(prepared.upserts), "changed_paths", len(result.Changed))
 	return result, ceded, nil
+}
+
+// preparedRefusals merges aggregate and tolerated per-resource place refusals,
+// keyed by package ID, so callers can exclude refused packages uniformly.
+func preparedRefusals(prepared preparedPlaceUpserts) map[string][]string {
+	refused := make(map[string][]string, len(prepared.profileAggregates.Refused)+len(prepared.placeRefusals))
+	for id, reasons := range prepared.profileAggregates.Refused {
+		refused[id] = append([]string(nil), reasons...)
+	}
+	for id, reasons := range prepared.placeRefusals {
+		refused[id] = append(refused[id], reasons...)
+	}
+	return refused
+}
+
+func placeCommitWarnings(prepared preparedPlaceUpserts) []string {
+	warnings := placeAggregateWarnings(prepared.profileAggregates)
+	for id, reasons := range prepared.placeRefusals {
+		warnings = append(warnings, fmt.Sprintf("target.place.collision: package %s: %s", id, strings.Join(reasons, "; ")))
+	}
+	sort.Strings(warnings)
+	return warnings
 }
 
 func placeAggregateWarnings(plan materialize.ProfileAggregatePlan) []string {
@@ -191,7 +218,7 @@ func preparePlaceUpserts(
 	environment targetprofile.ApprovalEnvironment,
 	packages []marketplace.ResolvedPlacePackage,
 ) (prepared preparedPlaceUpserts, retErr error) {
-	return preparePlaceChanges(ctx, binding, profileBytes, environment, packages, false, nil)
+	return preparePlaceChanges(ctx, binding, profileBytes, environment, packages, false, nil, false)
 }
 
 func preparePlaceChanges(
@@ -202,6 +229,7 @@ func preparePlaceChanges(
 	packages []marketplace.ResolvedPlacePackage,
 	pruneDeselected bool,
 	preapproval placePreapproval,
+	tolerateUnownedCollisions bool,
 ) (prepared preparedPlaceUpserts, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return prepared, err
@@ -400,21 +428,93 @@ func preparePlaceChanges(
 	if err != nil {
 		return prepared, fmt.Errorf("plan target-profile aggregates: %w", err)
 	}
-	for id := range aggregatePlan.Refused {
+	currentByID := make(map[string]ownership.PlacePackage, len(current.Packages))
+	for _, pkg := range current.Packages {
+		currentByID[pkg.ID] = pkg
+	}
+	// dropUpsert removes a refused upsert and restores the resource's prior
+	// owned projection (or removes it when none existed), so a refused
+	// resource is never described at its new revision.
+	dropUpsert := func(id string) {
 		delete(upserts, id)
-		if prior, exists := func() (ownership.PlacePackage, bool) {
-			for _, pkg := range current.Packages {
-				if pkg.ID == id {
-					return pkg, true
-				}
-			}
-			return ownership.PlacePackage{}, false
-		}(); exists {
+		if prior, exists := currentByID[id]; exists {
 			ownerByID[id] = prior
 			placeByID[id] = projectionPlacePackage(prior)
 		} else {
 			delete(ownerByID, id)
 			delete(placeByID, id)
+		}
+	}
+	for id := range aggregatePlan.Refused {
+		dropUpsert(id)
+	}
+	desiredPackages := func() []place.Package {
+		desired := make([]place.Package, 0, len(placeByID))
+		for _, pkg := range placeByID {
+			desired = append(desired, pkg)
+		}
+		sort.Slice(desired, func(i, j int) bool { return desired[i].ID < desired[j].ID })
+		return desired
+	}
+
+	var observed map[string]place.Observation
+	if pruneDeselected {
+		observed, err = observePlaceChanges(root, current, upserts, selectedIDs, binding.Profile, deselection)
+	} else {
+		observed, err = observePlaceProjection(root, current, desiredPackages())
+	}
+	if err != nil {
+		return prepared, err
+	}
+	plan, err := place.BuildPlan(placeProjectionPackages(current), desiredPackages(), observed)
+	if err != nil {
+		return prepared, fmt.Errorf("plan place upserts: %w", err)
+	}
+	if len(plan.Refused) != 0 {
+		// Only adapter sync tolerates refusals, and only unowned path
+		// collisions: ownership or integrity refusals stay fatal, as they are
+		// for direct publish and install.
+		tolerated := tolerateUnownedCollisions
+		for _, refusal := range plan.Refused {
+			if refusal.Reason != "unowned path is occupied" {
+				tolerated = false
+			}
+		}
+		if !tolerated {
+			refusal := plan.Refused[0]
+			return prepared, fmt.Errorf("place upsert refused at %s: %s", refusal.Path, refusal.Reason)
+		}
+		prepared.placeRefusals = make(map[string][]string, len(plan.Refused))
+		for _, refusal := range plan.Refused {
+			prepared.placeRefusals[refusal.PackageID] = append(
+				prepared.placeRefusals[refusal.PackageID], refusal.Path+": "+refusal.Reason)
+			dropUpsert(refusal.PackageID)
+		}
+		// Refused packages must not contribute aggregate fragments either:
+		// re-plan aggregates without only the newly refused package IDs.
+		// Aggregate-refused packages keep their existing warnings and must
+		// not be filtered out here.
+		remaining := aggregatePackages[:0]
+		for _, pkg := range aggregatePackages {
+			if _, refused := prepared.placeRefusals[pkg.ID]; !refused {
+				remaining = append(remaining, pkg)
+			}
+		}
+		aggregatePlan, err = materialize.PlanProfileAggregates(profile, remaining,
+			current.ProfileEntries, current.CededProfileEntries, documents, removedIDs, current.HerdrKeysWarning)
+		if err != nil {
+			return prepared, fmt.Errorf("plan target-profile aggregates: %w", err)
+		}
+		for id := range aggregatePlan.Refused {
+			dropUpsert(id)
+		}
+		plan, err = place.BuildPlan(placeProjectionPackages(current), desiredPackages(), observed)
+		if err != nil {
+			return prepared, fmt.Errorf("plan place upserts: %w", err)
+		}
+		if len(plan.Refused) != 0 {
+			refusal := plan.Refused[0]
+			return prepared, fmt.Errorf("place upsert refused at %s: %s", refusal.Path, refusal.Reason)
 		}
 	}
 	prepared.profileAggregates = aggregatePlan
@@ -438,29 +538,6 @@ func preparePlaceChanges(
 		aggregate.Path = rel
 		prepared.aggregatePlanGenerations = append(prepared.aggregatePlanGenerations, aggregate)
 		aggregateSources[rel] = aggregate
-	}
-	desiredPackages := make([]place.Package, 0, len(placeByID))
-	for _, pkg := range placeByID {
-		desiredPackages = append(desiredPackages, pkg)
-	}
-	sort.Slice(desiredPackages, func(i, j int) bool { return desiredPackages[i].ID < desiredPackages[j].ID })
-
-	var observed map[string]place.Observation
-	if pruneDeselected {
-		observed, err = observePlaceChanges(root, current, upserts, selectedIDs, binding.Profile, deselection)
-	} else {
-		observed, err = observePlaceProjection(root, current, desiredPackages)
-	}
-	if err != nil {
-		return prepared, err
-	}
-	plan, err := place.BuildPlan(placeProjectionPackages(current), desiredPackages, observed)
-	if err != nil {
-		return prepared, fmt.Errorf("plan place upserts: %w", err)
-	}
-	if len(plan.Refused) != 0 {
-		refusal := plan.Refused[0]
-		return prepared, fmt.Errorf("place upsert refused at %s: %s", refusal.Path, refusal.Reason)
 	}
 	var prunes []dependencytxn.PlacePrune
 	var ceded []string

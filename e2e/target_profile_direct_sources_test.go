@@ -198,10 +198,13 @@ resources:
 		if err := os.WriteFile(collision, []byte("unowned bytes\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		collided := env.RunAMWithEnv(commandEnv, "sync")
+	}
+	collided := env.RunAMWithEnv(commandEnv, "sync")
+	for _, name := range []string{"night-light", "moon-light"} {
+		collision := filepath.Join(herdrRoot, "mods", name, "guide.md")
 		relative := filepath.ToSlash(filepath.Join("mods", name, "guide.md"))
-		diagnostic := "place upsert refused at " + relative + ": unowned path is occupied"
-		if collided.ExitCode == 0 || strings.Count(collided.Combined, diagnostic) != 1 {
+		diagnostic := relative + ": unowned path is occupied"
+		if collided.ExitCode != 0 || strings.Count(collided.Combined, diagnostic) != 1 {
 			t.Fatalf("sync collision for %s = exit %d:\n%s", relative, collided.ExitCode, collided.Combined)
 		}
 		if got, err := os.ReadFile(collision); err != nil || string(got) != "unowned bytes\n" {
@@ -279,7 +282,7 @@ resources:
 	if check.ExitCode != 0 {
 		t.Fatalf("sync --check after direct-source deployment failed (exit %d):\n%s", check.ExitCode, check.Combined)
 	}
-	status := env.RunAMWithEnv(commandEnv, "status")
+	status := env.RunAMWithEnv(commandEnv, "status", "--verbose")
 	if status.ExitCode != 0 || !strings.Contains(status.Combined, "git-addon") ||
 		!strings.Contains(status.Combined, "missing-addon") {
 		t.Fatalf("status omitted direct Git place package (exit %d):\n%s", status.ExitCode, status.Combined)

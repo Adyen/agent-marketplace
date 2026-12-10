@@ -823,7 +823,7 @@ adapter_pretrusts:
 	}
 	deselectionPlan, err := preparePlaceChanges(
 		ctx, deselectionGroups[0].binding, deselectionGroups[0].profile,
-		deselectionEnvironment, deselectionGroups[0].packages, true, nil,
+		deselectionEnvironment, deselectionGroups[0].packages, true, nil, false,
 	)
 	if err != nil || !deselectionPlan.changed {
 		t.Fatalf("final-pin place plan changed=%v err=%v", deselectionPlan.changed, err)

@@ -109,7 +109,7 @@ resources:
 		t.Helper()
 		out, err := executeCommand("status")
 		if err == nil {
-			for line := range strings.SplitSeq(statusSection(out, "PLACE PACKAGES"), "\n") {
+			for line := range strings.SplitSeq(statusSection(out, "ADAPTER RESOURCES"), "\n") {
 				if strings.Contains(line, id+".mod/sample") && strings.Contains(line, state) && strings.Contains(line, "in-sync") {
 					return
 				}

@@ -275,7 +275,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	sort.Strings(placeTargets)
 	for _, target := range placeTargets {
 		if _, err := fmt.Fprintf(
-			out, "Place delivery: %s: %d changed path(s)\n",
+			out, "Adapter delivery: %s: %d changed path(s)\n",
 			target, len(syncResult.PlaceSync.Committed[target].Changed),
 		); err != nil {
 			return err
