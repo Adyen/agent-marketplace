@@ -16,16 +16,18 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/redact"
 )
 
-// boundedGitStderr keeps the first 64 KiB of a subprocess's stderr. buf is
+const maxGitOutputBytes = 64 * 1024
+
+// boundedGitOutput keeps only the first 64 KiB of a subprocess stream. buf is
 // unexported so os/exec's io.Copy cannot reach bytes.Buffer.ReadFrom and bypass
 // the cap.
-type boundedGitStderr struct {
+type boundedGitOutput struct {
 	buf bytes.Buffer
 }
 
-func (b *boundedGitStderr) Write(p []byte) (int, error) {
+func (b *boundedGitOutput) Write(p []byte) (int, error) {
 	n := len(p)
-	if remaining := 64*1024 - b.buf.Len(); remaining > 0 {
+	if remaining := maxGitOutputBytes - b.buf.Len(); remaining > 0 {
 		if len(p) > remaining {
 			p = p[:remaining]
 		}
@@ -34,7 +36,7 @@ func (b *boundedGitStderr) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (b *boundedGitStderr) String() string {
+func (b *boundedGitOutput) String() string {
 	return b.buf.String()
 }
 
@@ -430,7 +432,13 @@ func execGitContext(ctx context.Context, repoDir string, args []string) ([]byte,
 		cmd.Dir = repoDir
 	}
 	cmd.Env = gitEnv()
-	if source, acquisition := gitAcquisition(args); acquisition {
+	operands := stripGitConfigArgs(args)
+	advertisement := len(operands) >= 5 && operands[0] == "ls-remote" && operands[1] == "--refs" && operands[2] == "--"
+	source, acquisition := gitAcquisition(args)
+	if advertisement {
+		source = operands[3]
+	}
+	if acquisition || advertisement {
 		var err error
 		var resolvedSource string
 		cmd.Env, resolvedSource, err = gitAuthEnvironment(ctx, repoDir, cmd.Env, source)
@@ -450,11 +458,17 @@ func execGitContext(ctx context.Context, repoDir string, args []string) ([]byte,
 				}
 			}
 		}
-		stderr := &boundedGitStderr{}
-		cmd.Stderr = stderr
+		var stderr, stdout boundedGitOutput
+		cmd.Stderr = &stderr
+		if advertisement {
+			cmd.Stdout = &stdout
+		}
 		if err := cmd.Run(); err != nil {
 			diagnostic := gitTransportFailureDiagnostic(resolvedSource, stderr.String())
 			return []byte(diagnostic), &gitTransportFailure{message: diagnostic, cause: err}
+		}
+		if advertisement && stdout.buf.Len() < maxGitOutputBytes {
+			return stdout.buf.Bytes(), nil
 		}
 		return nil, nil
 	}

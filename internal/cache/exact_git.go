@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/giturl"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"golang.org/x/sys/unix"
 )
@@ -73,6 +74,12 @@ func ResolveExactGitRef(canonicalSource, fetchURL, ref string) (GitOID, error) {
 }
 
 func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchURL, ref string) (GitOID, error) {
+	return ResolveExactGitRefWithPreviousCommit(ctx, canonicalSource, fetchURL, ref, GitOID{})
+}
+
+// ResolveExactGitRefWithPreviousCommit may reuse a verified local commit only
+// after the native transport confirms the named ref still resolves to it.
+func ResolveExactGitRefWithPreviousCommit(ctx context.Context, canonicalSource, fetchURL, ref string, previous GitOID) (GitOID, error) {
 	if err := ctx.Err(); err != nil {
 		return GitOID{}, err
 	}
@@ -101,6 +108,19 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 		if err := sanitizeExactGitConfigWithContext(ctx, store); err != nil {
 			return fmt.Errorf("sanitize git object store config: %w", err)
 		}
+		var format string
+		if state, local := readExactGitLocalState(store, true); local {
+			format = state.objectFormat
+			if exists && previous.Algorithm() == format && exactGitRefStillAt(ctx, state, fetchURL, ref, previous) {
+				oid = previous
+				return nil
+			}
+		} else {
+			format, err = exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
+			if err != nil {
+				return fmt.Errorf("query git object format: %w", err)
+			}
+		}
 		const resolvedRef = "refs/agent-marketplace/resolved"
 		if err := runExactGitWithContext(ctx, store, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", fetchURL, ref+":"+resolvedRef); err != nil {
 			if isGitTransportFailure(err) {
@@ -108,11 +128,7 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 			}
 			return fmt.Errorf("fetch mutable ref %q: %w", ref, err)
 		}
-		defer func() { _ = runExactGitWithContext(context.Background(), store, "update-ref", "-d", resolvedRef) }()
-		format, err := exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
-		if err != nil {
-			return fmt.Errorf("query git object format: %w", err)
-		}
+		defer func() { removeExactGitLooseRef(store, resolvedRef) }()
 		raw, err := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", resolvedRef+"^{commit}")
 		if err != nil {
 			return fmt.Errorf("resolve fetched ref %q: %w", ref, err)
@@ -125,6 +141,52 @@ func ResolveExactGitRefWithContext(ctx context.Context, canonicalSource, fetchUR
 	}
 	slog.Debug("resolved exact git ref", "source", redactSecrets(canonicalSource), "ref", ref, "algorithm", oid.Algorithm())
 	return oid, nil
+}
+
+func exactGitRefStillAt(ctx context.Context, state exactGitLocalState, fetchURL, ref string, previous GitOID) bool {
+	switch ref {
+	case "HEAD", "@", "AUTO_MERGE", "BISECT_EXPECTED_REV", "MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF":
+		return false
+	}
+	if giturl.IsFullObjectID(ref) || strings.HasPrefix(ref, "+") || !strings.Contains(ref, "/") && strings.HasSuffix(ref, "_HEAD") {
+		return false
+	}
+	patterns := []string{ref, "refs/" + ref, "refs/tags/" + ref, "refs/heads/" + ref, "refs/remotes/" + ref, "refs/remotes/" + ref + "/HEAD"}
+	out, err := exactGitBytesWithContext(ctx, state.gitDir, append([]string{"ls-remote", "--refs", "--", fetchURL}, patterns...)...)
+	lines, terminated := strings.CutSuffix(string(out), "\n")
+	if err != nil || ctx.Err() != nil || !terminated {
+		return false
+	}
+	matched := false
+	for line := range strings.SplitSeq(lines, "\n") {
+		raw, name, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasPrefix(name, "refs/") || validateGitRef(name) != nil {
+			return false
+		}
+		oid, err := ParseGitOID(previous.Algorithm() + ":" + raw)
+		if err != nil {
+			return false
+		}
+		if slices.Contains(patterns, name) {
+			if matched || oid != previous {
+				return false
+			}
+			matched = true
+		}
+	}
+	return matched && inspectExactGitLocalObject(ctx, state, previous, "") && ctx.Err() == nil
+}
+
+func removeExactGitLooseRef(store, refName string) {
+	loosePath := filepath.Join(store, filepath.FromSlash(refName))
+	if info, err := os.Lstat(loosePath); err == nil && info.Mode().IsRegular() {
+		if packed, packErr := os.ReadFile(filepath.Join(store, "packed-refs")); packErr != nil || !strings.Contains(string(packed), refName) {
+			if os.Remove(loosePath) == nil {
+				return
+			}
+		}
+	}
+	_ = runExactGitWithContext(context.Background(), store, "update-ref", "-d", refName)
 }
 
 func AcquireExactGit(canonicalSource, fetchURL string, oid GitOID) (string, error) {
@@ -478,8 +540,10 @@ func cloneExactGitObjectStoreWithContext(ctx context.Context, fetchURL, store st
 	if err := sanitizeExactGitConfigWithContext(ctx, stage); err != nil {
 		return fmt.Errorf("sanitize git object store config: %w", err)
 	}
-	if _, err := exactGitOutputWithContext(ctx, stage, "rev-parse", "--show-object-format"); err != nil {
-		return fmt.Errorf("verify git object store format: %w", err)
+	if _, ok := readExactGitLocalState(stage, true); !ok {
+		if _, err := exactGitOutputWithContext(ctx, stage, "rev-parse", "--show-object-format"); err != nil {
+			return fmt.Errorf("verify git object store format: %w", err)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -506,7 +570,7 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 			if err := prepareExactGitDirectory(filepath.Dir(store)); err != nil {
 				return err
 			}
-			if err := runExactGitWithContext(ctx, "", "init", "--bare", "--object-format="+oid.Algorithm(), store); err != nil {
+			if err := initExactGitObjectStore(ctx, store, oid.Algorithm()); err != nil {
 				return fmt.Errorf("initialize git object store: %w", err)
 			}
 			if scope := exactGitVerificationScopeFrom(ctx); scope != nil {
@@ -516,20 +580,34 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 		if err := sanitizeExactGitConfigWithContext(ctx, store); err != nil {
 			return fmt.Errorf("sanitize git object store config: %w", err)
 		}
-		format, err := exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
-		if err != nil {
-			return fmt.Errorf("query git object format: %w", err)
+		state, canonical := readExactGitLocalState(store, true)
+		format := state.objectFormat
+		if !canonical {
+			format, err = exactGitOutputWithContext(ctx, store, "rev-parse", "--show-object-format")
+			if err != nil {
+				return fmt.Errorf("query git object format: %w", err)
+			}
 		}
 		if format != oid.Algorithm() {
 			return fmt.Errorf("%w: repository uses %s, lock declares %s", ErrGitOIDMismatch, format, oid.Algorithm())
 		}
-		if _, err := exactGitOutputWithContext(ctx, store, "cat-file", "-e", oid.Hex()+"^{commit}"); err == nil {
-			return nil
-		} else if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+		if exists {
+			if inspectExactGitLocalObject(ctx, state, oid, "") {
+				return ctx.Err()
+			}
+			if _, err := exactGitOutputWithContext(ctx, store, "cat-file", "-e", oid.Hex()+"^{commit}"); err == nil {
+				return nil
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := runExactGitWithContext(ctx, store, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", fetchURL, oid.Hex()); err != nil {
 			return fmt.Errorf("fetch exact git object %s: %w", oid.String(), err)
+		}
+		state, _ = readExactGitLocalState(store, true)
+		if inspectExactGitLocalObject(ctx, state, oid, "") {
+			return ctx.Err()
 		}
 		got, err := exactGitOutputWithContext(ctx, store, "rev-parse", "--verify", oid.Hex()+"^{commit}")
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -543,6 +621,9 @@ func ensureExactGitObject(ctx context.Context, canonicalSource, fetchURL string,
 }
 
 func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store string, oid GitOID, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	parent := filepath.Dir(path)
 	if err := prepareExactGitDirectory(parent); err != nil {
 		return err
@@ -552,25 +633,31 @@ func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store str
 		return fmt.Errorf("create exact git staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if err := runExactGitWithContext(ctx, stage, "init", "--object-format="+oid.Algorithm()); err != nil {
-		return fmt.Errorf("initialize exact git staging repository: %w", err)
+	if err := initExactGitSnapshotStage(ctx, stage, oid); err != nil {
+		return err
 	}
-	if err := sanitizeExactGitConfigWithContext(ctx, stage); err != nil {
-		return fmt.Errorf("sanitize exact git staging config: %w", err)
-	}
-	if err := runExactGitWithContext(ctx, stage, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", store, oid.Hex()); err != nil {
-		return fmt.Errorf("copy exact git object into snapshot: %w", err)
-	}
-	if root == "." {
-		if err := runExactGitWithContext(ctx, stage, "checkout", "--detach", "--force", oid.Hex()); err != nil {
-			return fmt.Errorf("checkout exact git object: %w", err)
+	_, attributesErr := os.Lstat(filepath.Join(stage, ".git", "info", "attributes"))
+	if tryLocal := errors.Is(attributesErr, os.ErrNotExist); !tryLocal || !stageExactGitSnapshotLocal(ctx, stage, store, oid, root) {
+		if tryLocal {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(stage); err != nil {
+				return fmt.Errorf("discard incomplete exact git stage: %w", err)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			stage, err = os.MkdirTemp(parent, ".snapshot-stage-")
+			if err != nil {
+				return fmt.Errorf("create native exact git staging directory: %w", err)
+			}
+			if err := initExactGitSnapshotStage(ctx, stage, oid); err != nil {
+				return err
+			}
 		}
-	} else {
-		if err := runExactGitWithContext(ctx, stage, "update-ref", "--no-deref", "HEAD", oid.Hex()); err != nil {
-			return fmt.Errorf("set exact git snapshot HEAD: %w", err)
-		}
-		if err := runExactGitWithContext(ctx, stage, "--literal-pathspecs", "checkout", oid.Hex(), "--", root); err != nil {
-			return fmt.Errorf("checkout exact git root %q: %w", root, err)
+		if err := stageExactGitSnapshotNative(ctx, stage, store, oid, root); err != nil {
+			return err
 		}
 	}
 	if err := verifyExactGitSnapshotForRootWithContext(ctx, stage, oid, root); err != nil {
@@ -586,6 +673,35 @@ func publishExactGitSnapshotWithRootContext(ctx context.Context, path, store str
 	// counts as verified for the rest of this command.
 	if scope := exactGitVerificationScopeFrom(ctx); scope != nil {
 		scope.recordSnapshot(path, oid, root)
+	}
+	return nil
+}
+
+func initExactGitSnapshotStage(ctx context.Context, stage string, oid GitOID) error {
+	if err := runExactGitWithContext(ctx, stage, "init", "--object-format="+oid.Algorithm()); err != nil {
+		return fmt.Errorf("initialize exact git staging repository: %w", err)
+	}
+	if err := sanitizeExactGitConfigWithContext(ctx, stage); err != nil {
+		return fmt.Errorf("sanitize exact git staging config: %w", err)
+	}
+	return nil
+}
+
+func stageExactGitSnapshotNative(ctx context.Context, stage, store string, oid GitOID, root string) error {
+	if err := runExactGitWithContext(ctx, stage, "fetch", "--force", "--no-tags", "--no-write-fetch-head", "--", store, oid.Hex()); err != nil {
+		return fmt.Errorf("copy exact git object into snapshot: %w", err)
+	}
+	if root == "." {
+		if err := runExactGitWithContext(ctx, stage, "checkout", "--detach", "--force", oid.Hex()); err != nil {
+			return fmt.Errorf("checkout exact git object: %w", err)
+		}
+	} else {
+		if err := runExactGitWithContext(ctx, stage, "update-ref", "--no-deref", "HEAD", oid.Hex()); err != nil {
+			return fmt.Errorf("set exact git snapshot HEAD: %w", err)
+		}
+		if err := runExactGitWithContext(ctx, stage, "--literal-pathspecs", "checkout", oid.Hex(), "--", root); err != nil {
+			return fmt.Errorf("checkout exact git root %q: %w", root, err)
+		}
 	}
 	return nil
 }
@@ -606,13 +722,22 @@ func verifyExactGitSnapshotForRootScopeWithContext(ctx context.Context, path str
 	return err
 }
 
+// exactGitVerifyHook runs whenever verifyExactGitSnapshotMetadataForRoot executes
+// a full snapshot verification (local or subprocess). Nil in production; used by
+// scope tests to count verifications without requiring git ls-tree subprocesses.
+var exactGitVerifyHook func(path string)
+
 func verifyExactGitSnapshotMetadataForRoot(ctx context.Context, path string, oid GitOID, root string) error {
-	if state, ok := readExactGitLocalState(path, false); ok {
-		if state.objectFormat != oid.Algorithm() {
-			return fmt.Errorf("%w: %w: repository uses %s, lock declares %s", ErrExactGitSnapshotUntrusted, ErrGitOIDMismatch, state.objectFormat, oid.Algorithm())
+	if exactGitVerifyHook != nil {
+		exactGitVerifyHook(path)
+	}
+	localState, localOK := readExactGitLocalState(path, false)
+	if localOK {
+		if localState.objectFormat != oid.Algorithm() {
+			return fmt.Errorf("%w: %w: repository uses %s, lock declares %s", ErrExactGitSnapshotUntrusted, ErrGitOIDMismatch, localState.objectFormat, oid.Algorithm())
 		}
-		if state.head != oid.Hex() {
-			return fmt.Errorf("%w: %w: HEAD is %q, want %q", ErrExactGitSnapshotUntrusted, ErrGitOIDMismatch, state.head, oid.Hex())
+		if localState.head != oid.Hex() {
+			return fmt.Errorf("%w: %w: HEAD is %q, want %q", ErrExactGitSnapshotUntrusted, ErrGitOIDMismatch, localState.head, oid.Hex())
 		}
 		// The canonical git directory location makes the worktree root the
 		// snapshot path itself (design D5); no subprocess check is needed.
@@ -655,7 +780,13 @@ func verifyExactGitSnapshotMetadataForRoot(ctx context.Context, path string, oid
 			return fmt.Errorf("%w: worktree root differs from snapshot path", ErrExactGitSnapshotUntrusted)
 		}
 	}
-	if err := verifyExactGitTrackedTreeAtRootWithContext(ctx, path, oid.Algorithm(), root); err != nil {
+	var preloaded map[string]exactGitTreeEntry
+	if localOK {
+		if entries, ok := readExactGitTrackedTreeLocal(localState.gitDir, oid.Algorithm(), oid.Hex(), root); ok {
+			preloaded = entries
+		}
+	}
+	if err := verifyExactGitTrackedTreeAtRootWithExpected(ctx, path, oid.Algorithm(), root, preloaded); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -700,13 +831,7 @@ func sanitizeExactGitConfig(ctx context.Context, repo string) error {
 	if info, err := os.Lstat(filepath.Join(repo, ".git")); err == nil && info.IsDir() {
 		bare = false
 	}
-	if state, ok := readExactGitLocalState(repo, bare); ok {
-		// A canonical repository-local config has no origin and only
-		// allowlisted keys; the only remaining cleanup is FETCH_HEAD at its
-		// known location.
-		if err := os.Remove(filepath.Join(state.gitDir, "FETCH_HEAD")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove repository metadata %s: %w", "FETCH_HEAD", err)
-		}
+	if sanitizeCanonicalExactGitConfigLocal(repo, bare) {
 		return nil
 	}
 	output, err := exactGitBytesWithContext(ctx, repo, "config", "--local", "--name-only", "--list")
@@ -811,26 +936,32 @@ func verifyExactGitTrackedTreeWithContext(ctx context.Context, root, algorithm s
 }
 
 func verifyExactGitTrackedTreeAtRootWithContext(ctx context.Context, snapshot, algorithm, configuredRoot string) error {
-	args := []string{"ls-tree", "-rz", "--full-tree", "-r", "HEAD"}
-	if configuredRoot != "." {
-		args = append([]string{"--literal-pathspecs"}, args...)
-		args = append(args, "--", configuredRoot)
-	}
-	output, err := exactGitBytesWithContext(ctx, snapshot, args...)
-	if err != nil {
-		return err
-	}
-	expected := make(map[string]exactGitTreeEntry)
-	for _, record := range strings.Split(string(output), "\x00") {
-		if record == "" {
-			continue
+	return verifyExactGitTrackedTreeAtRootWithExpected(ctx, snapshot, algorithm, configuredRoot, nil)
+}
+
+func verifyExactGitTrackedTreeAtRootWithExpected(ctx context.Context, snapshot, algorithm, configuredRoot string, expected map[string]exactGitTreeEntry) error {
+	if expected == nil {
+		args := []string{"ls-tree", "-rz", "--full-tree", "-r", "HEAD"}
+		if configuredRoot != "." {
+			args = append([]string{"--literal-pathspecs"}, args...)
+			args = append(args, "--", configuredRoot)
 		}
-		header, name, ok := strings.Cut(record, "\t")
-		fields := strings.Fields(header)
-		if !ok || len(fields) != 3 || fields[1] != "blob" || name == "" {
-			return errors.New("unsupported or malformed tracked tree entry")
+		output, err := exactGitBytesWithContext(ctx, snapshot, args...)
+		if err != nil {
+			return err
 		}
-		expected[filepath.FromSlash(name)] = exactGitTreeEntry{mode: fields[0], oid: fields[2]}
+		expected = make(map[string]exactGitTreeEntry)
+		for _, record := range strings.Split(string(output), "\x00") {
+			if record == "" {
+				continue
+			}
+			header, name, ok := strings.Cut(record, "\t")
+			fields := strings.Fields(header)
+			if !ok || len(fields) != 3 || fields[1] != "blob" || name == "" {
+				return errors.New("unsupported or malformed tracked tree entry")
+			}
+			expected[filepath.FromSlash(name)] = exactGitTreeEntry{mode: fields[0], oid: fields[2]}
+		}
 	}
 	walkRoot := snapshot
 	if configuredRoot != "." {
@@ -841,7 +972,7 @@ func verifyExactGitTrackedTreeAtRootWithContext(ctx context.Context, snapshot, a
 	}
 	seen := make(map[string]struct{}, len(expected))
 	jobs := make([]exactGitHashJob, 0, len(expected))
-	err = filepath.WalkDir(walkRoot, func(candidate string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(walkRoot, func(candidate string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -862,18 +993,24 @@ func verifyExactGitTrackedTreeAtRootWithContext(ctx context.Context, snapshot, a
 		if !ok {
 			return fmt.Errorf("unexpected path %q", rel)
 		}
-		info, err := os.Lstat(candidate)
-		if err != nil {
-			return err
-		}
+		entryType := entry.Type()
 		switch want.mode {
 		case "100644", "100755":
-			if !info.Mode().IsRegular() || (want.mode == "100755") != (info.Mode().Perm()&0o111 != 0) {
+			// hashJob opens with O_NOFOLLOW and verifies IsRegular() and the
+			// executable bit on the opened descriptor; reject symlinks/specials
+			// eagerly when readdir already supplies the file type.
+			if entryType != 0 && !entryType.IsRegular() {
 				return fmt.Errorf("mode mismatch at %q", rel)
 			}
 		case "120000":
-			if info.Mode()&os.ModeSymlink == 0 {
-				return fmt.Errorf("mode mismatch at %q", rel)
+			if entryType&os.ModeSymlink == 0 {
+				info, err := os.Lstat(candidate)
+				if err != nil {
+					return err
+				}
+				if info.Mode()&os.ModeSymlink == 0 {
+					return fmt.Errorf("mode mismatch at %q", rel)
+				}
 			}
 		default:
 			return fmt.Errorf("unsupported mode %q at %q", want.mode, rel)
@@ -1327,6 +1464,13 @@ func exactGitSnapshotPathForRoot(canonicalSource string, oid GitOID, root string
 	return filepath.Join(exactGitRoot(), "snapshots", snapshotKeyForRoot(canonicalSource, oid, root))
 }
 
+// AvailableExactGitSnapshotPath returns the on-disk snapshot directory path
+// currently holding (canonicalSource, oid, root), preferring a root-scoped
+// snapshot and falling back to a whole-repository snapshot.
+func AvailableExactGitSnapshotPath(canonicalSource string, oid GitOID, root string) (string, error) {
+	return availableExactGitSnapshotPath(canonicalSource, oid, root)
+}
+
 func sourceKey(canonicalSource string) string {
 	sum := sha256.Sum256([]byte(canonicalSource))
 	return hex.EncodeToString(sum[:])
@@ -1360,6 +1504,9 @@ func NormalizeExactGitRoot(root string) (string, error) {
 func exactGitObjectRootIsTreeWithContext(ctx context.Context, store string, oid GitOID, root string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
+	}
+	if state, ok := readExactGitLocalState(store, true); ok && inspectExactGitLocalObject(ctx, state, oid, root) {
+		return true, ctx.Err()
 	}
 	kind, err := exactGitOutputWithContext(ctx, store, "cat-file", "-t", oid.Hex()+":"+root)
 	if err != nil {

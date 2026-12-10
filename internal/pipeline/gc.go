@@ -37,6 +37,10 @@ func RecoverDependencyTransactions(ctx context.Context) error {
 	} else if err != nil {
 		return fmt.Errorf("inspect dependency transaction state: %w", err)
 	}
+	if err := dependencytxn.CheckPending(stateDir); err == nil {
+		slog.Debug("lock transaction recovery skipped", "reason", "no pending journals")
+		return nil
+	}
 
 	releaseExactNamespace, err := cache.AcquireExactGitNamespaceLeaseWithContext(ctx)
 	if err != nil {
