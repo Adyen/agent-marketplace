@@ -315,9 +315,9 @@ esac`)
 }
 
 func TestExactGitRootPublicationRechecksNativeAttributeFiles(t *testing.T) {
-	source, repo, oid := exactGitRootFixture(t)
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
+	source, repo, oid := exactGitRootFixture(t)
 	count := installExactGitStageCountingGit(t, config)
 	ctx := WithExactGitVerificationScope(context.Background())
 	if _, err := AcquireExactGitWithContext(ctx, source, repo, oid); err != nil {
