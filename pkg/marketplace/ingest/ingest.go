@@ -46,6 +46,10 @@ import (
 
 var ErrNoValidResources = errors.New("catalog error: no valid resources remain after skipping malformed resources; previous publication is preserved")
 
+const invalidCollectionCode = "marketplace.ingest.invalid-collection"
+
+var errInvalidCollection = errors.New("invalid collection")
+
 // revisionRequires encodes a resource's declared prerequisites as canonical
 // JSON in declaration order, credential-redacting registry and path hints.
 // Hooks, MCP servers and collections record an empty list.
@@ -172,6 +176,15 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	seen := make(map[string]string)
 	unavailableHooks := make(map[string]bool)
 	skippedResources := false
+	reportInvalidCollection := func(root, name, sourcePath, reason string) {
+		skippedResources = true
+		slog.Warn("skipping invalid collection", "code", invalidCollectionCode, "registry", registry.ID, "collection", name, "path", sourcePath, "reason", reason)
+		rev.Diagnostics = append(rev.Diagnostics, RootDiagnostic{
+			Root:    root,
+			Code:    invalidCollectionCode,
+			Message: fmt.Sprintf("Skipped collection %q at %q: %s", name, sourcePath, reason),
+		})
+	}
 
 	hasPlaceAssessments := len(cfg.TargetProfileAssessmentsFor(string(registry.ID))) > 0
 	if !hasPlaceAssessments {
@@ -196,7 +209,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			return rev, fmt.Errorf("stat root %q: %w", root.Path, err)
 		}
 
-		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin)
+		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin, reportInvalidCollection)
 		if err != nil {
 			if hasPlaceAssessments && !fsboundary.IsSourceRefusal(err) {
 				if deferredRootErr == nil {
@@ -352,19 +365,29 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 
 	var resolveCollection func(name string, visiting map[string]bool) (artifact.BuildResult, []collectionLeaf, error)
 	resolveCollection = func(name string, visiting map[string]bool) (artifact.BuildResult, []collectionLeaf, error) {
+		if err := ctx.Err(); err != nil {
+			return artifact.BuildResult{}, nil, err
+		}
 		if visiting[name] {
-			return artifact.BuildResult{}, nil, fmt.Errorf("cyclic collection reference: %q", name)
+			return artifact.BuildResult{}, nil, fmt.Errorf("%w: cyclic collection reference", errInvalidCollection)
 		}
 		if cached, ok := collectionCache[name]; ok {
 			return cached.result, cached.leaves, nil
 		}
 		entry, ok := collectionByName[name]
 		if !ok {
-			return artifact.BuildResult{}, nil, fmt.Errorf("collection %q not found", name)
+			return artifact.BuildResult{}, nil, fmt.Errorf("%w: included collection not found", errInvalidCollection)
 		}
 		c, ok := entry.Resource.(*hccir.Collection)
 		if !ok {
 			return artifact.BuildResult{}, nil, fmt.Errorf("resource %q is not a collection", name)
+		}
+		inputManifest, err := hccartifact.CollectionFromIR(c)
+		if err != nil {
+			return artifact.BuildResult{}, nil, fmt.Errorf("collection %q manifest input: %w", name, err)
+		}
+		if err := hccartifact.ValidateCollectionManifest(inputManifest); err != nil {
+			return artifact.BuildResult{}, nil, fmt.Errorf("%w: invalid collection metadata or member declarations", errInvalidCollection)
 		}
 		visiting[name] = true
 		defer func() { delete(visiting, name) }()
@@ -416,7 +439,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				effectiveRef = c.SourceRef
 			}
 			if effectiveRegistry != origin || effectiveRef != registry.Ref {
-				return artifact.BuildResult{}, nil, fmt.Errorf("collection %q member %q references external registry/ref which is not supported", name, m.Name)
+				return artifact.BuildResult{}, nil, fmt.Errorf("%w: member references external registry/ref which is not supported", errInvalidCollection)
 			}
 			if memberKind == hccir.KindCollection {
 				if err := resolveChild(m.Name, nil); err != nil {
@@ -429,9 +452,9 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			rp, ok := resourceResults[key]
 			if !ok {
 				if unavailableHooks[key] {
-					return artifact.BuildResult{}, nil, fmt.Errorf("%w: collection depends on an unavailable hook", ErrHookSupportUnsafe)
+					return artifact.BuildResult{}, nil, fmt.Errorf("%w: collection depends on an unavailable hook", errInvalidCollection)
 				}
-				return artifact.BuildResult{}, nil, fmt.Errorf("collection %q member %s %q not found in registry", name, kind, m.Name)
+				return artifact.BuildResult{}, nil, fmt.Errorf("%w: member not found in registry", errInvalidCollection)
 			}
 			directResults = append(directResults, rp.result)
 			if err := addLeaf(rp.result, []string{name}); err != nil {
@@ -498,19 +521,19 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			slog.Warn("skipping collection for non-mirror registry", "registry", registry.ID, "collection", entry.Name, "acquisition", registry.Acquisition)
 			continue
 		}
+		collectionRoot := store.RegistryRoot{}
+		if collection, ok := entry.Resource.(*hccir.Collection); ok {
+			collectionRoot.Path = collection.SourcePath
+		}
 		r, _, err := resolveCollection(entry.Name, make(map[string]bool))
 		if err != nil {
-			if errors.Is(err, ErrHookSupportUnsafe) || strings.Contains(err.Error(), "rejected") {
-				slog.Warn("skipping collection without publishable leaves", "registry", registry.ID, "collection", entry.Name, "err", err)
+			if errors.Is(err, errInvalidCollection) {
+				reportInvalidCollection(collectionRoot.Path, entry.Name, collectionPaths[entry.Name], err.Error())
 				continue
 			}
 			return rev, fmt.Errorf("resolve collection %q: %w", entry.Name, err)
 		}
 		body, support := inspectionInput(entry.Resource, r, nil)
-		collectionRoot := store.RegistryRoot{}
-		if collection, ok := entry.Resource.(*hccir.Collection); ok {
-			collectionRoot.Path = collection.SourcePath
-		}
 		processedResults = append(processedResults, processed{entry: entry, root: collectionRoot, sourcePath: collectionPaths[entry.Name], result: r, inspectionBody: body, inspectionSupport: support})
 	}
 
@@ -802,6 +825,9 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return rev, err
+	}
 	if skippedResources && len(resources) == 0 {
 		return rev, ErrNoValidResources
 	}
@@ -907,7 +933,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	}, nil
 }
 
-func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, registry store.Registry, origin string) ([]catalog.Entry, []diag.Diagnostic, error) {
+func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string)) ([]catalog.Entry, []diag.Diagnostic, error) {
 	discovered, err := catalog.Discover(rootDir, root.SourceHarness)
 	if err != nil {
 		return nil, nil, err
@@ -939,15 +965,30 @@ func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, r
 			return nil, nil, fmt.Errorf("nested bundle %q escapes registry directory", bundleDir)
 		}
 		bundlePath := filepath.ToSlash(rel)
-		cols, err := collection.DiscoverCollections(bundleDir, string(registry.Slug), origin, registry.Ref, bundlePath)
+		cols, err := collection.DiscoverCollectionsWithInvalidManifestHandler(bundleDir, string(registry.Slug), origin, registry.Ref, bundlePath, func(file, reason string) {
+			reportInvalidCollection(
+				bundlePath,
+				filepath.Base(filepath.Dir(file)),
+				filepath.ToSlash(filepath.Join(bundlePath, file)),
+				reason,
+			)
+		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("discover collections at %q: %w", bundlePath, err)
 		}
-		colEntries, err := catalog.EntriesFromCollections(cols)
-		if err != nil {
-			return nil, nil, fmt.Errorf("collection entries at %q: %w", bundlePath, err)
+		for i := range cols {
+			colEntries, err := catalog.EntriesFromCollections(cols[i : i+1])
+			if err != nil {
+				reportInvalidCollection(
+					bundlePath,
+					cols[i].Name,
+					filepath.ToSlash(filepath.Join(bundlePath, cols[i].SourceFile)),
+					"unsupported collection member kind",
+				)
+				continue
+			}
+			entries = append(entries, colEntries...)
 		}
-		entries = append(entries, colEntries...)
 	}
 	return entries, diagnostics, nil
 }

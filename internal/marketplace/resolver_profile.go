@@ -3,10 +3,13 @@ package marketplace
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
+
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/urlutil"
@@ -82,6 +85,200 @@ func (r *Resolver) PreparePlacePackageLock(
 		Kind: locator.Kind, Name: locator.Name, Revision: locator.Revision,
 	}, revision)
 	return enriched, locked, nil
+}
+
+// PreparedScopedInstall carries the verified adapter profile, assessed scoped
+// resource, and the exact two lock records of a guided scoped install. Nothing
+// is cached or written until the caller admits the install.
+type PreparedScopedInstall struct {
+	Entry    config.MarketplaceEntry
+	Profile  TargetProfileEvidence
+	Resource store.AssessedResourceRevision
+	Records  []lockfile.MarketplaceResourceLock
+	registry store.RegistryID
+	resolver *Resolver
+}
+
+// CacheVerifiedProfile stores only the already verified profile evidence. It
+// must be called after admission, never before consent.
+func (p *PreparedScopedInstall) CacheVerifiedProfile(ctx context.Context) error {
+	return p.resolver.cache().writeTargetProfile(ctx, p.Entry.URL, p.Entry.InstanceID, string(p.registry), p.Profile.Identity, p.Profile.Bytes)
+}
+
+type scopedInstallMatch struct {
+	entry      config.MarketplaceEntry
+	client     *Client
+	registry   store.Registry
+	coordinate store.ResourceCoordinate
+	revision   store.AssessedResourceRevision
+}
+
+// PrepareScopedInstall resolves one scoped adapter resource ("<target>/<kind>/<name>")
+// to the verified adapter profile and the exact two lock records, performing no
+// cache or config writes. A locator with an explicit registry uses only its
+// permitted endpoint and immutable registry; the short form searches the
+// configured endpoints and refuses ambiguity or truncated result pages.
+func (r *Resolver) PrepareScopedInstall(ctx context.Context, ec config.EffectiveConfig, selector string, loc MarketplaceLocator, approvedProfile *targetprofile.Identity) (PreparedScopedInstall, error) {
+	fail := func(err error) (PreparedScopedInstall, error) {
+		return PreparedScopedInstall{}, err
+	}
+	targetID, _, scoped := nameutil.SplitPlaceKind(loc.Kind)
+	if !scoped || !nameutil.IsPlacePackageName(loc.Name) || target.IsValid(targetID) {
+		return fail(fmt.Errorf("scoped place locator %q/%q is invalid", loc.Kind, loc.Name))
+	}
+	explicit := loc.Registry != ""
+	flag := selector
+	if explicit {
+		switch {
+		case loc.URL != "":
+			flag = loc.URL
+		case loc.Alias != "":
+			flag = loc.Alias
+		}
+	}
+	endpoints, err := resolveMarketplaceEndpointsWithAuthoredRegistrations(ec, flag, true)
+	if err != nil {
+		return fail(err)
+	}
+	if len(endpoints) == 0 {
+		return fail(fmt.Errorf("no marketplaces configured"))
+	}
+	if explicit && strings.TrimSpace(selector) != "" {
+		constrained, cerr := resolveMarketplaceEndpointsWithAuthoredRegistrations(ec, selector, true)
+		if cerr != nil {
+			return fail(cerr)
+		}
+		if len(constrained) != 1 {
+			return fail(fmt.Errorf("--marketplace %q does not select exactly one endpoint", selector))
+		}
+		got, gerr := urlutil.NormalizeEndpointURL(endpoints[0].URL)
+		want, werr := urlutil.NormalizeEndpointURL(constrained[0].URL)
+		if gerr != nil || werr != nil || got != want {
+			return fail(fmt.Errorf("--marketplace %q does not match the locator's Marketplace endpoint", selector))
+		}
+	}
+	validationEntries := make([]config.MarketplaceEntry, 0, len(endpoints))
+	for _, ep := range endpoints {
+		validationEntries = append(validationEntries, ep.MarketplaceEntry)
+	}
+	if err := config.ValidateMarketplaceURLs(validationEntries, ec.AllowedMarketplaces); err != nil {
+		return fail(fmt.Errorf("marketplace endpoint rejected before network access: %w", err))
+	}
+	var matches []scopedInstallMatch
+	for _, ep := range endpoints {
+		client, err := r.clientForEntry(ep.MarketplaceEntry)
+		if err != nil {
+			return fail(err)
+		}
+		enriched, err := acquireMarketplaceIdentity(ctx, client, ep.MarketplaceEntry)
+		if err != nil {
+			return fail(err)
+		}
+		if explicit {
+			match, err := scopedExplicitMatch(ctx, client, enriched, loc)
+			if err != nil {
+				return fail(err)
+			}
+			matches = append(matches, match)
+			continue
+		}
+		resp, err := client.Search(ctx, SearchRequest{Query: loc.Name, Kind: loc.Kind, Limit: defaultSearchLimit})
+		if err != nil {
+			return fail(err)
+		}
+		for _, item := range resp.Items {
+			if item.Kind != loc.Kind || item.Name != loc.Name {
+				continue
+			}
+			registry, err := client.GetRegistryBySlug(ctx, item.RegistrySlug)
+			if err != nil {
+				return fail(fmt.Errorf("resolve place registry %q: %w", item.RegistrySlug, err))
+			}
+			if item.RegistryID != "" && string(registry.ID) != item.RegistryID {
+				return fail(fmt.Errorf("place registry %q resolved to %q, not %q", item.RegistrySlug, registry.ID, item.RegistryID))
+			}
+			if registry.Acquisition != store.AcquisitionMirror {
+				return fail(fmt.Errorf("place registry %q does not use mirror acquisition", item.RegistrySlug))
+			}
+			coordinate := store.ResourceCoordinate{
+				Marketplace: store.MarketplaceID(enriched.InstanceID), Registry: registry.ID,
+				Kind: loc.Kind, Name: loc.Name,
+			}
+			revision, err := fetchPlaceRevisionMetadata(ctx, client, coordinate, "")
+			if err != nil {
+				return fail(fmt.Errorf("acquire place package metadata %s/%s: %w", registry.Slug, loc.Name, err))
+			}
+			matches = append(matches, scopedInstallMatch{entry: enriched, client: client, registry: registry, coordinate: coordinate, revision: revision})
+		}
+		if len(resp.Items) < resp.Total {
+			return fail(fmt.Errorf("scoped resource search returned a truncated page; use the full registry/kind/name locator for %s", loc.Name))
+		}
+	}
+	if len(matches) == 0 {
+		return fail(fmt.Errorf("scoped adapter resource %s/%s is not published by the configured Marketplaces", loc.Kind, loc.Name))
+	}
+	if len(matches) > 1 {
+		return fail(fmt.Errorf("scoped adapter resource %s/%s is ambiguous across Marketplaces; use the full registry/kind/name locator", loc.Kind, loc.Name))
+	}
+	match := matches[0]
+	binding := match.revision.Assessment.HostPackageIdentity
+	if binding == nil {
+		return fail(fmt.Errorf("place revision has no package identity"))
+	}
+	profileIdentity := binding.ProfileIdentity
+	if approvedProfile != nil && profileIdentity != *approvedProfile {
+		return fail(fmt.Errorf("target.approval.context-changed: selected resource requires a different adapter profile"))
+	}
+	profileCoordinate := store.ResourceCoordinate{
+		Marketplace: match.coordinate.Marketplace, Registry: match.coordinate.Registry,
+		Kind: nameutil.TargetProfileKind, Name: targetID,
+	}
+	evidence, err := match.client.AcquireTargetProfile(ctx, profileCoordinate, store.RevisionDigest(profileIdentity.RevisionDigest), &profileIdentity)
+	if err != nil {
+		return fail(fmt.Errorf("acquire adapter profile %s/%s: %w", match.registry.Slug, targetID, err))
+	}
+	profileRecord := lockfile.MarketplaceResourceLock{
+		RegistryName:    match.registry.Slug,
+		RegistryID:      string(match.registry.ID),
+		Kind:            nameutil.TargetProfileKind,
+		Name:            targetID,
+		Revision:        evidence.Identity.RevisionDigest,
+		ContentDigest:   lockfile.Digest(evidence.Identity.RevisionDigest),
+		Acquisition:     lockfile.MarketplaceAcquisitionMirror,
+		ProfileIdentity: &evidence.Identity,
+	}
+	revision := string(match.revision.ContentDigest)
+	packageRecord := placePackageLockRecord(config.MarketplaceResourcePin{
+		RegistryID: string(match.registry.ID), RegistrySlug: match.registry.Slug,
+		Kind: loc.Kind, Name: loc.Name, Revision: revision,
+	}, match.revision)
+	return PreparedScopedInstall{
+		Entry:    match.entry,
+		Profile:  evidence,
+		Resource: match.revision,
+		Records:  []lockfile.MarketplaceResourceLock{profileRecord, packageRecord},
+		registry: match.registry.ID,
+		resolver: r,
+	}, nil
+}
+
+func scopedExplicitMatch(ctx context.Context, client *Client, enriched config.MarketplaceEntry, loc MarketplaceLocator) (scopedInstallMatch, error) {
+	registry, err := client.GetRegistryBySlug(ctx, loc.Registry)
+	if err != nil {
+		return scopedInstallMatch{}, fmt.Errorf("resolve place registry %q: %w", loc.Registry, err)
+	}
+	if registry.Acquisition != store.AcquisitionMirror {
+		return scopedInstallMatch{}, fmt.Errorf("place registry %q does not use mirror acquisition", loc.Registry)
+	}
+	coordinate := store.ResourceCoordinate{
+		Marketplace: store.MarketplaceID(enriched.InstanceID), Registry: registry.ID,
+		Kind: loc.Kind, Name: loc.Name,
+	}
+	revision, err := fetchPlaceRevisionMetadata(ctx, client, coordinate, store.RevisionDigest(loc.Revision))
+	if err != nil {
+		return scopedInstallMatch{}, fmt.Errorf("acquire place package metadata %s/%s: %w", loc.Registry, loc.Name, err)
+	}
+	return scopedInstallMatch{entry: enriched, client: client, registry: registry, coordinate: coordinate, revision: revision}, nil
 }
 
 func placePackageLockRecord(pin config.MarketplaceResourcePin, revision store.AssessedResourceRevision) lockfile.MarketplaceResourceLock {

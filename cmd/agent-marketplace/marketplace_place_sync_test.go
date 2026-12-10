@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
@@ -28,19 +31,28 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
-// spec: target-profile-place/assessment-binds-the-exact-profile-online-and-offline
-// spec: target-profile-place/changed-xdg-state-root-reports-ownership-unavailable
-// spec: target-profile-place/direct-selection-of-a-disabled-target-refuses-without-writes
-// spec: target-profile-place/a-mismatched-state-root-produces-no-receipt
-func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	fixture := newTargetApprovalFixture(t)
-	files := []targetprofile.PackageFile{{
+type hostedPlaceFixture struct {
+	files                                          []targetprofile.PackageFile
+	binding                                        *targetprofile.Binding
+	packageDigest, archiveDigest, assessmentDigest string
+	server                                         *httptest.Server
+	requests                                       *hostedLifecycleRequestCounters
+}
+
+func newHostedPlaceFixture(t *testing.T, fixture targetApprovalFixture) *hostedPlaceFixture {
+	t.Helper()
+	return newHostedPlaceFixtureWithFiles(t, fixture, []targetprofile.PackageFile{{
 		SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md",
 		Mode: 0o644, Bytes: []byte("owned place package\n"),
-	}}
+	}})
+}
+
+func newHostedPlaceFixtureWithFiles(
+	t *testing.T,
+	fixture targetApprovalFixture,
+	files []targetprofile.PackageFile,
+) *hostedPlaceFixture {
+	t.Helper()
 	artifact, err := hccartifact.NewPlaceArtifact("invented-app/mod", "sample", fixture.identity, files)
 	if err != nil {
 		t.Fatalf("build scoped package artifact: %v", err)
@@ -93,8 +105,9 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 	profileContentPath := profileInspectionPath + "/content"
 	packageRevisionPath := "/api/v1/resources/tools-id/" + url.PathEscape("invented-app/mod") +
 		"/sample/revisions/" + packageDigest
+	packageLatestPath := "/api/v1/resources/tools-id/" + url.PathEscape("invented-app/mod") + "/sample"
 	archivePath := "/api/v1/archives/sha256/" + strings.TrimPrefix(archiveDigest, "sha256:")
-	var requests hostedLifecycleRequestCounters
+	requests := &hostedLifecycleRequestCounters{}
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
@@ -110,6 +123,18 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 				Ref: "main", Roots: []store.RegistryRoot{{Path: "adapters"}},
 				Acquisition: store.AcquisitionMirror, Listed: true,
 			})
+		case "/api/v1/search":
+			requests.search.Add(1)
+			assertHostedProfileFeature(t, r)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []mpapi.ResourceListItem{{
+					RegistryID: "tools-id", RegistrySlug: "tools", Kind: "invented-app/mod",
+					Name: "sample", Revision: packageDigest, ContentDigest: packageDigest,
+					Availability: mpapi.AvailabilityAvailable,
+				}},
+				"total": 1, "offset": 0, "limit": 100,
+			})
 		case profileRevisionPath:
 			requests.profileRevision.Add(1)
 			assertHostedProfileFeature(t, r)
@@ -124,7 +149,7 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 			assertHostedProfileFeature(t, r)
 			w.Header().Set("Content-Type", inspection.MediaYAML)
 			_, _ = w.Write(fixture.profileBytes)
-		case packageRevisionPath:
+		case packageRevisionPath, packageLatestPath:
 			requests.packageRevision.Add(1)
 			assertHostedProfileFeature(t, r)
 			writeHostedLifecycleRevision(w, packageRevision)
@@ -140,7 +165,31 @@ func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
+	return &hostedPlaceFixture{
+		files: files, binding: binding, packageDigest: packageDigest,
+		archiveDigest: archiveDigest, assessmentDigest: string(packageRevision.Assessment.AssessmentDigest),
+		server: server, requests: requests,
+	}
+}
+
+// spec: target-profile-place/assessment-binds-the-exact-profile-online-and-offline
+// spec: target-profile-place/changed-xdg-state-root-reports-ownership-unavailable
+// spec: target-profile-place/direct-selection-of-a-disabled-target-refuses-without-writes
+// spec: target-profile-place/a-mismatched-state-root-produces-no-receipt
+// spec: target-profile-place/adapter-only-configuration-syncs-without-coding-agent-harnesses
+func TestHostedTargetProfileBootstrapApprovalAndOfflineSync(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture := newTargetApprovalFixture(t)
+	hosted := newHostedPlaceFixture(t, fixture)
+	files := hosted.files
+	binding := hosted.binding
+	packageDigest := hosted.packageDigest
+	archiveDigest := hosted.archiveDigest
+	requests := hosted.requests
+	server := hosted.server
 
 	userConfig := fmt.Sprintf(`apiVersion: agent-marketplace/v4
 targets: [invented-app]
@@ -167,7 +216,7 @@ resources:
 	if !strings.Contains(output, "target.approval.required") || strings.Contains(output, "different canonical state root") {
 		t.Fatalf("first sync output = %q, want pending approval warning", output)
 	}
-	assertHostedLifecycleLock(t, fixture, server.URL, fixture.identity, *binding, packageDigest, archiveDigest, string(packageRevision.Assessment.AssessmentDigest))
+	assertHostedLifecycleLock(t, fixture, server.URL, fixture.identity, *binding, packageDigest, archiveDigest, hosted.assessmentDigest)
 	if data, err := os.ReadFile(filepath.Join(fixture.targetRoot, "keep.txt")); err != nil || !bytes.Equal(data, fixture.rootBytes) {
 		t.Fatalf("target root sentinel after bootstrap = %q, %v", data, err)
 	}
@@ -187,8 +236,8 @@ resources:
 	if receipts, err := filepath.Glob(filepath.Join(fixture.stateRoot, "target-approval-*.json")); err != nil || len(receipts) != 0 {
 		t.Fatalf("pre-approval receipts = %v, %v; want none", receipts, err)
 	}
-	assertHostedDirectInstallRefusals(t, fixture, server.URL, &requests)
-	assertHostedOrganizationPreapprovalMismatch(t, fixture, &requests)
+	assertHostedDirectInstallRefusals(t, fixture, server.URL, requests)
+	assertHostedOrganizationPreapprovalMismatch(t, fixture, requests)
 	t.Run("uncached exact grant cannot complete check", func(t *testing.T) {
 		binding, err := pipeline.PrepareDeployedPlaceApproval(context.Background(), mustTargetWorkspace(t, fixture), fixture.identity.TargetID)
 		if err != nil {
@@ -262,7 +311,7 @@ resources:
 	if onlineRequests.unknown != 0 {
 		t.Fatalf("unexpected Marketplace routes after online sync: %v", requests.unexpectedPaths())
 	}
-	assertHostedSyncRefusesProfileMismatch(t, fixture, onlineConfig, onlineLock, &requests)
+	assertHostedSyncRefusesProfileMismatch(t, fixture, onlineConfig, onlineLock, requests)
 	assertTargetStateTreeUnchanged(t, targetTree, fixture.targetRoot)
 	assertTargetStateTreeUnchanged(t, stateTree, fixture.stateRoot)
 	if got, err := os.ReadFile(fixture.userConfig); err != nil || !bytes.Equal(got, onlineConfig) {
@@ -287,7 +336,7 @@ resources:
 	if offlineRequests := requests.snapshot(); offlineRequests != onlineRequests {
 		t.Fatalf("offline sync changed Marketplace counters: before=%+v after=%+v", onlineRequests, offlineRequests)
 	}
-	assertHostedOrganizationPreapprovalCreatesReceipt(t, fixture, &requests, files[0].Bytes)
+	assertHostedOrganizationPreapprovalCreatesReceipt(t, fixture, requests, files[0].Bytes)
 	assertHostedInstallationUnavailableAtChangedStateRoot(
 		t, fixture, pipeline.PlaceInstallationID(approvalBinding),
 	)
@@ -719,6 +768,7 @@ type hostedLifecycleRequestCounters struct {
 	profileContent    atomic.Int32
 	packageRevision   atomic.Int32
 	archive           atomic.Int32
+	search            atomic.Int32
 	unknown           atomic.Int32
 	unknownMu         sync.Mutex
 	unknownPaths      []string
@@ -732,6 +782,7 @@ type hostedLifecycleRequestSnapshot struct {
 	profileContent    int32
 	packageRevision   int32
 	archive           int32
+	search            int32
 	unknown           int32
 }
 
@@ -740,7 +791,7 @@ func (c *hostedLifecycleRequestCounters) snapshot() hostedLifecycleRequestSnapsh
 		wellKnown: c.wellKnown.Load(), registries: c.registries.Load(),
 		profileRevision: c.profileRevision.Load(), profileInspection: c.profileInspection.Load(),
 		profileContent: c.profileContent.Load(), packageRevision: c.packageRevision.Load(),
-		archive: c.archive.Load(), unknown: c.unknown.Load(),
+		archive: c.archive.Load(), search: c.search.Load(), unknown: c.unknown.Load(),
 	}
 }
 
@@ -864,4 +915,499 @@ func assertHostedLifecycleLock(
 	if packageLock == nil || !reflect.DeepEqual(*packageLock, packageWant) {
 		t.Fatalf("bootstrapped scoped package lock = %+v, want %+v", packageLock, packageWant)
 	}
+}
+
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+// spec: target-profile-place/declining-adapter-trust-leaves-state-unchanged
+func TestGuidedMarketplaceAdapterInstall(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, hosted, minimalConfig := newGuidedMarketplaceInstallFixture(t)
+	requests := hosted.requests
+	server := hosted.server
+
+	cacheRoot := filepath.Join(fixture.home, ".cache")
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configBefore := snapshotTargetStateTree(t, fixture.userConfig)
+	targetBefore := snapshotTargetStateTree(t, fixture.targetRoot)
+	stateBefore := snapshotTargetStateTree(t, fixture.stateRoot)
+	cacheBefore := snapshotTargetStateTree(t, cacheRoot)
+	requestsBefore := requests.snapshot()
+	assertUnchanged := func() {
+		t.Helper()
+		assertTargetStateTreeUnchanged(t, configBefore, fixture.userConfig)
+		assertTargetStateTreeUnchanged(t, targetBefore, fixture.targetRoot)
+		assertTargetStateTreeUnchanged(t, stateBefore, fixture.stateRoot)
+		assertTargetStateTreeUnchanged(t, cacheBefore, cacheRoot)
+		if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
+			t.Fatalf("untrusted install created user lock: %v", err)
+		}
+		if got := requests.archive.Load(); got != 0 {
+			t.Fatalf("untrusted install fetched package archive: %d", got)
+		}
+	}
+	assertNoAcquisition := func() {
+		t.Helper()
+		assertUnchanged()
+		if after := requests.snapshot(); after != requestsBefore {
+			t.Fatalf("untrusted install made Marketplace requests: before=%+v after=%+v", requestsBefore, after)
+		}
+	}
+
+	// Non-interactive and --yes/piped input cannot start acquisition for an
+	// adapter that is not already deployed and approved.
+	for _, args := range [][]string{
+		{"install", "--scope", "user", "invented-app.mod/sample"},
+		{"install", "--scope", "user", "--yes", "invented-app.mod/sample"},
+	} {
+		output, err := executeCommandWithInput(context.Background(), strings.NewReader("yes\n"), args...)
+		message := output
+		if err != nil {
+			message += err.Error()
+		}
+		if err == nil || strings.Contains(message, "Type yes to trust:") {
+			t.Fatalf("%v = %v\n%s; want refusal without acquisition", args, err, output)
+		}
+		assertNoAcquisition()
+	}
+
+	// Scope-ineligible and policy-denied requests refuse before acquisition.
+	output, err := executeCommand("install", "--scope", "repo", "invented-app.mod/sample")
+	if err == nil || !strings.Contains(err.Error(), "marketplace.profile.invalid-scope") {
+		t.Fatalf("repo-scope guided install = %v\n%s; want marketplace.profile.invalid-scope", err, output)
+	}
+	policyConfig := minimalConfig + "allowed_marketplaces: []\n"
+	if err := os.WriteFile(fixture.userConfig, []byte(policyConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err = executeCommand("install", "--scope", "user", "invented-app.mod/sample")
+	if err == nil || !strings.Contains(err.Error(), "marketplace.profile.selection-invalid") {
+		t.Fatalf("policy-denied guided install = %v\n%s; want marketplace.profile.selection-invalid", err, output)
+	}
+	if err := os.WriteFile(fixture.userConfig, []byte(minimalConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if restored, err := os.ReadFile(fixture.userConfig); err != nil || string(restored) != minimalConfig {
+		t.Fatalf("minimal config not restored after policy refusal: %q, %v", restored, err)
+	}
+	configBefore = snapshotTargetStateTree(t, fixture.userConfig)
+	assertNoAcquisition()
+
+	// Declining the trust prompt leaves config, lock, cache, receipts, and
+	// installed files unchanged.
+	_, _, err = executeTargetApprovalAtTerminal(t, "no\n", func() {
+		if got := requests.archive.Load(); got != 0 {
+			t.Errorf("package archive requested before confirmation: %d", got)
+		}
+	}, "install", "--scope", "user", "invented-app.mod/sample")
+	if err == nil || !strings.Contains(err.Error(), "target.confirmation-required") {
+		t.Fatalf("declined guided install = %v; want target.confirmation-required", err)
+	}
+	assertUnchanged()
+
+	// Terminal confirmation installs: exact lock records, user-layer
+	// enablement without a dummy harness, then a normal sync.
+	var promptArmed bool
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", func() {
+		promptArmed = true
+		if got := requests.archive.Load(); got != 0 {
+			t.Errorf("package archive requested before confirmation: %d", got)
+		}
+	}, "install", "--scope", "user", "--accept-risk", "invented-app.mod/sample")
+	if err != nil {
+		t.Fatalf("guided install failed: %v\n%s\n%s", err, stdout, stderr)
+	}
+	if !promptArmed || !strings.Contains(stderr, "Type yes to trust:") {
+		t.Fatalf("guided install did not show the trust prompt:\n%s", stderr)
+	}
+	if !strings.Contains(stderr, fixture.targetRoot) ||
+		!strings.Contains(stderr, shortDigest(fixture.identity.RevisionDigest)) {
+		t.Fatalf("trust prompt omitted fixture root %q or profile digest %q:\n%s",
+			fixture.targetRoot, shortDigest(fixture.identity.RevisionDigest), stderr)
+	}
+	assertHostedLifecycleLock(t, fixture, server.URL, fixture.identity, *hosted.binding,
+		hosted.packageDigest, hosted.archiveDigest, hosted.assessmentDigest)
+	configBytes, err := os.ReadFile(fixture.userConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v4, err := config.LoadV4ConfigFromPath(fixture.userConfig)
+	if err != nil {
+		t.Fatalf("parse guided user config: %v\n%s", err, configBytes)
+	}
+	if !v4.HasHarnesses || !reflect.DeepEqual(v4.Harnesses, []string{"invented-app"}) {
+		t.Fatalf("guided config selection = has-list:%v list:%v targets:%v; want exactly [invented-app]:\n%s",
+			v4.HasHarnesses, v4.Harnesses, v4.Targets, configBytes)
+	}
+	if got, err := os.ReadFile(filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")); err != nil ||
+		!bytes.Equal(got, hosted.files[0].Bytes) {
+		t.Fatalf("guided installed file = %q, %v", got, err)
+	}
+	if got := requests.archive.Load(); got != 1 {
+		t.Fatalf("guided install archive requests = %d, want exactly 1", got)
+	}
+	if receipts, err := filepath.Glob(filepath.Join(fixture.stateRoot, "target-approval-*.json")); err != nil || len(receipts) != 1 {
+		t.Fatalf("guided install approval receipts = %v, %v; want one", receipts, err)
+	}
+	if paths := requests.unexpectedPaths(); len(paths) > 0 {
+		t.Fatalf("unexpected Marketplace paths during guided install: %v", paths)
+	}
+
+	// The explicit browser locator with an explicit revision reaches the
+	// already trusted adapter headlessly.
+	locator := fmt.Sprintf("%s/r/tools/invented-app.mod/sample/revisions/%s", server.URL, hosted.packageDigest)
+	if output, err := executeCommand("install", "--scope", "user", locator); err != nil {
+		t.Fatalf("explicit-revision guided install = %v\n%s", err, output)
+	}
+	if got, err := os.ReadFile(filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")); err != nil ||
+		!bytes.Equal(got, hosted.files[0].Bytes) {
+		t.Fatalf("installed file after explicit reinstall = %q, %v", got, err)
+	}
+}
+
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+func TestGuidedMarketplaceAdapterInstallFromUnregisteredEndpoint(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture := newTargetApprovalFixture(t)
+	hosted := newHostedPlaceFixture(t, fixture)
+	if err := os.Remove(fixture.userConfig); err != nil {
+		t.Fatalf("remove fixture user config: %v", err)
+	}
+	if err := os.Remove(fixture.userLock); err != nil {
+		t.Fatalf("remove fixture user lock: %v", err)
+	}
+	organizationConfig := filepath.Join(fixture.home, "organization.yaml")
+	if err := os.WriteFile(organizationConfig, []byte("apiVersion: agent-marketplace/v4\ntargets: [codex]\nsources: {}\n"), 0o600); err != nil {
+		t.Fatalf("write organization config: %v", err)
+	}
+	config.SetTestOrganizationConfigPath(t, organizationConfig)
+
+	repoConfig := config.ProjectConfigPath(fixture.repo)
+	if _, err := os.Lstat(repoConfig); !os.IsNotExist(err) {
+		t.Fatalf("repository config unexpectedly exists before install: %v", err)
+	}
+	locator := fmt.Sprintf("%s/r/tools/invented-app.mod/sample", hosted.server.URL)
+	stdout, stderr, err := executeTargetApprovalAtTerminal(
+		t, "yes\n", nil, "install", "--scope", "user", locator,
+	)
+	if err != nil {
+		t.Fatalf("install from unregistered endpoint: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "Type yes to trust:") ||
+		!strings.Contains(stderr, fixture.targetRoot) ||
+		!strings.Contains(stderr, shortDigest(fixture.identity.RevisionDigest)) {
+		t.Fatalf("guided install did not show the exact trust prompt:\n%s", stderr)
+	}
+	assertHostedLifecycleLock(t, fixture, hosted.server.URL, fixture.identity, *hosted.binding,
+		hosted.packageDigest, hosted.archiveDigest, hosted.assessmentDigest)
+	configBytes, err := os.ReadFile(fixture.userConfig)
+	if err != nil {
+		t.Fatalf("read guided user config: %v", err)
+	}
+	v4, err := config.LoadV4ConfigFromPath(fixture.userConfig)
+	if err != nil {
+		t.Fatalf("parse guided user config: %v\n%s", err, configBytes)
+	}
+	if !v4.HasHarnesses || !reflect.DeepEqual(v4.Harnesses, []string{"codex", "invented-app"}) {
+		t.Fatalf("guided config selection = has-list:%v list:%v; want exactly [codex, invented-app]:\n%s",
+			v4.HasHarnesses, v4.Harnesses, configBytes)
+	}
+	if got, err := os.ReadFile(filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")); err != nil ||
+		!bytes.Equal(got, hosted.files[0].Bytes) {
+		t.Fatalf("guided installed file = %q, %v", got, err)
+	}
+	if _, err := os.Lstat(repoConfig); !os.IsNotExist(err) {
+		t.Fatalf("user-scoped install changed repository config: %v", err)
+	}
+}
+
+func TestGuidedMarketplaceAdapterInstallRejectsChangedProfileHeadlessly(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, _, _ := newGuidedMarketplaceInstallFixture(t)
+	stdout, stderr, err := executeTargetApprovalAtTerminal(
+		t, "yes\n", nil, "install", "--scope", "user", "--accept-risk", "invented-app.mod/sample",
+	)
+	if err != nil || !strings.Contains(stderr, "Type yes to trust:") {
+		t.Fatalf("interactive install of approved profile A: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	if output, err := executeCommand("install", "--scope", "user", "--yes", "invented-app.mod/sample"); err != nil {
+		t.Fatalf("headless reinstall of the same profile revision: %v\n%s", err, output)
+	}
+
+	updated := fixture
+	updated.profileBytes = bytes.Replace(
+		fixture.profileBytes, []byte("label: Invented App"), []byte("label: Invented App Updated"), 1,
+	)
+	if bytes.Equal(updated.profileBytes, fixture.profileBytes) {
+		t.Fatal("updated profile bytes did not change the fixture label")
+	}
+	if updated.identity.TargetID != fixture.identity.TargetID || updated.identity.SourceID != fixture.identity.SourceID {
+		t.Fatalf("updated profile identity changed target/source: before=%+v after=%+v", fixture.identity, updated.identity)
+	}
+	updatedDigest := sha256.Sum256(updated.profileBytes)
+	updated.identity.RevisionDigest = fmt.Sprintf("sha256:%x", updatedDigest)
+	alternate := newHostedPlaceFixture(t, updated)
+	locator := fmt.Sprintf("%s/r/tools/invented-app.mod/sample", alternate.server.URL)
+
+	configBefore := snapshotTargetStateTree(t, fixture.userConfig)
+	lockBefore := snapshotTargetStateTree(t, fixture.userLock)
+	stateBefore := snapshotTargetStateTree(t, fixture.stateRoot)
+	targetBefore := snapshotTargetStateTree(t, fixture.targetRoot)
+	cacheRoot := filepath.Join(fixture.home, ".cache")
+	cacheBefore := snapshotTargetStateTree(t, cacheRoot)
+
+	output, err := executeCommand("install", "--scope", "user", "--yes", locator)
+	if err == nil || !strings.Contains(err.Error(), "target.approval.context-changed") {
+		t.Fatalf("headless install of changed profile B = %v\n%s; want target.approval.context-changed", err, output)
+	}
+	if got := alternate.requests.packageRevision.Load(); got == 0 {
+		t.Fatal("changed-profile install did not resolve package metadata")
+	}
+	if profileRevision, profileInspection, profileContent, archive := alternate.requests.profileRevision.Load(),
+		alternate.requests.profileInspection.Load(), alternate.requests.profileContent.Load(), alternate.requests.archive.Load(); profileRevision != 0 ||
+		profileInspection != 0 || profileContent != 0 || archive != 0 {
+		t.Fatalf("changed-profile install fetched profile or package content: profile revision=%d inspection=%d content=%d archive=%d",
+			profileRevision, profileInspection, profileContent, archive)
+	}
+	assertTargetStateTreeUnchanged(t, configBefore, fixture.userConfig)
+	assertTargetStateTreeUnchanged(t, lockBefore, fixture.userLock)
+	assertTargetStateTreeUnchanged(t, stateBefore, fixture.stateRoot)
+	assertTargetStateTreeUnchanged(t, targetBefore, fixture.targetRoot)
+	assertTargetStateTreeUnchanged(t, cacheBefore, cacheRoot)
+}
+
+func newGuidedMarketplaceInstallFixture(t *testing.T) (targetApprovalFixture, *hostedPlaceFixture, string) {
+	t.Helper()
+	fixture := newTargetApprovalFixture(t)
+	hosted := newHostedPlaceFixture(t, fixture)
+	return fixture, hosted, writeGuidedMinimalConfig(t, fixture, hosted.server.URL)
+}
+
+func writeGuidedMinimalConfig(t *testing.T, fixture targetApprovalFixture, endpoint string) string {
+	t.Helper()
+	minimalConfig := fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  hosted: {marketplace: %s}\n", endpoint)
+	if err := os.WriteFile(fixture.userConfig, []byte(minimalConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(fixture.userLock); err != nil {
+		t.Fatal(err)
+	}
+	return minimalConfig
+}
+
+// spec: target-profile-place/identical-unowned-file-refuses-the-package
+func TestGuidedMarketplaceAdapterInstallRefusesUnownedCollision(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, hosted, minimalConfig := newGuidedMarketplaceInstallFixture(t)
+	collisionPath := filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")
+	if err := os.MkdirAll(filepath.Dir(collisionPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(collisionPath, hosted.files[0].Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil,
+		"install", "--scope", "user", "invented-app.mod/sample")
+	if err == nil || !strings.Contains(err.Error(), "target.place.install-incomplete") {
+		t.Fatalf("install with identical unowned collision = %v\n%s\n%s; want target.place.install-incomplete",
+			err, stdout, stderr)
+	}
+	if strings.Contains(stdout, "Installed") || strings.Contains(stdout, "✓") {
+		t.Fatalf("incomplete install printed success output:\n%s", stdout)
+	}
+	if got, err := os.ReadFile(collisionPath); err != nil || !bytes.Equal(got, hosted.files[0].Bytes) {
+		t.Fatalf("unmanaged collision bytes = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(fixture.userConfig); err != nil || string(got) != minimalConfig {
+		t.Fatalf("config after incomplete install = %q, %v; want original bytes", got, err)
+	}
+	if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
+		t.Fatalf("incomplete install left user lock: %v", err)
+	}
+}
+
+func guidedAggregateProfileYAML() []byte {
+	return []byte(strings.Replace(
+		targetApproveProfileYAML,
+		"kinds: {mod: {deliver: place, into: [mods/]}}",
+		"aggregates: {keys: {file: keys.json, format: json, fragment: payload/keys.json, containers: [global], on_edit: cede}}\n"+
+			"kinds: {mod: {deliver: place, into: [mods/], aggregates: [keys]}}",
+		1,
+	))
+}
+
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+func TestGuidedMarketplaceAdapterInstallRefusesUnownedAggregateConflict(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture := newTargetApprovalFixtureWithProfile(t, guidedAggregateProfileYAML())
+	files := []targetprofile.PackageFile{
+		{
+			SourcePath: "payload/guide.md", DestinationPath: "mods/sample/guide.md",
+			Mode: 0o644, Bytes: []byte("owned place package\n"),
+		},
+		{
+			SourcePath: "payload/keys.json", DestinationPath: "keys.json", Aggregate: "keys",
+			Mode: 0o644, Bytes: []byte(`{"global":{"collision":{"key":"alt+n"}}}`),
+		},
+	}
+	hosted := newHostedPlaceFixtureWithFiles(t, fixture, files)
+	minimalConfig := writeGuidedMinimalConfig(t, fixture, hosted.server.URL)
+
+	// A soft aggregate conflict removes the package from the committed upserts
+	// without a hard error, so the sync commits the target while the selected
+	// package is not owned; the guided install must refuse success.
+	aggregatePath := filepath.Join(fixture.targetRoot, "keys.json")
+	userKeys := []byte(`{"global":{"collision":{"key":"user"}}}`)
+	if err := os.WriteFile(aggregatePath, userKeys, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	guidePath := filepath.Join(fixture.targetRoot, "mods", "sample", "guide.md")
+
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", nil,
+		"install", "--scope", "user", "invented-app.mod/sample")
+	if err == nil || !strings.Contains(err.Error(), "does not own the selected package") {
+		t.Fatalf("install with unowned aggregate conflict = %v\n%s\n%s; want ownership refusal",
+			err, stdout, stderr)
+	}
+	if strings.Contains(stdout, "Installed") || strings.Contains(stdout, "✓") {
+		t.Fatalf("uncommitted install printed success output:\n%s", stdout)
+	}
+	if got, readErr := os.ReadFile(aggregatePath); readErr != nil || !bytes.Equal(got, userKeys) {
+		t.Fatalf("unmanaged aggregate bytes = %q, %v", got, readErr)
+	}
+	if _, statErr := os.Lstat(guidePath); !os.IsNotExist(statErr) {
+		t.Fatalf("refused install placed guide file: %v", statErr)
+	}
+	if got, readErr := os.ReadFile(fixture.userConfig); readErr != nil || string(got) != minimalConfig {
+		t.Fatalf("config after uncommitted install = %q, %v; want original bytes", got, readErr)
+	}
+	if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
+		t.Fatalf("uncommitted install left user lock: %v", err)
+	}
+
+	// Positive control: removing the unmanaged conflict lets the same install
+	// complete and own the selected package.
+	if err := os.Rename(aggregatePath, filepath.Join(fixture.home, "moved-keys.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err = executeTargetApprovalAtTerminal(t, "yes\n", nil,
+		"install", "--scope", "user", "invented-app.mod/sample")
+	if err != nil {
+		t.Fatalf("guided install after removing conflict = %v\n%s\n%s", err, stdout, stderr)
+	}
+	if got, readErr := os.ReadFile(guidePath); readErr != nil || !bytes.Equal(got, files[0].Bytes) {
+		t.Fatalf("installed file after removing conflict = %q, %v", got, readErr)
+	}
+}
+
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+func TestGuidedMarketplaceAdapterInstallRejectsConfigChangeAfterPrompt(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, hosted, minimalConfig := newGuidedMarketplaceInstallFixture(t)
+	targetBefore := snapshotTargetStateTree(t, fixture.targetRoot)
+	stateBefore := snapshotTargetStateTree(t, fixture.stateRoot)
+	cacheRoot := filepath.Join(fixture.home, ".cache")
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cacheBefore := snapshotTargetStateTree(t, cacheRoot)
+	changedConfig := minimalConfig + "# concurrent edit after trust prompt\n"
+	prompted := false
+
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", func() {
+		prompted = true
+		if writeErr := os.WriteFile(fixture.userConfig, []byte(changedConfig), 0o600); writeErr != nil {
+			t.Errorf("write concurrent user config: %v", writeErr)
+		}
+	}, "install", "--scope", "user", "invented-app.mod/sample")
+	if !prompted || err == nil || !errors.Is(err, dependencytxn.ErrGenerationConflict) {
+		t.Fatalf("install after config change = %v\n%s\n%s; want generation conflict after prompt",
+			err, stdout, stderr)
+	}
+	if strings.Contains(stdout, "Installed") || strings.Contains(stdout, "✓") {
+		t.Fatalf("generation-conflicted install printed success output:\n%s", stdout)
+	}
+	if got, readErr := os.ReadFile(fixture.userConfig); readErr != nil || string(got) != changedConfig {
+		t.Fatalf("concurrent config bytes = %q, %v; want preserved edit", got, readErr)
+	}
+	if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
+		t.Fatalf("generation-conflicted install created user lock: %v", err)
+	}
+	if got := hosted.requests.archive.Load(); got != 0 {
+		t.Fatalf("generation-conflicted install fetched package archive: %d", got)
+	}
+	if receipts, err := filepath.Glob(filepath.Join(fixture.stateRoot, "target-approval-*.json")); err != nil || len(receipts) != 0 {
+		t.Fatalf("generation-conflicted install receipts = %v, %v; want none", receipts, err)
+	}
+	assertTargetStateTreeUnchanged(t, targetBefore, fixture.targetRoot)
+	assertTargetStateTreeUnchanged(t, stateBefore, fixture.stateRoot)
+	assertTargetStateTreeUnchanged(t, cacheBefore, cacheRoot)
+}
+
+// spec: target-profile-place/guided-install-trusts-enables-and-syncs-a-scoped-adapter-resource
+func TestGuidedMarketplaceAdapterInstallRejectsRootChangeAfterPrompt(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	fixture, hosted, minimalConfig := newGuidedMarketplaceInstallFixture(t)
+	changedRoot := filepath.Join(fixture.home, "moved-invented-app")
+	if err := os.MkdirAll(changedRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configBefore := snapshotTargetStateTree(t, fixture.userConfig)
+	targetBefore := snapshotTargetStateTree(t, fixture.targetRoot)
+	changedRootBefore := snapshotTargetStateTree(t, changedRoot)
+	stateBefore := snapshotTargetStateTree(t, fixture.stateRoot)
+	cacheRoot := filepath.Join(fixture.home, ".cache")
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cacheBefore := snapshotTargetStateTree(t, cacheRoot)
+	prompted := false
+
+	stdout, stderr, err := executeTargetApprovalAtTerminal(t, "yes\n", func() {
+		prompted = true
+		t.Setenv("INVENTED_APP_HOME", changedRoot)
+	}, "install", "--scope", "user", "invented-app.mod/sample")
+	if !prompted || err == nil || !strings.Contains(err.Error(), "target.approval.root-mismatch") {
+		t.Fatalf("install after root change = %v\n%s\n%s; want target.approval.root-mismatch after prompt",
+			err, stdout, stderr)
+	}
+	if !strings.Contains(stderr, fixture.targetRoot) || strings.Contains(stderr, changedRoot) {
+		t.Fatalf("trust prompt did not present the confirmed canonical root %q:\n%s", fixture.targetRoot, stderr)
+	}
+	if strings.Contains(stdout, "Installed") || strings.Contains(stdout, "✓") {
+		t.Fatalf("root-mismatched install printed success output:\n%s", stdout)
+	}
+	if got, readErr := os.ReadFile(fixture.userConfig); readErr != nil || string(got) != minimalConfig {
+		t.Fatalf("user config after root-mismatch refusal = %q, %v; want original bytes", got, readErr)
+	}
+	if _, err := os.Lstat(fixture.userLock); !os.IsNotExist(err) {
+		t.Fatalf("root-mismatched install created user lock: %v", err)
+	}
+	if got := hosted.requests.archive.Load(); got != 0 {
+		t.Fatalf("root-mismatched install fetched package archive: %d", got)
+	}
+	if receipts, err := filepath.Glob(filepath.Join(fixture.stateRoot, "target-approval-*.json")); err != nil || len(receipts) != 0 {
+		t.Fatalf("root-mismatched install receipts = %v, %v; want none", receipts, err)
+	}
+	assertTargetStateTreeUnchanged(t, configBefore, fixture.userConfig)
+	assertTargetStateTreeUnchanged(t, targetBefore, fixture.targetRoot)
+	assertTargetStateTreeUnchanged(t, changedRootBefore, changedRoot)
+	assertTargetStateTreeUnchanged(t, stateBefore, fixture.stateRoot)
+	assertTargetStateTreeUnchanged(t, cacheBefore, cacheRoot)
 }

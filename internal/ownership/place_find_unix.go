@@ -10,9 +10,11 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc"
 )
@@ -152,7 +154,12 @@ func FindPlaceInstallation(
 		return "", "", fmt.Errorf("ownership.place-installation-not-found: no matching place installation")
 	}
 	if len(matches) != 1 {
-		return "", "", fmt.Errorf("ownership.place-installation-ambiguous: multiple matching place installations")
+		ids := make([]string, 0, len(matches))
+		for _, found := range matches {
+			ids = append(ids, targetprofile.InstallationID(found.target, found.root, stateRoot))
+		}
+		sort.Strings(ids)
+		return "", "", fmt.Errorf("ownership.place-installation-ambiguous: multiple matching place installations: %s", strings.Join(ids, ", "))
 	}
 	return matches[0].root, matches[0].target, nil
 }

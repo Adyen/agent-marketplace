@@ -97,6 +97,25 @@ func TestV4MachinePlaceTargetSeparation(t *testing.T) {
 		}
 	})
 
+	t.Run("explicit empty user target list suppresses machine fallback", func(t *testing.T) {
+		fixture := newV4OnlyFixture(t)
+		v4OnlyWriteFixture(t, fixture.paths[Organization], "apiVersion: agent-marketplace/v4\ntargets: [factory]\n")
+		v4OnlyWriteFixture(t, fixture.paths[UserPersonal], v4PlaceTargetConfig("[]", false))
+		v4OnlyWriteFixture(t, fixture.paths[RepoCommitted], "apiVersion: agent-marketplace/v4\ntargets: [claude]\n")
+		intent := ReadIntent(t.Context(), LoadEffectiveOptions{RepoRoot: fixture.repo})
+		if len(intent.Errors) != 0 {
+			t.Fatalf("ReadIntent errors = %v", intent.Errors)
+		}
+		targets, source := intent.MachineTargetHarnesses()
+		if source != UserPersonal || len(targets) != 0 {
+			t.Fatalf("machine targets = %v from %s, want empty from USER", targets, source)
+		}
+		projectTargets, projectSource := intent.TargetHarnesses()
+		if projectSource != RepoCommitted || !slices.Equal(projectTargets, []string{"claude"}) {
+			t.Fatalf("project targets = %v from %s, want repo claude", projectTargets, projectSource)
+		}
+	})
+
 	t.Run("profile-only organization list remains an explicit target set", func(t *testing.T) {
 		fixture := newV4OnlyFixture(t)
 		v4OnlyWriteFixture(t, fixture.paths[Organization], v4PlaceTargetConfig("[invented-app]", true))

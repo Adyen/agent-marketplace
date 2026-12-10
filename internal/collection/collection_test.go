@@ -219,6 +219,44 @@ func TestDiscoverCollectionsReportsInvalidYAML(t *testing.T) {
 	}
 }
 
+func TestDiscoverCollectionsWithInvalidManifestHandlerIsolatesParseFailures(t *testing.T) {
+	skillDir := t.TempDir()
+	writeCollection(t, skillDir, "malformed", "name: [\n")
+	writeCollection(t, skillDir, "no-name", "description: missing name\n")
+	writeCollection(t, skillDir, "valid", "name: valid\n")
+	oversizedDir := filepath.Join(skillDir, "collections", "oversized")
+	if err := os.MkdirAll(oversizedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oversizedDir, collectionFileName), manifestOfSize(MaxManifestBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reported := make(map[string]string)
+	got, err := DiscoverCollectionsWithInvalidManifestHandler(skillDir, "", "", "", "", func(file, reason string) {
+		reported[file] = reason
+	})
+	if err != nil {
+		t.Fatalf("DiscoverCollectionsWithInvalidManifestHandler: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "valid" {
+		t.Fatalf("discovered collections = %#v, want only valid", got)
+	}
+	want := map[string]string{
+		"collections/malformed/COLLECTION.yaml": "invalid collection YAML",
+		"collections/no-name/COLLECTION.yaml":   "collection name is required",
+		"collections/oversized/COLLECTION.yaml": "manifest exceeds the parse limit",
+	}
+	if len(reported) != len(want) {
+		t.Fatalf("reported invalid manifests = %#v, want %#v", reported, want)
+	}
+	for file, reason := range want {
+		if reported[file] != reason {
+			t.Errorf("invalid manifest %q reason = %q, want %q", file, reported[file], reason)
+		}
+	}
+}
+
 func TestDiscoverCollectionsRejectsMissingName(t *testing.T) {
 	skillDir := t.TempDir()
 	writeCollection(t, skillDir, "no-name", `description: missing name

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/gitidentity"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"github.com/creack/pty"
 )
@@ -60,7 +61,7 @@ files:
 		profilePath: strings.TrimSuffix(string(profile), "\n"),
 		"resources/example-app/mod/sample/agent-marketplace.yaml": packageRevision,
 		"resources/example-app/mod/sample/payload/guide.md":       "place package guide",
-		"skills/place-fixture/SKILL.md":                          "---\nname: place-fixture\ndescription: E2E source layout fixture\n---\n",
+		"skills/place-fixture/SKILL.md":                           "---\nname: place-fixture\ndescription: E2E source layout fixture\n---\n",
 	})
 	gitServer := newGitHTTPServer(t, env.repos)
 	defer gitServer.Close()
@@ -130,15 +131,9 @@ host_resource_assessment_adapters:
 	}
 
 	env.WriteFile("/root/.agents/config.yaml", fmt.Sprintf(`apiVersion: agent-marketplace/v4
-targets: [factory]
 sources:
   place-source: {marketplace: %q}
-resources:
-  place-source:
-    include:
-      - place-source/adapter/example-app: {revision: %q}
-      - place-source/example-app.mod/sample: {revision: %q}
-`, marketplace.URL, profileRevision, packageIdentity.ContentDigest))
+`, marketplace.URL))
 	targetGroup := env.RunAM("adapter")
 	env.AssertExitCode(targetGroup, 0)
 	for _, command := range []string{"list", "show", "trust", "enable", "disable", "retire"} {
@@ -151,20 +146,6 @@ resources:
 	for _, command := range []string{"validate", "pack", "verify"} {
 		if !strings.Contains(resourceGroup.Combined, command) {
 			t.Fatalf("resource group output omits %q:\n%s", command, resourceGroup.Combined)
-		}
-	}
-	initialSync := env.RunAM("sync")
-	env.AssertExitCode(initialSync, 0)
-	for _, args := range [][]string{
-		{"adapter", "list"},
-		{"adapter", "list", "--json"},
-		{"adapter", "show", "example-app"},
-		{"adapter", "show", "example-app", "--json"},
-	} {
-		inspection := env.RunAM(args...)
-		if inspection.ExitCode != 0 {
-			t.Fatalf("%s failed at the exact-cached v4 point (exit %d):\n%s",
-				strings.Join(args, " "), inspection.ExitCode, inspection.Combined)
 		}
 	}
 
@@ -180,10 +161,11 @@ resources:
 	if err := os.WriteFile(unowned, []byte("keep this file\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	installed := filepath.Join(targetRoot, "mods", "sample", "guide.md")
-	if _, err := os.Stat(installed); !os.IsNotExist(err) {
-		t.Fatalf("disabled target package stat error = %v, want absent", err)
+	stateRoot := filepath.Join(canonicalHome, ".local", "state", "agent-marketplace")
+	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	installed := filepath.Join(targetRoot, "mods", "sample", "guide.md")
 
 	binDir := t.TempDir()
 	executable := filepath.Join(binDir, "example-app-check")
@@ -194,15 +176,108 @@ resources:
 		"EXAMPLE_APP_HOME": targetRoot,
 		"PATH":             strings.Join([]string{binDir, env.path}, string(os.PathListSeparator)),
 	}
+
+	search := env.RunAM("search")
+	env.AssertExitCode(search, 0)
+	if !strings.Contains(search.Combined, "example-app") || !strings.Contains(search.Combined, "sample") {
+		t.Fatalf("default search does not show the adapter resource:\n%s", search.Combined)
+	}
+	nonTTY := env.RunAMWithEnv(commandEnv, "install", "--scope", "user", "example-app.mod/sample")
+	if nonTTY.ExitCode == 0 || strings.Contains(nonTTY.Combined, "Type yes to") {
+		t.Fatalf("non-interactive guided install = %+v, want refusal without a trust prompt", nonTTY)
+	}
+	if _, err := os.Stat(installed); !os.IsNotExist(err) {
+		t.Fatalf("non-interactive refusal changed installation: %v", err)
+	}
+
+	stdout, guidedPTY := runTargetPlaceConfirmationWithOutput(t, env, commandEnv,
+		"install", "--scope", "user", "example-app.mod/sample")
+	if !bytes.Contains(guidedPTY, []byte("Type yes to trust:")) {
+		t.Fatalf("guided install did not prompt for adapter trust:\n%s", guidedPTY)
+	}
+	if got, err := os.ReadFile(installed); err != nil || string(got) != "place package guide\n" {
+		t.Fatalf("guided installed package = %q, err=%v\n%s\n%s", got, err, stdout, guidedPTY)
+	}
+	userConfigBytes := env.ReadFile("/root/.agents/config.yaml")
+	if !strings.Contains(userConfigBytes, "example-app") ||
+		strings.Contains(userConfigBytes, "factory") {
+		t.Fatalf("guided install did not author only the adapter selection: %q", userConfigBytes)
+	}
+	for _, args := range [][]string{
+		{"adapter", "list"},
+		{"adapter", "list", "--json"},
+		{"adapter", "show", "example-app"},
+		{"adapter", "show", "example-app", "--json"},
+	} {
+		inspection := env.RunAM(args...)
+		if inspection.ExitCode != 0 {
+			t.Fatalf("%s failed after the guided install (exit %d):\n%s",
+				strings.Join(args, " "), inspection.ExitCode, inspection.Combined)
+		}
+	}
+
+	sync := env.RunAMWithEnv(commandEnv, "sync")
+	if sync.ExitCode != 0 {
+		t.Fatalf("adapter-only sync failed (exit %d):\n%s", sync.ExitCode, sync.Combined)
+	}
+	if got, err := os.ReadFile(installed); err != nil || string(got) != "place package guide\n" {
+		t.Fatalf("installed package = %q, err=%v", got, err)
+	}
+
+	installationID := targetprofile.InstallationID("example-app", targetRoot, stateRoot)
+	if !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(installationID) {
+		t.Fatalf("installation ID %q is not 64 lowercase hex", installationID)
+	}
+
+	verify := env.RunAMWithEnv(commandEnv, "resource", "verify", "example-app.mod/sample")
+	if verify.ExitCode != 0 || !strings.Contains(verify.Combined, "Verified example-app.mod/sample") {
+		t.Fatalf("target verify failed (exit %d):\n%s", verify.ExitCode, verify.Combined)
+	}
+	verifyExplicit := env.RunAMWithEnv(commandEnv, "resource", "verify", "example-app.mod/sample", "--installation", installationID)
+	if verifyExplicit.ExitCode != 0 || !strings.Contains(verifyExplicit.Combined, "Verified example-app.mod/sample") {
+		t.Fatalf("explicit target verify failed (exit %d):\n%s", verifyExplicit.ExitCode, verifyExplicit.Combined)
+	}
+
+	enabledBoth := strings.Replace(userConfigBytes, "  - example-app", "  - example-app\n  - factory", 1)
+	if enabledBoth == userConfigBytes {
+		t.Fatalf("guided config has no adapter target list to widen:\n%s", userConfigBytes)
+	}
+	env.WriteFile("/root/.agents/config.yaml", enabledBoth)
+	disable := env.RunAM("adapter", "disable", "example-app")
+	env.AssertExitCode(disable, 0)
+	if got, err := os.ReadFile(installed); err != nil || string(got) != "place package guide\n" {
+		t.Fatalf("disable changed installed package = %q, err=%v", got, err)
+	}
+	enable := env.RunAM("adapter", "enable", "example-app")
+	env.AssertExitCode(enable, 0)
+	disable = env.RunAM("adapter", "disable", "example-app")
+	env.AssertExitCode(disable, 0)
+
 	approveRefusal := env.RunAMWithEnv(commandEnv, "adapter", "trust", "example-app", "--yes")
 	if approveRefusal.ExitCode == 0 || !strings.Contains(approveRefusal.Combined, "target.confirmation-required") {
 		t.Fatalf("target approve --yes = %+v, want explicit refusal", approveRefusal)
 	}
+	retireRefusal := env.RunAMWithEnv(commandEnv, "adapter", "retire", "example-app", "--yes")
+	if retireRefusal.ExitCode == 0 || !strings.Contains(retireRefusal.Combined, "target.confirmation-required") {
+		t.Fatalf("target retire --yes = %+v, want explicit refusal", retireRefusal)
+	}
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("retire refusal changed installed package: %v", err)
+	}
+	retirement := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "retire", "example-app")
+	if !bytes.Contains(retirement, []byte("Retired "+installationID)) {
+		t.Fatalf("adapter-ID retirement output does not confirm installation ID:\n%s", retirement)
+	}
 	if _, err := os.Stat(installed); !os.IsNotExist(err) {
-		t.Fatalf("approve refusal changed installation: %v", err)
+		t.Fatalf("retired package stat error = %v, want absent", err)
+	}
+	if got, err := os.ReadFile(unowned); err != nil || string(got) != "keep this file\n" {
+		t.Fatalf("retirement changed unowned file = %q, err=%v", got, err)
 	}
 
-	stdout := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "example-app", "--json")
+	// The adapter stays selected after retirement, so an explicit trust
+	// confirms the installation again and covers the trust invocations.
+	stdout = runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "trust", "example-app", "--json")
 	var approval struct {
 		Status  string `json:"status"`
 		Binding struct {
@@ -212,48 +287,8 @@ resources:
 	if err := json.Unmarshal(stdout, &approval); err != nil {
 		t.Fatalf("decode approval stdout: %v\n%s", err, stdout)
 	}
-	installationID := approval.Binding.InstallationID
-	if approval.Status != "trusted" || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(installationID) {
-		t.Fatalf("want approved status and a 64-character lowercase hex binding.installation_id; got:\n%s", stdout)
-	}
-
-	enable := env.RunAM("adapter", "enable", "example-app")
-	env.AssertExitCode(enable, 0)
-	sync := env.RunAMWithEnv(commandEnv, "sync")
-	if sync.ExitCode != 0 {
-		t.Fatalf("sync enabled target failed (exit %d):\n%s", sync.ExitCode, sync.Combined)
-	}
-	if got, err := os.ReadFile(installed); err != nil || string(got) != "place package guide\n" {
-		t.Fatalf("installed package = %q, err=%v", got, err)
-	}
-
-	verify := env.RunAMWithEnv(commandEnv, "resource", "verify", "example-app.mod/sample", "--installation", installationID)
-	if verify.ExitCode != 0 || !strings.Contains(verify.Combined, "Verified example-app.mod/sample") {
-		t.Fatalf("target verify failed (exit %d):\n%s", verify.ExitCode, verify.Combined)
-	}
-
-	disable := env.RunAM("adapter", "disable", "example-app")
-	env.AssertExitCode(disable, 0)
-	if got, err := os.ReadFile(installed); err != nil || string(got) != "place package guide\n" {
-		t.Fatalf("disable changed installed package = %q, err=%v", got, err)
-	}
-
-	retireRefusal := env.RunAMWithEnv(commandEnv, "adapter", "retire", installationID, "--yes")
-	if retireRefusal.ExitCode == 0 || !strings.Contains(retireRefusal.Combined, "target.confirmation-required") {
-		t.Fatalf("target retire --yes = %+v, want explicit refusal", retireRefusal)
-	}
-	if _, err := os.Stat(installed); err != nil {
-		t.Fatalf("retire refusal changed installed package: %v", err)
-	}
-	retirement := runTargetPlaceConfirmation(t, env, commandEnv, "adapter", "retire", installationID)
-	if !bytes.Contains(retirement, []byte("Retired "+installationID)) {
-		t.Fatalf("retirement output does not confirm installation ID:\n%s", retirement)
-	}
-	if _, err := os.Stat(installed); !os.IsNotExist(err) {
-		t.Fatalf("retired package stat error = %v, want absent", err)
-	}
-	if got, err := os.ReadFile(unowned); err != nil || string(got) != "keep this file\n" {
-		t.Fatalf("retirement changed unowned file = %q, err=%v", got, err)
+	if approval.Status != "trusted" || approval.Binding.InstallationID != installationID {
+		t.Fatalf("want approved status and the same installation ID; got:\n%s", stdout)
 	}
 	assertTargetPlaceInvocationCoverage(t)
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 func searchCommandServer(t *testing.T, fail bool) *httptest.Server {
@@ -172,6 +173,61 @@ sources:
 	skillOutput, err := executeCommand("search", "--output", "json", "--kind", "skill", "architect")
 	if err != nil || receivedKind != "skill" || !strings.Contains(skillOutput, "architecture") || strings.Contains(skillOutput, "genai-architect") {
 		t.Fatalf("skill kind filter changed: kind=%q error=%v output=%s", receivedKind, err, skillOutput)
+	}
+}
+
+// spec: target-profile-place/search-lists-adapters-and-scoped-resources
+func TestSearchCommandFindsAdapterResources(t *testing.T) {
+	if isolateCommandTest(t) {
+		return
+	}
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	repoRoot := t.TempDir()
+	withWorkingDir(t, repoRoot)
+
+	digestA := "sha256:" + strings.Repeat("a", 64)
+	digestB := "sha256:" + strings.Repeat("b", 64)
+	digestC := "sha256:" + strings.Repeat("c", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/agent-marketplace.json":
+			_ = json.NewEncoder(w).Encode(mpapi.DefaultWellKnown("mp-public", "https://example.com"))
+		case "/api/v1/search":
+			items := []mpapi.ResourceListItem{
+				{RegistryID: "src", RegistrySlug: "src", Kind: mpapi.KindSkill, Name: "review", Revision: digestA, ContentDigest: digestA, Score: 1.0},
+			}
+			if features := r.Header.Values("X-Agent-Marketplace-Features"); len(features) == 1 && features[0] == mpapi.TargetProfilePlaceFeature {
+				items = append(items,
+					mpapi.ResourceListItem{RegistryID: "src", RegistrySlug: "src", Kind: nameutil.TargetProfileKind, Name: "invented-app", Revision: digestB, ContentDigest: digestB, Score: 0.9},
+					mpapi.ResourceListItem{RegistryID: "src", RegistrySlug: "src", Kind: "invented-app/mod", Name: "night-light", Revision: digestC, ContentDigest: digestC, Score: 0.8},
+				)
+			}
+			_ = json.NewEncoder(w).Encode(marketplaceSearchResponse{
+				Items: items,
+				Total: len(items), Limit: 100,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	writeConfig(t, filepath.Join(homeDir, ".agents", "config.yaml"), fmt.Sprintf(`
+apiVersion: agent-marketplace/v4
+sources:
+  public: {marketplace: %s}
+`, server.URL))
+
+	output, err := executeCommand("search", "--marketplace", "public", "night")
+	if err != nil {
+		t.Fatalf("expected search to succeed: %v\n%s", err, output)
+	}
+	for _, want := range []string{"review", "adapter", "invented-app", "invented-app.mod", "night-light"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("search output missing %q:\n%s", want, output)
+		}
 	}
 }
 

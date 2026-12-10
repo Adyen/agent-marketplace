@@ -189,4 +189,29 @@ func TestResolveTargetHarnessesPerSelectingScope(t *testing.T) {
 		requireHarnesses(t, got, "mp-machine", machineTargets)
 		requireHarnesses(t, got, "mp-repo", repositoryTargets)
 	})
+
+	t.Run("explicitly empty machine targets do not inherit repo targets", func(t *testing.T) {
+		var requested []hcc.Target
+		mp := recordingMarketplaceResolver{targets: &requested, artifacts: []ResolvedArtifact{
+			{Entry: catalog.Entry{Kind: ir.KindSkill, Name: "mp-machine"}, CatalogKey: "machine-pin", Source: config.UserPersonal, IsMarketplace: true, MarketplaceURL: "https://market.example"},
+			{Entry: catalog.Entry{Kind: ir.KindSkill, Name: "mp-repo"}, CatalogKey: "repo-pin", Source: config.RepoCommitted, IsMarketplace: true, MarketplaceURL: "https://market.example"},
+		}}
+		cfg := &config.Config{Marketplaces: []config.MarketplaceEntry{{URL: "https://market.example", InstanceID: "configured"}}}
+		resolved, errs := Resolve(cfg, nil, nil, WithTargetHarnesses(repositoryTargets), WithMachineTargetHarnesses([]hcc.Target{}), WithMarketplaceResolver(mp))
+		if len(errs) != 0 {
+			t.Fatalf("Resolve errors = %v", errs)
+		}
+		if !slices.Equal(requested, repositoryTargets) {
+			t.Fatalf("Marketplace resolver received %v, want repository targets %v", requested, repositoryTargets)
+		}
+		got := harnessesByName(t, resolved)
+		requireHarnesses(t, got, "mp-repo", repositoryTargets)
+		machineHarnesses, ok := got["mp-machine"]
+		if !ok {
+			t.Fatalf("mp-machine not resolved; got %v", got)
+		}
+		if machineHarnesses == nil || len(machineHarnesses) != 0 {
+			t.Fatalf("mp-machine harnesses = %v, want non-nil empty", machineHarnesses)
+		}
+	})
 }

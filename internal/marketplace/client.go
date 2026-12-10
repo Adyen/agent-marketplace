@@ -201,7 +201,7 @@ func (c *Client) Search(ctx context.Context, req SearchRequest) (SearchResponse,
 		q.Set("offset", strconv.Itoa(req.Offset))
 	}
 
-	if err := c.getJSON(ctx, c.requestURL([]string{"api", "v1", "search"}, q), &sr); err != nil {
+	if err := c.getJSONMode(ctx, c.requestURL([]string{"api", "v1", "search"}, q), &sr, false, mpapi.TargetProfilePlaceFeature); err != nil {
 		return sr, err
 	}
 	if err := validateAPISearchResponse(sr, req); err != nil {
@@ -799,18 +799,31 @@ func validateAPISearchResponse(response SearchResponse, request SearchRequest) e
 		return fmt.Errorf("search page exceeds pagination bounds")
 	}
 	for _, item := range response.Items {
-		if err := validateAPIResourceListItem(item); err != nil {
+		if err := validateAPIResourceListItem(item, true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateAPIResourceListItem(item mpapi.ResourceListItem) error {
+func validateAPIResourceListItem(item mpapi.ResourceListItem, allowPlace bool) error {
 	if strings.TrimSpace(item.RegistryID) == "" || strings.TrimSpace(item.Kind) == "" || strings.TrimSpace(item.Name) == "" {
 		return fmt.Errorf("resource list item coordinate is incomplete")
 	}
-	if !mpapi.IsMarketplaceKind(item.Kind) {
+	switch {
+	case mpapi.IsMarketplaceKind(item.Kind):
+	case allowPlace && item.Kind == nameutil.TargetProfileKind:
+		if !nameutil.IsTargetIdentifier(item.Name) {
+			return fmt.Errorf("resource list item adapter name %q is invalid", item.Name)
+		}
+	case allowPlace:
+		if _, _, scoped := nameutil.SplitPlaceKind(item.Kind); !scoped {
+			return fmt.Errorf("resource list item kind %q is invalid", item.Kind)
+		}
+		if !nameutil.IsPlacePackageName(item.Name) {
+			return fmt.Errorf("resource list item scoped name %q is invalid", item.Name)
+		}
+	default:
 		return fmt.Errorf("resource list item kind %q is invalid", item.Kind)
 	}
 	if err := validateSHA256Digest(item.Revision); err != nil {

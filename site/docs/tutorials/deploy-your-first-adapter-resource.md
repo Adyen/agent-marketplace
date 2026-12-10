@@ -75,24 +75,31 @@ Approve the `herdr-app` target interactively in a terminal:
 agent-marketplace adapter trust herdr-app
 ```
 
-The command prints the exact approval binding (OS, profile digest, canonical target root, state root, command roles, executable digest, and future `installation_id`) and asks for confirmation:
+The command prints the adapter's permission summary on standard error — adapter source and digest, canonical target directory, `May write:` paths, `May run:` host commands, and selected resource counts — and asks for confirmation:
 
 ```text
-Approval binding (no host commands will run; approval does not enable the target):
-{
-  ...
-  "installation_id": "<installation-id>"
-}
+Trust adapter: herdr-app
+  Adapter:     builtin:agent-marketplace (sha256:...)
+  Target dir:  /.../.config/herdr-app
+  May write:   ...
+  May run:     ... (sha256:...)
+                 initial-load: ...
+  Selected:    1 resource (1 mod)
+
+Nothing runs or writes yet; trust only grants permission for this root and binary.
 Type yes to trust:
 ```
 
 Type `yes` and press Enter. Expected output:
 
 ```text
-Target herdr-app approval recorded; future installation ID for this approved root: <installation-id>. This does not enable or install the target.
+Trusted herdr-app (installation <installation-id>).
+Next:
+  agent-marketplace adapter enable herdr-app
+  agent-marketplace sync
 ```
 
-Copy `<installation-id>` for Steps 4 and 5.
+Save the installation ID. It identifies this approved root. You only need to pass it explicitly when the current state root contains multiple recorded installations for this adapter.
 
 Now enable `herdr-app` and run `sync`:
 
@@ -104,7 +111,7 @@ agent-marketplace sync
 Expected output from `adapter enable`:
 
 ```text
-Target herdr-app enabled in user config.
+Adapter herdr-app enabled in user config.
 ```
 
 Expected output from `sync` includes:
@@ -117,17 +124,23 @@ Notice that `sync` placed `mods/night-light/guide.md` under your Herdr App folde
 
 ## 4. Check drift and verify the installation
 
-Confirm that the installation is in sync and run the profile's verification check on demand, replacing `<installation-id>` with the ID from Step 3:
+Confirm that the installation is in sync and run the profile's verification check on demand. With a single recorded installation for `herdr-app`, `resource verify` resolves it without `--installation`:
 
 ```bash
 agent-marketplace sync --check
-agent-marketplace resource verify herdr-app.mod/night-light --installation "<installation-id>"
+agent-marketplace resource verify herdr-app.mod/night-light
+```
+
+If the command lists multiple installation IDs, pass the saved ID for your current trusted root:
+
+```bash
+agent-marketplace resource verify herdr-app.mod/night-light --installation <installation-id>
 ```
 
 `sync --check` exits with status `0` without writing files. `resource verify` runs only the profile's approved check for the installed package and prints a one-line summary:
 
 ```text
-Verified herdr-app/mod/night-light with check initial-load: pass (package sha256:..., profile sha256:..., generation ..., host version ... (verified), evidence target-verify).
+Verified herdr-app.mod/night-light with check initial-load: pass (resource sha256:..., adapter sha256:..., generation ..., host version ... (verified), evidence target-verify).
 ```
 
 If your local `herdr-app` version falls outside the profile's verified range or the check fails, `resource verify` reports `fail` and exits with status `1` without changing installed files.
@@ -143,19 +156,25 @@ agent-marketplace adapter disable herdr-app
 Expected output:
 
 ```text
-Target herdr-app disabled in user config.
+Adapter herdr-app disabled in user config.
 ```
 
-Retire the recorded installation in a terminal:
+Retire the recorded installation in a terminal. With a single active installation for `herdr-app`, the adapter ID selects it:
 
 ```bash
-agent-marketplace adapter retire "<installation-id>"
+agent-marketplace adapter retire herdr-app
+```
+
+If the command lists multiple installation IDs, pass the ID for the recorded root you intend to retire:
+
+```bash
+agent-marketplace adapter retire <installation-id>
 ```
 
 The command previews every file it will remove or cede and asks you to confirm:
 
 ```text
-Retire installation <installation-id> for target herdr-app at "..." (state "...")?
+Retire installation <installation-id> for adapter herdr-app at "..." (state "...")?
 Remove:
 mods/night-light/guide.md
 Cede:
@@ -179,6 +198,6 @@ rm -rf "$SOURCE"
 
 Now that you have approved, deployed, verified, and retired a local resource package, you can:
 
-- Deploy from a Git source, custom adapter, or hosted Marketplace: [How to approve and deploy an adapter](../how-to/approve-and-deploy-an-adapter.md)
+- Install a hosted adapter resource with the guided CLI flow, or deploy from a Git source or custom adapter: [How to approve and deploy an adapter](../how-to/approve-and-deploy-an-adapter.md)
 - Understand how trust, ownership, aggregates, and verification fit together: [Adapters](../explanation/adapters.md)
 - Look up every `adapter` and `resource` subcommand and flag: [Command line: `adapter`](../reference/cli.md#adapter) · [`resource`](../reference/cli.md#resource)
