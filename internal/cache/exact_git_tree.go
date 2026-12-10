@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
@@ -36,7 +37,7 @@ func readExactGitTrackedTreeLocal(gitDir, algorithm, commitHex, configuredRoot s
 		return nil, false
 	}
 	objectsDir := filepath.Join(gitDir, "objects")
-	if _, err := os.Lstat(filepath.Join(objectsDir, "info", "alternates")); err == nil {
+	if err := statExactGitAlternates(os.Lstat, objectsDir); err == nil {
 		return nil, false
 	}
 	store := &localGitObjectReader{
@@ -81,6 +82,11 @@ func readExactGitTrackedTreeLocal(gitDir, algorithm, commitHex, configuredRoot s
 	return expected, true
 }
 
+func statExactGitAlternates(lstat func(string) (os.FileInfo, error), objectsDir string) error {
+	_, err := lstat(filepath.Join(objectsDir, "info", "alternates"))
+	return err
+}
+
 func parseGitCommitTreeOID(data []byte, oidBytesLen int) ([]byte, bool) {
 	if !bytes.HasPrefix(data, []byte("tree ")) {
 		return nil, false
@@ -105,6 +111,7 @@ type localGitPack struct {
 }
 
 type localGitObjectReader struct {
+	root        *os.Root
 	objectsDir  string
 	algorithm   string
 	oidBytesLen int
@@ -169,8 +176,7 @@ func (r *localGitObjectReader) readObject(oid []byte, depth int) (string, []byte
 
 func (r *localGitObjectReader) readLoose(oid []byte, limit int64) (string, []byte, bool) {
 	hexOID := hex.EncodeToString(oid)
-	objPath := filepath.Join(r.objectsDir, hexOID[:2], hexOID[2:])
-	f, err := fsboundary.OpenNonblocking(objPath)
+	f, err := r.openObjectFile(filepath.Join(hexOID[:2], hexOID[2:]))
 	if err != nil {
 		return "", nil, false
 	}
@@ -208,25 +214,99 @@ func (r *localGitObjectReader) readLoose(oid []byte, limit int64) (string, []byt
 	return objType, content, true
 }
 
+func (r *localGitObjectReader) openObjectFile(name string) (*os.File, error) {
+	path := filepath.Join(r.objectsDir, name)
+	if r.root != nil {
+		if dir, err := r.root.Lstat(filepath.Dir(path)); err != nil || !dir.IsDir() {
+			return nil, os.ErrNotExist
+		}
+		return r.openCanonicalObjectPath(path, false)
+	}
+	return fsboundary.OpenNonblocking(path)
+}
+
+func (r *localGitObjectReader) openCanonicalObjectPath(path string, directory bool) (*os.File, error) {
+	before, err := r.root.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	flag := os.O_RDONLY | syscall.O_NONBLOCK
+	if directory && before.IsDir() {
+		flag |= syscall.O_DIRECTORY
+	} else if directory || !before.Mode().IsRegular() {
+		return nil, fsboundary.ErrUnsafePath
+	}
+	f, err := r.root.OpenFile(path, flag, 0)
+	if err != nil {
+		return nil, err
+	}
+	if after, err := f.Stat(); err != nil || !os.SameFile(before, after) {
+		_ = f.Close()
+		return nil, fsboundary.ErrGenerationConflict
+	}
+	return f, nil
+}
+
+func (r *localGitObjectReader) readPackIndex(name string, limit int64) ([]byte, error) {
+	if r.root == nil {
+		return os.ReadFile(filepath.Join(r.objectsDir, name))
+	}
+	f, err := r.openObjectFile(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, _, err := fsboundary.ReadFile(f, limit)
+	return data, err
+}
+
 func (r *localGitObjectReader) loadPacks() {
 	if r.packsLoaded {
 		return
 	}
 	r.packsLoaded = true
 	packDir := filepath.Join(r.objectsDir, "pack")
-	entries, err := os.ReadDir(packDir)
+	readDir := os.ReadDir
+	openPack := func(name string) (*os.File, error) { return os.Open(filepath.Join(r.objectsDir, name)) }
+	if r.root != nil {
+		openPack = r.openObjectFile
+		readDir = func(dir string) ([]os.DirEntry, error) {
+			f, err := r.openCanonicalObjectPath(dir, true)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = f.Close() }()
+			return f.ReadDir(-1)
+		}
+	}
+	entries, err := readDir(packDir)
 	if err != nil {
 		return
 	}
+	remaining := int64(maxLocalGitObjectBytes)
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".idx") {
 			continue
 		}
-		idxPath := filepath.Join(packDir, name)
-		packPath := filepath.Join(packDir, strings.TrimSuffix(name, ".idx")+".pack")
-		idxData, err := os.ReadFile(idxPath)
-		if err != nil || len(idxData) < 8+256*4 {
+		limit := remaining
+		if r.root != nil {
+			if remaining <= 0 {
+				break
+			}
+			limit--
+		}
+		idxData, err := r.readPackIndex(filepath.Join("pack", name), limit)
+		if err != nil {
+			if r.root != nil {
+				break
+			}
+			continue
+		}
+		if r.root != nil {
+			remaining -= int64(len(idxData))
+		}
+		if len(idxData) < 8+256*4 {
 			continue
 		}
 		// Require pack index v2: magic \xfftOc and version 2.
@@ -255,7 +335,8 @@ func (r *localGitObjectReader) loadPacks() {
 		if minLen > uint64(len(idxData)) {
 			continue
 		}
-		packFile, err := os.Open(packPath)
+		packPath := filepath.Join("pack", strings.TrimSuffix(name, ".idx")+".pack")
+		packFile, err := openPack(packPath)
 		if err != nil {
 			continue
 		}
