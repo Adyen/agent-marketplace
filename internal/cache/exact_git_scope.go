@@ -11,9 +11,11 @@ import (
 // Only successful results are recorded, so a failed or republished snapshot is
 // verified again before it is read.
 type exactGitVerificationScope struct {
-	mu        sync.Mutex
-	snapshots map[string]struct{}
-	stores    map[string]struct{}
+	mu             sync.Mutex
+	snapshots      map[string]struct{}
+	stores         map[string]struct{}
+	attributeProbe sync.Once
+	attributePaths [2]string
 }
 
 type exactGitVerificationScopeContextKey struct{}

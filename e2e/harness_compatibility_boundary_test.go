@@ -90,6 +90,51 @@ func TestCompatibilityClaudeDetailRequiresOnlyExposedFields(t *testing.T) {
 	}
 }
 
+func TestCompatibilityDevinSourceLocation(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Env{t: t, workspace: filepath.Join(root, "workspace"), home: filepath.Join(root, "home")}
+	installed := filepath.Join(e.workspace, ".devin", "skills", "sample")
+	physicalHome := filepath.Join(root, "physical-home")
+	cached := filepath.Join(physicalHome, ".cache", "sample")
+	e.WriteFile(filepath.Join(cached, "SKILL.md"), "Fixture")
+	if err := os.Symlink(physicalHome, e.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(cached, installed); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(installed, "SKILL.md")
+	for _, tc := range []struct {
+		name     string
+		location string
+		wantOK   bool
+	}{
+		{"absolute installed file", path, true},
+		{"workspace relative installed directory", "./.devin/skills/sample", true},
+		{"home relative resolved directory", "~/.cache/sample", true},
+		{"wrong location", installed + "-other", false},
+		{"missing location", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := "/sample\n\n  Description  Fixture " + path
+			if tc.location != "" {
+				output += "\n  Location     " + tc.location
+			}
+			output += "\n\nFixture body\n  Location     " + path + "\n"
+			command := compatibilityCommand{output: output}
+			if err := requireDevinCompatibilitySource(&command, e, path); (err == nil) != tc.wantOK {
+				t.Fatalf("source matching for Location %q: error = %v, want success = %t", tc.location, err, tc.wantOK)
+			}
+		})
+	}
+}
+
 func TestCompatibilityNativeProbeFailuresStayResourceLocal(t *testing.T) {
 	e := newEnv(t)
 	binary := filepath.Join(e.repos, "internal-fake-native")
