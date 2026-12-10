@@ -27,6 +27,10 @@ func TestCollectionManifestRoundTrip(t *testing.T) {
 		t.Fatalf("EncodeCollectionManifest: %v", err)
 	}
 
+	if bytes.ContainsAny(payload, "\n\r\t") {
+		t.Fatalf("collection manifest payload is not compact: %q", payload)
+	}
+
 	got, payload2, err := DecodeCollectionManifest(bytes.NewReader(payload))
 	if err != nil {
 		t.Fatalf("DecodeCollectionManifest: %v", err)
@@ -39,7 +43,6 @@ func TestCollectionManifestRoundTrip(t *testing.T) {
 	if err := VerifyCollectionManifest(got, payload2); err != nil {
 		t.Fatalf("VerifyCollectionManifest: %v", err)
 	}
-	_ = payload2
 }
 
 // spec: marketplace-api/deterministic-ordering

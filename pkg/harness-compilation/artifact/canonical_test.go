@@ -15,6 +15,7 @@ import (
 
 // spec: marketplace-api/canonical-artifact-round-trip
 // spec: marketplace-api/payload-contains-resource-name
+// spec: marketplace-api/archive-digest-verification-catches-archive-tampering
 func TestCanonicalArtifactRoundTripForKinds(t *testing.T) {
 	cases := []struct {
 		name string
