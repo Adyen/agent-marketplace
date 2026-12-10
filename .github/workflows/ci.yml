@@ -1173,7 +1173,7 @@ jobs:
       - name: Verify macOS GUI upload payload
         run: go run ./tools/gui-release-check check-package --dir dist/gui --tag "$VERSION" --platform macos-universal
       - name: Upload macOS GUI assets
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gui-macos
           path: dist/gui
@@ -1225,7 +1225,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: go run ./tools/gui-release-check check-package --dir dist/gui --tag "$VERSION" --platform "linux-$ARCH"
       - name: Upload Linux GUI packages
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gui-linux-${{ matrix.arch }}
           path: dist/gui
