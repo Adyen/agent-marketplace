@@ -24,6 +24,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
           token: ${{ secrets.GOVULNFIX_TOKEN || github.token }}
 
       - name: Set up Go
@@ -56,20 +58,26 @@ jobs:
             awk -F= -v key="$1" '$1 == key { print $2; exit }' "$status_file"
           }
 
+          find_open_pr() {
+            gh pr list --head "$branch" --state open --json number,isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)][0].number // empty'
+          }
+
           append_failure_details() {
             local label="$1"
             local log_file="$2"
+            local target_file="${3:-$body_file}"
             {
               echo "- ${label}: failed"
               echo ''
               echo "<details><summary>Last 40 lines of ${label}</summary>"
               echo ''
-              echo '```text'
-              tail -n 40 "$log_file" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-              echo '```'
+              echo '~~~~text'
+              tail -n 40 "$log_file" | sed 's/~~~~/~~~\\~/g'
+              echo '~~~~'
               echo ''
               echo '</details>'
-            } >> "$body_file"
+            } >> "$target_file"
           }
 
           go run golang.org/x/vuln/cmd/govulncheck@latest -json ./... > "$report"
@@ -87,6 +95,7 @@ jobs:
           result=$(read_status RESULT)
           has_go_bump=$(read_status HAS_GO_BUMP)
           has_manual_review=$(read_status HAS_MANUAL_REVIEW)
+          initial_go=$(read_status CURRENT_GO)
           target_go=$(read_status TARGET_GO)
 
           if [[ "$result" == 'clean' ]]; then
@@ -100,14 +109,18 @@ jobs:
             exit 1
           fi
 
-          pr_number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          pr_number=$(find_open_pr)
           remote_sha=""
           if git fetch --quiet origin "$branch" 2>/dev/null; then
             remote_sha=$(git rev-parse FETCH_HEAD)
-            if [[ "$(git log -1 --format='%ae %ce' FETCH_HEAD)" != "$bot_email $bot_email" ]]; then
-              echo "::notice::A person has pushed to $branch; leaving the branch untouched."
-              exit 0
-            fi
+            branch_idents=$(git log --format='%ae %ce' "HEAD..FETCH_HEAD")
+            while IFS= read -r ident; do
+              [[ -z "$ident" ]] && continue
+              if [[ "$ident" != "$bot_email $bot_email" ]]; then
+                echo "::notice::A person has pushed to $branch; leaving the branch untouched."
+                exit 0
+              fi
+            done <<< "$branch_idents"
           fi
 
           git switch -C "$branch"
@@ -123,6 +136,12 @@ jobs:
               -status-out "$status_file"
           fi
 
+          blocked_go_get=false
+          blocked_modules_file="$RUNNER_TEMP/blocked-modules.txt"
+          blocked_details_file="$RUNNER_TEMP/blocked-details.md"
+          : > "$blocked_modules_file"
+          : > "$blocked_details_file"
+          go_get_log="$RUNNER_TEMP/go-get.log"
           go_get_args=()
           if [[ -s "$go_get_file" ]]; then
             while IFS= read -r spec; do
@@ -130,13 +149,47 @@ jobs:
             done < "$go_get_file"
           fi
           if [[ "${#go_get_args[@]}" -gt 0 ]]; then
-            GOTOOLCHAIN="go${target_go}" GOWORK=off go get "${go_get_args[@]}"
+            for spec in "${go_get_args[@]}"; do
+              if ! GOTOOLCHAIN="go${target_go}" GOWORK=off go get "$spec" > "$go_get_log" 2>&1; then
+                if [[ "$blocked_go_get" != 'true' ]]; then
+                  {
+                    echo '## Blocked module updates (manual review required)'
+                    echo ''
+                  } >> "$blocked_details_file"
+                  blocked_go_get=true
+                fi
+                has_manual_review=true
+                printf '%s\n' "$spec" >> "$blocked_modules_file"
+                append_failure_details "go get ${spec} (under Go ${target_go})" "$go_get_log" "$blocked_details_file"
+              fi
+            done
           fi
 
-          GOTOOLCHAIN="go${target_go}" make tidy
-          GOTOOLCHAIN="go${target_go}" go work sync
+          if [[ "$blocked_go_get" == 'true' ]]; then
+            go run ./tools/govulnfix \
+              -root . \
+              -dry-run \
+              -current-go "$initial_go" \
+              -input "$report" \
+              -blocked-modules "$blocked_modules_file" \
+              -title-out "$title_file" \
+              -body-out "$body_file" \
+              -commit-msg-out "$commit_msg_file" \
+              -status-out "$status_file"
+            cat "$blocked_details_file" >> "$body_file"
+          fi
+
+          if ! git diff --quiet; then
+            GOTOOLCHAIN="go${target_go}" make tidy
+            GOTOOLCHAIN="go${target_go}" go work sync
+          fi
 
           if git diff --quiet; then
+            if [[ "$blocked_go_get" == 'true' || "$has_manual_review" == 'true' ]]; then
+              cat "$body_file" >> "$GITHUB_STEP_SUMMARY"
+              echo '::error::govulncheck remediation could not apply updates automatically; manual review required.'
+              exit 1
+            fi
             echo '::notice::Remediation produced no tracked file changes; skipping PR.'
             exit 0
           fi
@@ -189,6 +242,11 @@ jobs:
           git -c user.name='github-actions[bot]' -c user.email="$bot_email" commit -F "$commit_msg_file"
 
           if [[ -n "$remote_sha" ]] && git diff --quiet "$remote_sha" HEAD; then
+            current_remote=$(git ls-remote --heads origin "refs/heads/$branch" | awk '{print $1}')
+            if [[ "$current_remote" != "$remote_sha" ]]; then
+              echo "::notice::Remote branch $branch changed during remediation; skipping PR update."
+              exit 0
+            fi
             echo '::notice::Regenerated changes match the remote branch; refreshing the PR without pushing.'
           else
             git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "HEAD:refs/heads/$branch"
@@ -199,7 +257,7 @@ jobs:
             gh pr edit "$pr_number" --title "$pr_title" --body-file "$body_file"
           else
             gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "$pr_title" --body-file "$body_file"
-            pr_number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+            pr_number=$(find_open_pr)
           fi
           if [[ -n "$pr_number" ]]; then
             gh pr edit "$pr_number" --add-label Dependencies --add-label go --add-label "area: security" || true

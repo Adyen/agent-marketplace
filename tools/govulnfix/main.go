@@ -25,8 +25,18 @@ const (
 
 type govulnMessage struct {
 	Config  *govulnConfig  `json:"config,omitempty"`
+	SBOM    *govulnSBOM    `json:"SBOM,omitempty"`
 	OSV     *osvEntry      `json:"osv,omitempty"`
 	Finding *govulnFinding `json:"finding,omitempty"`
+}
+
+type govulnSBOM struct {
+	Modules []govulnSBOMModule `json:"modules,omitempty"`
+}
+
+type govulnSBOMModule struct {
+	Path    string `json:"path,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 type govulnConfig struct {
@@ -102,7 +112,7 @@ func main() {
 	}
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (retErr error) {
 	fs := flag.NewFlagSet("govulnfix", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", ".", "repository root")
@@ -112,6 +122,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	bodyOut := fs.String("body-out", "", "optional path for the PR body Markdown")
 	commitMsgOut := fs.String("commit-msg-out", "", "optional path for the commit message")
 	statusOut := fs.String("status-out", "", "optional path for key=value workflow status output")
+	blockedPath := fs.String("blocked-modules", "", "optional path to newline-separated module@version targets whose go get failed")
+	currentGoOverride := fs.String("current-go", "", "optional Go version override when re-rendering after go.mod was bumped")
 	dryRun := fs.Bool("dry-run", false, "plan and render outputs without modifying repository files")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -124,6 +136,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if *currentGoOverride != "" {
+		currentGo = *currentGoOverride
+	}
 
 	in := stdin
 	if *inputPath != "" {
@@ -131,13 +146,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("open input %s: %w", *inputPath, err)
 		}
-		defer func() { _ = f.Close() }()
+		defer func() {
+			if closeErr := f.Close(); closeErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("close input %s: %w", *inputPath, closeErr))
+			}
+		}()
 		in = f
 	}
 
 	plan, err := buildPlan(in, mainModule, currentGo)
 	if err != nil {
 		return err
+	}
+	if *blockedPath != "" {
+		if err := markBlockedModules(&plan, *blockedPath); err != nil {
+			return err
+		}
 	}
 
 	if !*dryRun && plan.GoBump != nil {
@@ -177,6 +201,57 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return err
 }
 
+func markBlockedModules(plan *remediationPlan, filePath string) error {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("read blocked modules %s: %w", filePath, err)
+	}
+	blocked := make(map[string]struct{})
+	for line := range strings.SplitSeq(string(data), "\n") {
+		spec := strings.TrimSpace(line)
+		if spec == "" {
+			continue
+		}
+		if modPath, _, ok := strings.Cut(spec, "@"); ok {
+			blocked[modPath] = struct{}{}
+		} else {
+			blocked[spec] = struct{}{}
+		}
+	}
+	if len(blocked) == 0 {
+		return nil
+	}
+
+	kept := make([]moduleBumpPlan, 0, len(plan.ModuleBumps))
+	for _, m := range plan.ModuleBumps {
+		if _, isBlocked := blocked[m.Path]; !isBlocked {
+			kept = append(kept, m)
+			continue
+		}
+		reason := fmt.Sprintf("go get failed under Go %s", plan.TargetGo)
+		for _, osv := range m.OSVs {
+			plan.ManualItems = append(plan.ManualItems, manualItem{
+				OSV:    osv,
+				Module: m.Path,
+				From:   m.From,
+				Fixed:  m.To,
+				Reason: reason,
+			})
+		}
+	}
+	plan.ModuleBumps = kept
+	slices.SortFunc(plan.ManualItems, func(a, b manualItem) int {
+		if c := strings.Compare(a.OSV, b.OSV); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Module, b.Module); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Reason, b.Reason)
+	})
+	return nil
+}
+
 func writeTextFile(filePath, content string) error {
 	if err := os.WriteFile(filePath, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", filePath, err)
@@ -187,10 +262,11 @@ func writeTextFile(filePath, content string) error {
 func buildPlan(r io.Reader, mainModule, currentGo string) (remediationPlan, error) {
 	dec := json.NewDecoder(r)
 	var (
-		hasConfig bool
-		scanLevel = "symbol"
-		osvMeta   = make(map[string]osvEntry)
-		findings  []govulnFinding
+		hasConfig    bool
+		scanLevel    = "symbol"
+		sbomVersions = make(map[string]string)
+		osvMeta      = make(map[string]osvEntry)
+		findings     []govulnFinding
 	)
 	for {
 		var msg govulnMessage
@@ -202,9 +278,20 @@ func buildPlan(r io.Reader, mainModule, currentGo string) (remediationPlan, erro
 			return remediationPlan{}, fmt.Errorf("decode govulncheck JSON: %w", err)
 		}
 		if msg.Config != nil {
+			proto := strings.TrimSpace(msg.Config.ProtocolVersion)
+			if !semver.IsValid(proto) || semver.Major(proto) != "v1" {
+				return remediationPlan{}, fmt.Errorf("unsupported or missing govulncheck protocol_version %q", msg.Config.ProtocolVersion)
+			}
 			hasConfig = true
 			if msg.Config.ScanLevel != "" {
 				scanLevel = msg.Config.ScanLevel
+			}
+		}
+		if msg.SBOM != nil {
+			for _, mod := range msg.SBOM.Modules {
+				if mod.Path != "" && mod.Version != "" {
+					sbomVersions[mod.Path] = mod.Version
+				}
 			}
 		}
 		if msg.OSV != nil && msg.OSV.ID != "" {
@@ -316,24 +403,28 @@ func buildPlan(r io.Reader, mainModule, currentGo string) (remediationPlan, erro
 			addManual(fmt.Sprintf("invalid module fixed version %q", f.FixedVersion))
 			continue
 		}
-		if frame.Version != "" {
-			fromMod := normalizeSemver(frame.Version)
-			if semver.IsValid(fromMod) {
-				if semver.Compare(fixedMod, fromMod) <= 0 {
-					continue
-				}
-				if semver.Major(fixedMod) != semver.Major(fromMod) {
-					addManual(fmt.Sprintf("requires major version upgrade %s -> %s", fromMod, fixedMod))
-					continue
-				}
-			}
+		rawFrom := frame.Version
+		if rawFrom == "" {
+			rawFrom = sbomVersions[frame.Module]
+		}
+		fromMod := normalizeSemver(rawFrom)
+		if fromMod == "" || !semver.IsValid(fromMod) {
+			addManual(fmt.Sprintf("unknown or invalid installed module version %q", rawFrom))
+			continue
+		}
+		if semver.Compare(fixedMod, fromMod) <= 0 {
+			continue
+		}
+		if semver.Major(fixedMod) != semver.Major(fromMod) {
+			addManual(fmt.Sprintf("requires major version upgrade %s -> %s", fromMod, fixedMod))
+			continue
 		}
 
 		entry, ok := modTargets[frame.Module]
 		if !ok {
 			entry = &moduleBumpPlan{
 				Path: frame.Module,
-				From: normalizeSemver(frame.Version),
+				From: fromMod,
 				To:   fixedMod,
 			}
 			modTargets[frame.Module] = entry
@@ -428,6 +519,7 @@ func renderStatusEnv(plan remediationPlan) string {
 	_, _ = fmt.Fprintf(&b, "HAS_GO_BUMP=%t\n", plan.GoBump != nil)
 	_, _ = fmt.Fprintf(&b, "HAS_MODULE_BUMPS=%t\n", len(plan.ModuleBumps) > 0)
 	_, _ = fmt.Fprintf(&b, "HAS_MANUAL_REVIEW=%t\n", len(plan.ManualItems) > 0)
+	_, _ = fmt.Fprintf(&b, "CURRENT_GO=%s\n", plan.CurrentGo)
 	_, _ = fmt.Fprintf(&b, "TARGET_GO=%s\n", plan.TargetGo)
 	return b.String()
 }

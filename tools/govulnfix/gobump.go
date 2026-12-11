@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strings"
 
@@ -102,10 +106,114 @@ func goDirectivePattern(version string) string {
 	return `(?m)^go ` + regexp.QuoteMeta(version) + `$`
 }
 
+// checkNoSymlinkPath verifies that every parent segment of relPath is a real
+// directory (not a symlink) inside rootFS and that relPath itself is a regular file.
+func checkNoSymlinkPath(rootFS *os.Root, relPath string) (os.FileInfo, error) {
+	parts := strings.Split(relPath, "/")
+	for i := 1; i < len(parts); i++ {
+		dir := strings.Join(parts[:i], "/")
+		info, err := rootFS.Lstat(dir)
+		if err != nil {
+			return nil, fmt.Errorf("stat %s: %w", dir, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%s: not a real directory", dir)
+		}
+	}
+	info, err := rootFS.Lstat(relPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", relPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", relPath)
+	}
+	return info, nil
+}
+
+// readRegularFile opens relPath within rootFS, confirms the opened descriptor
+// matches the non-symlink Lstat identity, and returns its bytes and FileInfo.
+func readRegularFile(rootFS *os.Root, relPath string) ([]byte, os.FileInfo, error) {
+	lstatInfo, err := checkNoSymlinkPath(rootFS, relPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := rootFS.Open(relPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open %s: %w", relPath, err)
+	}
+	statInfo, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("fstat %s: %w", relPath, err)
+	}
+	if !statInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, statInfo) {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%s: file changed during open", relPath)
+	}
+	data, err := io.ReadAll(f)
+	closeErr := f.Close()
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("read %s: %w", relPath, err), closeErr)
+	}
+	if closeErr != nil {
+		return nil, nil, fmt.Errorf("close %s: %w", relPath, closeErr)
+	}
+	return data, statInfo, nil
+}
+
+func stageTempFile(rootFS *os.Root, relPath string, data []byte, perm os.FileMode) (string, error) {
+	var randBytes [8]byte
+	if _, err := rand.Read(randBytes[:]); err != nil {
+		return "", fmt.Errorf("generate temp suffix for %s: %w", relPath, err)
+	}
+	name := fmt.Sprintf(".govulnfix-%s-%s.tmp", path.Base(relPath), hex.EncodeToString(randBytes[:]))
+	dir := path.Dir(relPath)
+	tmpRel := name
+	if dir != "." {
+		tmpRel = dir + "/" + name
+	}
+
+	f, err := rootFS.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return "", fmt.Errorf("stage %s: %w", relPath, err)
+	}
+	writeErr := writeAll(f, data)
+	var chmodErr error
+	if writeErr == nil {
+		chmodErr = f.Chmod(perm)
+	}
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, chmodErr, closeErr); err != nil {
+		_ = rootFS.Remove(tmpRel)
+		return "", fmt.Errorf("stage %s: %w", relPath, err)
+	}
+	return tmpRel, nil
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
 // readGoModInfo reads the root module path and Go directive from <root>/go.mod.
-func readGoModInfo(root string) (modulePath, goVersion string, err error) {
-	p := filepath.Join(root, "go.mod")
-	data, err := os.ReadFile(p)
+func readGoModInfo(root string) (modulePath, goVersion string, retErr error) {
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return "", "", fmt.Errorf("open root %s: %w", root, err)
+	}
+	defer func() {
+		if closeErr := rootFS.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close root %s: %w", root, closeErr))
+		}
+	}()
+
+	data, _, err := readRegularFile(rootFS, "go.mod")
 	if err != nil {
 		return "", "", fmt.Errorf("read go.mod: %w", err)
 	}
@@ -138,20 +246,32 @@ func normalizeGoVersion(raw string) (string, bool) {
 }
 
 type plannedWrite struct {
-	path string
-	data []byte
-	perm os.FileMode
+	relPath  string
+	tmpRel   string
+	origData []byte
+	data     []byte
+	perm     os.FileMode
+	readInfo os.FileInfo
 }
 
 // validateGoPins checks that every file in goPinRules contains the exact
 // expected number of matches for currentVersion.
-func validateGoPins(root, currentVersion string) error {
+func validateGoPins(root, currentVersion string) (retErr error) {
 	if _, ok := normalizeGoVersion(currentVersion); !ok {
 		return fmt.Errorf("invalid current Go patch version %q", currentVersion)
 	}
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return fmt.Errorf("open root %s: %w", root, err)
+	}
+	defer func() {
+		if closeErr := rootFS.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close root %s: %w", root, closeErr))
+		}
+	}()
+
 	for _, rule := range goPinRules {
-		p := filepath.Join(root, filepath.FromSlash(rule.relPath))
-		data, err := os.ReadFile(p)
+		data, _, err := readRegularFile(rootFS, rule.relPath)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", rule.relPath, err)
 		}
@@ -167,8 +287,16 @@ func validateGoPins(root, currentVersion string) error {
 }
 
 // applyGoPatchBump updates every pinned Go patch version across goPinRules.
-// All files are validated and prepared in memory before any write occurs.
+// All reads and writes are anchored inside root via os.Root, staged before
+// publish, and rolled back if any publish rename fails.
 func applyGoPatchBump(root, fromVersion, toVersion string) ([]string, error) {
+	return applyGoPatchBumpWith(root, fromVersion, toVersion, nil)
+}
+
+func applyGoPatchBumpWith(
+	root, fromVersion, toVersion string,
+	renameFn func(rootFS *os.Root, oldname, newname string) error,
+) (changed []string, retErr error) {
 	from, ok := normalizeGoVersion(fromVersion)
 	if !ok {
 		return nil, fmt.Errorf("invalid source Go patch version %q", fromVersion)
@@ -184,20 +312,28 @@ func applyGoPatchBump(root, fromVersion, toVersion string) ([]string, error) {
 		return nil, fmt.Errorf("target Go version %s is not newer than %s", to, from)
 	}
 
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("open root %s: %w", root, err)
+	}
+	defer func() {
+		if closeErr := rootFS.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close root %s: %w", root, closeErr))
+		}
+	}()
+
+	if renameFn == nil {
+		renameFn = func(r *os.Root, oldname, newname string) error {
+			return r.Rename(oldname, newname)
+		}
+	}
+
 	writes := make([]plannedWrite, 0, len(goPinRules))
-	changed := make([]string, 0, len(goPinRules))
+	changed = make([]string, 0, len(goPinRules))
 	for _, rule := range goPinRules {
-		p := filepath.Join(root, filepath.FromSlash(rule.relPath))
-		info, err := os.Lstat(p)
+		data, info, err := readRegularFile(rootFS, rule.relPath)
 		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", rule.relPath, err)
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s: not a regular file", rule.relPath)
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", rule.relPath, err)
+			return nil, err
 		}
 		re, err := regexp.Compile(rule.pattern(from))
 		if err != nil {
@@ -209,17 +345,62 @@ func applyGoPatchBump(root, fromVersion, toVersion string) ([]string, error) {
 		}
 		updated := re.ReplaceAllLiteral(data, []byte(rule.replacement(to)))
 		writes = append(writes, plannedWrite{
-			path: p,
-			data: updated,
-			perm: info.Mode().Perm(),
+			relPath:  rule.relPath,
+			origData: data,
+			data:     updated,
+			perm:     info.Mode().Perm(),
+			readInfo: info,
 		})
 		changed = append(changed, rule.relPath)
 	}
 
-	for _, w := range writes {
-		if err := os.WriteFile(w.path, w.data, w.perm); err != nil {
-			return nil, fmt.Errorf("write %s: %w", w.path, err)
+	for i := range writes {
+		tmpRel, err := stageTempFile(rootFS, writes[i].relPath, writes[i].data, writes[i].perm)
+		if err != nil {
+			var cleanupErr error
+			for j := 0; j < i; j++ {
+				if rmErr := rootFS.Remove(writes[j].tmpRel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+					cleanupErr = errors.Join(cleanupErr, rmErr)
+				}
+			}
+			return nil, errors.Join(err, cleanupErr)
+		}
+		writes[i].tmpRel = tmpRel
+	}
+
+	for i := range writes {
+		w := writes[i]
+		curInfo, err := checkNoSymlinkPath(rootFS, w.relPath)
+		if err == nil && !os.SameFile(w.readInfo, curInfo) {
+			err = fmt.Errorf("%s: file changed before publish", w.relPath)
+		}
+		if err == nil {
+			if renameErr := renameFn(rootFS, w.tmpRel, w.relPath); renameErr != nil {
+				err = fmt.Errorf("publish %s: %w", w.relPath, renameErr)
+			}
+		}
+		if err != nil {
+			var rollbackErr error
+			for j := i; j < len(writes); j++ {
+				if rmErr := rootFS.Remove(writes[j].tmpRel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+					rollbackErr = errors.Join(rollbackErr, fmt.Errorf("remove staged %s: %w", writes[j].tmpRel, rmErr))
+				}
+			}
+			for k := i - 1; k >= 0; k-- {
+				rb := writes[k]
+				rbTmp, stageErr := stageTempFile(rootFS, rb.relPath, rb.origData, rb.perm)
+				if stageErr != nil {
+					rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback stage %s: %w", rb.relPath, stageErr))
+					continue
+				}
+				if renErr := rootFS.Rename(rbTmp, rb.relPath); renErr != nil {
+					_ = rootFS.Remove(rbTmp)
+					rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback publish %s: %w", rb.relPath, renErr))
+				}
+			}
+			return nil, errors.Join(err, rollbackErr)
 		}
 	}
+
 	return changed, nil
 }
