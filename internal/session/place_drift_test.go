@@ -17,8 +17,9 @@ func TestMergePlaceDriftCountsAdaptersOnce(t *testing.T) {
 		Missing: []materialize.DriftItem{{Name: "skill/review", Reason: materialize.DriftMissing}},
 	}
 	check := pipeline.PlaceCheckResult{
-		Pending: []targetprofile.Identity{{TargetID: "pending-app"}},
-		Drift:   []string{"herdr-app", "plan-app"},
+		Pending:    []targetprofile.Identity{{TargetID: "pending-app"}},
+		Drift:      []string{"herdr-app", "plan-app"},
+		Actionable: []string{"herdr-app", "plan-app"},
 	}
 	view := pipeline.DeployedPlaceView{
 		Packages: []pipeline.PlaceStatusRow{
@@ -50,6 +51,50 @@ func TestMergePlaceDriftCountsAdaptersOnce(t *testing.T) {
 	}
 	if merged.SyncableCount() != 2 {
 		t.Fatalf("SyncableCount = %d, want skill/review plus plan-app pending plan only", merged.SyncableCount())
+	}
+
+	for _, tc := range []struct {
+		name       string
+		check      pipeline.PlaceCheckResult
+		wantMiss   string
+		wantBroken string
+		wantCount  int
+	}{
+		{
+			name: "refusal-only",
+			check: pipeline.PlaceCheckResult{
+				Drift: []string{"refused-app"}, AggregateRefused: []string{"refused-app"},
+			},
+			wantMiss: "skill/review", wantBroken: "place:refused-app", wantCount: 1,
+		},
+		{
+			name: "mixed actionable and refusal",
+			check: pipeline.PlaceCheckResult{
+				Drift: []string{"mixed-app"}, Actionable: []string{"mixed-app"},
+				AggregateRefused: []string{"mixed-app"},
+			},
+			wantMiss: "skill/review,place:mixed-app", wantCount: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged := mergePlaceDrift(report, tc.check, pipeline.DeployedPlaceView{})
+			var missing, broken []string
+			for _, item := range merged.Missing {
+				missing = append(missing, item.Name)
+			}
+			for _, item := range merged.Broken {
+				broken = append(broken, item.Name)
+			}
+			if strings.Join(missing, ",") != tc.wantMiss {
+				t.Fatalf("missing items = %v, want %s", missing, tc.wantMiss)
+			}
+			if strings.Join(broken, ",") != tc.wantBroken {
+				t.Fatalf("broken items = %v, want %s", broken, tc.wantBroken)
+			}
+			if merged.SyncableCount() != tc.wantCount {
+				t.Fatalf("SyncableCount = %d, want %d", merged.SyncableCount(), tc.wantCount)
+			}
+		})
 	}
 }
 

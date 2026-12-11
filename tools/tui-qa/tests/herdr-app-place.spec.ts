@@ -89,6 +89,28 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   const fixture = journey.current();
   const organizationConfigPath = fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG!;
   const organizationBaseline = fs.readFileSync(organizationConfigPath);
+  const scanWarningFrames = async (inspect: (frame: string) => void) => {
+    terminal.write("g");
+    await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+    const deadline = Date.now() + 30_000;
+    let frame = (await terminal.text()).replace(/\s+/g, " ");
+    while (true) {
+      inspect(frame);
+      if (frame.includes("Press esc to close")) {
+        terminal.write("g");
+        await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+        return;
+      }
+      const previous = frame;
+      terminal.write("\x04");
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        frame = (await terminal.text()).replace(/\s+/g, " ");
+        if (frame !== previous) break;
+      }
+      assert.notEqual(frame, previous, "Ctrl-D must advance to an overlapping warning frame before the bounded deadline");
+    }
+  };
   const pendingAppDigest = fs.readFileSync(path.join(fixture.home, ".agents", "lock.yaml"), "utf8").match(
     /kind: adapter\n\s+name: pending-app\n[\s\S]*?revision_digest: (sha256:[0-9a-f]{64})/,
   )?.[1];
@@ -107,22 +129,14 @@ adapter_pretrusts:
     await locate(terminal, /~ \d+ out of sync/).unique().expect();
   });
   await step("organization-preapproved adapter advises no trust command", () => terminal.write("e"), async () => {
-    await locate(terminal, /Warnings \(\d+\)/).unique().expect();
-    // The pending-app archive is intentionally uncached: exact org admission
-    // reaches the package planner and fails there, which proves the adapter
-    // was admitted while keeping a visible unrelated warning as the control.
-    let warningsText = "";
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      warningsText = (await terminal.text()).replace(/\s+/g, " ");
-      if (warningsText.includes("place-archive-missing")) break;
-      terminal.write("\x1b[6~");
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    assert.match(warningsText, /place-archive-missing/,
-      "the admitted pending-app archive complaint must be the control warning");
-    assert.doesNotMatch(warningsText, /adapter\s+trust\s+pending-app\s+--\s*enable/,
-      "an organization-preapproved adapter must not advise a local trust command");
+    let sawArchiveControl = false;
+    await scanWarningFrames((frame) => {
+      assert.doesNotMatch(frame, /agent-marketplace adapter trust pending-app --\s*enable/,
+        "an organization-preapproved adapter must not advise a local trust command");
+      sawArchiveControl ||= frame.includes("place-archive-missing");
+    });
+    assert.equal(sawArchiveControl, true,
+      "the admitted pending-app archive complaint must appear somewhere in the warnings");
   });
   await step("close pretrust warnings", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
@@ -170,7 +184,7 @@ adapter_pretrusts:
   await step("inspect pending target root", () => terminal.write("\r"), async () => {
     await locate(terminal, "adapter: pending-app").unique().expect();
     await locate(terminal, "trust: pending-trust").unique().expect();
-    await locate(terminal, "home/pending-app").unique().expect();
+    await locate(terminal, /home\/pending-\s*app/).unique().expect();
     await locate(terminal, "esc/q back").unique().expect();
     await locate(terminal, /No bundle tree available/).expect({ not: true });
   });
@@ -214,7 +228,7 @@ adapter_pretrusts:
     await locate(terminal, "adapter: herdr-app").unique().expect();
     await locate(terminal, "trust: trusted").unique().expect();
     await locate(terminal, "canonical root:").unique().expect();
-    await locate(terminal, "home/herdr-app").unique().expect();
+    await locate(terminal, /home\/herdr-\s*app/).unique().expect();
     await locate(terminal, "installation:").unique().expect();
     await locate(terminal, "esc/q back").unique().expect();
     await locate(terminal, /No bundle tree available/).expect({ not: true });
@@ -592,35 +606,36 @@ adapter_pretrusts:
   ], false).replace(queueBoardInclude[0], ""));
   fs.writeFileSync(userLockPath, lockWithoutQueueBoard);
   fs.rmSync(reviewReloadMarkerPath);
+  const unmanagedReviewKeys = Buffer.from(
+    '{"global":{"user":{"key":"alt+u"},"review-shortcut":{"key":"alt+r"}}}',
+  );
+  fs.writeFileSync(reviewKeysPath, unmanagedReviewKeys);
   await step("reload with the pending trusted direct package", () => terminal.write("r"), async () => {
     await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
   });
   await step("s publishes the pending place plan", () => terminal.write("s"), async () => {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      const flat = collapse(await terminal.text());
-      assert.equal(flat.includes("alreadyinsync"), false,
-        "pressing s fell back to the already-in-sync toast");
-      assert.equal(flat.includes("placeupsertrefused"), false,
-        "the pending trusted plan must publish, not refuse");
-      try {
-        if (fs.readFileSync(reviewReloadMarkerPath).toString("utf8") === "export const review = true\n") {
-          break;
-        }
-      } catch { /* not yet deployed */ }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
+    await locate(terminal, "Sync complete:").expect({ timeout: 30_000 });
     assert.equal(fs.readFileSync(reviewReloadMarkerPath).toString("utf8"), "export const review = true\n",
       "s must deploy the review-reload payload");
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged,
       "the deselected queue-board collision file must stay untouched");
     assert.deepEqual(fs.readFileSync(paneSwitcherPath), deployedPaneSwitcher);
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys,
+      "the aggregate refusal must preserve the unmanaged same-key entry");
   });
-  await step("untrusted adapter stays pending after sync", async () => {
-    terminal.write("e");
-    for (let i = 0; i < 3; i++) terminal.write("\x04"); // ctrl-d page down to warnings
-  }, async () => {
-    await locate(terminal, /agent-marketplace\s+adapter\s+trust\s+pending-app\s+--\s*enable/).expect({ timeout: 15_000 });
+  await step("open warnings after sync", () => terminal.write("e"), () => {});
+  await step("aggregate refusal and untrusted adapter warnings remain visible", () => {}, async () => {
+    let sawAggregateRefusal = false;
+    let sawTrustReminder = false;
+    await scanWarningFrames((frame) => {
+      sawAggregateRefusal ||= frame.includes("target.place.aggregate-conflict") &&
+        frame.includes("aggregate key collides with an unmanaged entry");
+      sawTrustReminder ||= /agent-marketplace adapter trust pending-app --\s*enable/.test(frame);
+    });
+    assert.equal(sawAggregateRefusal, true, "the same-key aggregate refusal must be diagnosed");
+    assert.equal(sawTrustReminder, true, "the untrusted adapter must retain its exact trust reminder");
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys,
+      "the aggregate refusal diagnostic must correspond to unchanged keys.json bytes");
     assert.equal(fs.existsSync(path.join(fixture.home, "pending-app", "mods", "pending-helper", "main.js")), false,
       "untrusted adapter packages must not be deployed by sync");
   });
@@ -635,13 +650,10 @@ adapter_pretrusts:
     }
     assert.fail("diagnostics overlay never closed: " + await terminal.text());
   });
-  await step("quit", () => terminal.write("q"), async () => {
-    try {
-      await locate(terminal, /sync\+quit/).expect({ timeout: 5_000 });
-      terminal.write("n");
-    } catch { /* nothing left to sync: q exits directly */ }
+  await step("quit directly with refusal-only aggregate drift", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys);
     assert.equal(fs.readFileSync(reviewReloadMarkerPath).toString("utf8"), "export const review = true\n");
   });
 });

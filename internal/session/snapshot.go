@@ -336,6 +336,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 	}
 	if driftState == DriftReady {
 		placeCheck, placeErr := pipeline.CheckDeployedPlace(ctx, resolvedResult)
+		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placeCheck.AggregateWarnings...)
 		for _, skipped := range placeCheck.Skipped {
 			var pending *pipeline.PlaceApprovalPendingError
 			if errors.As(skipped, &pending) {

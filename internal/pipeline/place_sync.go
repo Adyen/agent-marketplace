@@ -127,12 +127,15 @@ func (w *PlaceUnmetRequirementWarning) Resource() string {
 	return w.ResourceKind + "/" + w.ResourceName
 }
 
-// PlaceCheckResult reports pending approval and target IDs whose place plan
-// would change their installed projection.
+// PlaceCheckResult separates executable changes from aggregate refusals.
+// Drift includes both for callers that need an out-of-sync verdict.
 type PlaceCheckResult struct {
-	Pending []targetprofile.Identity
-	Skipped []error
-	Drift   []string
+	Pending           []targetprofile.Identity
+	Skipped           []error
+	Drift             []string
+	Actionable        []string
+	AggregateRefused  []string
+	AggregateWarnings []error
 }
 
 type placeSyncGroup struct {
@@ -574,7 +577,18 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		if err != nil {
 			return result, fmt.Errorf("check place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		if registerDrift || prepared.changed || len(prepared.profileAggregates.Refused) != 0 {
+		for _, warning := range placeAggregateWarnings(prepared.profileAggregates) {
+			result.AggregateWarnings = append(result.AggregateWarnings, errors.New(warning))
+		}
+		actionable := registerDrift || prepared.changed
+		refused := len(prepared.profileAggregates.Refused) != 0
+		if actionable {
+			result.Actionable = append(result.Actionable, group.identity.TargetID)
+		}
+		if refused {
+			result.AggregateRefused = append(result.AggregateRefused, group.identity.TargetID)
+		}
+		if actionable || refused {
 			result.Drift = append(result.Drift, group.identity.TargetID)
 		}
 	}
