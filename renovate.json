@@ -140,6 +140,19 @@
       "enabled": false
     },
     {
+      "description": "Keep Go patch candidates separate from minor upgrades before Renovate selects an update",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "separateMinorPatch": true
+    },
+    {
       "description": "Open Go patch (security) releases immediately across all 12 pinned files in one PR",
       "matchManagers": [
         "custom.regex"
@@ -158,6 +171,9 @@
       "schedule": [
         "at any time"
       ],
+      "prConcurrentLimit": 0,
+      "branchConcurrentLimit": 0,
+      "prHourlyLimit": 0,
       "commitMessagePrefix": "chore(go):",
       "labels": [
         "dependencies",
