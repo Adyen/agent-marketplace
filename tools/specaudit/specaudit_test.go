@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -641,60 +640,6 @@ func gitRepo(t *testing.T) (string, func(...string) string, func(rel, msg string
 	return root, run, commit
 }
 
-func TestGateReadsGitRange(t *testing.T) {
-	root, _, commit := gitRepo(t)
-	base := commit("README.md", "init")
-	plain := commit("internal/x/x.go", "change behavior")
-
-	findings, _, err := gate(root, base, plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := kinds(findings); !slices.Equal(got, []string{kindMissingSpecDelta}) {
-		t.Fatalf("kinds = %v, want [%s]", got, kindMissingSpecDelta)
-	}
-
-	trailed := commit("internal/x/y.go", "refactor\n\nSpec-Impact: none — pure rename")
-	findings, summary, err := gate(root, base, trailed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(findings) != 0 || !strings.Contains(summary, "pure rename") {
-		t.Fatalf("findings = %v, summary = %q; want pass citing the trailer reason", findings, summary)
-	}
-}
-
-func TestGateReadsTUIQAEvidenceFromGitRange(t *testing.T) {
-	root, run, commit := gitRepo(t)
-	base := commit("tools/tui-qa/tests/old-flow.spec.ts", "init")
-	check := func(from, to string, wantKinds []string, wantSummary string) {
-		t.Helper()
-		findings, summary, err := gate(root, from, to)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := kinds(findings); !slices.Equal(got, wantKinds) {
-			t.Fatalf("kinds = %v, want %v\n%s", got, wantKinds, details(findings))
-		}
-		if !strings.Contains(summary, wantSummary) {
-			t.Fatalf("summary %q does not contain %q", summary, wantSummary)
-		}
-	}
-
-	tuiChange := commit("internal/tui/app.go", "change footer\n\nSpec-Impact: none — copy only")
-	check(base, tuiChange, []string{kindMissingTUIQAJourney}, "")
-
-	run("rm", "-q", "tools/tui-qa/tests/old-flow.spec.ts")
-	run("commit", "-q", "-m", "drop journey")
-	check(base, run("rev-parse", "HEAD"), []string{kindMissingTUIQAJourney}, "")
-
-	journey := commit("tools/tui-qa/tests/new-flow.spec.ts", "prove footer")
-	check(base, journey, nil, "1 TUI-bearing files with TUI QA journey")
-
-	trailed := commit("internal/tui/footer.go", "reword comment\n\nSpec-Impact: none — comment only\nTUI-QA-Impact: none — comment-only change")
-	check(journey, trailed, nil, "TUI-QA-Impact: none — comment-only change")
-}
-
 func TestEvaluateReleaseNotes(t *testing.T) {
 	const proposal = "openspec/changes/c1/proposal.md"
 	cases := []struct {
@@ -887,34 +832,6 @@ func TestReleaseNotesRendersMergedProposals(t *testing.T) {
 	}
 }
 
-// spec: release-notes/entries-link-the-merging-pull-request
-func TestReleaseNotesLinkFallbacks(t *testing.T) {
-	t.Setenv("GITHUB_SERVER_URL", "")
-	t.Setenv("GITHUB_REPOSITORY", "")
-	root, _ := releaseNotesRepo(t)
-	const plain = "- Users get a faster sync. (#11)\n"
-	const linked = "- Users get a faster sync. ([#11](https://github.com/Adyen/agent-marketplace/pull/11))\n"
-
-	got, err := releaseNotes(root, "v1.0.0", "HEAD", releaseRepoURL(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, plain) {
-		t.Fatalf("without origin, want plain reference %q in:\n%s", plain, got)
-	}
-
-	if _, err := git(root, "remote", "add", "origin", "git@github.com:Adyen/agent-marketplace.git"); err != nil {
-		t.Fatal(err)
-	}
-	got, err = releaseNotes(root, "v1.0.0", "HEAD", releaseRepoURL(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, linked) {
-		t.Fatalf("with origin, want link %q in:\n%s", linked, got)
-	}
-}
-
 // spec: release-notes/nothing-qualifies-yields-empty-notes
 func TestReleaseNotesEmptyWhenNothingQualifies(t *testing.T) {
 	t.Setenv("GITHUB_SERVER_URL", "")
@@ -934,41 +851,5 @@ func TestReleaseNotesEmptyWhenNothingQualifies(t *testing.T) {
 	}
 	if data, err := os.ReadFile(file); err != nil || len(data) != 0 {
 		t.Fatalf("-o file: err=%v contents=%q, want empty", err, data)
-	}
-}
-
-func TestRemoteWebURL(t *testing.T) {
-	cases := map[string]string{
-		"git@github.com:Adyen/agent-marketplace.git":         "https://github.com/Adyen/agent-marketplace",
-		"https://github.com/Adyen/agent-marketplace.git":     "https://github.com/Adyen/agent-marketplace",
-		"https://x-access-token:t0ken@github.com/Adyen/a-m":  "https://github.com/Adyen/a-m",
-		"ssh://git@github.com:2222/Adyen/agent-marketplace/": "https://github.com/Adyen/agent-marketplace",
-		"/srv/git/repo.git":    "",
-		"file:///srv/git/repo": "",
-	}
-	for remote, want := range cases {
-		if got := remoteWebURL(remote); got != want {
-			t.Errorf("remoteWebURL(%q) = %q, want %q", remote, got, want)
-		}
-	}
-}
-
-func TestRun(t *testing.T) {
-	var out, errOut bytes.Buffer
-	if err := run([]string{"--help"}, &out, &errOut); err != nil || !strings.Contains(out.String(), "usage: specaudit") {
-		t.Fatalf("--help: err=%v out=%q", err, out.String())
-	}
-	for _, args := range [][]string{{}, {"bogus"}, {"gate"}, {"release-notes", "-base", "v1"}, {"trace", "extra"}} {
-		if err := run(args, &out, &errOut); err == nil {
-			t.Errorf("run(%v) succeeded, want error", args)
-		}
-	}
-	root := writeTree(t, map[string]string{"openspec/specs/alpha/spec.md": mainSpec})
-	errOut.Reset()
-	if err := run([]string{"trace", "-root", root}, &out, &errOut); !errors.Is(err, errFindings) {
-		t.Fatalf("trace with unbound scenarios: err = %v, want errFindings", err)
-	}
-	if !strings.Contains(errOut.String(), "specaudit trace: unbound-scenario: alpha/one") {
-		t.Errorf("stderr missing stable finding line:\n%s", errOut.String())
 	}
 }

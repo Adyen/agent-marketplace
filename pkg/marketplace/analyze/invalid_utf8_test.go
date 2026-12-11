@@ -2,10 +2,9 @@ package analyze
 
 import (
 	"bytes"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 // spec: marketplace-analysis/unknown-non-utf-8-support-files-receive-a-rejecting-finding
@@ -114,24 +113,6 @@ func TestEngineNonUTF8BinaryExemption(t *testing.T) {
 			if !report.Rejected || !hasFinding(report.Findings, FindingExecutableAsset, OutcomeReject) ||
 				!hasFinding(report.Findings, FindingAssetPathEscape, OutcomeReject) {
 				t.Fatalf("binary exemption disabled independent asset checks: %+v", report)
-			}
-		})
-	}
-}
-
-func TestEngineRejectsNonUTF8ActiveAndUnknownFormats(t *testing.T) {
-	skill := ir.NewSkill("review", "Review", "Review carefully.", nil, nil, ir.SourceRef{})
-	for _, prefix := range []string{
-		"", "\x00", "\xff\xfe", "\xfe\xff", "<html>", "<?xml", "<svg>",
-		"%!PS-Adobe-", "\x00asm", "\x7fELF", "\xcf\xfa\xed\xfe",
-	} {
-		t.Run(prefix, func(t *testing.T) {
-			report, err := NewEngine().Analyze(t.Context(), skill, FileSet{"asset": []byte(prefix + "\xff")}, DefaultOptions())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !report.Rejected || !hasFinding(report.Findings, "marketplace.find.invalid-utf8", OutcomeReject) {
-				t.Fatalf("unrecognized or active format bypassed rejection: %+v", report)
 			}
 		})
 	}

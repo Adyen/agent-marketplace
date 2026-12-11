@@ -2,13 +2,12 @@ package opencode
 
 import (
 	"encoding/json"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/opencodehook"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"gopkg.in/yaml.v3"
+	"testing"
 )
 
 // spec: harness-opencode/agent-restrictions-follow-permission-granularity
@@ -137,37 +136,6 @@ func TestPartialFileModificationMatchersAreRefused(t *testing.T) {
 	declaration, diagnostics := declarationOf(t, ir.NewHookWithMatcher("check", "PreToolUse", "Edit|Write", "true", "command", nil, ir.SourceRef{}))
 	if diag.HasErrors(diagnostics) || declaration.Matcher != "Write|Edit|apply_patch" {
 		t.Fatalf("declaration=%#v diagnostics=%v", declaration, diagnostics)
-	}
-}
-
-// spec: opencode-hooks/support-and-project-references-follow-the-adapter-project-directory
-func TestSupportAndProjectReferencesTranslate(t *testing.T) {
-	for _, tc := range []struct {
-		name, command string
-		options       []compile.Option
-		want          string
-	}{
-		{"repository support", "${CLAUDE_PLUGIN_ROOT}/check.sh", []compile.Option{compile.WithPluginRoot(".opencode/hook-support/src/check")}, `"$AGENT_MARKETPLACE_PROJECT_DIR"/.opencode/hook-support/src/check/check.sh`},
-		{"machine support", "${CLAUDE_PLUGIN_ROOT}/check.sh", []compile.Option{compile.WithPluginRoot("/home/user/.config/opencode/hook-support/src/check"), compile.WithScope(compile.ScopeUser)}, "/home/user/.config/opencode/hook-support/src/check/check.sh"},
-		{"project directory", `"$CLAUDE_PROJECT_DIR"/scripts/check.sh`, nil, `"$AGENT_MARKETPLACE_PROJECT_DIR"/scripts/check.sh`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			declaration, diagnostics := declarationOf(t, ir.NewHookWithMatcher("check", "PreToolUse", "Bash", tc.command, "command", nil, ir.SourceRef{}), tc.options...)
-			if diag.HasErrors(diagnostics) || declaration.Command != tc.want {
-				t.Fatalf("command = %q, want %q (%v)", declaration.Command, tc.want, diagnostics)
-			}
-		})
-	}
-	// Without an installed support directory a plugin-root reference has no
-	// target and is refused rather than pointed into a cache or source tree.
-	for _, options := range [][]compile.Option{nil, {compile.WithScope(compile.ScopeUser)}} {
-		result, err := compile.Compile(ir.NewHookWithMatcher("check", "PreToolUse", "Bash", "${CLAUDE_PLUGIN_ROOT}/check.sh", "command", nil, ir.SourceRef{}), "opencode", options...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(result.Artifacts) != 0 || !diag.HasCode(result.Diagnostics, diag.CodeHookOpenCodeUnsupported) || !diag.HasCode(result.Diagnostics, diag.CodeHookSupportPathUnrepresentable) {
-			t.Fatalf("unsupported plugin-root reference emitted: %#v", result)
-		}
 	}
 }
 

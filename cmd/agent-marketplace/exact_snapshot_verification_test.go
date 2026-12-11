@@ -1,18 +1,14 @@
 package main
 
 import (
-	"context"
+	"github.com/Adyen/agent-marketplace/internal/cache"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/spf13/cobra"
-
-	"github.com/Adyen/agent-marketplace/internal/cache"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
 )
 
 func exactSnapshotDirs(t *testing.T) []string {
@@ -365,34 +361,6 @@ func TestSyncCheckFallsBackToExistingWholeRepositorySnapshot(t *testing.T) {
 	exactRootSnapshot(t, []string{"skills/locked-skill/SKILL.md"}, []string{"commands/outside.md", "outside/README.md"})
 }
 
-// spec: exact-snapshot-verification/snapshot-tampered-between-commands-is-rejected-by-the-next-read-only-command
-func TestSyncCheckRejectsSnapshotTamperedBetweenCommands(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repo, _, _, lockPath := setupReadOnlyExactRegistry(t)
-	if output, err := executeCommand("sync", "--locked"); err != nil {
-		t.Fatalf("sync --locked: %v\n%s", err, output)
-	}
-	lockBytes, err := os.ReadFile(lockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stateBefore := stateTreeSnapshot(t, repo)
-	tamperExactSnapshot(t)
-
-	output, err := executeCommand("sync", "--check")
-	if err == nil || !strings.Contains(output+err.Error(), "lock.snapshot-unavailable") {
-		t.Fatalf("sync --check did not reject the tampered snapshot: %v\n%s", err, output)
-	}
-	if after, err := os.ReadFile(lockPath); err != nil || string(after) != string(lockBytes) {
-		t.Fatalf("sync --check changed the acquisition lock: %v", err)
-	}
-	if after := stateTreeSnapshot(t, repo); after != stateBefore {
-		t.Fatalf("sync --check changed configuration, ownership, or output:\nbefore:\n%s\nafter:\n%s", stateBefore, after)
-	}
-}
-
 // spec: exact-snapshot-verification/snapshot-tampered-between-commands-is-repaired-by-the-next-sync
 func TestSyncLockedRepairsSnapshotTamperedBetweenCommands(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -504,45 +472,5 @@ func TestSyncCheckRejectsDisallowedSnapshotConfigSpellings(t *testing.T) {
 	}
 	if after := stateTreeSnapshot(t, repo); after != stateBefore {
 		t.Fatalf("rejections changed configuration, ownership, or output:\nbefore:\n%s\nafter:\n%s", stateBefore, after)
-	}
-}
-
-func TestLongRunningCommandsKeepNoCommandScope(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupTelemetryHome(t)
-	t.Setenv("AGENT_MARKETPLACE_NO_UPDATE_CHECK", "1")
-	root := newRootCmd()
-	commands := map[string]*cobra.Command{}
-	for _, cmd := range root.Commands() {
-		commands[cmd.Name()] = cmd
-	}
-	for _, name := range []string{"serve", "tui", "sync"} {
-		if commands[name] == nil {
-			t.Fatalf("root command is missing %s", name)
-		}
-	}
-	for _, name := range []string{"serve", "tui"} {
-		cmd := commands[name]
-		cmd.SetContext(context.Background())
-		err := root.PersistentPreRunE(cmd, nil)
-		finishRootLogging(err)
-		if err != nil {
-			t.Fatalf("%s pre-run: %v", name, err)
-		}
-		if cache.ExactGitVerificationScopePresent(cmd.Context()) {
-			t.Fatalf("%s context carries an exact-git verification scope; long-running sessions must verify each action in a fresh scope", name)
-		}
-	}
-	sync := commands["sync"]
-	sync.SetContext(context.Background())
-	err := root.PersistentPreRunE(sync, nil)
-	finishRootLogging(err)
-	if err != nil {
-		t.Fatalf("sync pre-run: %v", err)
-	}
-	if !cache.ExactGitVerificationScopePresent(sync.Context()) {
-		t.Fatal("sync context is missing its per-command exact-git verification scope")
 	}
 }

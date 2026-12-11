@@ -141,3 +141,14 @@ func assertCloneRefusesExactInputSymlink(t *testing.T, repo string, exactPaths [
 		t.Fatalf("Clone error = %v, want exact input symlink refusal", err)
 	}
 }
+
+func addSymlink(t *testing.T, repo, target, path string) {
+	t.Helper()
+	full := filepath.Join(repo, path)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir symlink parent: %v", err)
+	}
+	if err := os.Symlink(target, full); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}

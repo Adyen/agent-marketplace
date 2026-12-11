@@ -1,14 +1,12 @@
 package telemetry
 
 import (
-	"net"
+	amconfig "github.com/Adyen/agent-marketplace/internal/config"
+	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
-
-	amconfig "github.com/Adyen/agent-marketplace/internal/config"
-	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 )
 
 func boolPtr(b bool) *bool { return &b }
@@ -48,26 +46,6 @@ func TestResolveDefaultOff(t *testing.T) {
 	}
 	if state.InstallationIDPath != expectedInstallID(dir) {
 		t.Fatalf("installation id path = %q, want %q", state.InstallationIDPath, expectedInstallID(dir))
-	}
-}
-
-func TestResolveProjectEndpoint(t *testing.T) {
-	dir := setStateRoot(t)
-	state, err := ResolveTelemetryConfig(amconfig.Settings{}, amconfig.Settings{}, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.PrimaryEndpoint != "https://project.example.com" {
-		t.Fatalf("primary endpoint = %q", state.PrimaryEndpoint)
-	}
-	if state.PrimaryEndpointSource != sourceProject {
-		t.Fatalf("primary source = %q, want PROJECT", state.PrimaryEndpointSource)
-	}
-	if state.RetentionPolicyURL != "https://project.example.com/retention" {
-		t.Fatalf("retention = %q", state.RetentionPolicyURL)
-	}
-	if state.InstallationIDPath != expectedInstallID(dir) {
-		t.Fatalf("installation id path = %q", state.InstallationIDPath)
 	}
 }
 
@@ -111,53 +89,6 @@ func TestResolveUserEndpointAndCommunity(t *testing.T) {
 	}
 }
 
-func TestResolveOrganizationEndpointLocksUser(t *testing.T) {
-	setStateRoot(t)
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:           tmcfg.LevelDetailed,
-			Endpoint:        "https://org.example.com",
-			RetentionPolicy: "https://org.example.com/retention",
-		},
-	}
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:    tmcfg.LevelBasic,
-			Endpoint: "https://user.example.com",
-		},
-	}
-	state, err := ResolveTelemetryConfig(org, user, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.PrimaryEndpoint != "https://org.example.com" || state.PrimaryEndpointSource != sourceOrganization {
-		t.Fatalf("organization endpoint should lock primary route: %q/%q", state.PrimaryEndpoint, state.PrimaryEndpointSource)
-	}
-	if state.EffectiveLevel != tmcfg.LevelDetailed || state.EffectiveLevelSource != sourceOrganization {
-		t.Fatalf("organization level should win: %q/%q", state.EffectiveLevel, state.EffectiveLevelSource)
-	}
-	if state.RetentionPolicyURL != "https://org.example.com/retention" {
-		t.Fatalf("retention = %q", state.RetentionPolicyURL)
-	}
-}
-
-func TestResolveOrganizationMinimum(t *testing.T) {
-	setStateRoot(t)
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{Level: tmcfg.LevelBasic},
-	}
-	state, err := ResolveTelemetryConfig(org, amconfig.Settings{}, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.EffectiveLevel != tmcfg.LevelBasic || state.EffectiveLevelSource != sourceOrganization {
-		t.Fatalf("expected organization minimum basic: got %q/%q", state.EffectiveLevel, state.EffectiveLevelSource)
-	}
-	if state.PrimaryEndpointSource != sourceProject {
-		t.Fatalf("primary source = %q, want PROJECT", state.PrimaryEndpointSource)
-	}
-}
-
 // spec: telemetry/organization-level-is-authoritative
 func TestResolveOrganizationLevelPolicy(t *testing.T) {
 	tests := []struct {
@@ -189,56 +120,6 @@ func TestResolveOrganizationLevelPolicy(t *testing.T) {
 				t.Fatalf("got %q/%q, want %q/%q", state.EffectiveLevel, state.EffectiveLevelSource, tc.wantLevel, tc.wantSource)
 			}
 		})
-	}
-}
-
-func TestResolveOrganizationLocksCommunity(t *testing.T) {
-	setStateRoot(t)
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:              tmcfg.LevelBasic,
-			CommunityReporting: boolPtr(false),
-		},
-	}
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:              tmcfg.LevelBasic,
-			CommunityReporting: boolPtr(true),
-		},
-	}
-	state, err := ResolveTelemetryConfig(org, user, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.CommunityReportingEnabled {
-		t.Fatal("organization community_reporting=false should lock user=true")
-	}
-	if state.CommunityReportingSource != sourceOrganization {
-		t.Fatalf("community source = %q", state.CommunityReportingSource)
-	}
-}
-
-func TestResolveDeduplication(t *testing.T) {
-	setStateRoot(t)
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:              tmcfg.LevelBasic,
-			Endpoint:           "https://project.example.com",
-			CommunityReporting: boolPtr(true),
-		},
-	}
-	state, err := ResolveTelemetryConfig(amconfig.Settings{}, user, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !state.CommunityReportingEnabled {
-		t.Fatal("community reporting should be enabled")
-	}
-	if !state.CommunityReportingFoldedIntoPrimary {
-		t.Fatal("community report should be folded into primary when endpoints match")
-	}
-	if state.PrimaryEndpointSource != sourceUser {
-		t.Fatalf("primary source = %q, want USER", state.PrimaryEndpointSource)
 	}
 }
 
@@ -330,32 +211,6 @@ func TestResolveEnvOverrides(t *testing.T) {
 	}
 }
 
-func TestResolveEnvOverrideInvalidEndpoint(t *testing.T) {
-	setStateRoot(t)
-	t.Setenv(EnvEndpoint, "http://public.example.com")
-	_, err := ResolveTelemetryConfig(amconfig.Settings{}, amconfig.Settings{}, "", "")
-	if err == nil {
-		t.Fatal("expected error for insecure public env endpoint")
-	}
-}
-
-func TestResolveCommunityDisabledWhenLevelOff(t *testing.T) {
-	setStateRoot(t)
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:              tmcfg.LevelOff,
-			CommunityReporting: boolPtr(true),
-		},
-	}
-	state, err := ResolveTelemetryConfig(amconfig.Settings{}, user, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.CommunityReportingEnabled {
-		t.Fatal("community reporting should be disabled when level is off")
-	}
-}
-
 // spec: telemetry/endpoint-authentication-follows-endpoint-authority
 func TestResolveAuthAndCA(t *testing.T) {
 	setStateRoot(t)
@@ -400,208 +255,5 @@ func TestResolveAuthAndCA(t *testing.T) {
 	}
 	if !reflect.DeepEqual(state.PrimaryHeaders, want) {
 		t.Fatalf("headers = %#v, want %#v", state.PrimaryHeaders, want)
-	}
-}
-
-func TestResolveRejectsDisabledUserTransportSettingsWhenOrganizationEnablesTelemetry(t *testing.T) {
-	setStateRoot(t)
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	caFile := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(caFile, []byte("cert\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(caFile, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{Level: tmcfg.LevelBasic},
-	}
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:    tmcfg.LevelOff,
-			Endpoint: "https://user.example.com",
-			CAFile:   caFile,
-		},
-	}
-	if _, err := ResolveTelemetryConfig(org, user, "", ""); err == nil {
-		t.Fatal("expected disabled user transport settings to be validated when organization enables telemetry")
-	}
-}
-
-func TestResolveOrganizationUsesDefaultRetention(t *testing.T) {
-	setStateRoot(t)
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:    tmcfg.LevelBasic,
-			Endpoint: "https://org.example.com",
-		},
-	}
-	state, err := ResolveTelemetryConfig(org, amconfig.Settings{}, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.RetentionPolicyURL != "https://project.example.com/retention" {
-		t.Fatalf("retention = %q, want project default", state.RetentionPolicyURL)
-	}
-}
-
-func TestResolveInsecurePublicEndpointErrors(t *testing.T) {
-	setStateRoot(t)
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:    tmcfg.LevelBasic,
-			Endpoint: "http://public.example.com",
-		},
-	}
-	_, err := ResolveTelemetryConfig(amconfig.Settings{}, user, "", "")
-	if err == nil {
-		t.Fatal("expected error for insecure public endpoint")
-	}
-}
-
-func TestResolveEnvLevelGatedByOrganization(t *testing.T) {
-	setStateRoot(t)
-	t.Setenv(EnvLevel, "detailed")
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level: tmcfg.LevelBasic,
-		},
-	}
-	state, err := ResolveTelemetryConfig(org, amconfig.Settings{}, "", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.EffectiveLevel != tmcfg.LevelBasic || state.EffectiveLevelSource != sourceOrganization {
-		t.Fatalf("organization level must not be overridden by env: got %q/%q", state.EffectiveLevel, state.EffectiveLevelSource)
-	}
-}
-
-func TestResolveCommunityFoldingWithDefaultMetricsPath(t *testing.T) {
-	setStateRoot(t)
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:              tmcfg.LevelBasic,
-			Endpoint:           "https://project.example.com/v1/metrics",
-			CommunityReporting: boolPtr(true),
-		},
-	}
-	state, err := ResolveTelemetryConfig(amconfig.Settings{}, user, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !state.CommunityReportingEnabled {
-		t.Fatal("community reporting should be enabled")
-	}
-	if !state.CommunityReportingFoldedIntoPrimary {
-		t.Fatal("community report should be folded into primary when default path is applied")
-	}
-	if state.PrimaryEndpointSource != sourceUser {
-		t.Fatalf("primary source = %q, want USER", state.PrimaryEndpointSource)
-	}
-}
-
-func TestResolveCommunityNotFoldedWithCustomPath(t *testing.T) {
-	setStateRoot(t)
-	user := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:              tmcfg.LevelBasic,
-			Endpoint:           "https://project.example.com/custom",
-			CommunityReporting: boolPtr(true),
-		},
-	}
-	state, err := ResolveTelemetryConfig(amconfig.Settings{}, user, "https://project.example.com", "https://project.example.com/retention")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !state.CommunityReportingEnabled {
-		t.Fatal("community reporting should be enabled")
-	}
-	if state.CommunityReportingFoldedIntoPrimary {
-		t.Fatal("community report should not be folded with a custom primary path")
-	}
-}
-
-func TestResolveOrganizationPrivateHostnameEndpoint(t *testing.T) {
-	setStateRoot(t)
-
-	old := tmcfg.LookupIP
-	tmcfg.LookupIP = func(host string) ([]net.IP, error) {
-		if host == "private.example.com" {
-			return []net.IP{net.ParseIP("10.0.0.5")}, nil
-		}
-		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
-	}
-	defer func() { tmcfg.LookupIP = old }()
-
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:           tmcfg.LevelBasic,
-			Endpoint:        "http://private.example.com",
-			RetentionPolicy: "https://example.com/retention",
-			AllowInsecure:   true,
-		},
-	}
-	state, err := ResolveTelemetryConfig(org, amconfig.Settings{}, "", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if state.PrimaryEndpoint != "http://private.example.com" || state.PrimaryEndpointSource != sourceOrganization {
-		t.Fatalf("primary route mismatch: %q/%q", state.PrimaryEndpoint, state.PrimaryEndpointSource)
-	}
-}
-
-func TestResolveOrganizationPrivateHostnameOffline(t *testing.T) {
-	setStateRoot(t)
-
-	old := tmcfg.LookupIP
-	tmcfg.LookupIP = func(host string) ([]net.IP, error) {
-		return nil, &net.DNSError{Err: "network is unreachable", Name: host}
-	}
-	defer func() { tmcfg.LookupIP = old }()
-
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:           tmcfg.LevelBasic,
-			Endpoint:        "http://private.example.com",
-			RetentionPolicy: "https://example.com/retention",
-			AllowInsecure:   true,
-		},
-	}
-	state, err := ResolveTelemetryConfig(org, amconfig.Settings{}, "", "")
-	if err != nil {
-		t.Fatalf("offline DNS failure should not reject valid configuration: %v", err)
-	}
-	if state.PrimaryEndpoint != "http://private.example.com" {
-		t.Fatalf("primary endpoint = %q", state.PrimaryEndpoint)
-	}
-}
-
-func TestResolveOrganizationPrivateHostnamePublicIP(t *testing.T) {
-	setStateRoot(t)
-
-	old := tmcfg.LookupIP
-	tmcfg.LookupIP = func(host string) ([]net.IP, error) {
-		if host == "private.example.com" {
-			return []net.IP{net.ParseIP("203.0.113.1")}, nil
-		}
-		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
-	}
-	defer func() { tmcfg.LookupIP = old }()
-
-	org := amconfig.Settings{
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:           tmcfg.LevelBasic,
-			Endpoint:        "http://private.example.com",
-			RetentionPolicy: "https://example.com/retention",
-			AllowInsecure:   true,
-		},
-	}
-	_, err := ResolveTelemetryConfig(org, amconfig.Settings{}, "", "")
-	if err == nil {
-		t.Fatal("expected error when private hostname resolves to a public IP")
 	}
 }

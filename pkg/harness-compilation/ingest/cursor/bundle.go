@@ -82,10 +82,6 @@ func (c *cursorIngester) LoadBundle(src fs.FS) (*ingest.Bundle, error) {
 	}
 }
 
-func LoadBundle(src fs.FS) (*ingest.Bundle, error) {
-	return (&cursorIngester{}).LoadBundle(src)
-}
-
 func LoadSkill(src fs.FS, path string) (*ir.Skill, error) {
 	skill, err := bundle.LoadSkill(src, path)
 	if err != nil {

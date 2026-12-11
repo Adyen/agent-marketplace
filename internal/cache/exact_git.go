@@ -280,10 +280,6 @@ func AcquireExactGitWithRootContext(ctx context.Context, canonicalSource, fetchU
 	return snapshot, nil
 }
 
-func WithAcquiredExactGit(ctx context.Context, canonicalSource, fetchURL string, oid GitOID, consume func(string) error) error {
-	return WithAcquiredExactGitRoot(ctx, canonicalSource, fetchURL, oid, ".", consume)
-}
-
 func WithAcquiredExactGitRoot(ctx context.Context, canonicalSource, fetchURL string, oid GitOID, root string, consume func(string) error) error {
 	if consume == nil {
 		return errors.New("exact git consumer is required")
@@ -422,13 +418,6 @@ func availableExactGitSnapshotPath(canonicalSource string, oid GitOID, root stri
 		}
 	}
 	return "", fmt.Errorf("%w: %s", ErrExactGitSnapshotUnavailable, oid.String())
-}
-
-// WithExactGitReadOnly verifies an exact snapshot and runs consume while the
-// shared exact-cache namespace lease is held. This prevents GC from deleting
-// the verified snapshot between validation and its actual consumption.
-func WithExactGitReadOnly(ctx context.Context, canonicalSource string, oid GitOID, consume func(string) error) error {
-	return WithExactGitReadOnlyRoot(ctx, canonicalSource, oid, ".", consume)
 }
 
 func WithExactGitReadOnlyRoot(ctx context.Context, canonicalSource string, oid GitOID, root string, consume func(string) error) error {
@@ -931,10 +920,6 @@ func validateExactGitConfigWithContext(ctx context.Context, repo string) error {
 	return nil
 }
 
-func verifyExactGitTrackedTreeWithContext(ctx context.Context, root, algorithm string) error {
-	return verifyExactGitTrackedTreeAtRootWithContext(ctx, root, algorithm, ".")
-}
-
 func verifyExactGitTrackedTreeAtRootWithContext(ctx context.Context, snapshot, algorithm, configuredRoot string) error {
 	return verifyExactGitTrackedTreeAtRootWithExpected(ctx, snapshot, algorithm, configuredRoot, nil)
 }
@@ -1132,12 +1117,6 @@ func gitBlobOID(algorithm string, reader io.Reader, size int64) (string, error) 
 		return "", fmt.Errorf("%w: read %d bytes, expected %d", errGitBlobSizeMismatch, copied, size)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func AcquireExactGitNamespaceLease() (func(), error) {
-	ctx, cancel := context.WithTimeout(context.Background(), exactGitLockTimeout)
-	defer cancel()
-	return AcquireExactGitNamespaceLeaseWithContext(ctx)
 }
 
 func AcquireExactGitNamespaceLeaseWithContext(ctx context.Context) (func(), error) {
@@ -1531,28 +1510,6 @@ func activeExactGitSources(urls []string) (map[string]struct{}, error) {
 		sources[sourceKey(source)] = struct{}{}
 	}
 	return sources, nil
-}
-
-func garbageCollectExactGitWithContext(ctx context.Context, dryRun bool, locks []lockfile.Document) (result GCResult, resultErr error) {
-	started := time.Now()
-	var reachable map[string]struct{}
-	slog.Debug("exact git cache garbage collection started", "dry_run", dryRun, "lock_layers", len(locks))
-	defer func() {
-		attrs := []any{"dry_run", dryRun, "reachable", len(reachable), "removed", len(result.Removed), "duration_ms", time.Since(started).Milliseconds()}
-		if resultErr != nil {
-			attrs = append(attrs, "error", resultErr)
-			slog.Error("exact git cache garbage collection failed", attrs...)
-			return
-		}
-		slog.Debug("exact git cache garbage collection completed", attrs...)
-	}()
-	resultErr = withExactGitExclusiveLock(ctx, func() error {
-		var err error
-		result, reachable, err = garbageCollectExactGitUnderLease(ctx, dryRun, locks, nil)
-		return err
-	})
-	slices.Sort(result.Removed)
-	return result, resultErr
 }
 
 // garbageCollectExactGitUnderLease derives reachability and removes candidates

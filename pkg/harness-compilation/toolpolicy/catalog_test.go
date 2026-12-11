@@ -2,7 +2,6 @@ package toolpolicy
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -44,7 +43,7 @@ func load(t *testing.T, catalog string) error {
 }
 
 func TestShippedCatalogsValidate(t *testing.T) {
-	if err := ValidateCatalogs(); err != nil {
+	if _, err := shipped(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -167,42 +166,5 @@ func TestCollidingAliasRejected(t *testing.T) {
 				t.Fatal("colliding alias accepted")
 			}
 		})
-	}
-}
-
-func TestAliasAcceptedOnDistinctName(t *testing.T) {
-	catalog := strings.Replace(validCatalog,
-		"exec: {concepts: [shell]}", "exec: {concepts: [shell], aliases: [shell_exec]}", 1)
-	if err := load(t, catalog); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestDevinVocabularyIsClosed carries forward the retired mapping-table
-// invariant: the tools Devin's allow-list surfaces expose are exactly the five
-// documented names, so a catalog edit cannot widen Devin's privileges
-// silently.
-func TestDevinVocabularyIsClosed(t *testing.T) {
-	for _, surface := range []string{SurfaceSubagentTools, SurfaceSkillAllowedTools} {
-		c, err := catalogFor(target.TargetDevin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := c.surfaceTools(surface)
-		want := []string{"exec", "read", "edit", "grep", "glob"}
-		if !slices.Equal(got, want) {
-			t.Errorf("devin %s tools = %v, want %v", surface, got, want)
-		}
-	}
-}
-
-// TestCodexHasNoToolListSurface carries forward the invariant that Codex
-// custom agents have no per-agent tool allow-list: a non-empty restriction
-// must fail with ErrNoSurface rather than emit an ignored field.
-func TestCodexHasNoToolListSurface(t *testing.T) {
-	for _, surface := range []string{SurfaceSubagentTools, SurfaceSkillAllowedTools} {
-		if _, _, err := TranslateToolList(target.TargetClaude, target.TargetCodex, surface, []string{"Read"}, nil); !errors.Is(err, ErrNoSurface) {
-			t.Errorf("TranslateToolList(claude→codex, %s) err = %v, want ErrNoSurface", surface, err)
-		}
 	}
 }

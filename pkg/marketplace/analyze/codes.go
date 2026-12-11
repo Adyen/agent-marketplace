@@ -94,14 +94,3 @@ func FindingCodes() []string {
 		FindingInvalidUTF8,
 	}
 }
-
-// PolicyCodes returns the complete set of stable policy finding codes. Like
-// FindingCodes it is the single source of truth for the constants above and is
-// used by tests and the documentation catalog.
-func PolicyCodes() []string {
-	return []string{
-		PolicyLicenseNotAllowed,
-		PolicyLicenseUndeclared,
-		PolicyArtifactTooLarge,
-	}
-}

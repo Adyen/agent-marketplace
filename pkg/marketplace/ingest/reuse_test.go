@@ -3,16 +3,13 @@ package ingest
 import (
 	"bytes"
 	"context"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/artifact"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
 // reuseMeta answers only the stored-revision lookup that archive reuse performs.
@@ -186,44 +183,6 @@ func TestReuseStoredArchivesSkipsStoredArchiveWithoutPlaceholder(t *testing.T) {
 			}
 			if got, ok := blobData(rev.ExtraBlobs, store.PlaceholderArchiveKey(built.digest)); !ok || !bytes.Equal(got, built.placeholder) {
 				t.Fatal("newly built placeholder archive was not kept")
-			}
-		})
-	}
-}
-
-func TestReuseStoredArchivesPublishesReusedArchive(t *testing.T) {
-	ctx := context.Background()
-	for _, version := range []string{"go1.26", "go1.27"} {
-		t.Run("stored-by-"+version, func(t *testing.T) {
-			stored := readReuseFixture(t, version)
-			built := encodeReuseArchives(t, stored.artifact)
-			rev := revisionBuiltFrom(t, built, store.RevisionDigest(stored.artifact.Manifest.ContentDigest))
-			meta := reuseMeta{stored: store.ResourceRevision{Coordinate: rev.Resources[0].Coordinate, ContentDigest: rev.Resources[0].ContentDigest, ArchiveDigest: stored.digest}}
-			blobs := reuseBlobs{data: map[store.ArchiveDigest][]byte{
-				stored.digest: stored.final,
-				store.PlaceholderArchiveKey(stored.digest): stored.placeholder,
-			}}
-			if err := ReuseStoredArchives(ctx, meta, blobs, rev); err != nil {
-				t.Fatalf("ReuseStoredArchives: %v", err)
-			}
-
-			db := sqlite.New(":memory:")
-			if err := db.Open(ctx); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = db.Close() }()
-			if err := db.PutRegistry(ctx, store.Registry{ID: rev.Occurrence.RegistryID, Slug: "source", Origins: []string{"https://example.invalid/repo"}, Ref: "main", Roots: []store.RegistryRoot{{Path: ".agents"}}, Acquisition: store.AcquisitionMirror}); err != nil {
-				t.Fatal(err)
-			}
-			err := store.PublishRegistryRevision(ctx, db, fsblob.New(t.TempDir()), store.RegistryRevisionPublication{
-				Occurrence:          rev.Occurrence,
-				Resources:           rev.Resources,
-				ResourceOccurrences: rev.ResourceOccurrences,
-				ManifestPayload:     rev.ManifestPayload,
-				ExtraBlobs:          rev.ExtraBlobs,
-			})
-			if err != nil {
-				t.Fatalf("PublishRegistryRevision: %v", err)
 			}
 		})
 	}

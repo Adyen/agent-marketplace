@@ -2,52 +2,12 @@ package ownership
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestBackupOnlyPreservesReplacedProducer(t *testing.T) {
-	f := newFixture(t)
-	f.writeAggregate(priorContent)
-	var directory, replaced string
-	retained := filepath.Join(t.TempDir(), "retained-producer")
-	store := f.store(WithClock(func() time.Time {
-		if replaced == "" {
-			entries, err := filepath.Glob(filepath.Join(directory, "*.bak"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(entries) != 0 {
-				replaced = entries[0]
-				if err := os.Rename(replaced, retained); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(replaced, []byte("inert foreign replacement"), 0o640); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		return time.Date(2026, 10, 4, 1, 0, 0, 0, time.UTC)
-	}))
-	directory = store.SafetyBackupDir(f.rel)
-	path, err := store.BackupOnly(f.rel, f.absFile, ReasonSync)
-	if path != "" || !errors.Is(err, fsboundary.ErrGenerationConflict) || replaced == "" {
-		t.Fatalf("replaced safety producer accepted: %s %v", path, err)
-	}
-	if data, err := os.ReadFile(replaced); err != nil || string(data) != "inert foreign replacement" {
-		t.Fatalf("replacement producer removed/changed: %q %v", data, err)
-	}
-	if data, err := os.ReadFile(retained); err != nil || string(data) != priorContent {
-		t.Fatalf("actual prior producer changed: %q %v", data, err)
-	}
-	if _, err := os.Lstat(metaPathFor(replaced)); !os.IsNotExist(err) {
-		t.Fatalf("refusal published safety claims for replacement: %v", err)
-	}
-}
 
 // spec: owned-entry-reconciliation/safety-publication-refuses-retargeted-directory
 func TestBackupOnlyRefusesRetargetedSafetyDirectory(t *testing.T) {

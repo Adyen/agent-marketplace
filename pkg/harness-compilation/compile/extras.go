@@ -19,11 +19,6 @@ var (
 	defaultMcpInterpolationPattern = regexp.MustCompile(`\$\{(?:[A-Za-z_][A-Za-z0-9_]*|env:[A-Za-z_][A-Za-z0-9_]*|file:[^{}]+)\}`)
 )
 
-// SkillPermissionsValue preserves nil (absent) versus empty (explicit) lists.
-func SkillPermissionsValue(allow, ask, deny []string, explicit bool) map[string]any {
-	return SkillPermissionsValueWithExtra(allow, ask, deny, nil, explicit)
-}
-
 // SkillPermissionsValueWithExtra preserves explicit policy lists and unknown
 // nested permission keys while keeping absent permissions distinct from {}.
 func SkillPermissionsValueWithExtra(allow, ask, deny []string, extra map[string]any, explicit bool) map[string]any {
@@ -156,13 +151,6 @@ func McpCredentialDiagnostics(server *ir.McpServer, target Target, opts ...Optio
 		server.Name(), diag.SourceRef(server.Source), target,
 		server.Env, server.Headers, server.OAuthClientSecret, server.Extra, "", opts...,
 	)
-}
-
-// McpCredentialDiagnosticsForFields is shared by top-level MCP resources and
-// target-native inline MCP definitions. fieldPrefix identifies nested values
-// in logs only; secret values are never included in diagnostics or logs.
-func McpCredentialDiagnosticsForFields(resource string, source diag.SourceRef, target Target, env, headers map[string]string, oauthClientSecret, fieldPrefix string, opts ...Option) []diag.Diagnostic {
-	return mcpCredentialDiagnosticsForFields(resource, source, target, env, headers, oauthClientSecret, nil, fieldPrefix, opts...)
 }
 
 // McpCredentialDiagnosticsWithExtra is McpCredentialDiagnosticsForFields for a

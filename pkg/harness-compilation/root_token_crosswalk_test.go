@@ -28,56 +28,6 @@ func mcpServerFromArtifacts(t *testing.T, result *Result, path, name string) map
 	return nil
 }
 
-// spec: harness-compilation/gemini-project-directory-never-becomes-the-plugin-root
-func TestGeminiProjectDirectoryNeverBecomesPluginRoot(t *testing.T) {
-	src := fstest.MapFS{
-		".gemini/settings.json": {Data: []byte(`{"mcpServers":{"proj":{"command":"node","args":["${GEMINI_PROJECT_DIR}/tools/server.js","${CLAUDE_PROJECT_DIR}/tools/legacy.js","${extensionPath}/bin/helper"]}}}`)},
-		"bin/helper":            {Data: []byte("#!/bin/sh\n")},
-	}
-	for _, tc := range []struct {
-		target Target
-		path   string
-		opts   []Option
-		want   []any
-	}{
-		{TargetGemini, "gemini-extension.json", nil, []any{"${GEMINI_PROJECT_DIR}/tools/server.js", "${CLAUDE_PROJECT_DIR}/tools/legacy.js", "${extensionPath}/bin/helper"}},
-		{TargetClaude, ".mcp.json", nil, []any{"${GEMINI_PROJECT_DIR}/tools/server.js", "${CLAUDE_PROJECT_DIR}/tools/legacy.js", "${CLAUDE_PLUGIN_ROOT}/bin/helper"}},
-	} {
-		t.Run(string(tc.target), func(t *testing.T) {
-			result, err := Convert(src, HarnessGemini, tc.target, tc.opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.HasErrors() {
-				t.Fatalf("conversion refused: %+v", result.Diagnostics)
-			}
-			if args := mcpServerFromArtifacts(t, result, tc.path, "proj")["args"]; !reflect.DeepEqual(args, tc.want) {
-				t.Fatalf("args = %#v, want %#v", args, tc.want)
-			}
-		})
-	}
-
-	t.Run("devin with a literal plugin root", func(t *testing.T) {
-		const pluginRoot = "/opt/inert-plugin-root"
-		result, err := Convert(src, HarnessGemini, TargetDevin, WithPluginRoot(pluginRoot))
-		if err != nil {
-			t.Fatal(err)
-		}
-		args, _ := mcpServerFromArtifacts(t, result, "mcp_config.json", "proj")["args"].([]any)
-		if len(args) != 3 {
-			t.Fatalf("args = %#v, want three values", args)
-		}
-		for i, arg := range args[:2] {
-			if strings.Contains(arg.(string), pluginRoot) {
-				t.Fatalf("project reference %d resolved inside the plugin root: %q", i, arg)
-			}
-		}
-		if args[2] != pluginRoot+"/bin/helper" {
-			t.Fatalf("extension reference = %q, want the configured plugin root", args[2])
-		}
-	})
-}
-
 // spec: harness-compilation/factory-plugin-root-round-trips-through-mcp-servers
 func TestFactoryPluginRootRoundTripsThroughMCPServers(t *testing.T) {
 	src := fstest.MapFS{

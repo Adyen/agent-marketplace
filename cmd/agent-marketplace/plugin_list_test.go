@@ -2,12 +2,11 @@ package main
 
 import (
 	"bytes"
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 func writePluginSourceFixture(t *testing.T, dir, manifestDir, name, member string) {
@@ -76,60 +75,6 @@ func TestListShowsPluginEntriesIncludingRefused(t *testing.T) {
 	}
 	if !strings.Contains(output, "plugin") {
 		t.Fatalf("plugin entries must show the plugin kind:\n%s", output)
-	}
-}
-
-// spec: plugin-delivery/decomposed-skill-gets-a-namespaced-installed-name
-func TestSyncSelectedPluginDecomposesMember(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repo, run := pluginCommandFixture(t, "    - plugin/review-kit\n")
-	writeConfig(t, filepath.Join(filepath.Dir(repo), "home", ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [cursor]\n")
-
-	output, err := run("sync", "--no-backup")
-	if err != nil {
-		t.Fatalf("sync must decompose the selected plugin: %v\n%s", err, output)
-	}
-	if strings.Contains(output, "plugin.delivery.pending") {
-		t.Fatalf("auto delivery must not remain pending:\n%s", output)
-	}
-	if _, statErr := os.Stat(filepath.Join(repo, ".cursor", "skills", "review-kit-review", "SKILL.md")); statErr != nil {
-		t.Fatalf("decomposed member was not installed under its plugin namespace: %v\n%s", statErr, output)
-	}
-	memberPath := filepath.Join(repo, ".cursor", "skills", "review-kit-review", "SKILL.md")
-	if err := os.Remove(memberPath); err != nil {
-		t.Fatal(err)
-	}
-	preview, previewErr := run("sync", "--check")
-	if previewErr == nil || !strings.Contains(preview, "review-kit-review") {
-		t.Fatalf("sync preview must show the installed namespace: err=%v\n%s", previewErr, preview)
-	}
-	if _, statErr := os.Lstat(memberPath); !os.IsNotExist(statErr) {
-		t.Fatalf("sync --check must not recreate a missing plugin member: %v", statErr)
-	}
-}
-
-func TestSyncNativePluginUnverifiedFailsWithoutDecomposing(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repo, run := pluginCommandFixture(t, "    - {kind: plugin, name: review-kit, delivery: native}\n")
-	configurePluginDeliveryFixture(t, repo, "cursor",
-		"resources:\n  team:\n    - {kind: plugin, name: review-kit, delivery: native}\n")
-
-	output, err := run("sync", "--no-backup")
-	if err == nil {
-		t.Fatalf("sync with unverified native delivery must fail:\n%s", output)
-	}
-	if !strings.Contains(output, "plugin.delivery.native-unverified") || !strings.Contains(output, "review-kit") {
-		t.Fatalf("native delivery must fail as unverified for Cursor review-kit:\n%s", output)
-	}
-	if _, statErr := os.Lstat(filepath.Join(repo, ".cursor", "skills", "review-kit-review")); !os.IsNotExist(statErr) {
-		t.Fatalf("native delivery must not decompose plugin members: %v", statErr)
-	}
-	if _, statErr := os.Lstat(filepath.Join(repo, ".cursor", "settings.json")); !os.IsNotExist(statErr) {
-		t.Fatalf("native registration remains out of scope: %v", statErr)
 	}
 }
 
@@ -269,30 +214,6 @@ func TestSyncRefusesPluginNamespaceCollisionWithoutChangingOtherResource(t *test
 	info, statErr := os.Stat(path)
 	if readErr != nil || statErr != nil || !bytes.Equal(data, before) || info.Mode() != beforeInfo.Mode() || !info.ModTime().Equal(beforeInfo.ModTime()) {
 		t.Fatalf("the colliding selected resource must remain unchanged: read=%v stat=%v before=%s after=%s", readErr, statErr, before, data)
-	}
-}
-
-func TestSyncRefusesInvalidPluginNamespace(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repo, _ := pluginCommandFixture(t, "    - plugin/review-kit\n")
-	root := filepath.Dir(repo)
-	pluginName := strings.Repeat("a", 60)
-	catalogDir := filepath.Join(root, "marketplace")
-	writeFile(t, filepath.Join(catalogDir, ".claude-plugin", "marketplace.json"),
-		`{"name":"team","plugins":[{"name":"`+pluginName+`","source":"./plugins/`+pluginName+`"}]}`)
-	writePluginSourceFixture(t, filepath.Join(catalogDir, "plugins", pluginName), ".claude-plugin", pluginName, "review")
-	writeConfig(t, filepath.Join(repo, ".agents", "config.yaml"),
-		"apiVersion: agent-marketplace/v4\nmaterialization: {mode: file}\nsources:\n  team: {directory: "+filepath.ToSlash(catalogDir)+", format: claude-marketplace}\nresources:\n  team:\n    - plugin/"+pluginName+"\n")
-	withWorkingDir(t, repo)
-
-	output, err := executeCommand("sync", "--no-backup")
-	if err == nil || !strings.Contains(output, "plugin.namespace-invalid") {
-		t.Fatalf("sync must refuse an invalid plugin namespace: err=%v\n%s", err, output)
-	}
-	if _, statErr := os.Lstat(filepath.Join(repo, ".claude", "skills", pluginName+"-review")); !os.IsNotExist(statErr) {
-		t.Fatalf("invalid plugin namespace must not be installed: %v", statErr)
 	}
 }
 

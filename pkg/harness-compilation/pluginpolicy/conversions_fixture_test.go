@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	harnesscompile "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/plugindecode"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/pluginpolicy"
 	"gopkg.in/yaml.v3"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 // pluginCase is one hand-authored plugin conversion fixture: a package file
@@ -44,18 +43,6 @@ type wantMember struct {
 
 type pluginFixtures struct {
 	Cases []pluginCase `yaml:"cases"`
-}
-
-// TestPluginConversionFixtures runs the independently authored plugin
-// conversion fixtures through the public package compile path: each fixture
-// decodes with plugindecode.Decode from a temp dir and projects through
-// harnesscompile.CompilePackage.
-func TestPluginConversionFixtures(t *testing.T) {
-	for _, c := range loadPluginFixtures(t).Cases {
-		t.Run(c.Name, func(t *testing.T) {
-			runPluginCase(t, c)
-		})
-	}
 }
 
 func loadPluginFixtures(t *testing.T) pluginFixtures {

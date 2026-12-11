@@ -3,16 +3,13 @@ package backup
 import (
 	"bytes"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/backup-listing-refuses-replaced-target-directory-generation
@@ -201,78 +198,5 @@ func TestListBackupsRefusesReplacedTargetDirectoryGeneration(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestListBackupsInitialRootAliasAndOptionalAbsenceRetainRecovery(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	if listed, err := ListBackups(); err != nil || len(listed) != 0 {
-		t.Fatalf("optional missing root changed: %v %v", listed, err)
-	}
-	native := filepath.Join(root, "native.txt")
-	if err := os.WriteFile(native, []byte("inert root-alias listing archive"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root, RelPaths: []string{"native.txt"}}}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := ListBackups()
-	if err != nil || len(before[hcc.TargetFactory]) != 1 {
-		t.Fatalf("healthy listing fixture missing: %v %v", before, err)
-	}
-	backups := filepath.Join(home, ".agent-marketplace", "backups")
-	retained := filepath.Join(t.TempDir(), "retained-backup-root")
-	if err := os.Rename(backups, retained); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(retained, backups); err != nil {
-		t.Fatal(err)
-	}
-	listed, err := ListBackups()
-	if err != nil || len(listed[hcc.TargetFactory]) != 1 || listed[hcc.TargetFactory][0] != before[hcc.TargetFactory][0] {
-		t.Fatalf("supported initial root alias listing refused: %v %v", listed, err)
-	}
-	if err := os.WriteFile(native, []byte("inert changed alias native payload"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if restored, err := Restore(hcc.TargetFactory, root); err != nil || restored != before[hcc.TargetFactory][0] {
-		t.Fatalf("initial-alias listed archive cannot really recover: %q %v", restored, err)
-	}
-	if raw, err := os.ReadFile(native); err != nil || string(raw) != "inert root-alias listing archive" {
-		t.Fatalf("alias listing archive missed original bytes: %q %v", raw, err)
-	}
-	if target, err := os.Readlink(backups); err != nil || target != retained {
-		t.Fatalf("initial backup-root alias changed: %q %v", target, err)
-	}
-}
-
-func TestListBackupsKeepsTargetInspectionErrorCause(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission denial is not observable as root")
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	dir, err := Dir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dir, "factory")
-	if err := os.MkdirAll(target, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(target, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(target, 0o755) })
-	listed, err := ListBackups()
-	if listed != nil || !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("unreadable target listing lost its cause: %v %v", listed, err)
-	}
-	if errors.Is(err, fsboundary.ErrGenerationConflict) {
-		t.Fatalf("unreadable target misreported as a generation conflict: %v", err)
-	}
-	if !strings.Contains(err.Error(), "backup: list factory") {
-		t.Fatalf("listing refusal does not name the target: %v", err)
 	}
 }

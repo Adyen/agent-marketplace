@@ -456,18 +456,6 @@ func sameCollectionPaths(a, b [][]string) bool {
 	return true
 }
 
-func slicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func (m CollectionManifest) Validate() error {
 	if m.SchemaVersion != CollectionSchemaV1 {
 		return fmt.Errorf("unsupported collection schema version %q", m.SchemaVersion)

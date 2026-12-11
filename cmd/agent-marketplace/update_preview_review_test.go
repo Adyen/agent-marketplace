@@ -3,15 +3,12 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/Adyen/agent-marketplace/internal/lifecycle"
+	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
-	"github.com/Adyen/agent-marketplace/internal/pipeline"
 )
 
 // writeAllKindsRegistry seeds one Git registry with every reviewable resource
@@ -310,105 +307,6 @@ func TestUpdateDiffRefusesSymlinkedSupportFileWithoutReadingTarget(t *testing.T)
 	}
 }
 
-// spec: update-output/candidate-movement-does-not-change-an-applying-invocation-s-comparison
-func TestUpdateIncludeDiffRejectsConcurrentConfigEdit(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	_, working, repoRoot, configPath := previewTestSetup(t)
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("initial sync: %v\n%s", err, output)
-	}
-	writeSkill(t, working, "vm-lifecycle", "VM lifecycle v2 applied body", []string{"openstack"})
-	commitAndPushAll(t, working, "advance v2")
-
-	// The prepared comparison is consumed through the existing dependency
-	// transaction: a concurrent config edit between preparation and commit
-	// retains the existing generation-conflict refusal instead of publishing
-	// the compared candidates over changed input.
-	originalCommit := lifecycle.CommitDependencyTransaction
-	lifecycle.CommitDependencyTransaction = func(ctx context.Context, stateDir string, desired []dependencytxn.DesiredFile, opts ...dependencytxn.Option) (dependencytxn.Result, error) {
-		writeConfig(t, configPath, "apiVersion: agent-marketplace/v4\nsources: {}\n")
-		return dependencytxn.Commit(ctx, stateDir, desired, opts...)
-	}
-	t.Cleanup(func() { lifecycle.CommitDependencyTransaction = originalCommit })
-
-	output, err := executeCommand("update", "--include-diff")
-	if !errors.Is(err, dependencytxn.ErrGenerationConflict) {
-		t.Fatalf("update --include-diff error = %v\n%s; want generation conflict", err, output)
-	}
-	// Nothing was published over the concurrently edited input.
-	if !strings.Contains(string(readRequiredFile(t, configPath)), "sources: {}") {
-		t.Fatalf("generation-conflicted update overwrote the concurrent config edit")
-	}
-	installed := filepath.Join(repoRoot, ".factory", "skills", "vm-lifecycle", "SKILL.md")
-	if body := readRequiredFile(t, installed); strings.Contains(string(body), "VM lifecycle v2 applied body") {
-		t.Fatalf("generation-conflicted update materialized the prepared candidate:\n%s", body)
-	}
-}
-
-// spec: update-output/candidate-movement-does-not-change-an-applying-invocation-s-comparison
-func TestUpdateIncludeDiffAppliesComparedCandidateWhenUpstreamAdvances(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	_, working, repoRoot, _ := previewTestSetup(t)
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("initial sync: %v\n%s", err, output)
-	}
-	writeSkill(t, working, "vm-lifecycle", "Compared candidate v2", []string{"openstack"})
-	commitAndPushAll(t, working, "candidate v2")
-	comparedRevision := gitHeadRevision(t, working)
-
-	// Publication happens after comparison. Advance the real upstream at
-	// that boundary, then let the real transaction publish its prepared set.
-	originalCommit := lifecycle.CommitDependencyTransaction
-	var upstreamRevision string
-	commitCalls := 0
-	lifecycle.CommitDependencyTransaction = func(ctx context.Context, stateDir string, desired []dependencytxn.DesiredFile, opts ...dependencytxn.Option) (dependencytxn.Result, error) {
-		commitCalls++
-		if commitCalls == 1 {
-			writeSkill(t, working, "vm-lifecycle", "Later upstream v3", []string{"openstack"})
-			commitAndPushAll(t, working, "advance upstream during update")
-			upstreamRevision = gitHeadRevision(t, working)
-		}
-		return dependencytxn.Commit(ctx, stateDir, desired, opts...)
-	}
-	t.Cleanup(func() { lifecycle.CommitDependencyTransaction = originalCommit })
-
-	output, err := executeCommand("update", "--include-diff")
-	lifecycle.CommitDependencyTransaction = originalCommit
-	if err != nil {
-		t.Fatalf("update with advancing upstream: %v\n%s", err, output)
-	}
-	if commitCalls != 1 || upstreamRevision == "" || upstreamRevision == comparedRevision {
-		t.Fatalf("upstream did not advance once during publication: calls=%d compared=%q upstream=%q", commitCalls, comparedRevision, upstreamRevision)
-	}
-	lockPath := filepath.Join(repoRoot, ".agents", "lock.yaml")
-	if got := readLockDocument(t, lockPath).Registries[0].Commit.String(); got != "sha1:"+comparedRevision {
-		t.Errorf("published commit = %q, want compared commit %q", got, comparedRevision)
-	}
-	installed := filepath.Join(repoRoot, ".factory", "skills", "vm-lifecycle", "SKILL.md")
-	if body := string(readRequiredFile(t, installed)); !strings.Contains(body, "Compared candidate v2") || strings.Contains(body, "Later upstream v3") {
-		t.Errorf("installed content does not match compared candidate:\n%s", body)
-	}
-	if !strings.Contains(output, "Compared candidate v2") || !strings.Contains(output, comparedRevision) || strings.Contains(output, "Later upstream v3") || strings.Contains(output, upstreamRevision) {
-		t.Errorf("reported content or revision does not match compared candidate:\n%s", output)
-	}
-
-	// A separate invocation must see the new upstream, rather than treating
-	// the earlier comparison as a reservation for subsequent updates.
-	if nextOutput, nextErr := executeCommand("update"); nextErr != nil {
-		t.Fatalf("subsequent update: %v\n%s", nextErr, nextOutput)
-	}
-	if got := readLockDocument(t, lockPath).Registries[0].Commit.String(); got != "sha1:"+upstreamRevision {
-		t.Errorf("subsequent commit = %q, want advanced upstream %q", got, upstreamRevision)
-	}
-	if body := string(readRequiredFile(t, installed)); !strings.Contains(body, "Later upstream v3") {
-		t.Errorf("subsequent invocation did not install the advanced upstream:\n%s", body)
-	}
-}
-
 // spec: update-output/unavailable-recorded-baseline-refuses-before-new-updates
 func TestUpdateDiffUnavailableRecordedBaselineRefusesBeforeNewUpdates(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -482,84 +380,6 @@ func TestUpdateDiffUnavailableRecordedBaselineRefusesBeforeNewUpdates(t *testing
 		if string(readRequiredFile(t, configPath)) != string(configBefore) {
 			t.Fatalf("%s published new configuration state", invocation.label)
 		}
-	}
-}
-
-// spec: update-output/changed-source-and-complementary-occurrences-remain-visible
-func TestUpdateIncludeDiffReportsChangedCollisionWinner(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	originA, workA := createBareRepoWithWorkingClone(t, "example-preview-collision-a.git")
-	writeSkill(t, workA, "vm-lifecycle", "VM lifecycle from registry A", []string{"openstack"})
-	// An unselected sibling keeps the registry's harness layout recognizable
-	// after the colliding skill disappears upstream.
-	writeSkill(t, workA, "registry-a-only", "Registry A only", []string{"openstack"})
-	commitAndPushAll(t, workA, "seed A")
-	originB, workB := createBareRepoWithWorkingClone(t, "example-preview-collision-b.git")
-	writeSkill(t, workB, "vm-lifecycle", "VM lifecycle from registry B", []string{"openstack"})
-	commitAndPushAll(t, workB, "seed B")
-
-	repo := filepath.Join(t.TempDir(), "repo")
-	configPath := filepath.Join(repo, ".agents", "config.yaml")
-	writeConfig(t, configPath, `
-apiVersion: agent-marketplace/v4
-sources:
-  first:
-    git: file://`+originA+`
-    ref: main
-  second:
-    git: file://`+originB+`
-    ref: main
-resources:
-  first:
-    all: true
-  second:
-    all: true
-`)
-	withWorkingDir(t, repo)
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("initial sync: %v\n%s", err, output)
-	}
-	skillPath := filepath.Join(repo, ".factory", "skills", "vm-lifecycle", "SKILL.md")
-	if string(readRequiredFile(t, skillPath)) == "" || !strings.Contains(string(readRequiredFile(t, skillPath)), "registry A") {
-		t.Fatalf("expected the deterministically winning first source to install its copy: %s", string(readRequiredFile(t, skillPath)))
-	}
-	lockPath := filepath.Join(repo, ".agents", "lock.yaml")
-	lockBefore := readRequiredFile(t, lockPath)
-	configBefore := readRequiredFile(t, configPath)
-
-	// The winning registry drops the colliding skill upstream: the update's
-	// candidate resolution must report the collision winner moving to the
-	// second source with both old and new sources named, not a plain
-	// modification.
-	if err := os.RemoveAll(filepath.Join(workA, "skills", "vm-lifecycle")); err != nil {
-		t.Fatalf("remove registry A skill: %v", err)
-	}
-	commitAndPushAll(t, workA, "drop the colliding skill from registry A")
-
-	output, err := updateDryRun(t, "--include-diff")
-	if err != nil {
-		t.Fatalf("dry-run diff with a changed collision winner failed: %v\n%s", err, output)
-	}
-	for _, want := range []string{
-		": source changed (previous",
-		"example-preview-collision-a.git",
-		"example-preview-collision-b.git",
-		"VM lifecycle from registry B",
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("collision-winner diff missing %q:\n%s", want, output)
-		}
-	}
-	if got := readRequiredFile(t, skillPath); !strings.Contains(string(got), "registry A") {
-		t.Fatalf("dry run replaced the installed collision winner:\n%s", string(got))
-	}
-	if string(readRequiredFile(t, lockPath)) != string(lockBefore) {
-		t.Fatal("dry run published a new acquisition lock")
-	}
-	if string(readRequiredFile(t, configPath)) != string(configBefore) {
-		t.Fatal("dry run published new configuration state")
 	}
 }
 

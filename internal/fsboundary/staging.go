@@ -112,12 +112,6 @@ func (d *Dir) Rename(oldName, newName string) error {
 	return d.rename(oldName, newName, true)
 }
 
-// RenameNoReplace is Rename that fails with fs.ErrExist, leaving both names
-// untouched, when newName already exists.
-func (d *Dir) RenameNoReplace(oldName, newName string) error {
-	return d.rename(oldName, newName, false)
-}
-
 func (d *Dir) rename(oldName, newName string, replace bool) error {
 	if err := validLeafName(oldName); err != nil {
 		return err

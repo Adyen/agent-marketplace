@@ -257,10 +257,3 @@ type ResourceRequirement struct {
 	Path     string            `json:"path,omitempty"`
 	Resolved *ResourceRelation `json:"resolved,omitempty"`
 }
-
-// ArtifactRequest is the body of `POST /api/v1/artifacts/{kind}/{name}` when
-// asking the server to produce an artifact for a specific revision.
-type ArtifactRequest struct {
-	Revision      string `json:"revision"`
-	ContentDigest string `json:"content_digest,omitempty"`
-}

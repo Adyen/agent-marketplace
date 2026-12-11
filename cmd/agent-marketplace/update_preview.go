@@ -9,7 +9,6 @@ import (
 
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lifecycle"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resourcediff"
@@ -65,14 +64,6 @@ func writeUpdatePreviewOutput(out io.Writer, preview *updatePreview, result *pip
 		}
 	}
 	return nil
-}
-
-func readPreviewSupportFile(root, rel string, keepBodies bool) (resourcediff.SupportFile, error) {
-	return updatepreview.ReadPreviewSupportFile(root, rel, keepBodies)
-}
-
-func previewPriorRegistries(doc lockfile.Document, url, ref string, bumps []pipeline.RefBump) []lockfile.GitRegistry {
-	return updatepreview.PriorRegistries(doc, url, ref, bumps)
 }
 
 func previewResourceChangeLine(change resourcediff.ResourceChange) (string, error) {

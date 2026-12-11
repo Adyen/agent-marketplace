@@ -72,11 +72,6 @@ func silentReconcile(ctx context.Context, ws Workspace, opts ...silentSyncOpt) e
 	return nil
 }
 
-func silentSync(ctx context.Context, ws Workspace, opts ...silentSyncOpt) error {
-	_, err := silentSyncCollect(ctx, ws, opts...)
-	return err
-}
-
 func silentSyncCollect(ctx context.Context, ws Workspace, opts ...silentSyncOpt) (SyncResult, error) {
 	var o silentSyncOptions
 	for _, opt := range opts {

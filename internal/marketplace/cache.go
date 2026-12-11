@@ -600,11 +600,6 @@ func (c *Cache) markArchiveVerified(form archiveForm, digest string) error {
 	})
 }
 
-// InvalidateArtifactVerified removes the verification marker for a legacy artifact.
-func (c *Cache) InvalidateArtifactVerified(digest string) {
-	c.invalidateArchiveVerified(finalForm, digest)
-}
-
 func (c *Cache) invalidateArchiveVerified(form archiveForm, digest string) {
 	_ = cache.WithCacheMutation(func() error {
 		dir := filepath.Dir(c.archivePath(form, digest))

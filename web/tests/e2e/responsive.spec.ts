@@ -7,6 +7,24 @@ async function expectFirstResultWithinViewport(page: Page) {
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
 }
 
+test('keeps dependent links visible beside long registry slugs', async ({ page }) => {
+  for (const width of [390, 768]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/r/team-tools/skill/secure-review')
+    const dependents = page.getByTestId('required-by-section')
+    const link = dependents.getByRole('link', { name: 'lint-check', exact: true })
+    await expect(link).toHaveAttribute('href', `/r/registry-${'w'.repeat(120)}/skill/lint-check`)
+    const paneBox = await dependents.boundingBox()
+    const linkBox = await link.boundingBox()
+    expect(paneBox).not.toBeNull()
+    expect(linkBox).not.toBeNull()
+    expect(linkBox!.width).toBeGreaterThan(0)
+    expect(linkBox!.x).toBeGreaterThanOrEqual(paneBox!.x)
+    expect(linkBox!.x + linkBox!.width).toBeLessThanOrEqual(paneBox!.x + paneBox!.width)
+    await expect(link).toBeVisible()
+  }
+})
+
 // spec: marketplace-web-ui/header-remains-visible-while-scrolling
 test('keeps the primary header visible while scrolling', async ({ page }) => {
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {

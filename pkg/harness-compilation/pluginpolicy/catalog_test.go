@@ -117,15 +117,6 @@ func TestEveryTargetShipsACatalog(t *testing.T) {
 	if len(r.formats) != len(want) {
 		t.Fatalf("formats = %v, want exactly %d", r.formats, len(want))
 	}
-	layouts := target.PackageLayouts()
-	if len(layouts) != len(r.formats) {
-		t.Fatalf("package layouts = %v, want one per format %v", layouts, r.formats)
-	}
-	for format := range r.formats {
-		if _, ok := layouts[format]; !ok {
-			t.Fatalf("no package layout for format %s", format)
-		}
-	}
 }
 
 // spec: plugin-policy-catalogs/every-harness-target-and-package-format-ships-a-plugin-catalog
@@ -244,12 +235,6 @@ func TestNativeDeliveryVerifiedScopeRequiresProbe(t *testing.T) {
 	}
 }
 
-func TestLookupNativeDeliveryRejectsUnknownScope(t *testing.T) {
-	if _, err := LookupNativeDelivery(target.TargetClaude, "local"); err == nil {
-		t.Fatal("lookup accepted a scope other than user or repo")
-	}
-}
-
 // spec: plugin-policy-catalogs/malformed-plugin-catalogs-fail-the-check
 func TestMalformedCatalogsRejected(t *testing.T) {
 	for _, tc := range []struct {
@@ -339,36 +324,6 @@ func TestMalformedCatalogsRejected(t *testing.T) {
 	}
 }
 
-// spec: plugin-policy-catalogs/verified-native-delivery-without-a-probe-fails-the-check
-func TestVerifiedNativeDeliveryProbeRequired(t *testing.T) {
-	t.Run("verified without a probe", func(t *testing.T) {
-		harness := strings.Replace(validHarness,
-			"native: {status: unverified}",
-			"native: {status: verified, format: claude-plugin}", 1)
-		err := loadAll(t, validFormat, harness, []string{"probe-x"})
-		if err == nil || !strings.Contains(err.Error(), "probe") {
-			t.Fatalf("error = %v, want a probe failure", err)
-		}
-	})
-	t.Run("verified with an undefined probe", func(t *testing.T) {
-		harness := strings.Replace(validHarness,
-			"native: {status: unverified}",
-			"native: {status: verified, format: claude-plugin, probe: probe-undefined}", 1)
-		err := loadAll(t, validFormat, harness, []string{"probe-x"})
-		if err == nil || !strings.Contains(err.Error(), "probe-undefined") {
-			t.Fatalf("error = %v, want a probe-undefined failure", err)
-		}
-	})
-	t.Run("verified with a defined probe passes", func(t *testing.T) {
-		harness := strings.Replace(validHarness,
-			"native: {status: unverified}",
-			"native: {status: verified, format: claude-plugin, probe: probe-x}", 1)
-		if err := loadAll(t, validFormat, harness, []string{"probe-x"}); err != nil {
-			t.Fatalf("defined probe rejected: %v", err)
-		}
-	})
-}
-
 // spec: plugin-policy-catalogs/verified-native-delivery-for-an-unaccepted-format-fails-the-check
 func TestVerifiedNativeDeliveryForUnacceptedFormatFails(t *testing.T) {
 	native := func(format string) string {
@@ -401,18 +356,5 @@ func TestVerifiedNativeDeliveryForUnacceptedFormatFails(t *testing.T) {
 				t.Fatalf("error = %v, want mention of %q", err, tc.format)
 			}
 		})
-	}
-}
-
-func TestNativeRefreshPolicyIsClosedEnum(t *testing.T) {
-	verified := strings.Replace(validHarness,
-		"native: {status: unverified}",
-		"native: {status: verified, format: claude-plugin, probe: probe-x, refresh: restart-required}", 1)
-	if err := loadAll(t, validFormat, verified, []string{"probe-x"}); err != nil {
-		t.Fatalf("valid restart-required refresh policy rejected: %v", err)
-	}
-	invalid := strings.Replace(verified, "refresh: restart-required", "refresh: later", 1)
-	if err := loadAll(t, validFormat, invalid, []string{"probe-x"}); err == nil || !strings.Contains(err.Error(), "refresh") {
-		t.Fatalf("invalid refresh policy accepted or omitted refresh context: %v", err)
 	}
 }

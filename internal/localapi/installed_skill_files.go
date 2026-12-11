@@ -1,7 +1,6 @@
 package localapi
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -35,34 +34,11 @@ func installedSkillFilesEligible(row session.Row) bool {
 
 func (a *API) handleInstalledSkillFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !a.userOnly {
-		writeError(w, http.StatusBadRequest, codeNotSupported)
-		return
-	}
-	request, ok := parseInspectionRequest(r)
+	_, cleanup, request, row, generation, ok := a.preparePreviewRequest(w, r, installedSkillFilesEligible)
 	if !ok {
-		writeError(w, http.StatusBadRequest, codeInvalidRequest)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(a.ctx, cancel)
-	defer func() {
-		stop()
-		cancel()
-	}()
-	if ctx.Err() != nil {
-		return
-	}
-
-	row, generation, code := a.visibleResourceRow(request.rowID, installedSkillFilesEligible)
-	if code != "" {
-		status := http.StatusBadRequest
-		if code == codeClosed {
-			status = http.StatusServiceUnavailable
-		}
-		writeError(w, status, code)
-		return
-	}
+	defer cleanup()
 	failureCode := codeResourceFilesUnavailable
 	var bundle *session.InstalledSkillBundle
 	var err error
@@ -132,40 +108,11 @@ func (a *API) handleInstalledSkillFiles(w http.ResponseWriter, r *http.Request) 
 			response.Content, response.Truncated = inspectionPreview(data)
 		}
 	}
-	a.deliverInstalledSkillFiles(w, r, request.rowID, generation, response)
+	a.deliverPreviewResponse(w, r, request.rowID, generation, installedSkillFilesEligible, response)
 }
 
 func (a *API) installedSkillFilesFailure(w http.ResponseWriter, r *http.Request, code string) {
-	if r.Context().Err() != nil {
-		return
-	}
-	a.mu.Lock()
-	closed := a.closed
-	a.mu.Unlock()
-	if closed || a.ctx.Err() != nil {
-		writeError(w, http.StatusServiceUnavailable, codeClosed)
-		return
-	}
-	writeError(w, http.StatusBadGateway, code)
-}
-
-func (a *API) deliverInstalledSkillFiles(w http.ResponseWriter, r *http.Request, rowID string, generation session.RequestGeneration, response installedSkillFilesPayloadDTO) {
-	current, closed := a.visibleResourceRowStillCurrent(rowID, generation, installedSkillFilesEligible)
-	if closed {
-		writeError(w, http.StatusServiceUnavailable, codeClosed)
-		return
-	}
-	if !current {
-		writeError(w, http.StatusBadRequest, codeNotReady)
-		return
-	}
-	if r.Context().Err() != nil {
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	a.previewFailure(w, r, code)
 }
 
 func installedSkillUnsupportedMessage(file session.InstalledSkillFile) string {

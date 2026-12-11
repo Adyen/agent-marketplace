@@ -277,9 +277,6 @@ func TestCapabilityListsMatchDefinitions(t *testing.T) {
 		if got := IsIngesterTarget(string(definition.Target)); got != definition.Ingester {
 			t.Errorf("IsIngesterTarget(%q) = %t, want %t", definition.Target, got, definition.Ingester)
 		}
-		if got := IsConversionTarget(string(definition.Target)); got != definition.Conversion {
-			t.Errorf("IsConversionTarget(%q) = %t, want %t", definition.Target, got, definition.Conversion)
-		}
 	}
 	if !slices.Equal(Targets(), wantTargets) {
 		t.Errorf("Targets() = %v, want %v", Targets(), wantTargets)
@@ -301,8 +298,5 @@ func TestCapabilityListsMatchDefinitions(t *testing.T) {
 	}
 	if !slices.Equal(IngesterNames(), namesFor(wantIngester)) {
 		t.Errorf("IngesterNames() = %v, want %v", IngesterNames(), namesFor(wantIngester))
-	}
-	if !slices.Equal(ConversionNames(), namesFor(wantConversion)) {
-		t.Errorf("ConversionNames() = %v, want %v", ConversionNames(), namesFor(wantConversion))
 	}
 }

@@ -38,16 +38,6 @@ func sessionCatalogLoadMode(mode CatalogLoadMode) catalog.LoadMode {
 	return catalog.LoadModeCached
 }
 
-// LoadCatalogs loads every configured registry catalog through the shared
-// loaders so tests can substitute fake backends.
-func LoadCatalogs(cfg *config.Config, repoRoot string, mode CatalogLoadMode) (map[string]CatalogInfo, bool, error) {
-	result := catalog.LoadRegistries(cfg, repoRoot, sessionCatalogLoadMode(mode), catalog.WithCloneOrPull(CloneOrPull), catalog.WithDiscoverFunc(DiscoverCatalog))
-	if len(result.Errors) > 0 {
-		return result.Catalogs, result.RefreshAfterLoad, errors.Join(result.Errors...)
-	}
-	return result.Catalogs, result.RefreshAfterLoad, nil
-}
-
 func LocalExcludes(cfg *config.LocalConfig) []string {
 	if cfg == nil {
 		return nil

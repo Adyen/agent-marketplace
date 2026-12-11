@@ -318,15 +318,6 @@ func buildCaptured(input Input, root string, source *fsboundary.SourceFS, contra
 	return Result{SourceHarness: cat.SourceHarness, Manifest: manifest, Payload: payload, Warnings: warnings, Catalog: loaded}, nil
 }
 
-func VerifyLockedGitRoot(snapshot string, root lockfile.GitRoot) ([]ResourceWarning, error) {
-	result, err := VerifyLockedGitRootWithCatalog(snapshot, root)
-	return result.Warnings, err
-}
-
-func VerifyLockedGitRootWithCatalog(snapshot string, root lockfile.GitRoot) (Result, error) {
-	return VerifyLockedGitRootWithPluginContext(snapshot, root, nil)
-}
-
 func VerifyLockedGitRootWithPluginContext(snapshot string, root lockfile.GitRoot, plugin *PluginVerifyContext) (Result, error) {
 	input := Input{SnapshotRoot: snapshot, RootPath: root.Path}
 	if plugin != nil {
@@ -367,11 +358,6 @@ func lockedGitRootProjection(root lockfile.GitRoot) Projection {
 		RevisionDigest: root.RevisionDigest.String(),
 		Resources:      resources,
 	}
-}
-
-func Verify(input Input, locked Projection) ([]ResourceWarning, error) {
-	result, err := verify(input, locked)
-	return result.Warnings, err
 }
 
 func verify(input Input, locked Projection) (Result, error) {

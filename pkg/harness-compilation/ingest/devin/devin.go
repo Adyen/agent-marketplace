@@ -119,11 +119,6 @@ func (*devinIngester) Detect(src fs.FS) bool { return hasWorkspaceMarkers(src) }
 // answer instead of silently falling back to Detect.
 func (*devinIngester) DetectStrict(src fs.FS) bool { return hasWorkspaceMarkers(src) }
 
-// Detect reports whether src is a canonical Devin workspace root. It is the
-// package-level form of the registered ingester's Detect, matching the sibling
-// ingesters' exported helper shape.
-func Detect(src fs.FS) bool { return (&devinIngester{}).Detect(src) }
-
 // LoadBundle reads one explicit Devin root. See the package comment for the two
 // accepted shapes and for everything this function refuses to do.
 func LoadBundle(src fs.FS) (*ingest.Bundle, error) { return (&devinIngester{}).LoadBundle(src) }

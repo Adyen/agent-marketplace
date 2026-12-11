@@ -585,13 +585,6 @@ func (s *Store) decodeStateRecord(path string, data []byte) (*Record, error) {
 	return &rec, nil
 }
 
-// commitRecord writes the record atomically and durably: temp file in the same
-// directory, fsync the file, rename over the target, fsync the directory. On any
-// crash the reader sees either the whole previous record or the whole new one.
-func (s *Store) commitRecord(rec *Record) error {
-	return s.commitRecordWithValidation(rec, nil)
-}
-
 func (s *Store) commitRecordWithValidation(rec *Record, validate func() error) (err error) {
 	defer func() {
 		if err != nil {

@@ -53,8 +53,6 @@ func (ingester) Detect(src fs.FS) bool {
 
 func (i ingester) LoadBundle(src fs.FS) (*ingest.Bundle, error) { return load(src) }
 
-func Detect(src fs.FS) bool { return ingester{}.Detect(src) }
-
 func LoadBundle(src fs.FS) (*ingest.Bundle, error) { return load(src) }
 
 func load(src fs.FS) (*ingest.Bundle, error) {

@@ -37,8 +37,6 @@ type MalformedSkill struct {
 	Kind string
 }
 
-type catalog map[string]Skill
-
 func KindLabel(kind ir.ResourceKind) string {
 	switch kind {
 	case ir.KindSkill:

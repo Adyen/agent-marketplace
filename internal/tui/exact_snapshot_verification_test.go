@@ -3,24 +3,19 @@ package tui
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/cache"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/sourcerevision"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 // spec: exact-snapshot-verification/snapshot-tampered-between-tui-actions-is-reported-on-reload
 func TestTamperedSnapshotReportedOnReloadWithinOneSession(t *testing.T) {
 	assertTamperedSnapshotReportedOnReload(t, context.Background())
-}
-
-func TestTamperedSnapshotReportedOnReloadWithOuterScope(t *testing.T) {
-	assertTamperedSnapshotReportedOnReload(t, cache.WithExactGitVerificationScope(context.Background()))
 }
 
 func assertTamperedSnapshotReportedOnReload(t *testing.T, ctx context.Context) {

@@ -1,10 +1,9 @@
 package api
 
 import (
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"strings"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
 var adoptionFixedNow = time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
@@ -12,7 +11,6 @@ var adoptionFixedNow = time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 const (
 	telemetryAlpha    = "example.test/team/alpha"
 	telemetryOldAlpha = "example.test/team/old-alpha"
-	telemetryBeta     = "example.test/team/beta"
 	telemetryShared   = "example.test/team/shared"
 	telemetryLocal    = "local"
 )
@@ -36,10 +34,6 @@ func installationMetricsQuery(labels map[string]string, plan installationQueryPl
 }
 
 var adoptionRefreshRequests = int32(len(installationMetricsQueries(map[string]string{"namespace": "ops"}, newInstallationQueryPlan(adoptionTestRegistries(), "mp"))))
-
-func adoptionKey(registry store.RegistryID, kind, name string) installationResourceKey {
-	return installationResourceKey{Registry: registry, Kind: kind, Name: name}
-}
 
 func aggregateResponseSample(inventoryType string, value float64, labels map[string]string) inventoryMetricSample {
 	metric := make(map[string]string, len(labels)+1)

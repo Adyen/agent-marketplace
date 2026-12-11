@@ -49,7 +49,7 @@ func BenchmarkVerifyExactGitTrackedTreeDiskNoNetwork(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
 				for b.Loop() {
-					if err := verifyExactGitTrackedTreeWithContext(context.Background(), root, algorithm); err != nil {
+					if err := verifyExactGitTrackedTreeAtRootWithContext(context.Background(), root, algorithm, "."); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -63,30 +63,7 @@ func BenchmarkVerifyExactGitTrackedTreeManyFiles(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := verifyExactGitTrackedTreeWithContext(context.Background(), root, "sha1"); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkWithAcquiredExactGitWarmDiskNoNetwork(b *testing.B) {
-	b.Setenv("HOME", b.TempDir())
-	repo := newExactGitRepository(b, "sha1")
-	canonical := "https://example.invalid/acquired-benchmark"
-	oid := resolveExactGitRefForTest(b, canonical, repo, "main")
-	if _, err := AcquireExactGit(canonical, repo, oid); err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		err := WithAcquiredExactGit(context.Background(), canonical, repo, oid, func(path string) error {
-			if got := readExactFile(b, path, "resource.txt"); got != "first\n" {
-				b.Fatalf("snapshot content = %q", got)
-			}
-			return nil
-		})
-		if err != nil {
+		if err := verifyExactGitTrackedTreeAtRootWithContext(context.Background(), root, "sha1", "."); err != nil {
 			b.Fatal(err)
 		}
 	}

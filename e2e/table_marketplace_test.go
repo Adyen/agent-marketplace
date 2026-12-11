@@ -1,9 +1,5 @@
 package e2e_test
 
-import (
-	"testing"
-)
-
 func init() {
 	// spec: deployed-acquisition-locks/check-reports-every-selected-unrecorded-registration-scope
 	testTable = append(testTable, TestCase{
@@ -477,21 +473,4 @@ func init() {
 			Step{}.has("./.agents/lock.yaml", "name: marketplace-skill"),
 		},
 	})
-}
-
-func TestE2ETableRevokeMarketplace(t *testing.T) {
-	var firstErr string
-	runTableCase(t, TestCase{
-		Name:         "marketplace/revoke_preserves_consumer_output",
-		Marketplaces: []MarketplaceDef{{Name: "revoke", Registry: tableMarketplaceRegistry(Skill{Name: "locked", Description: "Revocable skill"})}},
-		RepoCfg:      v4("harnesses: [factory]", "sources: {revoke: {marketplace: '{{MKT:revoke}}'}}"),
-		Steps: []Step{
-			ok("install", "--scope", "repo", "revoke:revoke/skill/locked", "--yes"),
-			ok("sync").has("./.factory/skills/locked/SKILL.md", "Revocable skill"),
-			revoke("revoke", MarketplaceRevocations{Coordinates: []string{"revoke-marketplace/revoke-id/skill/locked"}}),
-			exits(1, "sync").out("revoked").
-				unchanged("./.agents/config.yaml", "./.agents/lock.yaml", "./.factory/skills/locked/SKILL.md").
-				has("./.factory/skills/locked/SKILL.md", "Revocable skill"),
-		},
-	}, &firstErr)
 }

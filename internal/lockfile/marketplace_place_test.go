@@ -201,3 +201,11 @@ func requirePlaceLockError(t *testing.T, err error, code ErrorCode, message stri
 		t.Fatalf("error = %v, want message containing %q", err, message)
 	}
 }
+
+func validV2Resource() MarketplaceResourceLock {
+	return MarketplaceResourceLock{
+		RegistryName: "tools", RegistryID: "tools-id", Kind: "skill", Name: "review",
+		Revision: "rev-a", ContentDigest: Digest(sha256a), ArchiveDigest: Digest(sha256b),
+		Acquisition: MarketplaceAcquisitionMirror,
+	}
+}

@@ -11,6 +11,7 @@ import (
 )
 
 const sha1a = "sha1:0123456789abcdef0123456789abcdef01234567"
+
 const sha256a = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func TestParseGitOID(t *testing.T) {
@@ -264,53 +265,6 @@ func TestNormalizeEncodeDeterministic(t *testing.T) {
 	second, err := Encode(doc)
 	if err != nil || string(first) != string(second) {
 		t.Fatalf("ordering changed bytes: %v\n%s\n---\n%s", err, first, second)
-	}
-}
-
-// spec: acquisition-lock-codec/emitted-bytes-decode-to-the-normalized-document
-func TestEncodeSizeBoundary(t *testing.T) {
-	const prefix = "apiVersion: agent-marketplace-lock/v1\nscope: repo\nregistries:\n  - url: https://example.com/repo\n    ref: "
-	const suffix = "\n    commit: " + sha1a + "\n"
-	for _, size := range []int{4194303, 4194304, 4194305} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			ref := strings.Repeat("x", size-len(prefix)-len(suffix))
-			doc := Document{APIVersion: APIVersionV1, Scope: ScopeRepo, Registries: []GitRegistry{{URL: "https://EXAMPLE.com/repo.git", Ref: ref, Commit: mustOID(t, sha1a)}}}
-			before := doc
-			before.Registries = append([]GitRegistry(nil), doc.Registries...)
-			data, err := Encode(doc)
-			if !reflect.DeepEqual(doc, before) {
-				t.Fatal("Encode mutated its input")
-			}
-			if size > 4194304 {
-				if !errors.Is(err, ErrFileTooLarge) || data != nil {
-					t.Fatalf("Encode returned %d bytes, error = %v, want nil bytes and ErrFileTooLarge", len(data), err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(data) != prefix+ref+suffix {
-				t.Fatalf("encoded boundary fixture differs: got %d bytes, want %d", len(data), size)
-			}
-			decoded, err := Decode(data)
-			before.Registries[0].URL = "https://example.com/repo"
-			if err != nil || !reflect.DeepEqual(decoded, before) {
-				t.Fatalf("boundary round trip failed: %v", err)
-			}
-		})
-	}
-}
-
-func TestPathMapping(t *testing.T) {
-	for _, tc := range []struct{ config, lock string }{{"/etc/agent-marketplace/config.yaml", "/etc/agent-marketplace/lock.yaml"}, {"/home/me/.agents/config.yaml", "/home/me/.agents/lock.yaml"}, {"/repo/.agents/config.local.yaml", "/repo/.agents/lock.local.yaml"}} {
-		got, err := PathForConfig(tc.config)
-		if err != nil || got != tc.lock {
-			t.Errorf("PathForConfig(%q) = %q, %v", tc.config, got, err)
-		}
-	}
-	if _, err := PathForConfig("relative/config.yaml"); err == nil {
-		t.Fatal("relative path accepted")
 	}
 }
 

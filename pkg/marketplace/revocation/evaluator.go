@@ -162,11 +162,6 @@ func (e *Evaluator) Apply(rev store.AssessedResourceRevision) store.AssessedReso
 	return rev
 }
 
-// IsRevoked reports whether rev is effectively revoked.
-func (e *Evaluator) IsRevoked(rev store.AssessedResourceRevision) bool {
-	return e.Effective(rev) != nil
-}
-
 // ExactIdentity returns the canonical key used by the evaluator.
 func ExactIdentity(coordinate store.ResourceCoordinate, digest store.RevisionDigest) string {
 	return coordinate.String() + "@" + digest.String()

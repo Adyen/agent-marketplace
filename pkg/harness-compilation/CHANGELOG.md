@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Windsurf MCP output reserves every connection field
+
+Windsurf MCP compilation now uses the shared MCP entry builder, like Claude, Cursor, Factory and Gemini. Every modeled connection field (`command`, `args`, `env`, `url`, `transport`, `headers` and the OAuth fields) and `description` is reserved, including case variants, whether or not the typed field is set. An extension field such as `url`, `Headers` or `Command` therefore no longer becomes an active Windsurf server setting; it is omitted with `compile.canonical-field-overrides-extra`. An extension `disabled` field keeps its existing handling.
+
+### Unused compile options removed
+
+The root `WithToolOverride` option and the `compile.WithMcpCredentialKeyTokens` option are removed. `compile.WithToolOverride` remains for callers of the `compile` package. MCP literal-credential detection always uses the built-in credential-key token list.
+
 ### Factory Droid machine-scope hooks target `settings.local.json#hooks`
 
 Factory Droid's user-scope (`ScopeUser`) hook aggregate now targets `settings.local.json` under the `hooks` member instead of top-level `hooks.json`, while project scope (`ScopeProject`) stays at `hooks.json` with `settings.local.json#hooks` declared as a forward read location ahead of the repository-scope switch (#1098). Because the repository and machine paths now differ, `target.NativeAggregatePath(target.TargetFactory, ir.KindHook)` returns `"", false` under its documented scope-variant refusal contract; callers that need the hook aggregate path should use `target.NativeAggregateFileForScope(target.TargetFactory, ir.KindHook, machineScope)`. `target.NativeAggregateFile` also adds `LegacyMember`, `LegacyMemberSet`, `RetiredNative`, and `ForwardNative` fields for data-driven migration and forward-read layout metadata.

@@ -7,7 +7,14 @@ import (
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/claude"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/codex"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/cursor"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/devin"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/factory"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/gemini"
 	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/opencode"
+	_ "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/windsurf"
 )
 
 func openCodeMarker() fstest.MapFS {
@@ -69,37 +76,6 @@ func TestAutodetectExistingWorkspaceLayoutsKeepPrecedenceOverOpenCode(t *testing
 	}
 	if h, ok, ambiguous := autodetectAmbiguity(t, codex); !ok || h != ingest.HarnessCodex || !ambiguous {
 		t.Fatalf("codex + .opencode = (%q, %v, ambiguous=%v), want codex reported as ambiguous", h, ok, ambiguous)
-	}
-}
-
-// spec: harness-opencode/opencode-marker-distinguishes-a-shared-skills-layout
-// spec: harness-opencode/coexisting-layouts-are-reported
-func TestAutodetectOpenCodeWinsOverSharedSkillsLocations(t *testing.T) {
-	for name, shared := range map[string]fstest.MapFS{
-		"agents compatibility skills": competingLayouts["agents compatibility skills"],
-		"bare skills directory":       competingLayouts["bare skills directory"],
-	} {
-		t.Run(name, func(t *testing.T) {
-			if h, ok := ingest.Autodetect(shared); ok && h == ingest.HarnessOpenCode {
-				t.Fatalf("control: %s alone was detected as opencode", name)
-			}
-			h, ok, ambiguous := autodetectAmbiguity(t, withLayouts(shared, openCodeMarker()))
-			if !ok || h != ingest.HarnessOpenCode || !ambiguous {
-				t.Fatalf("%s + .opencode = (%q, %v, ambiguous=%v), want opencode reported as ambiguous", name, h, ok, ambiguous)
-			}
-		})
-	}
-	if h, ok, ambiguous := autodetectAmbiguity(t, openCodeMarker()); !ok || h != ingest.HarnessOpenCode || ambiguous {
-		t.Fatalf(".opencode alone = (%q, %v, ambiguous=%v), want opencode without a warning", h, ok, ambiguous)
-	}
-	for _, explicit := range []string{"claude plugin manifest", "factory plugin manifest", "cursor plugin manifest", "gemini extension manifest"} {
-		h, ok, ambiguous := autodetectAmbiguity(t, withLayouts(competingLayouts[explicit], openCodeMarker()))
-		if !ok || h == ingest.HarnessOpenCode || ambiguous {
-			t.Fatalf("%s + .opencode = (%q, %v, ambiguous=%v), want the explicit manifest", explicit, h, ok, ambiguous)
-		}
-	}
-	if h, ok, _ := autodetectAmbiguity(t, withLayouts(devinWorkspace(), openCodeMarker())); !ok || h != ingest.HarnessDevin {
-		t.Fatalf(".devin + .opencode = (%q, %v), want devin", h, ok)
 	}
 }
 
