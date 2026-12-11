@@ -14,3 +14,7 @@ The Marketplace revision-by-digest endpoint (`GET /api/v1/resources/{registry}/{
 
 - Affected specs: `marketplace-api`, `marketplace-web-ui`
 - Affected code: `pkg/marketplace/api/server.go`, `pkg/marketplace/api/requires_test.go`, `web/app/components/ResourceDetailView.vue`, `web/app/pages/r/[registry]/[kind]/[name]/revisions/[revision].vue`, `web/app/assets/css/main.css`, `web/tests/`, `api/openapi.yaml`, `site/docs/reference/marketplace-http-api.md`
+
+## Release note
+
+Revision-by-digest API responses (`GET /api/v1/resources/{registry}/{kind}/{name}/revisions/{digest}`) now include `requires` for indexed revisions, and revision-specific pages in the Marketplace web UI display the `Requires` pane and prerequisite install note.
