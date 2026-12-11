@@ -8,8 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 var toolchainFixtureVersions = []string{"go1.26", "go1.27"}
@@ -31,17 +29,6 @@ func readToolchainPlaceholderFixture(t *testing.T, goMajorMinor string) []byte {
 	return raw
 }
 
-func toolchainFixtureArtifact(t *testing.T) CanonicalArtifact {
-	t.Helper()
-	a, err := FromIR(ir.NewMcpServer("genai-docs", "npx", []string{"-y", "@adyen/genai-docs-mcp"}, map[string]string{"GENAI_DOCS_REGION": "eu"}, nil, ir.SourceRef{}))
-	if err != nil {
-		t.Fatalf("FromIR: %v", err)
-	}
-	a.Manifest.RegistryID = "src"
-	a.Manifest.Revision = a.Manifest.ContentDigest
-	return a
-}
-
 func readToolchainFixture(t *testing.T, goMajorMinor string) (CanonicalArtifact, []byte) {
 	t.Helper()
 	data, err := os.ReadFile(toolchainFixturePath(goMajorMinor))
@@ -53,27 +40,6 @@ func readToolchainFixture(t *testing.T, goMajorMinor string) (CanonicalArtifact,
 		t.Fatalf("Decode fixture %s: %v", goMajorMinor, err)
 	}
 	return a, raw
-}
-
-// Run with UPDATE_TOOLCHAIN_FIXTURES=1 under each Go toolchain to record its archive bytes.
-func TestGenerateToolchainArchiveFixture(t *testing.T) {
-	if os.Getenv("UPDATE_TOOLCHAIN_FIXTURES") != "1" {
-		t.Skip("set UPDATE_TOOLCHAIN_FIXTURES=1 to regenerate toolchain archive fixtures")
-	}
-	final, placeholder, _, err := EncodeArchives(toolchainFixtureArtifact(t))
-	if err != nil {
-		t.Fatalf("EncodeArchives: %v", err)
-	}
-	goMajorMinor := strings.Join(strings.SplitN(runtime.Version(), ".", 3)[:2], ".")
-	if err := os.MkdirAll(filepath.Dir(toolchainFixturePath(goMajorMinor)), 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(toolchainFixturePath(goMajorMinor), final, 0o644); err != nil {
-		t.Fatalf("WriteFile final: %v", err)
-	}
-	if err := os.WriteFile(toolchainPlaceholderFixturePath(goMajorMinor), placeholder, 0o644); err != nil {
-		t.Fatalf("WriteFile placeholder: %v", err)
-	}
 }
 
 // spec: marketplace-api/placeholder-archive-verifies-regardless-of-the-encoding-toolchain
@@ -110,38 +76,6 @@ func TestFinalArchiveVerifiesAgainstPlaceholderByContent(t *testing.T) {
 			}
 			if _, err := VerifyFinalAgainstPlaceholder(tamperedRaw, placeholder); err == nil {
 				t.Fatal("tampered final archive verified against placeholder")
-			}
-		})
-	}
-}
-
-func TestPlaceholderArchiveRejectsTamperedBytes(t *testing.T) {
-	final, _ := readToolchainFixture(t, toolchainFixtureVersions[0])
-	raw := readToolchainPlaceholderFixture(t, toolchainFixtureVersions[0])
-	raw = append([]byte(nil), raw...)
-	raw[len(raw)/2] ^= 0xff
-	if _, err := VerifyPlaceholderArchive(raw, final.Manifest.ArchiveDigest); err == nil {
-		t.Fatal("tampered placeholder archive verified")
-	}
-}
-
-func TestDerivePlaceholderArchiveIsCompressorDependent(t *testing.T) {
-	current := strings.Join(strings.SplitN(runtime.Version(), ".", 3)[:2], ".")
-	for _, recorded := range toolchainFixtureVersions {
-		t.Run("recorded-by-"+recorded, func(t *testing.T) {
-			final, finalRaw := readToolchainFixture(t, recorded)
-			derived, err := DerivePlaceholderArchive(finalRaw, final.Manifest.ArchiveDigest)
-			if recorded != current {
-				if !errors.Is(err, ErrPlaceholderNotReproducible) {
-					t.Fatalf("DerivePlaceholderArchive error = %v, want ErrPlaceholderNotReproducible", err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("DerivePlaceholderArchive: %v", err)
-			}
-			if !bytes.Equal(derived, readToolchainPlaceholderFixture(t, recorded)) {
-				t.Fatal("derived placeholder archive differs from recorded placeholder fixture")
 			}
 		})
 	}

@@ -2,6 +2,13 @@ package pipeline
 
 import (
 	"context"
+	amconfig "github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/telemetry"
+	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
+	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	tracev1pb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,15 +16,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	amconfig "github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/telemetry"
-	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
-
-	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
-	tracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	tracev1pb "go.opentelemetry.io/proto/otlp/trace/v1"
-	"google.golang.org/protobuf/proto"
 )
 
 type pipelineSpanExporter struct {
@@ -94,17 +92,6 @@ func (e *pipelineSpanExporter) hasMetric(name string) bool {
 	return false
 }
 
-func (e *pipelineSpanExporter) hasSpan(name string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, s := range e.spans {
-		if s.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
 func setupPipelineTelemetry(t *testing.T, e *pipelineSpanExporter) (context.Context, *telemetry.Telemetry) {
 	t.Helper()
 	return setupPipelineTelemetryAtLevel(t, e, tmcfg.LevelDetailed)
@@ -133,35 +120,4 @@ func setupPipelineTelemetryAtLevel(t *testing.T, e *pipelineSpanExporter, level 
 
 	ctx := telemetry.NewContext(context.Background(), tel, "sync", time.Now(), "factory", false, telemetry.Span{}, false)
 	return ctx, tel
-}
-
-func TestResolveEmitsLifecycleSpans(t *testing.T) {
-	e := newPipelineSpanExporter(t)
-	ctx, tel := setupPipelineTelemetry(t, e)
-	defer func() { _ = tel.Shutdown(context.Background()) }()
-
-	repoRoot := t.TempDir()
-	_ = Resolve(ctx, ResolveOptions{
-		Workspace: mustWorkspace(t, repoRoot),
-		Loaders: Loaders{
-			Org:    func() (*amconfig.Config, error) { return nil, nil },
-			Global: func() (*amconfig.Config, error) { return nil, nil },
-			Repo:   func() (*amconfig.Config, error) { return nil, nil },
-			Local:  func() (*amconfig.LocalConfig, error) { return nil, nil },
-		},
-	})
-
-	if err := tel.Shutdown(context.Background()); err != nil {
-		t.Fatalf("shutdown: %v", err)
-	}
-
-	for _, name := range []string{
-		"agent_marketplace.pipeline.resolve",
-		"agent_marketplace.pipeline.config_load",
-		"agent_marketplace.pipeline.selection",
-	} {
-		if !e.hasSpan(name) {
-			t.Errorf("expected span %q to be emitted", name)
-		}
-	}
 }

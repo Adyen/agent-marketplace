@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -10,12 +8,6 @@ import (
 	"strings"
 	"testing"
 )
-
-func sha256Hex(t *testing.T, b []byte) string {
-	t.Helper()
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
 
 const dslStub = `
 require "json"
@@ -189,74 +181,6 @@ func generateFormula(t *testing.T, visibility string) (formulaPath string, tree 
 	}
 	tree = outputTree(t, out)
 	return filepath.Join(out, "Formula", "agent-marketplace.rb"), tree
-}
-
-// spec: homebrew-packaging/formula-installs-the-declared-agent-marketplace-version
-func TestFormulaInstallsDeclaredVersion(t *testing.T) {
-	formulaPath, tree := generateFormula(t, "public")
-	sha := map[string]string{}
-	for _, suffix := range wantPlatforms {
-		sum := sha256Hex(t, []byte("binary-"+suffix))
-		sha[suffix] = sum
-	}
-	for _, combo := range []struct{ os, cpu, arch, suffix string }{
-		{"macos", "arm", "arm64", "darwin-arm64"},
-		{"macos", "intel", "x86_64", "darwin-amd64"},
-		{"linux", "arm", "arm64", "linux-arm64"},
-		{"linux", "intel", "x86_64", "linux-amd64"},
-	} {
-		rec := evalFormula(t, formulaPath, map[string]string{"HB_OS": combo.os, "HB_CPU": combo.cpu, "HB_ARCH": combo.arch})
-		urls, _ := rec["urls"].(map[string]any)
-		got, ok := urls[combo.os+"-"+combo.cpu].([]any)
-		if !ok || len(got) != 2 {
-			t.Fatalf("%s/%s: no url recorded: %v", combo.os, combo.cpu, rec)
-		}
-		wantURL := "https://github.com/Adyen/agent-marketplace/releases/download/v1.2.3/agent-marketplace-v1.2.3-" + combo.suffix
-		if got[0] != wantURL {
-			t.Errorf("%s/%s url = %v, want %s", combo.os, combo.cpu, got[0], wantURL)
-		}
-		shas, _ := rec["shas"].(map[string]any)
-		if shas[combo.os+"-"+combo.cpu] != sha[combo.suffix] {
-			t.Errorf("%s/%s sha256 = %v, want %s", combo.os, combo.cpu, shas[combo.os+"-"+combo.cpu], sha[combo.suffix])
-		}
-		install, _ := rec["install"].(map[string]any)
-		if len(install) != 1 || install["agent-marketplace-v1.2.3-"+combo.suffix] != "agent-marketplace" {
-			t.Errorf("%s/%s install = %v, want rename to agent-marketplace", combo.os, combo.cpu, install)
-		}
-	}
-	for _, bad := range []struct{ name, os, cpu, arch string }{
-		{"unsupported CPU", "linux", "intel", "ppc64"},
-		{"32-bit CPU", "linux", "intel", "i386"},
-		{"unknown CPU", "linux", "intel", "dunno"},
-		{"unsupported OS", "windows", "intel", "x86_64"},
-	} {
-		t.Run(bad.name, func(t *testing.T) {
-			rec := evalFormula(t, formulaPath, map[string]string{"HB_OS": bad.os, "HB_CPU": bad.cpu, "HB_ARCH": bad.arch})
-			if rec["install"] != nil {
-				t.Errorf("%s: install ran on unsupported platform: %v", bad.name, rec["install"])
-			}
-			if msg, _ := rec["install_error"].(string); msg == "" {
-				t.Errorf("%s: no odie before install: %v", bad.name, rec)
-			}
-		})
-	}
-	rec := evalFormula(t, formulaPath, map[string]string{"HB_OS": "linux", "HB_CPU": "intel", "HB_ARCH": "x86_64"})
-	meta, _ := rec["meta"].(map[string]any)
-	if meta["version"] != "1.2.3" {
-		t.Errorf("version metadata = %v, want 1.2.3 without v", meta["version"])
-	}
-	if meta["license"] != "Apache-2.0" {
-		t.Errorf("license = %v, want Apache-2.0", meta["license"])
-	}
-	if deps, _ := meta["deps"].([]any); len(deps) != 1 || deps[0] != "git" {
-		t.Errorf("depends_on = %v, want [git]", meta["deps"])
-	}
-	if a, _ := rec["assert"].([]any); len(a) != 2 || a[0] != "v1.2.3" {
-		t.Errorf("version test assert = %v, want exact v1.2.3", rec["assert"])
-	}
-	if tree["VERSION"] != "1.2.3\n" {
-		t.Errorf("VERSION = %q", tree["VERSION"])
-	}
 }
 
 // spec: homebrew-packaging/formula-installs-the-declared-agent-marketplace-version

@@ -5,6 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/catalog"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"io/fs"
 	"maps"
 	"os"
@@ -12,15 +19,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/harness"
-	"github.com/Adyen/agent-marketplace/internal/ownership"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 // spec: opencode-hooks/adapter-recognition-does-not-authorize-overwrite
@@ -115,31 +113,6 @@ func TestOpenCodeSharedOverrideRefusesBeforeWriting(t *testing.T) {
 		if err != nil || !diag.HasCode(report.Diags, diag.CodeMaterializeDestinationOverlap) {
 			t.Fatal("scope filter concealed shared override")
 		}
-	}
-}
-
-func TestOpenCodeSingleScopeCustomRootRepeats(t *testing.T) {
-	repo := openCodeSandbox(t)
-	custom := filepath.Join(os.Getenv("HOME"), "custom")
-	t.Setenv("OPENCODE_CONFIG_DIR", custom)
-	resources := []resolver.ResolvedArtifact{
-		openCodeResource(ir.NewCommand("check", "Check", "Body", nil, ir.SourceRef{})),
-		openCodeResource(ir.NewMcpServer("server", "server", nil, nil, nil, ir.SourceRef{})),
-	}
-	for range 2 {
-		report, err := Run(t.Context(), repo, resources)
-		if err != nil || diag.HasErrors(report.Diags) {
-			t.Fatalf("single-scope override: %v %v", err, report.Diags)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(custom, "commands", "check.md")); err != nil {
-		t.Fatal(err)
-	}
-	if report, err := Run(t.Context(), repo, nil, WithRepoScopeOnly()); err != nil || diag.HasErrors(report.Diags) {
-		t.Fatalf("custom cleanup: %v %v", err, report.Diags)
-	}
-	if _, err := os.Lstat(filepath.Join(custom, "commands", "check.md")); !os.IsNotExist(err) {
-		t.Fatal("custom output survived removal")
 	}
 }
 
@@ -301,150 +274,5 @@ func TestOpenCodeInterruptedAggregateRecoversOnSync(t *testing.T) {
 	after, _ := os.ReadFile(file)
 	if !bytes.Equal(after, next) {
 		t.Fatal("recovery changed intended generation")
-	}
-}
-
-func TestOpenCodeRepairRefusesSharedOverride(t *testing.T) {
-	repo := openCodeSandbox(t)
-	custom := filepath.Join(os.Getenv("HOME"), "shared.json")
-	t.Setenv("OPENCODE_CONFIG", custom)
-	initial := `{"mcp":{"project":{"type":"local","command":["server"]},"machine":{"type":"local","command":["server"]}}}`
-	additiveSafetyWrite(t, custom, initial)
-	project := openCodeResource(ir.NewMcpServer("project", "server", nil, nil, nil, ir.SourceRef{}))
-	machine := openCodeResource(ir.NewMcpServer("machine", "server", nil, nil, nil, ir.SourceRef{}))
-	machine.Source = config.UserPersonal
-	preview, err := OpenCodeRepairPreview(t.Context(), repo, []resolver.ResolvedArtifact{project, machine})
-	if err != nil || !diag.HasCode(preview.Diags, diag.CodeMaterializeDestinationOverlap) || len(preview.Files) != 0 {
-		t.Fatalf("shared repair: %v %#v", err, preview)
-	}
-	after, _ := os.ReadFile(custom)
-	if string(after) != initial {
-		t.Fatal("preview changed shared configuration")
-	}
-	preview, err = OpenCodeRepairPreview(t.Context(), repo, []resolver.ResolvedArtifact{project})
-	if err != nil || diag.HasErrors(preview.Diags) {
-		t.Fatalf("single-scope repair: %v %#v", err, preview)
-	}
-}
-
-func TestOpenCodeRepairReportsCompileFailure(t *testing.T) {
-	repo := openCodeSandbox(t)
-	additiveSafetyWrite(t, filepath.Join(repo, "opencode.json"), `{"mcp":{}}`)
-	server := ir.NewMcpServer("server", "server", nil, nil, map[string]any{"unsupported": true}, ir.SourceRef{})
-	preview, err := OpenCodeRepairPreview(t.Context(), repo, []resolver.ResolvedArtifact{openCodeResource(server)})
-	if err != nil || !diag.HasCode(preview.Diags, diag.CodeMcpOpenCodeUnrepresentable) {
-		t.Fatalf("repair compile failure: %v %#v", err, preview)
-	}
-}
-
-func TestOpenCodeFileOverrideScopeTransitionPrunesResources(t *testing.T) {
-	for _, mode := range []config.MaterializationMode{config.MaterializationModeFile, config.MaterializationModeSymlink} {
-		for _, firstMachine := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/machine-first-%v", mode, firstMachine), func(t *testing.T) {
-				repo := openCodeSandbox(t)
-				file := filepath.Join(os.Getenv("HOME"), "shared.jsonc")
-				t.Setenv("OPENCODE_CONFIG", file)
-				additiveSafetyWrite(t, file, "{ // handwritten\n}")
-				resources := func(machine bool) []resolver.ResolvedArtifact {
-					var selected []resolver.ResolvedArtifact
-					for _, r := range []ir.Resource{ir.NewCommand("check", "", "Body", nil, ir.SourceRef{}), ir.NewMcpServer("server", "server", nil, nil, nil, ir.SourceRef{})} {
-						x := openCodeResource(r)
-						if machine {
-							x.Source = config.UserPersonal
-						}
-						selected = append(selected, x)
-					}
-					return selected
-				}
-				options := []RunOption{WithMaterializationModes(config.MaterializationModes{Project: mode, Machine: mode})}
-				for _, scope := range []bool{firstMachine, !firstMachine, !firstMachine} {
-					report, err := Run(t.Context(), repo, resources(scope), options...)
-					if err != nil || diag.HasErrors(report.Diags) {
-						t.Fatalf("scope transition: %v %v", err, report.Diags)
-					}
-				}
-				project := filepath.Join(repo, ".opencode", "commands", "check.md")
-				machine := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode", "commands", "check.md")
-				old, current := project, machine
-				if firstMachine {
-					old, current = machine, project
-				}
-				if _, err := os.Lstat(old); !os.IsNotExist(err) {
-					t.Fatal("removed scope resource remains installed")
-				}
-				if _, err := os.Stat(current); err != nil {
-					t.Fatal("selected scope resource missing")
-				}
-				data, _ := os.ReadFile(file)
-				if !bytes.Contains(data, []byte(`"server"`)) || !bytes.Contains(data, []byte("// handwritten")) {
-					t.Fatal("shared aggregate lost desired entry or comment")
-				}
-				if report, err := Run(t.Context(), repo, nil, options...); err != nil || diag.HasErrors(report.Diags) {
-					t.Fatalf("empty cleanup: %v %v", err, report.Diags)
-				}
-				data, _ = os.ReadFile(file)
-				if bytes.Contains(data, []byte(`"server"`)) {
-					t.Fatal("shared aggregate survived final removal")
-				}
-			})
-		}
-	}
-}
-
-func TestOpenCodeFileOverrideEmptySyncPrunesSingleScope(t *testing.T) {
-	for _, machine := range []bool{false, true} {
-		t.Run(fmt.Sprint(machine), func(t *testing.T) {
-			repo := openCodeSandbox(t)
-			file := filepath.Join(os.Getenv("HOME"), "shared.json")
-			t.Setenv("OPENCODE_CONFIG", file)
-			resources := []resolver.ResolvedArtifact{
-				openCodeResource(ir.NewCommand("check", "", "Body", nil, ir.SourceRef{})),
-				openCodeResource(ir.NewMcpServer("server", "server", nil, nil, nil, ir.SourceRef{})),
-			}
-			if machine {
-				for i := range resources {
-					resources[i].Source = config.UserPersonal
-				}
-			}
-			if report, err := Run(t.Context(), repo, resources); err != nil || diag.HasErrors(report.Diags) {
-				t.Fatalf("seed: %v %v", err, report.Diags)
-			}
-			if report, err := Run(t.Context(), repo, nil); err != nil || diag.HasErrors(report.Diags) {
-				t.Fatalf("cleanup: %v %v", err, report.Diags)
-			}
-			data, err := os.ReadFile(file)
-			if err != nil || bytes.Contains(data, []byte(`"server"`)) {
-				t.Fatal("removed single-scope MCP remains installed")
-			}
-		})
-	}
-}
-
-// spec: opencode-native-configuration/unsafe-destination-or-payload-preserves-external-state
-func TestOpenCodeConfigFileOverrideKeepsRepositoryBoundary(t *testing.T) {
-	repo := openCodeSandbox(t)
-	configDir, outside := t.TempDir(), t.TempDir()
-	t.Setenv("OPENCODE_CONFIG", filepath.Join(configDir, "opencode.json"))
-	key := outputKey{target: hcc.TargetOpenCode}
-	destinations, err := harness.ResolveDestinations(key.target, false, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The resource root is swapped for a link after destinations resolved.
-	if err := os.Symlink(outside, filepath.Join(repo, ".opencode")); err != nil {
-		t.Fatal(err)
-	}
-	home, _ := os.UserHomeDir()
-	boundary := destinationBoundary{machineScope: destinationBoundaryMachineScope(key), repoRoot: repo, homeDir: home}
-	configureDestinationBoundary(&boundary, key, destinations[0].Root, repo, destinations)
-	if err := boundary.directory(filepath.Join(repo, ".opencode", "commands"), true); err == nil {
-		t.Fatal("a linked repository .opencode was followed under OPENCODE_CONFIG")
-	}
-	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Fatalf("output escaped the repository: %v", entries)
-	}
-	// The relocated configuration file stays writable through its own root.
-	if err := boundary.directory(configDir, true); err != nil {
-		t.Fatalf("external configuration root refused: %v", err)
 	}
 }

@@ -15,11 +15,7 @@ func restoreCapturedSymlink(parent *fsboundary.Dir, name, target string) (err er
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := native.Close(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
-	}()
+	defer joinClose(&err, native)
 	info, err := native.Lstat(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -37,11 +33,7 @@ func restoreCapturedSymlink(parent *fsboundary.Dir, name, target string) (err er
 			if openErr != nil {
 				return openErr
 			}
-			defer func() {
-				if closeErr := opened.Close(); closeErr != nil {
-					err = errors.Join(err, closeErr)
-				}
-			}()
+			defer joinClose(&err, opened)
 			if !observed.SameState(identity) {
 				return fsboundary.ErrGenerationConflict
 			}
@@ -52,16 +44,8 @@ func restoreCapturedSymlink(parent *fsboundary.Dir, name, target string) (err er
 		}
 	}
 	slog.Debug("Backup symbolic destination admitted for replacement", "path", filepath.Join(parent.Path(), name), "phase", "restore-symbolic-replace")
-	fresh, captureErr := fsboundary.OpenDir(parent.Path())
-	if captureErr != nil {
-		return errors.Join(fsboundary.ErrGenerationConflict, captureErr)
-	}
-	unchanged := fresh.Identity().SameObject(parent.Identity())
-	if closeErr := fresh.Close(); closeErr != nil {
-		return closeErr
-	}
-	if !unchanged {
-		return fsboundary.ErrGenerationConflict
+	if err := verifyDirUnchanged(parent, func() (*fsboundary.Dir, error) { return fsboundary.OpenDir(parent.Path()) }, true); err != nil {
+		return err
 	}
 	current, statErr := native.Lstat(name)
 	if info == nil {

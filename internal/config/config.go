@@ -463,28 +463,32 @@ func (c *Config) SelectorForKind(kind ir.ResourceKind) KindSelector {
 	return KindSelector{}
 }
 
+func selectKindPtr(kind ir.ResourceKind, skills, commands, subagents, hooks, mcp, collections *KindSelector) *KindSelector {
+	switch kind {
+	case ir.KindSkill:
+		return skills
+	case ir.KindCommand:
+		return commands
+	case ir.KindSubagent:
+		return subagents
+	case ir.KindHook:
+		return hooks
+	case ir.KindMcpServer:
+		return mcp
+	case ir.KindCollection:
+		return collections
+	default:
+		return nil
+	}
+}
+
 // SelectorForKindPtr returns a pointer to the top-level KindSelector for the
 // given resource kind, or nil for unknown kinds.
 func (c *Config) SelectorForKindPtr(kind ir.ResourceKind) *KindSelector {
 	if c == nil {
 		return nil
 	}
-	switch kind {
-	case ir.KindSkill:
-		return &c.Skills
-	case ir.KindCommand:
-		return &c.Commands
-	case ir.KindSubagent:
-		return &c.Subagents
-	case ir.KindHook:
-		return &c.Hooks
-	case ir.KindMcpServer:
-		return &c.MCP
-	case ir.KindCollection:
-		return &c.Collections
-	default:
-		return nil
-	}
+	return selectKindPtr(kind, &c.Skills, &c.Commands, &c.Subagents, &c.Hooks, &c.MCP, &c.Collections)
 }
 
 // SelectorForKindOk returns the top-level KindSelector and true for known
@@ -540,22 +544,7 @@ func (c *LocalConfig) SelectorForKindPtr(kind ir.ResourceKind) *KindSelector {
 	if c == nil {
 		return nil
 	}
-	switch kind {
-	case ir.KindSkill:
-		return &c.Skills
-	case ir.KindCommand:
-		return &c.Commands
-	case ir.KindSubagent:
-		return &c.Subagents
-	case ir.KindHook:
-		return &c.Hooks
-	case ir.KindMcpServer:
-		return &c.MCP
-	case ir.KindCollection:
-		return &c.Collections
-	default:
-		return nil
-	}
+	return selectKindPtr(kind, &c.Skills, &c.Commands, &c.Subagents, &c.Hooks, &c.MCP, &c.Collections)
 }
 
 // SelectorForKindOk returns the KindSelector and true for known kinds,
@@ -649,22 +638,7 @@ func (e *RegistryEntry) SelectorForKind(kind ir.ResourceKind) KindSelector {
 // resource kind, or nil for unknown kinds. Used when the caller needs to
 // modify the selector in-place.
 func (e *RegistryEntry) SelectorForKindPtr(kind ir.ResourceKind) *KindSelector {
-	switch kind {
-	case ir.KindSkill:
-		return &e.Skills
-	case ir.KindCommand:
-		return &e.Commands
-	case ir.KindSubagent:
-		return &e.Subagents
-	case ir.KindHook:
-		return &e.Hooks
-	case ir.KindMcpServer:
-		return &e.MCP
-	case ir.KindCollection:
-		return &e.Collections
-	default:
-		return nil
-	}
+	return selectKindPtr(kind, &e.Skills, &e.Commands, &e.Subagents, &e.Hooks, &e.MCP, &e.Collections)
 }
 
 // SelectorForKindOk returns the KindSelector and true for known kinds,
@@ -911,14 +885,6 @@ const APIVersionV4 = "agent-marketplace/v4"
 // (user-personal) configs where harnesses is mandatory.
 func (c Config) Validate() error {
 	return c.validate(true, true, "user personal")
-}
-
-// ValidateWithoutHarnesses validates the config structurally but does not
-// require harnesses to be non-empty. This should be used for project/local
-// level configs where harnesses is optional (inherited from the global layer
-// during merge).
-func (c Config) ValidateWithoutHarnesses() error {
-	return c.validate(false, true, "repository committed")
 }
 
 func (c Config) validate(requireHarnesses, requireAPIVersion bool, layer string) error {

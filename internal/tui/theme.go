@@ -80,7 +80,6 @@ func titleStyle(t theme) lipgloss.Style   { return lipgloss.NewStyle().Bold(true
 func markKeyStyle(t theme) lipgloss.Style { return lipgloss.NewStyle().Foreground(t.mark).Bold(true) }
 func okStyle(t theme) lipgloss.Style      { return lipgloss.NewStyle().Foreground(t.ok) }
 func okBoldStyle(t theme) lipgloss.Style  { return lipgloss.NewStyle().Bold(true).Foreground(t.ok) }
-func errStyle(t theme) lipgloss.Style     { return lipgloss.NewStyle().Foreground(t.err) }
 func dimTextStyle(t theme) lipgloss.Style { return lipgloss.NewStyle().Foreground(t.muted) }
 func warnBoldStyle(t theme) lipgloss.Style {
 	return lipgloss.NewStyle().Bold(true).Foreground(t.warn)

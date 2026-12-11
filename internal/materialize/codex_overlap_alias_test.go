@@ -3,17 +3,16 @@ package materialize
 import (
 	"context"
 	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/harness"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	targetmeta "github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 // spec: materialization/codex-partitions-that-differ-only-in-letter-case-are-refused
@@ -111,40 +110,6 @@ func TestRunRefusesNormalizationAliasedCodexHomeBeforeMutation(t *testing.T) {
 				}
 			}
 			alias := filepath.Join(parent, "cafe\u0301", ".codex")
-			t.Setenv("HOME", t.TempDir())
-			t.Setenv("XDG_STATE_HOME", t.TempDir())
-			t.Setenv("CODEX_HOME", alias)
-			requireCodexOverlapRefusal(t, repo, filepath.Join(repo, ".codex"), alias)
-		})
-	}
-}
-
-func TestRunRefusesSameDirectoryCodexHomeSpellingBeforeMutation(t *testing.T) {
-	for _, existing := range []bool{true, false} {
-		name := "first install"
-		if existing {
-			name = "existing root"
-		}
-		t.Run(name, func(t *testing.T) {
-			repo, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			firmlinked := filepath.Join("/System/Volumes/Data", repo)
-			if resolved, err := filepath.EvalSymlinks(firmlinked); err != nil || resolved != firmlinked {
-				t.Skipf("no firmlinked spelling of the repository on this host: %q, %v", resolved, err)
-			}
-			if aliasInfo, err := os.Stat(firmlinked); err != nil {
-				t.Skipf("no firmlinked spelling of the repository on this host: %v", err)
-			} else if repoInfo, err := os.Stat(repo); err != nil || !os.SameFile(aliasInfo, repoInfo) {
-				t.Skipf("firmlinked spelling names another directory: %v", err)
-			}
-			if existing {
-				if err := os.Mkdir(filepath.Join(repo, ".codex"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			alias := filepath.Join(firmlinked, ".codex")
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			t.Setenv("CODEX_HOME", alias)

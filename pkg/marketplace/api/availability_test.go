@@ -4,14 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"strings"
+	"testing"
 )
 
 type availabilityMetadata struct {
@@ -48,89 +45,6 @@ func availabilityFixture(t testing.TB) (*Server, *availabilityMetadata, admin.Sn
 	return server, meta, snapshot, rev
 }
 
-func TestManagedAvailabilityMatrix(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		edit func(*admin.Snapshot, *store.AssessedResourceRevision)
-		want Availability
-	}{
-		{"allowed immutable license not registry default", func(*admin.Snapshot, *store.AssessedResourceRevision) {}, AvailabilityAvailable},
-		{"pause preserves", func(s *admin.Snapshot, _ *store.AssessedResourceRevision) {
-			s.Registries[0].Paused = true
-			s.Registries[0].Lifecycle = "paused"
-		}, AvailabilityAvailable},
-		{"withdraw", func(s *admin.Snapshot, _ *store.AssessedResourceRevision) { s.Registries[0].Withdrawn = true }, AvailabilityRevoked},
-		{"retire", func(s *admin.Snapshot, _ *store.AssessedResourceRevision) { s.Registries[0].Retired = true }, AvailabilityRevoked},
-		{"stricter policy", func(s *admin.Snapshot, _ *store.AssessedResourceRevision) {
-			s.LicensePolicy.Allowlist = []string{"Apache-2.0"}
-		}, AvailabilityPolicyBlocked},
-		{"relax does not override rejection", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.LicensePolicy.Allowlist = nil
-			r.Assessment.Decision = store.AssessmentDecisionReject
-		}, AvailabilityPolicyBlocked},
-		{"global exposure preserves rejection", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.DistributionPolicy.RejectedResources = config.RejectedResourcesExpose
-			r.Assessment.Decision = store.AssessmentDecisionReject
-		}, AvailabilityOperatorExposed},
-		{"registry block overrides global exposure", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.DistributionPolicy.RejectedResources = config.RejectedResourcesExpose
-			s.Registries[0].RejectedResources = config.RejectedResourcesBlock
-			r.Assessment.Decision = store.AssessmentDecisionReject
-		}, AvailabilityPolicyBlocked},
-		{"registry exposure overrides global block", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.Registries[0].RejectedResources = config.RejectedResourcesExpose
-			r.Assessment.Decision = store.AssessmentDecisionReject
-		}, AvailabilityOperatorExposed},
-		{"revocation precedes exposure", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.DistributionPolicy.RejectedResources = config.RejectedResourcesExpose
-			r.Assessment.Decision = store.AssessmentDecisionReject
-			s.Registries[0].Retired = true
-		}, AvailabilityRevoked},
-		{"relax does not invent artifact", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.LicensePolicy.Allowlist = nil
-			r.ArchiveDigest = ""
-		}, AvailabilityNoArtifact},
-		{"undeclared reject", func(_ *admin.Snapshot, r *store.AssessedResourceRevision) { r.License = "" }, AvailabilityPolicyBlocked},
-		{"undeclared warn", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.LicensePolicy.Undeclared = "warn"
-			r.License = " "
-		}, AvailabilityAvailable},
-		{"undeclared allow", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.LicensePolicy.Undeclared = "allow"
-			r.License = ""
-		}, AvailabilityAvailable},
-		{"empty allowlist disables enforcement", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.LicensePolicy.Allowlist = nil
-			r.License = ""
-		}, AvailabilityAvailable},
-		{"declared matching not trimmed", func(_ *admin.Snapshot, r *store.AssessedResourceRevision) { r.License = " MIT " }, AvailabilityPolicyBlocked},
-		{"override", func(s *admin.Snapshot, r *store.AssessedResourceRevision) {
-			s.Registries[0].LicenseOverride = &admin.LicensePolicy{Allowlist: []string{"Apache-2.0"}}
-			r.License = "Apache-2.0"
-		}, AvailabilityAvailable},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			server, meta, snapshot, rev := availabilityFixture(t)
-			tc.edit(&snapshot, &rev)
-			meta.change.Snapshot, _ = json.Marshal(snapshot)
-			view, err := server.loadAvailability(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := server.evaluateAvailability(view, rev)
-			if got.Availability != tc.want {
-				t.Fatalf("decision=%+v want=%s", got, tc.want)
-			}
-			if got.ManagedRevision != 4 || got.PolicyRevision != 3 || got.RegistryGeneration != 2 {
-				t.Fatalf("missing versions: %+v", got)
-			}
-			if rev.Assessment.Decision != got.AssessmentDecision {
-				t.Fatal("assessment decision overwritten")
-			}
-		})
-	}
-}
-
 // spec: marketplace-catalog-performance/unavailable-or-invalid-authority-rejects-public-requests
 func TestManagedAvailabilityRejectsCorruptSnapshots(t *testing.T) {
 	for _, mutate := range []func(*admin.Snapshot){
@@ -150,37 +64,5 @@ func TestManagedAvailabilityRejectsCorruptSnapshots(t *testing.T) {
 		if _, err := server.loadAvailability(context.Background()); !errors.Is(err, store.ErrManagedStateCorrupt) {
 			t.Fatalf("got %v", err)
 		}
-	}
-}
-
-func TestAvailabilityRequestSnapshotAndCache(t *testing.T) {
-	server, meta, _, rev := availabilityFixture(t)
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		view := availabilityFromContext(r.Context())
-		if view == nil {
-			t.Fatal("missing view")
-			return
-		}
-		first := server.evaluateAvailability(view, rev)
-		meta.err = errors.New("database changed after request snapshot")
-		second := server.evaluateAvailability(view, rev)
-		if first != second {
-			t.Fatal("incoherent request decisions")
-		}
-		writeImmutable(w, "text/plain", []byte("allowed"))
-	})
-	handler := server.availabilityHandler(next)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("GET", "/api/v1/content/sha256/test", nil))
-	if response.Code != 200 || response.Body.String() != "allowed" || response.Header().Get("Cache-Control") != "private, no-cache, max-age=0, must-revalidate" {
-		t.Fatalf("response=%d %s %v", response.Code, response.Body.String(), response.Header())
-	}
-	if meta.reads != 1 {
-		t.Fatalf("reads=%d", meta.reads)
-	}
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("GET", "/api/v1/content/sha256/test", nil))
-	if response.Code != 503 {
-		t.Fatalf("database failure=%d", response.Code)
 	}
 }

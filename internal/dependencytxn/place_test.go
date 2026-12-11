@@ -1133,3 +1133,39 @@ func TestPlaceGenerationReaderRefusesCorruptJournal(t *testing.T) {
 		t.Fatalf("corrupt journal was ignored: keys=%v err=%v", keys, err)
 	}
 }
+
+func generation(t *testing.T, path string) Generation {
+	t.Helper()
+	g, err := ReadGeneration(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func assertFile(t *testing.T, path, contents string, mode os.FileMode) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != contents {
+		t.Fatalf("%s contents = %q", path, raw)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != mode {
+		t.Fatalf("%s mode = %o, want %o", path, info.Mode().Perm(), mode)
+	}
+}
+
+func journals(t *testing.T, state string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(state, ".dependencytxn-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
+}

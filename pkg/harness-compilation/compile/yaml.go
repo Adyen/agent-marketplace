@@ -6,9 +6,8 @@ import (
 	"reflect"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/yamlfm"
+	"gopkg.in/yaml.v3"
 )
 
 // RenderYAMLKey renders one deterministic, parser-safe YAML mapping entry.
@@ -85,19 +84,10 @@ func (f *Frontmatter) Set(key string, value any) {
 	f.values[key] = value
 }
 
-// Has reports whether key was set.
-func (f *Frontmatter) Has(key string) bool {
-	_, exists := f.values[key]
-	return exists
-}
-
 // Keys returns the keys in insertion order.
 func (f *Frontmatter) Keys() []string {
 	return append([]string(nil), f.keys...)
 }
-
-// Value returns the value recorded for key.
-func (f *Frontmatter) Value(key string) any { return f.values[key] }
 
 // Render renders the accumulated keys as a delimited YAML frontmatter block,
 // including the trailing delimiter and newline.

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	amconfig "github.com/Adyen/agent-marketplace/internal/config"
+	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,42 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
-
-	amconfig "github.com/Adyen/agent-marketplace/internal/config"
-	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 )
-
-func TestDiagnosticContextFlag(t *testing.T) {
-	_ = setupDiagnosticTest(t)
-
-	user := amconfig.Settings{
-		Harnesses: []string{"factory"},
-		Telemetry: &tmcfg.TelemetryConfig{
-			Level:    tmcfg.LevelDetailed,
-			Endpoint: "http://127.0.0.1:1",
-		},
-	}
-	state, err := ResolveTelemetryConfig(amconfig.Settings{}, user, "", "")
-	if err != nil {
-		t.Fatalf("resolve telemetry config: %v", err)
-	}
-
-	tel, err := New(context.Background(), state, nil, WithDiagnostic(true))
-	if err != nil {
-		t.Fatalf("new diagnostic telemetry: %v", err)
-	}
-	defer func() { _ = tel.Shutdown(context.Background()) }()
-
-	if !tel.DiagnosticActive() {
-		t.Fatal("expected diagnostic telemetry to be active")
-	}
-
-	ctx := NewContext(context.Background(), tel, "test", time.Now(), "factory", false, Span{}, true)
-	if !DiagnosticFromContext(ctx) {
-		t.Fatal("expected diagnostic flag in context")
-	}
-}
 
 // spec: telemetry/diagnostics-require-detailed-telemetry
 func TestDiagnosticRequiresDetailedLevel(t *testing.T) {

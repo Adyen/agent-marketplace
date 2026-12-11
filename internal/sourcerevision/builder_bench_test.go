@@ -2,9 +2,17 @@ package sourcerevision
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"path/filepath"
 	"testing"
 )
+
+func quietRevisionBenchmark(b *testing.B) {
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	b.Cleanup(func() { slog.SetDefault(previous) })
+}
 
 func BenchmarkBuild(b *testing.B) {
 	quietRevisionBenchmark(b)

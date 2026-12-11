@@ -228,24 +228,6 @@ func (devinOwnedAggregateHandler) malformedDiagnostic(key outputKey, resource st
 	}
 }
 
-// reconcileDevinAggregates preserves the format-specific test and benchmark
-// seam while keeping its adapter-owned destination metadata aligned with the
-// production reconciliation path.
-func reconcileDevinAggregates(ctx context.Context, report *Report, key outputKey, outDir string, work *ownedJSONAggregateWork, dryRun bool) *Report {
-	registry, err := harness.NewInstallationAdapterRegistry()
-	if err != nil {
-		report.Diags = append(report.Diags, ownedAggregateDiag(diag.CodeMaterializeDevinAggregateWrite, key, "", err.Error()))
-		return report
-	}
-	adapter, ok := registry.LookupAdapter(hcc.TargetDevin)
-	if !ok {
-		report.Diags = append(report.Diags, ownedAggregateDiag(diag.CodeMaterializeDevinAggregateWrite, key, "", "Devin installation adapter is not registered"))
-		return report
-	}
-	destination := harness.Destination{ID: "default", Root: outDir, Info: adapter.Info(), InstallationEvidence: true}
-	return (devinOwnedAggregateHandler{}).reconcile(ctx, report, ownedAggregateState{values: map[outputKey]any{key: work}}, ownedAggregateState{}, key, outDir, []harness.Destination{destination}, dryRun)
-}
-
 func (devinOwnedAggregateHandler) reconcile(ctx context.Context, report *Report, state ownedAggregateState, previewState ownedAggregateState, key outputKey, outDir string, destinations []harness.Destination, dryRun bool) *Report {
 	work, _ := state.get(key).(*ownedJSONAggregateWork)
 	previewWork, _ := previewState.get(key).(*ownedJSONAggregateWork)
@@ -290,16 +272,6 @@ func (devinOwnedAggregateHandler) reconcile(ctx context.Context, report *Report,
 		report = reconcileOwnedJSONAggregates(ctx, report, key, destination.Root, files, work, previewWork, options, dryRun)
 	}
 	return report
-}
-
-func reconcileDevinAggregateFile(store *ownership.Store, key outputKey, outDir, rel string, desired []ownedJSONEntry, incomplete, dryRun bool) ownedJSONAggregateReport {
-	var out ownedJSONAggregateReport
-	file, err := devinOwnedJSONFile(rel, key.machineScope)
-	if err != nil {
-		out.diags = append(out.diags, ownedJSONShapeDiag(diag.CodeMaterializeDevinAggregateShape, key, outDir, rel, err))
-		return out
-	}
-	return reconcileOwnedJSONAggregateFile(context.Background(), store, key, outDir, file, desired, nil, incomplete, devinOwnedJSONOptions(), dryRun)
 }
 
 // isDevinAggregatePath reports whether an artifact path is one of the Devin

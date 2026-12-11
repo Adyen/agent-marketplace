@@ -195,7 +195,6 @@ func PublishResourceRevision(ctx context.Context, meta MetadataStore, blobs Blob
 		return tx.PutResourceRevision(txCtx, pub.Revision)
 	})
 }
-
 func validateRegistryRevisionPublication(req RegistryRevisionPublication) error {
 	for _, rev := range req.Resources {
 		if rev.Coordinate.Kind == "collection" && rev.ArchiveDigest != "" {

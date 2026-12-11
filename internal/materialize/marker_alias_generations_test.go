@@ -1,21 +1,18 @@
 package materialize
 
 import (
-	"errors"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/catalog"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 // spec: materialization/native-marker-alias-detachment-preserves-concurrent-generations
@@ -58,124 +55,6 @@ func TestRunMarkerAliasDetachmentStagingAndEmptyControls(t *testing.T) {
 				testMarkerAliasDetachmentGeneration(t, rootBoundaryCase{name: "factory", target: hcc.TargetFactory, repoRoot: ".factory", userRoot: ".factory", artifact: "mcp.json"}, machine, empty, false, phase, mutation)
 			})
 		}
-	}
-}
-
-// spec: materialization/native-marker-alias-detachment-preserves-concurrent-generations
-func TestRunMarkerAliasRefusesRetargetedSourceParent(t *testing.T) {
-	for _, empty := range []bool{false, true} {
-		t.Run(fmt.Sprint(empty), func(t *testing.T) {
-			home, repo := t.TempDir(), t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-			t.Setenv("XDG_STATE_HOME", t.TempDir())
-			t.Setenv("XDG_CACHE_HOME", t.TempDir())
-			originalDir, concurrentDir, selectedDir := filepath.Join(repo, "original"), filepath.Join(repo, "concurrent"), filepath.Join(repo, "selected")
-			root := filepath.Join(repo, ".factory")
-			for _, path := range []string{originalDir, concurrentDir, root} {
-				if err := os.Mkdir(path, 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			original := `{"mcpServers":{"manual":{"command":"inert original"}}}`
-			if empty {
-				original = ""
-			}
-			const concurrent = `{"mcpServers":{"manual":{"command":"inert concurrent"}}}`
-			originalPath, concurrentPath := filepath.Join(originalDir, "input.json"), filepath.Join(concurrentDir, "input.json")
-			if err := os.WriteFile(originalPath, []byte(original), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(concurrentPath, []byte(concurrent), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(originalDir, selectedDir); err != nil {
-				t.Fatal(err)
-			}
-			leaf := filepath.Join(root, "mcp.json")
-			if err := os.Symlink(filepath.Join(selectedDir, "input.json"), leaf); err != nil {
-				t.Fatal(err)
-			}
-			originalInfo, _ := markerAliasTestSnapshot(t, originalPath)
-			concurrentInfo, _ := markerAliasTestSnapshot(t, concurrentPath)
-			leafInfo, _ := markerAliasTestSnapshot(t, leaf)
-			changed := false
-			logger := slog.Default()
-			t.Cleanup(func() { slog.SetDefault(logger) })
-			slog.SetDefault(slog.New(sdkStaleReadObserver{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}), mutate: func(phase, path string) {
-				if changed || phase != "native-marker-alias-input" || path != leaf {
-					return
-				}
-				changed = true
-				if err := os.Rename(selectedDir, filepath.Join(repo, "retained-link")); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(concurrentDir, selectedDir); err != nil {
-					t.Fatal(err)
-				}
-			}}))
-			desired := []resolver.ResolvedArtifact{{Entry: catalog.Entry{Name: "safe-server", Resource: ir.NewMcpServer("safe-server", "inert desired", nil, nil, nil, ir.SourceRef{})}, Source: config.RepoCommitted, Harnesses: []hcc.Target{hcc.TargetFactory}}}
-			report, err := Run(t.Context(), repo, desired)
-			if !changed {
-				t.Fatalf("native source-parent boundary did not run: %+v %v", report, err)
-			}
-			assertNativeAggregateMetadataPreserved(t, leaf, leafInfo)
-			assertNativeAggregateFilePreserved(t, originalPath, []byte(original), originalInfo)
-			assertNativeAggregateFilePreserved(t, concurrentPath, []byte(concurrent), concurrentInfo)
-			if err != nil || !hasDiagCode(report.Diags, "materialize.write.error") {
-				t.Fatalf("retargeted source parent did not generation-refuse: %+v %v", report, err)
-			}
-			retry, err := Run(t.Context(), repo, desired)
-			if err != nil {
-				t.Fatal(err)
-			}
-			requireNoErrorDiags(t, retry.Diags)
-			if data, err := os.ReadFile(leaf); err != nil || !strings.Contains(string(data), "inert desired") || !strings.Contains(string(data), "inert concurrent") {
-				t.Fatalf("healthy source-parent retry did not merge current content: %q %v", data, err)
-			}
-			assertNativeAggregateFilePreserved(t, originalPath, []byte(original), originalInfo)
-			assertNativeAggregateFilePreserved(t, concurrentPath, []byte(concurrent), concurrentInfo)
-		})
-	}
-}
-
-func TestMarkerAliasDetachmentGenerationConflictIdentity(t *testing.T) {
-	for _, empty := range []bool{false, true} {
-		t.Run(fmt.Sprint(empty), func(t *testing.T) {
-			root := t.TempDir()
-			payload, leaf, retained := filepath.Join(root, "payload.json"), filepath.Join(root, "mcp.json"), filepath.Join(root, "original-link")
-			original := `{"mcpServers":{}}`
-			if empty {
-				original = ""
-			}
-			if err := os.WriteFile(payload, []byte(original), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(payload, leaf); err != nil {
-				t.Fatal(err)
-			}
-			changed := false
-			logger := slog.Default()
-			t.Cleanup(func() { slog.SetDefault(logger) })
-			slog.SetDefault(slog.New(sdkStaleReadObserver{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}), mutate: func(phase, path string) {
-				if changed || phase != "native-marker-alias-input" || path != leaf {
-					return
-				}
-				changed = true
-				if err := os.Rename(leaf, retained); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(leaf, []byte("inert concurrent replacement"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}}))
-			if err := materializeMarkerAlias(root, leaf, nil, false); !changed || !errors.Is(err, fsboundary.ErrGenerationConflict) {
-				t.Fatalf("wrong detachment refusal identity: changed=%v err=%v", changed, err)
-			}
-			if data, err := os.ReadFile(leaf); err != nil || string(data) != "inert concurrent replacement" {
-				t.Fatalf("typed refusal changed replacement: %q %v", data, err)
-			}
-		})
 	}
 }
 

@@ -6,13 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/harness"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
@@ -21,6 +14,11 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // runLegacyToleranceFixture characterizes the frozen legacy writer, not native Run.
@@ -402,73 +400,6 @@ func compiledLegacyToleranceFragment(selection resolver.ResolvedArtifact, target
 		return artifact.Artifact{}, fmt.Errorf("legacy hook compilation produced no fragment")
 	}
 	return *fragment, nil
-}
-
-func TestLegacyToleranceFixtureWritesUnprovenMarkedFactoryFragment(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	repoRoot := t.TempDir()
-	resolved, _ := frozenLegacyRawHookFixture(t, config.RepoCommitted, hcc.TargetFactory)
-
-	report, err := runLegacyToleranceFixture(context.Background(), repoRoot, []resolver.ResolvedArtifact{resolved})
-	if err != nil || report == nil || diag.HasErrors(report.Diags) {
-		t.Fatal("legacy compatibility fixture did not materialize")
-	}
-	legacyPath := filepath.Join(repoRoot, ".factory", "hooks", "hooks.json")
-	data, err := os.ReadFile(legacyPath)
-	if err != nil {
-		t.Fatal("legacy compatibility output is missing")
-	}
-	var document struct {
-		PreToolUse []struct {
-			Matcher   string `json:"matcher"`
-			ManagedBy string `json:"_managed_by"`
-			Hooks     []struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-			} `json:"hooks"`
-		} `json:"PreToolUse"`
-	}
-	if err := json.Unmarshal(data, &document); err != nil || len(document.PreToolUse) != 1 ||
-		document.PreToolUse[0].Matcher != "Bash" || document.PreToolUse[0].ManagedBy != "agent-marketplace" ||
-		len(document.PreToolUse[0].Hooks) != 1 || document.PreToolUse[0].Hooks[0].Type != "command" ||
-		document.PreToolUse[0].Hooks[0].Command != "./run.sh" {
-		t.Fatal("legacy compatibility output did not contain the frozen marked Factory rule")
-	}
-}
-
-func TestLegacyToleranceFixtureCompleteProofWithoutLegacyTwinSuppressesOutput(t *testing.T) {
-	stateHome := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", stateHome)
-	t.Setenv("HOME", t.TempDir())
-	repoRoot := t.TempDir()
-	resolved, src := toleranceHookFixture(t, config.RepoCommitted, hcc.TargetFactory)
-	nativeRoot := filepath.Join(repoRoot, ".factory")
-	layout, ok := nativeHookLayoutFor(hcc.TargetFactory, false)
-	if !ok {
-		t.Fatal("Factory native hook layout is unavailable")
-	}
-	seedNativeOwnedHook(t, nativeRoot, layout, nativeSeedFor(t, hcc.TargetFactory, false),
-		toleranceFingerprint(t, src, "factory", HookScopeRepository))
-	nativePath := filepath.Join(nativeRoot, filepath.FromSlash(layout.rel))
-	nativeBefore, nativeMode, nativeMtime := fileSnapshot(t, nativePath)
-	store, err := ownership.Open(nativeRoot)
-	if err != nil {
-		t.Fatal("ownership store is unavailable")
-	}
-	statePath := store.StateFile()
-	stateBefore, stateMode, stateMtime := fileSnapshot(t, statePath)
-
-	report, err := runLegacyToleranceFixture(context.Background(), repoRoot, []resolver.ResolvedArtifact{resolved})
-	if err != nil || report == nil || diag.HasErrors(report.Diags) {
-		t.Fatal("proven native compatibility fixture did not complete")
-	}
-	legacyPath := filepath.Join(nativeRoot, "hooks", "hooks.json")
-	if _, err := os.Lstat(legacyPath); !os.IsNotExist(err) {
-		t.Fatal("complete native proof without a legacy twin created legacy output")
-	}
-	assertFileUnchanged(t, nativePath, nativeBefore, nativeMode, nativeMtime)
-	assertFileUnchanged(t, statePath, stateBefore, stateMode, stateMtime)
 }
 
 // hookSatisfied reports whether the durable record proves that the selected

@@ -2,7 +2,6 @@ package gemini
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -19,7 +18,6 @@ const (
 	geminiEnvSourceToken      = "${CLAUDE_PLUGIN_ROOT}"
 	geminiExtensionPath       = "gemini-extension.json"
 	geminiCommandPathTemplate = "commands/%s.toml"
-	geminiSkillPathTemplate   = ".gemini/skills/%s/SKILL.md"
 )
 
 type compiler struct{}
@@ -83,49 +81,11 @@ func translateRule(rule *ir.Rule) ([]artifact.Artifact, []diag.Diagnostic, error
 }
 
 func translateSkill(skill *ir.Skill) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	fm := &compile.Frontmatter{}
-	fm.Set("name", skill.Name())
-	fm.Set("description", skill.Description)
-	if skill.Triggers != nil {
-		fm.Set("triggers", skill.Triggers)
-	}
-	if skill.ArgumentHint != "" {
-		fm.Set("argument-hint", skill.ArgumentHint)
-	}
-	if skill.Model != "" {
-		fm.Set("model", skill.Model)
-	}
-	allowedTools, toolDiags := compile.PreApprovalSkillTools(skill, mapping.TargetGemini)
-	if allowedTools != nil {
-		fm.Set("allowed-tools", allowedTools)
-	}
-	permissions := compile.SkillPermissionsValueWithExtra(skill.Permissions.Allow, skill.Permissions.Ask, skill.Permissions.Deny, skill.Permissions.Extra, skill.PermissionsSet)
-	if permissions != nil {
-		fm.Set("permissions", permissions)
-	}
-	if skill.Subagent != "" {
-		fm.Set("subagent", skill.Subagent)
-	}
-	if skill.Agent != "" {
-		fm.Set("agent", skill.Agent)
-	}
-	extraKeys, extraDiags := compile.ExtraKeys(skill.Extra, compile.PresentFields(map[string]bool{"name": true, "description": true, "triggers": skill.Triggers != nil, "argument-hint": skill.ArgumentHint != "", "model": skill.Model != "", "allowed-tools": skill.AllowedTools != nil, "permissions": permissions != nil, "subagent": skill.Subagent != "", "agent": skill.Agent != ""}), mapping.TargetGemini, skill.Name(), diag.SourceRef(skill.Source))
-	extraDiags = append(append(toolDiags, compile.SupportFileDiagnostics(skill, mapping.TargetGemini)...), extraDiags...)
-	for _, k := range extraKeys {
-		fm.Set(k, skill.Extra[k])
-	}
-
-	frontmatter, err := fm.Render()
-	if err != nil {
-		return nil, nil, err
-	}
-	content := frontmatter + skill.Body
-
-	art := artifact.Artifact{
-		Path:  fmt.Sprintf(geminiSkillPathTemplate, skill.Name()),
-		Bytes: []byte(content),
-	}
-	return []artifact.Artifact{art}, extraDiags, nil
+	return compile.RenderSkillArtifact(skill, compile.SkillRenderConfig{
+		Target:           mapping.TargetGemini,
+		PathPrefix:       ".gemini/skills/",
+		PreApprovalTools: true,
+	})
 }
 
 func translateCommand(command *ir.Command) ([]artifact.Artifact, []diag.Diagnostic, error) {
@@ -176,19 +136,10 @@ func translateMCPServer(server *ir.McpServer, opts compile.Options) ([]artifact.
 	diags = append(compile.McpCredentialDiagnostics(server, compile.TargetGemini, compile.WithMcpOptions(opts)), diags...)
 	body := map[string]any{"mcpServers": map[string]any{server.Name(): entry}}
 
-	bytes, err := json.MarshalIndent(body, "", "  ")
+	art, err := compile.JSONFragmentArtifact(geminiExtensionPath, geminiExtensionPath, body, opts, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("gemini: marshal mcp server %q: %w", server.Name(), err)
 	}
-
-	art := artifact.Artifact{
-		Path:        geminiExtensionPath,
-		Bytes:       bytes,
-		Fragment:    true,
-		FragmentKey: geminiExtensionPath,
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
 	return []artifact.Artifact{art}, diags, nil
 }
 

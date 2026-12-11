@@ -139,21 +139,6 @@ type config struct {
 	run      func(ctx context.Context, path string) ([]byte, error)
 }
 
-// WithTimeout overrides the probe timeout.
-func WithTimeout(d time.Duration) Option {
-	return func(c *config) { c.timeout = d }
-}
-
-// WithLookPath overrides PATH resolution.
-func WithLookPath(fn func(string) (string, error)) Option {
-	return func(c *config) { c.lookPath = fn }
-}
-
-// WithRunner overrides how the version command is executed.
-func WithRunner(fn func(ctx context.Context, path string) ([]byte, error)) Option {
-	return func(c *config) { c.run = fn }
-}
-
 // versionPattern matches the first dotted version token in a banner such as
 // `devin 3000.3.27 (0becb483)` (docs/devin-cli-harness-spec-3000.3.md,
 // "Installed binary"). It requires at least major.minor so a build hash or a

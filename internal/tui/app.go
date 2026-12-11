@@ -36,10 +36,6 @@ func WithDependencyLifecycle(lifecycle DependencyLifecycle) Option {
 	return func(model *Model) { model.dependencyLifecycle = lifecycle }
 }
 
-func WithOperationGate(gate *session.OperationGate) Option {
-	return func(model *Model) { model.operationGate = gate }
-}
-
 // WithWorkspace supplies the already validated roots shared by every TUI
 // pipeline and dependency operation.
 func WithWorkspace(workspace pipeline.Workspace) Option {

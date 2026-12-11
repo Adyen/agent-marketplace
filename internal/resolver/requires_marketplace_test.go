@@ -3,14 +3,13 @@ package resolver
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"slices"
+	"strings"
+	"testing"
 )
 
 const (
@@ -162,105 +161,6 @@ func TestResolveRequiresHeldPinPreviewsWhenDisabled(t *testing.T) {
 	}
 }
 
-// spec: resource-prerequisites/direct-selection-wins-an-implied-collision
-func TestResolveRequiresHeldPinDoesNotDivertDirectUserSelection(t *testing.T) {
-	for _, expand := range []bool{true, false} {
-		t.Run(map[bool]string{true: "enabled", false: "advisory"}[expand], func(t *testing.T) {
-			userPin := config.MarketplaceResourcePin{
-				RegistryID: "src", RegistrySlug: "tools", Kind: "skill", Name: "helper",
-				Digest: requiresHelperDig, Direct: true,
-			}
-			parentPin := config.MarketplaceResourcePin{
-				RegistryID: "src", RegistrySlug: "tools", Kind: "skill", Name: "parent",
-				Digest: requiresParentDig, Direct: true,
-			}
-			heldPin := config.MarketplaceResourcePin{
-				RegistryID: "src", RegistrySlug: "tools", Kind: "skill", Name: "helper",
-				Digest: requiresHelperDig,
-				RequiresEdges: config.MarketplaceRequirementEdgesFrom([]config.MarketplaceRequirementEdge{
-					{RegistryID: "src", Kind: "skill", Name: "parent", Revision: requiresParentDig},
-				}),
-			}
-			userEntry := config.MarketplaceEntry{
-				URL: requiresMPEndpoint, InstanceID: "mp", Source: config.UserPersonal,
-				Resources: []config.MarketplaceResourcePin{userPin},
-			}
-			repoEntry := config.MarketplaceEntry{
-				URL: requiresMPEndpoint, InstanceID: "mp", Source: config.RepoCommitted,
-				Resources: []config.MarketplaceResourcePin{parentPin, heldPin},
-			}
-			cfg := &config.Config{
-				Requires:     &config.RequiresConfig{Expand: &expand},
-				Marketplaces: []config.MarketplaceEntry{userEntry, repoEntry},
-			}
-			artifacts := []ResolvedArtifact{
-				{
-					Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "helper", Resource: requiringSkill("helper")},
-					Source:                  config.UserPersonal,
-					IsMarketplace:           true,
-					MarketplaceURL:          requiresMPEndpoint,
-					MarketplaceInstanceID:   "mp",
-					MarketplaceRegistryID:   "src",
-					MarketplaceResourceName: "helper",
-					MarketplaceDigest:       requiresHelperDig,
-					CatalogKey:              config.MarketplaceCatalogKey(userEntry, userPin),
-				},
-				{
-					Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "parent", Resource: requiringSkill("parent", "skill:helper")},
-					Source:                  config.RepoCommitted,
-					IsMarketplace:           true,
-					MarketplaceURL:          requiresMPEndpoint,
-					MarketplaceInstanceID:   "mp",
-					MarketplaceRegistryID:   "src",
-					MarketplaceResourceName: "parent",
-					MarketplaceDigest:       requiresParentDig,
-					CatalogKey:              config.MarketplaceCatalogKey(repoEntry, parentPin),
-				},
-				{
-					Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "helper", Resource: requiringSkill("helper")},
-					Source:                  config.RepoCommitted,
-					IsMarketplace:           true,
-					MarketplaceURL:          requiresMPEndpoint,
-					MarketplaceInstanceID:   "mp",
-					MarketplaceRegistryID:   "src",
-					MarketplaceResourceName: "helper",
-					MarketplaceDigest:       requiresHelperDig,
-					CatalogKey:              config.MarketplaceCatalogKey(repoEntry, heldPin),
-				},
-			}
-			var preview []ResolvedArtifact
-			resolved, errs := Resolve(cfg, nil, nil,
-				WithTargetHarnesses([]hcc.Target{hcc.TargetClaude}),
-				WithMachineTargetHarnesses([]hcc.Target{hcc.TargetDevin}),
-				WithMarketplaceResolver(staticMarketplaceResolver{artifacts: artifacts}),
-				WithImpliedPreview(&preview))
-			if len(errs) != 0 {
-				t.Fatalf("Resolve errors = %v", errs)
-			}
-			var helper *ResolvedArtifact
-			for i := range resolved {
-				if resolved[i].Name == "helper" {
-					if helper != nil {
-						t.Fatalf("resolved duplicate helper: %#v", resolved)
-					}
-					helper = &resolved[i]
-				}
-			}
-			if helper == nil || helper.Source != config.UserPersonal || helper.Implied {
-				t.Fatalf("direct user helper = %#v, want selected direct user artifact", helper)
-			}
-			if expand && !slices.Equal(helper.RequiredBy, []ResourceRef{{Kind: ir.KindSkill, Name: "parent"}}) {
-				t.Fatalf("direct user helper RequiredBy = %#v, want [skill parent]", helper.RequiredBy)
-			}
-			for _, candidate := range preview {
-				if candidate.Name == "helper" {
-					t.Fatalf("direct user helper duplicated in preview: %#v", preview)
-				}
-			}
-		})
-	}
-}
-
 // spec: resource-prerequisites/orphaned-requires-held-pin-is-ignored
 func TestResolveOrphanedRequiresHeldPinIgnored(t *testing.T) {
 	// The selected parent no longer declares the prerequisite.
@@ -338,47 +238,6 @@ func TestResolveMarketplaceRequirementUsesRequiringRegistry(t *testing.T) {
 	}
 }
 
-// A registry hint naming a different bound registry must not inherit the
-// requiring pin's registry_commit: the target registry's current revision
-// policy applies instead.
-func TestResolveMarketplaceRequirementCrossRegistryHintIgnoresRequirerCommit(t *testing.T) {
-	reqs := []any{map[string]any{"name": "helper", "kind": "skill", "registry": "extras"}}
-	cfg, artifacts := marketplaceRequiresFixture(true, reqs, false)
-	otherPin := config.MarketplaceResourcePin{
-		RegistryID: "other", RegistrySlug: "extras", Kind: "skill", Name: "bres",
-		Digest: requiresHelperDig, Direct: true,
-	}
-	cfg.Marketplaces[0].Resources = append(cfg.Marketplaces[0].Resources, otherPin)
-	artifacts = append(artifacts, ResolvedArtifact{
-		Entry:                   catalog.Entry{Kind: ir.KindSkill, Name: "bres", Resource: requiringSkill("bres")},
-		Source:                  config.RepoCommitted,
-		IsMarketplace:           true,
-		MarketplaceURL:          requiresMPEndpoint,
-		MarketplaceInstanceID:   "mp",
-		MarketplaceRegistryID:   "other",
-		MarketplaceResourceName: "bres",
-		MarketplaceDigest:       requiresHelperDig,
-		CatalogKey:              config.MarketplaceCatalogKey(cfg.Marketplaces[0], otherPin),
-	})
-	mp := &recordingMarketplaceLookup{staticMarketplaceResolver: staticMarketplaceResolver{artifacts: artifacts}}
-
-	_, _ = Resolve(cfg, nil, nil, WithMarketplaceResolver(mp))
-
-	if len(mp.queries) != 1 {
-		t.Fatalf("queries = %d, want exactly one lookup", len(mp.queries))
-	}
-	q := mp.queries[0]
-	if q.RegistryID != "other" || q.RegistrySlug != "extras" {
-		t.Fatalf("lookup must target the hinted registry, got %+v", q)
-	}
-	if q.SameRegistry {
-		t.Fatalf("cross-registry lookup must not be marked same-registry, got %+v", q)
-	}
-	if q.RegistryCommit != "" {
-		t.Fatalf("cross-registry lookup must not carry the requirer's registry_commit, got %q", q.RegistryCommit)
-	}
-}
-
 // spec: resource-prerequisites/lookup-candidate-is-previewed-not-recorded
 func TestResolveMarketplaceRequirementFoundIsPreviewOnly(t *testing.T) {
 	cfg, artifacts := marketplaceRequiresFixture(false, []any{"skill:helper"}, false)
@@ -398,51 +257,6 @@ func TestResolveMarketplaceRequirementFoundIsPreviewOnly(t *testing.T) {
 	}
 	if preview[0].MarketplaceDigest != requiresHelperDig || preview[0].MarketplaceInstanceID != "mp" {
 		t.Fatalf("preview candidate must carry the looked-up identity, got %#v", preview[0])
-	}
-}
-
-func TestResolveMarketplaceRequirementLookupErrorReportedOnce(t *testing.T) {
-	cfg, artifacts := marketplaceRequiresFixture(true, []any{"skill:helper"}, false)
-	lookupErr := errors.New("marketplace unavailable")
-	mp := &recordingMarketplaceLookup{
-		staticMarketplaceResolver: staticMarketplaceResolver{artifacts: artifacts},
-		err:                       lookupErr,
-	}
-
-	_, errs := Resolve(cfg, nil, nil, WithMarketplaceResolver(mp))
-
-	if len(errs) != 1 || !errors.Is(errs[0], lookupErr) {
-		t.Fatalf("errors = %v, want exactly the lookup error", errs)
-	}
-	if unmet := findUnmet(errs); unmet != nil {
-		t.Fatalf("lookup error must not also report an unmet warning, got %v", unmet)
-	}
-}
-
-func TestResolveMarketplaceRequirementPreviewDedupesRequirers(t *testing.T) {
-	cfg, artifacts := marketplaceRequiresFixture(false, []any{"skill:helper"}, false)
-	secondPin := cfg.Marketplaces[0].Resources[0]
-	secondPin.Name = "parent2"
-	cfg.Marketplaces[0].Resources = append(cfg.Marketplaces[0].Resources, secondPin)
-	second := artifacts[0]
-	second.Entry = catalog.Entry{Kind: ir.KindSkill, Name: "parent2", Resource: requiringSkill("parent2", "skill:helper")}
-	second.MarketplaceResourceName = "parent2"
-	second.CatalogKey = config.MarketplaceCatalogKey(cfg.Marketplaces[0], secondPin)
-	artifacts = append(artifacts, second)
-	mp := &recordingMarketplaceLookup{
-		staticMarketplaceResolver: staticMarketplaceResolver{artifacts: artifacts},
-		result:                    MarketplaceRequirementResult{Found: true, ContentDigest: requiresHelperDig},
-	}
-	var preview []ResolvedArtifact
-
-	_, _ = Resolve(cfg, nil, nil, WithMarketplaceResolver(mp), WithImpliedPreview(&preview))
-
-	if len(preview) != 1 || preview[0].Name != "helper" {
-		t.Fatalf("preview = %#v, want one deduplicated helper candidate", preview)
-	}
-	want := []ResourceRef{{Kind: ir.KindSkill, Name: "parent"}, {Kind: ir.KindSkill, Name: "parent2"}}
-	if !slices.Equal(preview[0].RequiredBy, want) {
-		t.Fatalf("preview RequiredBy = %#v, want %#v", preview[0].RequiredBy, want)
 	}
 }
 

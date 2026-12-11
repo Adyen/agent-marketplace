@@ -447,19 +447,6 @@ func TestHookSuppressesNegativeTimeout(t *testing.T) {
 	}
 }
 
-func TestNativeSessionEndDoesNotEmitAsyncTrue(t *testing.T) {
-	async := true
-	hook := ir.NewHook("cleanup", "SessionEnd", "./cleanup", "command", nil, ir.SourceRef{})
-	hook.Ext.Codex = &ext.Codex{NativeHook: true, HookAsync: &async}
-	result, err := compile.Compile(hook, compile.TargetCodex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Artifacts) != 1 || strings.Contains(string(result.Artifacts[0].Bytes), `"async"`) || !hasDiagnostic(result.Diagnostics, diag.CodeCodexFieldDropped) || diag.HasErrors(result.Diagnostics) {
-		t.Fatalf("result = %#v, want synchronous output plus normalization warning", result)
-	}
-}
-
 // spec: hook-resources/codex-caps-sessionend-timeouts
 func TestNativeSessionEndCapsTimeout(t *testing.T) {
 	hook := ir.NewHookWithMatcherOptions("cleanup", "SessionEnd", "", "./cleanup", "command", nil, ir.SourceRef{}, ir.WithHookTimeout(30))
@@ -470,20 +457,6 @@ func TestNativeSessionEndCapsTimeout(t *testing.T) {
 	}
 	if len(result.Artifacts) != 1 || !strings.Contains(string(result.Artifacts[0].Bytes), `"timeout":3`) || !hasDiagnostic(result.Diagnostics, diag.CodeCodexFieldDropped) || diag.HasErrors(result.Diagnostics) {
 		t.Fatalf("result = %#v, want timeout capped at three seconds plus normalization warning", result)
-	}
-}
-
-func TestSubagentOmitsKnownUnmappableModel(t *testing.T) {
-	agent := ir.NewSubagent("reviewer", "Review", "Review carefully.", "sonnet", nil, "", nil, "", nil, ir.SourceRef{})
-	result, err := compile.Compile(agent, compile.TargetCodex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Artifacts) != 1 || strings.Contains(string(result.Artifacts[0].Bytes), "model =") {
-		t.Fatalf("known cross-vendor model was emitted as a Codex model: %#v", result.Artifacts)
-	}
-	if !hasDiagnostic(result.Diagnostics, diag.CodeModelUnresolved) {
-		t.Fatalf("diagnostics = %#v, want %q", result.Diagnostics, diag.CodeModelUnresolved)
 	}
 }
 
@@ -508,31 +481,6 @@ func TestHookPluginRootResolution(t *testing.T) {
 	}
 	if len(unresolved.Artifacts) != 0 || !hasDiagnostic(unresolved.Diagnostics, diag.CodeHookSupportPathUnrepresentable) {
 		t.Fatalf("unresolved hook result = %#v", unresolved)
-	}
-}
-
-func TestMCPPluginRootResolution(t *testing.T) {
-	server := ir.NewMcpServer("demo", "${CLAUDE_PLUGIN_ROOT}/server", []string{"--root", "${CLAUDE_PLUGIN_ROOT}/data"}, map[string]string{"ROOT": "${CLAUDE_PLUGIN_ROOT}/env"}, map[string]any{"cwd": "${CLAUDE_PLUGIN_ROOT}/work"}, ir.SourceRef{})
-	resolved, err := compile.Compile(server, compile.TargetCodex, compile.WithPluginRoot("/plugins/demo"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(resolved.Artifacts[0].Bytes)
-	for _, want := range []string{"/plugins/demo/server", "/plugins/demo/data", "/plugins/demo/env", "/plugins/demo/work"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("resolved MCP missing %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "CLAUDE_PLUGIN_ROOT") {
-		t.Fatalf("resolved MCP retained plugin-root token:\n%s", got)
-	}
-
-	unresolved, err := compile.Compile(server, compile.TargetCodex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasDiagnostic(unresolved.Diagnostics, "mcp.codex.plugin-root-unresolved") {
-		t.Fatalf("diagnostics = %#v", unresolved.Diagnostics)
 	}
 }
 

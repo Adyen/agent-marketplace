@@ -73,19 +73,6 @@ type ownedJSONAggregateWork struct {
 	seen       map[string]int
 }
 
-func (w *ownedJSONAggregateWork) entriesFor(rel string) []ownedJSONEntry {
-	if w == nil {
-		return nil
-	}
-	var out []ownedJSONEntry
-	for _, entry := range w.entries {
-		if entry.rel == rel {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
 func (w *ownedJSONAggregateWork) add(entry ownedJSONEntry) {
 	if w.seen == nil {
 		w.seen = make(map[string]int)

@@ -167,36 +167,6 @@ func PipelineOptionsForWorkspace(ws pipeline.Workspace) pipeline.ResolveOptions 
 	}
 }
 
-// PromoteReportErrors turns a materialization report's ERROR diagnostics into
-// error values, through the same promotion `sync` uses, and collapses repeats
-// the same way.
-//
-// Two bugs used to live in the four lines this replaces (bead
-// agent-marketplace-oc2r, adversarial review):
-//
-//   - It flattened the diagnostic with fmt.Errorf("%s: %s", d.Code, d.Message),
-//     which is exactly the anonymous, resource-less, hint-less line the bead
-//     removed from `sync`. `update` still showed three byte-identical lines for
-//     three different failing skills, and deduplicated nothing.
-//   - It selected diagnostics with `d.Severity >= diag.SeverityError`.
-//     diag.Severity is an iota with SeverityError = 0, so that predicate is
-//     `>= 0`: every warning and every info was promoted to an error and failed
-//     the update. A `rule.devin.unsupported` warning — which AGENTS.md says
-//     must never fail a run — failed the TUI's update.
-func PromoteReportErrors(report *materialize.Report) []error {
-	if report == nil {
-		return nil
-	}
-	var errs []error
-	for _, d := range report.Diags {
-		if !d.IsError() {
-			continue
-		}
-		errs = append(errs, pipeline.PromoteDiagnostic(d))
-	}
-	return pipeline.DedupIssues(errs)
-}
-
 // MarketplaceDiscoveryInstallable reports whether a discovery row can be
 // installed.
 func MarketplaceDiscoveryInstallable(r Row) bool {

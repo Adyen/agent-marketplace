@@ -578,14 +578,6 @@ func (r *Resolver) RefreshArchiveEvidence(ctx context.Context, entry config.Mark
 	return resolved.MarketplaceArchiveDigest, nil
 }
 
-// resolvePinWithArtifact returns the same resolved artifact as resolvePin and
-// also retains the CanonicalArtifact decoded and verified during resolution.
-// Callers that need metadata for a prepared install must use this value rather
-// than rereading the cache, since the cache is intentionally disposable.
-func (r *Resolver) resolvePinWithArtifact(ctx context.Context, client *Client, cache *Cache, entry config.MarketplaceEntry, pin config.MarketplaceResourcePin, targetSet []hcc.Target, mode resolver.MarketplaceResolveMode) (resolver.ResolvedArtifact, hccartifact.CanonicalArtifact, error) {
-	return r.resolvePinWithArtifactPolicy(ctx, client, cache, entry, pin, targetSet, mode, nil, r.AllowedRegistries)
-}
-
 func (r *Resolver) resolvePinWithArtifactPolicy(ctx context.Context, client *Client, cache *Cache, entry config.MarketplaceEntry, pin config.MarketplaceResourcePin, targetSet []hcc.Target, mode resolver.MarketplaceResolveMode, policy resolver.MarketplaceRevocationPolicy, allowedRegistries []string) (resolver.ResolvedArtifact, hccartifact.CanonicalArtifact, error) {
 	if err := ctx.Err(); err != nil {
 		return resolver.ResolvedArtifact{}, hccartifact.CanonicalArtifact{}, err

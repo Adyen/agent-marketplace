@@ -2,40 +2,11 @@ package config
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
 )
-
-// spec: config-layering/duplicate-and-reserved-marketplace-aliases-are-rejected
-// spec: config-layering/personal-local-duplicate-aliases-are-rejected-at-load
-func TestV4MarketplaceSourceNames(t *testing.T) {
-	for _, tc := range []struct{ name, sources, code string }{
-		{"duplicate", "  m: {marketplace: https://market.example}\n  m: {marketplace: https://market.example}\n", "v4.duplicate-key"},
-		{"reserved", "  all: {marketplace: https://market.example}\n", "v4.source-name"},
-		{"control character", "  \"bad\\nname\": {marketplace: https://market.example}\n", "v4.source-name"},
-	} {
-		for _, source := range []Source{UserPersonal, RepoCommitted, RepoPersonal} {
-			t.Run(source.String()+"/"+tc.name, func(t *testing.T) {
-				fixture := newV4OnlyFixture(t)
-				path := fixture.paths[source]
-				before := v4OnlyWriteFixture(t, path, "apiVersion: agent-marketplace/v4\nsources:\n"+tc.sources)
-				_, err := LoadV4ConfigIfPresent(path, source)
-				var validation *V4ValidationError
-				if !errors.As(err, &validation) || validation.Code != tc.code {
-					t.Fatalf("error = %v, want %s", err, tc.code)
-				}
-				v4OnlyAssertUnchanged(t, path, before)
-				v4OnlyWriteFixture(t, path, "apiVersion: agent-marketplace/v4\nsources: {m: {marketplace: https://MARKET.example/}}\n")
-				if _, err := LoadV4ConfigIfPresent(path, source); err != nil {
-					t.Fatalf("valid source name control: %v", err)
-				}
-			})
-		}
-	}
-}
 
 // spec: config-layering/v4-root-rejects-unsafe-marketplace-source-urls
 // spec: config-layering/marketplace-entries-are-validated

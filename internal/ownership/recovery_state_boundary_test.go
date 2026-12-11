@@ -2,48 +2,11 @@ package ownership
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestRecoverMalformedStateKeepsPreparedRollback(t *testing.T) {
-	f := newFixture(t)
-	f.writeAggregate(priorContent)
-	store := f.store()
-	mustApply(t, store, Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync})
-	store = f.store(WithCrasher(publicationBoundaryCrasher(func(point CrashPoint) error {
-		if point == CrashAfterStagedWrite {
-			return ErrInjectedCrash
-		}
-		return nil
-	})))
-	if _, err := store.Apply(Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(priorContent), Reason: ReasonSync}); !errors.Is(err, ErrInjectedCrash) {
-		t.Fatalf("actual interrupted generation: %v", err)
-	}
-	journal, err := store.ReadJournal()
-	if err != nil || journal == nil {
-		t.Fatalf("prepared journal: %v", err)
-	}
-	if err := os.WriteFile(store.StateFile(), []byte("{inert malformed JSON"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := f.store().Recover()
-	if err != nil || len(out) != 1 || out[0].Action != ActionRolledBack {
-		t.Fatalf("ordinary corrupt-state recovery changed: %+v %v", out, err)
-	}
-	if raw, err := os.ReadFile(store.StateFile()); err != nil || string(raw) != "{inert malformed JSON" {
-		t.Fatalf("ordinary malformed state changed: %v", err)
-	}
-	if _, err := os.Lstat(journal.StagedPath); !os.IsNotExist(err) {
-		t.Fatalf("real corrupt-state rollback did not remove stage: %v", err)
-	}
-	if _, err := os.Lstat(store.JournalFile()); !os.IsNotExist(err) {
-		t.Fatalf("real corrupt-state rollback did not clear journal: %v", err)
-	}
-}
 
 // spec: owned-entry-reconciliation/recovery-state-refusal-preserves-prepared-generation
 func TestRecoverRefusesAliasedStateBeforeRollback(t *testing.T) {

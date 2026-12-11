@@ -13,11 +13,6 @@ func Lease(ctx context.Context, s store.MetadataStore, kind, workerID string, le
 	return s.LeaseJob(ctx, kind, workerID, leaseDuration)
 }
 
-// ExtendLease extends an existing lease for jobID held by workerID by d.
-func ExtendLease(ctx context.Context, s store.MetadataStore, id store.JobID, workerID string, d time.Duration) error {
-	return s.ExtendLease(ctx, id, workerID, d)
-}
-
 // Release returns a leased job to the pending queue.
 func Release(ctx context.Context, s store.MetadataStore, id store.JobID, workerID string) error {
 	return s.ReleaseJob(ctx, id, workerID)

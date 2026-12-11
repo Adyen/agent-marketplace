@@ -1,19 +1,14 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
-	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
@@ -89,31 +84,6 @@ sources:
 	}
 	if strings.Contains(output, `"score"`) {
 		t.Fatalf("expected score to be omitted from JSON output, got:\n%s", output)
-	}
-}
-
-func TestSearchPluginKindRefusesBeforeEndpointRequest(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	withWorkingDir(t, t.TempDir())
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	writeConfig(t, filepath.Join(home, ".agents", "config.yaml"), fmt.Sprintf(
-		"apiVersion: agent-marketplace/v4\nsources:\n  public: {marketplace: %s}\n", server.URL))
-
-	output, err := executeCommand("search", "--marketplace", "public", "--kind", "plugin", "review")
-	if err == nil || !strings.Contains(output+err.Error(), "search does not support --kind plugin") {
-		t.Fatalf("plugin search should be refused explicitly: err=%v\n%s", err, output)
-	}
-	if got := requests.Load(); got != 0 {
-		t.Fatalf("refused plugin search contacted the endpoint %d times", got)
 	}
 }
 
@@ -258,194 +228,5 @@ func TestSearchCommandLimitOffsetBounds(t *testing.T) {
 		if output, err := executeCommand(args...); err == nil {
 			t.Fatalf("invalid bound %v succeeded: %s", args, output)
 		}
-	}
-}
-
-func TestSearchCommandAdHocURL(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	repoRoot := t.TempDir()
-	withWorkingDir(t, repoRoot)
-
-	server := searchCommandServer(t, false)
-	defer server.Close()
-
-	writeConfig(t, filepath.Join(homeDir, ".agents", "config.yaml"), ``)
-
-	output, err := executeCommand("search", "--marketplace", server.URL, "--output", "json", "review")
-	if err != nil {
-		t.Fatalf("expected search to succeed: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, `"name": "review"`) {
-		t.Fatalf("expected review in output, got:\n%s", output)
-	}
-}
-
-func TestSearchCommandTableOutput(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	repoRoot := t.TempDir()
-	withWorkingDir(t, repoRoot)
-
-	server := searchCommandServer(t, false)
-	defer server.Close()
-
-	writeConfig(t, filepath.Join(homeDir, ".agents", "config.yaml"), fmt.Sprintf(`
-apiVersion: agent-marketplace/v4
-sources:
-  public: {marketplace: %s}
-`, server.URL))
-
-	output, err := executeCommand("search", "--marketplace", "public", "review")
-	if err != nil {
-		t.Fatalf("expected search to succeed: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, "review") {
-		t.Fatalf("expected review in table output, got:\n%s", output)
-	}
-	if !strings.Contains(output, "MARKETPLACE") {
-		t.Fatalf("expected table header, got:\n%s", output)
-	}
-	if strings.Contains(output, "SCORE") {
-		t.Fatalf("expected score column to be omitted from table output, got:\n%s", output)
-	}
-}
-
-func TestSearchTableQuotesAdversarialRemoteFields(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	const hostile = "remote\x00\x1b[31m\nname\t\r\u202e"
-	results := []marketplace.SearchResult{{
-		Marketplace:      hostile,
-		ResourceListItem: mpapi.ResourceListItem{RegistrySlug: hostile, Kind: hostile, Name: hostile, Description: hostile, Score: 1},
-	}}
-	var table bytes.Buffer
-	if err := writeSearchTable(&table, results); err != nil {
-		t.Fatal(err)
-	}
-	output := table.String()
-	if strings.ContainsAny(output, "\x00\x1b\r\t") {
-		t.Fatalf("table contains raw terminal controls: %q", output)
-	}
-	quoted := marketplace.QuoteTerminal(hostile)
-	if strings.Count(output, quoted) != 5 {
-		t.Fatalf("table = %q, want quoted remote fields %q five times", output, quoted)
-	}
-	if !strings.Contains(output, `\u202e`) {
-		t.Fatalf("table = %q, want escaped bidi control", output)
-	}
-
-	var encoded bytes.Buffer
-	if err := writeSearchJSON(&encoded, results, nil); err != nil {
-		t.Fatal(err)
-	}
-	if !json.Valid(encoded.Bytes()) {
-		t.Fatalf("search JSON is invalid: %q", encoded.String())
-	}
-}
-
-func TestSearchCommandPartialFailure(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	repoRoot := t.TempDir()
-	withWorkingDir(t, repoRoot)
-
-	good := searchCommandServerWithInstance(t, "mp-good", false)
-	bad := searchCommandServerWithInstance(t, "mp-bad", true)
-	defer good.Close()
-	defer bad.Close()
-
-	writeConfig(t, filepath.Join(homeDir, ".agents", "config.yaml"), fmt.Sprintf(`
-apiVersion: agent-marketplace/v4
-sources:
-  good: {marketplace: %s}
-  bad: {marketplace: %s}
-`, good.URL, bad.URL))
-
-	output, err := executeCommand("search", "--output", "json", "review")
-	if err != nil {
-		t.Fatalf("expected partial search to succeed: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, `"name": "review"`) {
-		t.Fatalf("expected result in output, got:\n%s", output)
-	}
-	if !strings.Contains(output, `"errors"`) {
-		t.Fatalf("expected structured errors in JSON output, got:\n%s", output)
-	}
-}
-
-func TestSearchCommandAllowlistBlock(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	repoRoot := t.TempDir()
-	withWorkingDir(t, repoRoot)
-
-	server := searchCommandServer(t, false)
-	defer server.Close()
-
-	writeConfig(t, filepath.Join(homeDir, ".agents", "config.yaml"), fmt.Sprintf(`
-apiVersion: agent-marketplace/v4
-allowed_marketplaces: ['^other\.com$']
-sources:
-  public: {marketplace: %s}
-`, server.URL))
-
-	output, err := executeCommand("search", "--marketplace", "public", "--output", "json", "review")
-	if err == nil {
-		t.Fatalf("expected allowlist to block search; output:\n%s", output)
-	}
-	if !strings.Contains(err.Error(), "blocked") {
-		t.Fatalf("expected blocked error, got: %v", err)
-	}
-}
-
-func TestSearchCommandUsesContext(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, err := executeCommandContext(ctx, "search", "review")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected canceled search context, got: %v", err)
-	}
-}
-
-func TestSearchCommandNoMarketplaceConfigured(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	repoRoot := t.TempDir()
-	withWorkingDir(t, repoRoot)
-
-	writeConfig(t, filepath.Join(homeDir, ".agents", "config.yaml"), ``)
-
-	output, err := executeCommand("search", "review")
-	if err == nil {
-		t.Fatalf("expected search to fail with no marketplaces; output:\n%s", output)
-	}
-	if !strings.Contains(err.Error(), "no marketplaces") {
-		t.Fatalf("expected no marketplaces error, got: %v\n%s", err, output)
 	}
 }

@@ -190,3 +190,33 @@ func TestV4ExclusionKindNameReachesMarketplace(t *testing.T) {
 		})
 	}
 }
+
+func v4MarketplaceExclusionKindFixture(tb testing.TB, count int) *V4Config {
+	tb.Helper()
+	var data strings.Builder
+	data.WriteString("apiVersion: agent-marketplace/v4\nsources:\n  g: {git: https://example.test/tools.git, ref: main}\n  m: {marketplace: https://market.example}\nresources:\n  g: {include: [command/kept]}\n  m:\n    exclude:\n")
+	for i := range count {
+		fmt.Fprintf(&data, "      - tools/skill/item-%04d\n", i)
+	}
+	if int64(data.Len()) > MaxEffectiveConfigSize {
+		tb.Fatal("fixture exceeds the existing file limit")
+	}
+	cfg, err := ParseV4([]byte(data.String()))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return cfg
+}
+
+func checkV4MarketplaceExclusionKindResult(tb testing.TB, out *Config, count int) {
+	tb.Helper()
+	if out == nil || len(out.MarketplaceExclusions) != count || len(out.Marketplaces) != 0 ||
+		len(out.Registries) != 1 || !reflect.DeepEqual(out.Registries[0].Commands.Include, []string{"kept"}) {
+		tb.Fatal("exclusions, exclusion-only acquisition, or the healthy Git control changed")
+	}
+	for i, exclusion := range out.MarketplaceExclusions {
+		if exclusion.Locator != fmt.Sprintf("tools/skill/item-%04d", i) || exclusion.URL != "https://market.example" {
+			tb.Fatal("Marketplace locator, endpoint, or first-exclusion order changed")
+		}
+	}
+}

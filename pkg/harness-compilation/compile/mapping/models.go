@@ -203,45 +203,6 @@ var modelTable = []modelEntry{
 	}},
 }
 
-// Model returns the target-specific model ID for a given Claude model value.
-// If the model is found in the curated table, the mapped value is returned
-// with ok=true. If the model maps to modelInherit for the target, the original
-// claudeValue is returned (the caller should emit a W_MODEL_PASSTHROUGH diagnostic).
-// If the model maps to modelUnmappable, ("", false) is returned: the target has
-// no stable identifier for it, so the caller must omit the model and emit an
-// unmappable-model warning instead of writing the source value.
-// If the model is not found at all, ok=false means the value should be
-// passed through unchanged and the caller should emit a W_MODEL_PASSTHROUGH
-// diagnostic.
-func Model(claudeValue string, target Target) (mapped string, ok bool) {
-	return ModelWithOverride(claudeValue, target, nil)
-}
-
-// ModelWithOverride applies an invocation-specific source-to-target mapping
-// before consulting the curated table. Overrides are intentionally keyed by
-// the canonical source value so the same option works for every target.
-func ModelWithOverride(claudeValue string, target Target, overrides map[string]string) (mapped string, ok bool) {
-	if override, exists := overrides[claudeValue]; exists {
-		return override, true
-	}
-	for _, entry := range modelTable {
-		if entry.Claude == claudeValue {
-			m, found := entry.Targets[target]
-			if !found {
-				return claudeValue, false
-			}
-			if m == modelUnmappable {
-				return "", false
-			}
-			if m == modelInherit {
-				return claudeValue, false
-			}
-			return m, true
-		}
-	}
-	return claudeValue, false
-}
-
 // ReverseModel maps a target-specific model ID back to its canonical Claude
 // value. If multiple Claude values map to the same target ID, the first entry
 // in the curated table wins, which prefers family aliases over fully expanded

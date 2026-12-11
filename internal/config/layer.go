@@ -19,21 +19,6 @@ const (
 	localLayer
 )
 
-func (k layerKind) name() string {
-	switch k {
-	case organizationLayer:
-		return "organization"
-	case userLayer:
-		return "user personal"
-	case repoLayer:
-		return "repository committed"
-	case localLayer:
-		return "repository personal"
-	default:
-		return "unknown"
-	}
-}
-
 func layerDirectoryBase(configPath string, kind layerKind) string {
 	if kind == userLayer {
 		return filepath.Dir(configPath)

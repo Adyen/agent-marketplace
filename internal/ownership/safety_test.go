@@ -706,3 +706,43 @@ func TestOrphanRemovalRequiresConfirmationAndTakesAFreshBackup(t *testing.T) {
 		t.Fatalf("generation = %d, want 1", res.Generation)
 	}
 }
+
+func assertGeneration(t *testing.T, st *Store, want uint64) {
+	t.Helper()
+	rec, err := st.Load()
+	if want == 0 {
+		if err == nil {
+			t.Fatalf("state exists with generation %d, want no state", rec.Generation)
+		}
+		if !errors.Is(err, ErrStateMissing) {
+			t.Fatalf("Load error = %v, want ErrStateMissing", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if rec.Generation != want {
+		t.Fatalf("generation = %d, want %d", rec.Generation, want)
+	}
+}
+
+func assertJournalPhase(t *testing.T, st *Store, want Phase) {
+	t.Helper()
+	j, err := st.ReadJournal()
+	if err != nil {
+		t.Fatalf("ReadJournal: %v", err)
+	}
+	if want == "" {
+		if j != nil {
+			t.Fatalf("journal exists in phase %q, want no journal", j.Phase)
+		}
+		return
+	}
+	if j == nil {
+		t.Fatalf("no journal, want phase %q", want)
+	}
+	if j.Phase != want {
+		t.Fatalf("journal phase = %q, want %q", j.Phase, want)
+	}
+}

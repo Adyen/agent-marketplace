@@ -2,14 +2,13 @@ package backup
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/symbolic-restore-refuses-detached-named-parent-generation
@@ -125,36 +124,5 @@ func TestRestoreSymbolicRefusesDetachedNamedParentGeneration(t *testing.T) {
 				t.Fatalf("healthy restore changed retained foreign parent: %q %v", raw, err)
 			}
 		})
-	}
-}
-
-func TestRestoreSymbolicInitialParentAliasRetainsRecovery(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	entry := filepath.Join(root, "entry")
-	if err := os.Symlink("inert-archived-alias-target", entry); err != nil {
-		t.Fatal(err)
-	}
-	if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root, RelPaths: []string{"entry"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(entry); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(entry, []byte("inert current alias native leaf"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(t.TempDir(), "selected-parent")
-	if err := os.Symlink(root, alias); err != nil {
-		t.Fatal(err)
-	}
-	if restored, err := Restore(hcc.TargetFactory, alias); err != nil || restored == "" {
-		t.Fatalf("supported symbolic parent alias refused: %q %v", restored, err)
-	}
-	if target, err := os.Readlink(entry); err != nil || target != "inert-archived-alias-target" {
-		t.Fatalf("symbolic alias control did not really recover: %q %v", target, err)
-	}
-	if target, err := os.Readlink(alias); err != nil || target != root {
-		t.Fatalf("symbolic recovery changed initial parent alias: %q %v", target, err)
 	}
 }

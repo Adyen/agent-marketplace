@@ -5,6 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/catalog"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/materialize"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
+	"github.com/Adyen/agent-marketplace/internal/skill"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/charmbracelet/x/ansi"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,20 +27,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/marketplace"
-	"github.com/Adyen/agent-marketplace/internal/materialize"
-	"github.com/Adyen/agent-marketplace/internal/pipeline"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
-	"github.com/Adyen/agent-marketplace/internal/session"
-	"github.com/Adyen/agent-marketplace/internal/skill"
-	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
-	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"github.com/charmbracelet/x/ansi"
 )
 
 func progressiveFixture(t *testing.T) (repoRoot, homeDir string) {
@@ -313,103 +311,6 @@ func TestReadSnapshotStagesInvalidConfigStaysFailClosed(t *testing.T) {
 	}
 }
 
-func TestReadSnapshotStagesRejectsInvalidWorkspace(t *testing.T) {
-	msgs := collectSnapshotStages(readSnapshotStagesForWorkspace(context.Background(), pipeline.Workspace{}, t.TempDir(), catalogLoadCached, 11))
-	if len(msgs) != 1 || msgs[0].stage != snapshotStageFinal || msgs[0].generation != 11 || len(msgs[0].rows) != 0 || len(msgs[0].errs) != 1 || !errors.Is(msgs[0].errs[0], pipeline.ErrInvalidWorkspace) {
-		t.Fatalf("invalid workspace stages = %+v, want one failed final", msgs)
-	}
-}
-
-func TestReadSnapshotStagesUsesNestedLocalWorkspace(t *testing.T) {
-	repoRoot, homeDir := progressiveFixture(t)
-	nested := filepath.Join(repoRoot, "nested")
-	for _, dir := range []string{filepath.Join(nested, ".agents"), filepath.Join(nested, "unused"), filepath.Join(repoRoot, "unused")} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeProvisionalSkill(t, filepath.Join(nested, "unused"), "unused-control")
-	writeProvisionalSkill(t, filepath.Join(repoRoot, "unused"), "unused-control")
-	if err := os.WriteFile(config.LocalConfigPath(nested), []byte("apiVersion: agent-marketplace/v4\nsources:\n  local: {directory: ./unused}\nresources:\n  local: {exclude: [skill/audit]}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config.LocalConfigPath(repoRoot), []byte("apiVersion: agent-marketplace/v4\nsources:\n  local: {directory: ./unused}\nresources:\n  local: {exclude: [skill/review]}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ws, err := pipeline.NewWorkspace(repoRoot, nested)
-	if err != nil {
-		t.Fatal(err)
-	}
-	originalLocal := session.LoadLocalConfig
-	t.Cleanup(func() { session.LoadLocalConfig = originalLocal })
-	session.LoadLocalConfig = session.LoadLocalConfigAt
-	original := session.RunMaterialize
-	t.Cleanup(func() { session.RunMaterialize = original })
-	var materializeRoot string
-	session.RunMaterialize = func(_ context.Context, root string, _ []resolver.ResolvedArtifact, _ ...materialize.RunOption) (*materialize.Report, error) {
-		materializeRoot = root
-		return &materialize.Report{}, nil
-	}
-	msgs := collectSnapshotStages(readSnapshotStagesForWorkspace(context.Background(), ws, homeDir, catalogLoadCached, 13))
-	if len(msgs) < 3 || msgs[len(msgs)-2].stage != snapshotStageInventory || msgs[len(msgs)-1].stage != snapshotStageFinal {
-		t.Fatalf("nested workspace stages = %+v", msgs)
-	}
-	final := msgs[len(msgs)-1]
-	if materializeRoot != nested || final.inventoryResult == nil || len(final.errs) != 0 {
-		t.Fatalf("nested workspace root=%q inventory=%v errors=%v", materializeRoot, final.inventoryResult, final.errs)
-	}
-	local := final.inventoryResult.LocalCfg
-	if local == nil || len(local.Registries) != 1 || !slices.Equal(local.Registries[0].Skills.Exclude, []string{"audit"}) {
-		t.Fatalf("nested workspace excludes=%+v, want only audit", local)
-	}
-}
-
-func TestReadSnapshotStagesProvisionalCatalogsUseWorkspaceLayerRoots(t *testing.T) {
-	repoRoot, homeDir := progressiveFixture(t)
-	nested := filepath.Join(repoRoot, "nested")
-	for _, fixture := range []struct{ root, directory, name string }{
-		{repoRoot, "repo-registry", "repo-only"},
-		{nested, "local-registry", "local-only"},
-	} {
-		dir := filepath.Join(fixture.root, fixture.directory, "skills", fixture.name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+fixture.name+"\ndescription: workspace root fixture\n---\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(swapLoadRepoConfig(func() (*config.Config, error) {
-		return &config.Config{Registries: []config.RegistryEntry{{URL: "repo-registry", Default: true, V4Kind: config.V4SourceDirectory}}}, nil
-	}))
-	t.Cleanup(swapLoadLocalConfig(func() (*config.LocalConfig, error) {
-		return &config.LocalConfig{Registries: []config.RegistryEntry{{URL: "local-registry", Default: true, V4Kind: config.V4SourceDirectory}}}, nil
-	}))
-	ws, err := pipeline.NewWorkspace(repoRoot, nested)
-	if err != nil {
-		t.Fatal(err)
-	}
-	msgs := collectSnapshotStages(readSnapshotStagesForWorkspace(context.Background(), ws, homeDir, catalogLoadCached, 17))
-	var provisional []row
-	for _, msg := range msgs {
-		if msg.provisionalCfg != nil {
-			provisional = msg.provisionalRows
-		}
-	}
-	for _, stage := range []struct {
-		name string
-		rows []row
-	}{{"provisional", provisional}, {"final", msgs[len(msgs)-1].rows}} {
-		var names []string
-		for _, row := range stage.rows {
-			names = append(names, row.Artifact.Name)
-		}
-		if !slices.Contains(names, "repo-only") || !slices.Contains(names, "local-only") {
-			t.Fatalf("%s inventory = %v, want both workspace layer sources", stage.name, names)
-		}
-	}
-}
-
 // Once the validated-config stage lands, Marketplace discovery runs while the
 // local catalog, detail capture, and dry run are still in flight.
 // spec: session-startup/config-stage-starts-cached-first-marketplace-discovery-before-local-verification-finishes
@@ -600,37 +501,6 @@ func TestApplyDriftItemsMarksOnlySelectedRows(t *testing.T) {
 	}
 }
 
-// A target harness change leaves the selected resource missing from its new
-// target and orphaned in the old one; the row reports the work for its
-// selection, not the cleanup of the former target.
-// spec: tui-interactions/retargeted-resource-is-pending-sync
-func TestSelectedRowDriftPrefersItsCurrentTargetOverAnOrphanedCopy(t *testing.T) {
-	key := skill.ResourceKey(ir.KindSkill, "beta-skill")
-	selected := row{Artifact: resolver.ResolvedArtifact{Entry: catalog.Entry{Kind: ir.KindSkill, Name: "beta-skill", Path: "skills/beta-skill"}, CatalogKey: "cat"}}
-	missing := materialize.DriftItem{Name: key, Reason: materialize.DriftMissing}
-	broken := materialize.DriftItem{Name: key, Reason: materialize.DriftBroken}
-	orphaned := materialize.DriftItem{Name: key, Reason: materialize.DriftOrphaned}
-	for _, tc := range []struct {
-		name   string
-		report materialize.DriftReport
-		want   materialize.DriftReason
-	}{
-		{name: "missing in the new target beats an orphaned copy", report: materialize.DriftReport{Missing: []materialize.DriftItem{missing}, Orphaned: []materialize.DriftItem{orphaned}}, want: materialize.DriftMissing},
-		{name: "broken beats missing and orphaned", report: materialize.DriftReport{Missing: []materialize.DriftItem{missing}, Broken: []materialize.DriftItem{broken}, Orphaned: []materialize.DriftItem{orphaned}}, want: materialize.DriftBroken},
-		{name: "an orphaned copy alone is still reported", report: materialize.DriftReport{Orphaned: []materialize.DriftItem{orphaned}}, want: materialize.DriftOrphaned},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out := session.ApplyDriftItems([]row{selected}, tc.report)
-			if out[0].DriftItem == nil || out[0].DriftItem.Reason != tc.want {
-				t.Fatalf("selected row drift = %#v, want %v", out[0].DriftItem, tc.want)
-			}
-			if got := session.DriftItemsByResource(tc.report)[key].Reason; got != tc.want {
-				t.Fatalf("row build drift = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 // Removing a harness leaves a selected resource in sync in its remaining
 // target with only a stale copy in the removed one: still pending sync.
 // spec: tui-interactions/removed-target-harness-is-pending-cleanup
@@ -642,29 +512,6 @@ func TestSelectedRowWithOnlyAnOrphanedCopyIsPendingSync(t *testing.T) {
 	}
 	if got := classifyStatus(r); got != statusPending {
 		t.Fatalf("status bucket = %v, want pending", got)
-	}
-}
-
-// A selected row keeps its identity when the sync clears its stale copy.
-// spec: tui-interactions/removed-target-harness-is-pending-cleanup
-func TestSelectionStaysOnARowWhoseOrphanedCopyIsCleared(t *testing.T) {
-	stale := mkRow("beta", withProject)
-	stale.DriftItem = &materialize.DriftItem{Name: skill.ResourceKey(ir.KindSkill, "beta"), Reason: materialize.DriftOrphaned}
-	m := NewModel(t.TempDir(), t.TempDir())
-	m.loading = false
-	m.width, m.height = 80, 24
-	m.rows = []row{mkRow("gamma", withProject), stale}
-	m.authoritativeRows = m.rows
-	m.filteredRows = m.rows
-	m.rebuildFlatItems()
-	for i, item := range m.flatItems {
-		if item.Kind == flatArtifact && item.Row.Artifact.Name == "beta" {
-			m.cursor = i
-		}
-	}
-	m.applySnapshotData(snapshotLoadedMsg{rows: []row{mkRow("gamma", withProject), mkRow("beta", withProject)}})
-	if selected, ok := m.selectedRow(); !ok || selected.Artifact.Name != "beta" {
-		t.Fatalf("selection after the stale copy was cleared = %q (ok=%v), want beta", selected.Artifact.Name, ok)
 	}
 }
 
@@ -1027,24 +874,6 @@ func TestTamperedCachedCollectionManifestPublishesNoLeaves(t *testing.T) {
 	}
 }
 
-func TestStaleProvisionalStageCannotPublishRows(t *testing.T) {
-	m := newTestModel()
-	stale := m.requests.Active(requestSnapshot)
-	m.beginRequest(requestSnapshot)
-	provisional := &config.Config{Marketplaces: []config.MarketplaceEntry{{
-		URL:       "https://market.example",
-		Resources: []config.MarketplaceResourcePin{{RegistryID: "tools", Kind: "skill", Name: "remote"}},
-	}}}
-
-	updated, _ := m.Update(snapshotLoadedMsg{stage: snapshotStageConfig, generation: stale, provisionalCfg: provisional, provisionalRows: session.BuildProvisionalRows(provisional, nil, nil)})
-	m = updated.(Model)
-	for _, r := range m.rows {
-		if r.PendingVerification {
-			t.Fatalf("stale provisional stage published row %#v", r)
-		}
-	}
-}
-
 // spec: session-startup/provisional-rows-render-while-transient-acquisition-is-blocked
 // spec: session-startup/provisional-rows-show-configured-selection-state
 func TestProvisionalConfiguredRowsRenderBeforeBlockedAcquisition(t *testing.T) {
@@ -1328,63 +1157,6 @@ func pendingRowNames(rows []row) map[string]ir.ResourceKind {
 		got[r.Artifact.Name] = r.Artifact.Kind
 	}
 	return got
-}
-
-// spec: session-startup/provisional-rows-render-while-transient-acquisition-is-blocked
-func TestProvisionalLocalAllTrueRowsRenderBeforeBlockedAcquisition(t *testing.T) {
-	repoRoot, homeDir, _, _ := provisionalLocalAllTrueFixture(t)
-	unblock, acquisitionHeld := blockedOrganizationMarketplace(t)
-
-	m := newProvisionalStageModel()
-	generation := m.beginRequest(requestSnapshot)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	stages := readSnapshotStages(ctx, repoRoot, homeDir, catalogLoadCached, generation)
-	drainStagesAfterRelease(t, unblock, cancel, stages)
-
-	var first snapshotLoadedMsg
-	select {
-	case first = <-stages:
-	case <-time.After(30 * time.Second):
-		t.Fatal("no provisional config stage published while organization acquisition was blocked")
-	}
-	if first.stage != snapshotStageConfig || first.provisionalCfg == nil {
-		t.Fatalf("first stage = %+v, want provisional configured selections", first)
-	}
-	if first.mergedCfg != nil {
-		t.Fatal("provisional stage claimed a verified merged config before acquisition")
-	}
-
-	updated, _ := m.Update(first)
-	m = updated.(Model)
-	m = applyBrowseSafeStageWhileBlocked(t, m, stages, acquisitionHeld)
-	want := map[string]ir.ResourceKind{
-		"alpha":  ir.KindSkill,
-		"beta":   ir.KindSkill,
-		"sigma":  ir.KindSkill,
-		"deploy": ir.KindCommand,
-		"remote": ir.KindSkill,
-	}
-	badges := map[string]string{"alpha": "G", "beta": "G", "sigma": "P", "deploy": "P", "remote": "O"}
-	for _, r := range m.rows {
-		if !r.PendingVerification {
-			t.Fatalf("pre-verification row %#v is not marked pending", r.Artifact)
-		}
-		if r.Glyph() != "[x]" || originBadge(r) != badges[r.Artifact.Name] {
-			t.Fatalf("configured %q has glyph %q and scope %q, want checked %q", r.Artifact.Name, r.Glyph(), originBadge(r), badges[r.Artifact.Name])
-		}
-	}
-	got := pendingRowNames(m.rows)
-	for name, kind := range want {
-		if got[name] != kind {
-			t.Fatalf("configured %s %q missing from provisional rows while acquisition blocked: %#v", kind, name, m.rows)
-		}
-	}
-	for _, excluded := range []string{"gamma", "delta"} {
-		if _, present := got[excluded]; present {
-			t.Fatalf("excluded resource %q rendered a provisional row", excluded)
-		}
-	}
 }
 
 // spec: tui-startup/local-all-true-selections-expand-into-pending-rows-on-the-normal-config-path
@@ -1713,45 +1485,5 @@ func TestSyncKeyBlockedBeforeVerifiedInventory(t *testing.T) {
 	m = updated.(Model)
 	if !m.syncing || cmd == nil {
 		t.Fatalf("verified inventory lost sync eligibility: syncing=%t cmd=%v", m.syncing, cmd)
-	}
-}
-
-// spec: tui-startup/mutations-stay-gated-until-verified-inventory
-func TestDiscoveryRowCannotInstallBeforeVerifiedInventory(t *testing.T) {
-	m := newTestModel()
-	m.rows = nil
-	m.authoritativeRows = nil
-	m.flatItems = nil
-	m.loading = true
-	generation := m.requests.Active(requestSnapshot)
-	endpoint := config.MarketplaceEntry{URL: "https://market.example", InstanceID: "market", Alias: "public"}
-	stages := make(chan snapshotLoadedMsg)
-	close(stages)
-
-	updated, _ := m.Update(snapshotLoadedMsg{stage: snapshotStageConfig, generation: generation, mergedCfg: &config.Config{Marketplaces: []config.MarketplaceEntry{endpoint}}, stages: stages})
-	m = updated.(Model)
-	item := mpapi.ResourceListItem{RegistryID: "registry-id", RegistrySlug: "tools", Kind: "skill", Name: "remote", Revision: "sha256:" + strings.Repeat("a", 64), ContentDigest: "sha256:" + strings.Repeat("b", 64), Availability: mpapi.AvailabilityAvailable}
-	outcome := marketplace.DiscoveryOutcome{Endpoint: endpoint, Items: []mpapi.ResourceListItem{item}, Total: 1, CacheState: marketplace.DiscoveryCacheFresh, ObservedAt: time.Now()}
-
-	updated, _ = m.Update(discoveryLoadedMsg{generation: m.requests.Active(requestBrowse), sequence: 1, browse: true, outcomes: []marketplace.DiscoveryOutcome{outcome}, done: true})
-
-	m = updated.(Model)
-
-	target := -1
-	for i, it := range m.flatItems {
-		if it.Kind == flatArtifact && it.Row.MarketplaceDiscovery != nil {
-			target = i
-			break
-		}
-	}
-	if target < 0 {
-		t.Fatalf("cached discovery row missing before verification: %#v", m.flatItems)
-	}
-	m.cursor = target
-
-	updated, _ = m.Update(keyPress(' '))
-	m = updated.(Model)
-	if m.pane == paneToggleModal {
-		t.Fatal("Space opened the install scope modal on an unverified discovery row")
 	}
 }

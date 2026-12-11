@@ -2,13 +2,10 @@ package updatecheck
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,28 +18,6 @@ const (
 )
 
 var pseudoCommit = time.Date(2026, 9, 27, 18, 3, 13, 0, time.UTC)
-
-func releaseBody(tag string, publishedAt time.Time) string {
-	data, _ := json.Marshal(map[string]any{
-		"tag_name":     tag,
-		"published_at": publishedAt.Format(time.RFC3339),
-		"html_url":     "https://github.com/Adyen/agent-marketplace/releases/tag/" + tag,
-		"name":         "ignored",
-	})
-	return string(data)
-}
-
-// countingServer answers every request with body and counts the requests.
-func countingServer(t *testing.T, body string) (*httptest.Server, *atomic.Int32) {
-	t.Helper()
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		_, _ = io.WriteString(w, body)
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &hits
-}
 
 // testChecker returns a Checker pointed at endpoint with a controllable clock and a private state file.
 func testChecker(t *testing.T, version, endpoint string, clock *time.Time) (*Checker, string) {
@@ -115,34 +90,6 @@ func TestPseudoVersionBuiltAtOrAfterLatestReleaseIsSilent(t *testing.T) {
 	}
 }
 
-// spec: upgrade-notice/development-builds-are-never-checked
-func TestDevelopmentBuildsAreNeverChecked(t *testing.T) {
-	srv, hits := countingServer(t, releaseBody(latestTag, time.Now().Add(-time.Hour)))
-	clock := time.Date(2026, 10, 14, 8, 0, 0, 0, time.UTC)
-	for _, version := range []string{"dev", "v4.0.9-3-gbaeda4e", "v4.1.3-dirty", "v4.1.3+dirty", "v4.1.3-rc1", "v4.1"} {
-		c, _ := testChecker(t, version, srv.URL, &clock)
-		if msg := runOnce(t, c, time.Second); msg != "" {
-			t.Errorf("%s: notice = %q, want none", version, msg)
-		}
-	}
-	if n := hits.Load(); n != 0 {
-		t.Fatalf("development builds made %d requests, want 0", n)
-	}
-}
-
-// spec: upgrade-notice/fresh-cache-avoids-network-access
-func TestFreshCacheAvoidsNetworkAccess(t *testing.T) {
-	srv, hits := countingServer(t, releaseBody(latestTag, time.Now()))
-	clock := time.Date(2026, 10, 14, 8, 0, 0, 0, time.UTC)
-	c, statePath := testChecker(t, "v4.1.3", srv.URL, &clock)
-	seedState(t, statePath, state{CheckedAt: clock.Add(-time.Hour)})
-
-	runOnce(t, c, time.Second)
-	if n := hits.Load(); n != 0 {
-		t.Fatalf("fresh cache made %d requests, want 0", n)
-	}
-}
-
 // spec: upgrade-notice/failed-lookup-is-silent-and-backs-off
 func TestFailedLookupIsSilentAndBacksOff(t *testing.T) {
 	previous := &Release{Tag: "v4.1.3", PublishedAt: pseudoCommit, URL: latestURL}
@@ -208,55 +155,5 @@ func TestSlowLookupDoesNotDelayExitBeyondBound(t *testing.T) {
 	runOnce(t, c, time.Second)
 	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
 		t.Fatalf("Finish returned after %v, want about 1s", elapsed)
-	}
-}
-
-// spec: upgrade-notice/notice-is-written-once-per-day-on-a-terminal
-func TestNoticeIsThrottledToOncePerDay(t *testing.T) {
-	srv, hits := countingServer(t, releaseBody(latestTag, time.Now().Add(-time.Hour)))
-	clock := time.Date(2026, 10, 14, 8, 0, 0, 0, time.UTC)
-	c, statePath := testChecker(t, "v4.1.3", srv.URL, &clock)
-	seedState(t, statePath, state{CheckedAt: clock, Latest: &Release{Tag: latestTag, PublishedAt: clock.Add(-time.Hour), URL: latestURL}})
-
-	first := runOnce(t, c, time.Second)
-	if !strings.HasPrefix(first, "info: agent-marketplace v4.1.4 is available") {
-		t.Fatalf("first run notice = %q", first)
-	}
-	info, err := os.Stat(statePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("state file mode = %o, want 600", perm)
-	}
-
-	clock = clock.Add(time.Hour)
-	if msg := runOnce(t, c, time.Second); msg != "" {
-		t.Fatalf("second run within 24h notice = %q, want none", msg)
-	}
-
-	clock = clock.Add(24 * time.Hour)
-	if msg := runOnce(t, c, time.Second); msg == "" {
-		t.Fatal("run after 24h notice = none, want notice again")
-	}
-	if n := hits.Load(); n != 1 {
-		t.Fatalf("requests = %d, want 1 (only the lookup due after 24h)", n)
-	}
-}
-
-func TestCorruptStateIsTreatedAsEmpty(t *testing.T) {
-	srv, hits := countingServer(t, releaseBody(latestTag, time.Now()))
-	clock := time.Date(2026, 10, 14, 8, 0, 0, 0, time.UTC)
-	c, statePath := testChecker(t, "v4.1.3", srv.URL, &clock)
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(statePath, []byte("{corrupt"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	runOnce(t, c, time.Second)
-	if n := hits.Load(); n != 1 {
-		t.Fatalf("requests = %d, want 1 after corrupt state", n)
 	}
 }

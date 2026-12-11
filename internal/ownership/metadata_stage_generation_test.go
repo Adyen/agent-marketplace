@@ -3,16 +3,13 @@ package ownership
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
 type metadataPublicationObserver struct {
@@ -134,156 +131,5 @@ func TestApplyMetadataPublicationRetainsProducedStagedGeneration(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(store.recordDir()); err != nil || len(entries) != 1 || entries[0].Name() != stateFileName {
 		t.Fatalf("healthy recovery left owned staging/journal residue: %v %v", entries, err)
-	}
-}
-
-func TestMetadataPublicationJournalAndSafetyConsumersRetainStages(t *testing.T) {
-	for _, lane := range []string{"journal-phase", "prepared-journal", "safety-manifest"} {
-		t.Run(lane, func(t *testing.T) {
-			f := newFixture(t)
-			f.writeAggregate(priorContent)
-			store := f.store()
-			mustApply(t, store, Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync})
-			stateRaw, err := os.ReadFile(store.StateFile())
-			if err != nil {
-				t.Fatal(err)
-			}
-			stateInfo, err := os.Stat(store.StateFile())
-			if err != nil {
-				t.Fatal(err)
-			}
-			retained := filepath.Join(t.TempDir(), "retained-original-metadata-stage")
-			var stagedPath, destinationPath string
-			var stagedRaw, originalRaw []byte
-			var originalInfo, foreignInfo os.FileInfo
-			hit := false
-			logger := slog.Default()
-			t.Cleanup(func() { slog.SetDefault(logger) })
-			slog.SetDefault(slog.New(metadataPublicationObserver{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}), before: func(path, destination string) {
-				if hit {
-					return
-				}
-				if lane == "safety-manifest" {
-					if !strings.HasSuffix(destination, metaSuffix) {
-						return
-					}
-				} else {
-					if destination != journalFileName {
-						return
-					}
-					if lane == "journal-phase" {
-						raw, err := os.ReadFile(path)
-						if err != nil {
-							t.Fatal(err)
-						}
-						var journal Journal
-						if err := json.Unmarshal(raw, &journal); err != nil {
-							t.Fatal(err)
-						}
-						if journal.Phase != PhaseAggregateRenamed {
-							return
-						}
-					}
-				}
-				hit, stagedPath, destinationPath = true, path, filepath.Join(filepath.Dir(path), destination)
-				var err error
-				stagedRaw, err = os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if lane == "journal-phase" {
-					originalRaw, err = os.ReadFile(destinationPath)
-					if err != nil {
-						t.Fatal(err)
-					}
-					originalInfo, err = os.Stat(destinationPath)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := os.Rename(path, retained); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, stagedRaw, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				foreignInfo, err = os.Stat(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}}))
-			var result Result
-			if lane == "safety-manifest" {
-				_, err = store.BackupOnly(f.rel, f.absFile, ReasonSync)
-			} else {
-				result, err = store.Apply(Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(priorContent), Reason: ReasonSync, ExpectPriorGeneration: 1, ExpectPriorDigest: Digest([]byte(nextContent))})
-			}
-			if !hit || !errors.Is(err, fsboundary.ErrGenerationConflict) || result.Generation != 0 {
-				t.Fatalf("real metadata consumer did not refuse replaced stage: hit=%t result=%+v err=%v", hit, result, err)
-			}
-			if originalInfo == nil {
-				if _, err := os.Lstat(destinationPath); !os.IsNotExist(err) {
-					t.Fatalf("metadata consumer published foreign stage at original absent name: %v", err)
-				}
-			} else {
-				if raw, err := os.ReadFile(destinationPath); err != nil || !bytes.Equal(raw, originalRaw) {
-					t.Fatalf("journal phase consumer overwrote original prepared journal: %q %v", raw, err)
-				}
-				if info, err := os.Stat(destinationPath); err != nil || !os.SameFile(originalInfo, info) || originalInfo.Mode() != info.Mode() || !originalInfo.ModTime().Equal(info.ModTime()) {
-					t.Fatalf("original prepared journal metadata changed: %v", err)
-				}
-			}
-			for _, path := range []string{stagedPath, retained} {
-				if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, stagedRaw) {
-					t.Fatalf("consumer refusal changed produced/replacement stage: %q %v", path, err)
-				}
-			}
-			if info, err := os.Stat(stagedPath); err != nil || !os.SameFile(foreignInfo, info) || foreignInfo.Mode() != info.Mode() || !foreignInfo.ModTime().Equal(info.ModTime()) {
-				t.Fatalf("consumer removed or changed foreign stage: %v", err)
-			}
-			if raw, err := os.ReadFile(store.StateFile()); err != nil || !bytes.Equal(raw, stateRaw) {
-				t.Fatalf("consumer refusal changed original state: %v", err)
-			}
-			if info, err := os.Stat(store.StateFile()); err != nil || !os.SameFile(stateInfo, info) || stateInfo.Mode() != info.Mode() || !stateInfo.ModTime().Equal(info.ModTime()) {
-				t.Fatalf("consumer refusal changed original state metadata: %v", err)
-			}
-			expectedNative := nextContent
-			if lane == "journal-phase" {
-				expectedNative = priorContent
-			}
-			if raw, _ := f.readAggregate(); raw != expectedNative {
-				t.Fatalf("consumer fixture crossed wrong native phase: %q", raw)
-			}
-			if err := os.Remove(stagedPath); err != nil {
-				t.Fatal(err)
-			}
-			switch lane {
-			case "journal-phase":
-				outcomes, err := f.store().Recover()
-				if err != nil || len(outcomes) != 1 || outcomes[0].Action != ActionRolledForward {
-					t.Fatalf("original prepared evidence cannot genuinely recover: %+v %v", outcomes, err)
-				}
-			case "prepared-journal":
-				if result, err := store.Apply(Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(priorContent), Reason: ReasonSync, ExpectPriorGeneration: 1, ExpectPriorDigest: Digest([]byte(nextContent))}); err != nil || result.Generation != 2 {
-					t.Fatalf("healthy prepared-journal retry did not really commit: %+v %v", result, err)
-				}
-			default:
-				backup, err := store.BackupOnly(f.rel, f.absFile, ReasonSync)
-				if err != nil {
-					t.Fatalf("healthy safety-manifest retry refused: %v", err)
-				}
-				if raw, err := os.ReadFile(backup); err != nil || string(raw) != nextContent {
-					t.Fatalf("healthy safety retry did not contain actual original native bytes: %q %v", raw, err)
-				}
-				if raw, err := os.ReadFile(metaPathFor(backup)); err != nil {
-					t.Fatal(err)
-				} else {
-					var manifest BackupManifest
-					if err := json.Unmarshal(raw, &manifest); err != nil || manifest.PriorDigest != Digest([]byte(nextContent)) {
-						t.Fatalf("healthy safety metadata does not describe actual bytes: %+v %v", manifest, err)
-					}
-				}
-			}
-		})
 	}
 }

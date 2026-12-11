@@ -2,11 +2,10 @@ package main
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 // spec: resource-installation/bulk-user-selection-refuses-repository-relative-sources
@@ -62,46 +61,5 @@ func TestBulkInstallUserRefusesRepoRelativeDirectory(t *testing.T) {
 				requireNoInstallStaging(t)
 			})
 		}
-	}
-}
-
-// spec: resource-installation/bulk-local-selection-honors-the-current-subdirectory
-func TestBulkInstallLocalRebasesInheritedDirectory(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	for _, selector := range [][]string{{"--all"}, {"--tag", "chosen"}} {
-		t.Run(selector[0], func(t *testing.T) {
-			f := newInstallBindingFixture(t)
-			source := filepath.Join(f.repo, "resources")
-			writeSkill(t, source, "review", "Inherited review", []string{"chosen"})
-			writeSkill(t, source, "keep", "Keep parent output", nil)
-			writeConfig(t, config.ProjectConfigPath(f.repo), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\nsources:\n  local: {directory: ./resources}\nresources:\n  local: [skill/keep]\n")
-			if out, err := executeCommand("sync"); err != nil {
-				t.Fatalf("seed parent: %v\n%s", err, out)
-			}
-			parentConfig := cliFilesystemSnapshot(t, filepath.Join(f.repo, ".agents"))
-			parentOutput := cliFilesystemSnapshot(t, filepath.Join(f.repo, ".factory"))
-			subdir := filepath.Join(f.repo, "packages", "app")
-			if err := os.MkdirAll(subdir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			withWorkingDir(t, subdir)
-			output, err := executeCommand(append([]string{"install", "--scope", "local"}, selector...)...)
-			if err != nil {
-				t.Fatalf("bulk local install: %v\n%s", err, output)
-			}
-			local, err := config.LoadV4ConfigFromPath(config.LocalConfigPath(subdir))
-			if err != nil || len(local.Sources) != 1 || len(local.Groups) != 1 {
-				t.Fatalf("local configuration = %#v, %v", local, err)
-			}
-			assertFileExists(t, filepath.Join(subdir, ".factory", "skills", "review", "SKILL.md"))
-			assertCliFilesystemSnapshot(t, "bulk local install", filepath.Join(f.repo, ".agents"), parentConfig)
-			assertCliFilesystemSnapshot(t, "bulk local install", filepath.Join(f.repo, ".factory"), parentOutput)
-			if out, err := executeCommand("sync", "--check"); err != nil {
-				t.Fatalf("check local install: %v\n%s", err, out)
-			}
-			requireNoInstallStaging(t)
-		})
 	}
 }

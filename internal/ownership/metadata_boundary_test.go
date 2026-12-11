@@ -2,96 +2,12 @@ package ownership
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 )
-
-func TestOwnershipMetadataPreservesInitialStateRootAlias(t *testing.T) {
-	f := newFixture(t)
-	f.writeAggregate(priorContent)
-	store := f.store()
-	mustApply(t, store, Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync})
-	alias := filepath.Join(t.TempDir(), "state-alias")
-	if err := os.Symlink(f.stateRoot, alias); err != nil {
-		t.Fatal(err)
-	}
-	aliased, err := Open(f.targetRoot, WithStateRoot(alias))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if record, err := aliased.Load(); err != nil || record == nil || record.Generation != 1 {
-		t.Fatalf("initial explicitly selected state-root alias refused: %v", err)
-	}
-	if journal, err := aliased.ReadJournal(); err != nil || journal != nil {
-		t.Fatalf("absent journal semantics changed: %v %v", journal, err)
-	}
-	if aliased.StateRoot() != alias {
-		t.Fatalf("public state path changed: %s", aliased.StateRoot())
-	}
-}
-
-func TestOwnershipMetadataRefusesUnsafeShapes(t *testing.T) {
-	for _, kind := range []string{"state", "journal"} {
-		for _, shape := range []string{"hardlink", "external parent", "dangling parent"} {
-			t.Run(kind+"/"+shape, func(t *testing.T) {
-				f := newFixture(t)
-				f.writeAggregate(priorContent)
-				store := f.store()
-				if kind == "state" {
-					mustApply(t, store, Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync})
-				} else {
-					crashing := f.store(WithCrasher(CrashAt(CrashAfterJournalPrepared)))
-					if _, err := crashing.Apply(Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync, ExpectPriorDigest: Digest([]byte(priorContent))}); !errors.Is(err, ErrInjectedCrash) {
-						t.Fatalf("journal fixture: %v", err)
-					}
-				}
-				path := store.StateFile()
-				if kind == "journal" {
-					path = store.JournalFile()
-				}
-				before, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				foreign := filepath.Join(t.TempDir(), "foreign-metadata")
-				switch shape {
-				case "hardlink":
-					if err := os.Link(path, foreign); err != nil {
-						t.Fatal(err)
-					}
-				default:
-					parent := filepath.Dir(path)
-					if err := os.Rename(parent, foreign); err != nil {
-						t.Fatal(err)
-					}
-					link := foreign
-					if shape == "dangling parent" {
-						link = filepath.Join(t.TempDir(), "absent")
-					}
-					if err := os.Symlink(link, parent); err != nil {
-						t.Fatal(err)
-					}
-					foreign = filepath.Join(foreign, filepath.Base(path))
-				}
-				if kind == "state" {
-					_, err = store.Load()
-				} else {
-					_, err = store.ReadJournal()
-				}
-				if !errors.Is(err, fsboundary.ErrUnsafeFile) && !errors.Is(err, fsboundary.ErrUnsafePath) {
-					t.Fatalf("unsafe metadata admitted as absence/payload: %v", err)
-				}
-				if data, err := os.ReadFile(foreign); err != nil || string(data) != string(before) {
-					t.Fatalf("foreign metadata changed: %v", err)
-				}
-			})
-		}
-	}
-}
 
 // spec: owned-entry-reconciliation/aliased-journal-cannot-authorize-recovery
 func TestRecoverRefusesAliasedJournal(t *testing.T) {

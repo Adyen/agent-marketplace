@@ -847,13 +847,3 @@ func DocForCode(code string) (CodeDoc, bool) {
 	}
 	return CodeDoc{}, false
 }
-
-// AllCodes returns every documented diagnostic code in codeCatalog order.
-// codeCatalog is the single source of truth; codes.md follows this order.
-func AllCodes() []string {
-	codes := make([]string, 0, len(codeCatalog))
-	for _, doc := range codeCatalog {
-		codes = append(codes, doc.Code)
-	}
-	return codes
-}

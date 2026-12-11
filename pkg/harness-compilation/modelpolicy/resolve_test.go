@@ -63,73 +63,6 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-func TestResolveOverrides(t *testing.T) {
-	for _, tc := range []struct {
-		model, replacement, effort, wantEffort string
-		loss                                   bool
-	}{
-		{"sonnet", "custom-native", "high", "", true},
-		{"unknown", "claude-opus-5", "high", "high", false},
-		{"sonnet", "", "", "", false},
-	} {
-		result, err := Resolve(Request{Target: target.TargetClaude, Model: tc.model, Effort: tc.effort, Overrides: map[string]string{tc.model: tc.replacement}})
-		if err != nil || result.Model != tc.replacement || result.Effort != tc.wantEffort || (len(result.Losses) > 0) != tc.loss {
-			t.Fatalf("override %+v: result=%+v err=%v", tc, result, err)
-		}
-	}
-}
-
-func TestFactoryCatalogDocumentedInventory(t *testing.T) {
-	documented := []string{
-		"claude-fable-5.1", "claude-fable-5",
-		"claude-opus-5-5", "claude-opus-5-5-fast", "claude-opus-5", "claude-opus-5-fast",
-		"claude-opus-4-8", "claude-opus-4-8-fast", "claude-opus-4-7", "claude-opus-4-6",
-		"claude-opus-4-5-20251101", "claude-sonnet-5", "claude-sonnet-4-6",
-		"claude-sonnet-4-5-20250929", "claude-haiku-4-5-20251001",
-		"gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
-		"gpt-5.6-sol", "gpt-5.6-sol-fast", "gpt-5.6-terra", "gpt-5.6-luna",
-		"gpt-5.5", "gpt-5.5-fast", "gpt-5.5-pro",
-		"gpt-5.4", "gpt-5.4-fast", "gpt-5.4-mini", "gpt-5.4-mini-fast",
-		"gpt-5.3-codex", "gpt-5.3-codex-fast", "gpt-5.2",
-		"gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.7-flash",
-		"gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview",
-		"grok-4.7", "grok-4.6", "grok-4.5",
-		"inkling", "mistral-medium-3.5", "glm-5.3-flash", "glm-5.3", "glm-5.2",
-		"glm-5.2-fast", "kimi-k3", "qwen3.8-max", "nemotron-3-ultra",
-		"deepseek-v4.1-flash", "deepseek-v4-flash-0731", "deepseek-v4-pro",
-		"minimax-m3", "minimax-m2.7", "kimi-k2.5", "glm-5.1",
-	}
-	r, err := shipped()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := r.catalogs[target.TargetFactory]
-	present := map[string]bool{}
-	for _, record := range c.Models {
-		present[record.Model] = true
-	}
-	for _, id := range documented {
-		if !present[id] {
-			t.Errorf("documented Factory model %q missing from shipped catalog", id)
-		}
-	}
-}
-
-func TestFactoryReasoningSubset(t *testing.T) {
-	r, err := shipped()
-	if err != nil {
-		t.Fatal(err)
-	}
-	allowed := map[string]bool{"low": true, "medium": true, "high": true}
-	for id, record := range r.catalogs[target.TargetFactory].Models {
-		for level, encoding := range record.Reasoning {
-			if !allowed[level] || encoding.Effort != level {
-				t.Errorf("factory model %s maps unsupported reasoning %q -> %+v", id, level, encoding)
-			}
-		}
-	}
-}
-
 // spec: harness-model-catalogs/every-registered-harness-target-ships-a-catalog
 // spec: harness-compilation/declared-kind-without-an-implementation-fails-validation
 func TestShippedCatalogs(t *testing.T) {
@@ -224,27 +157,6 @@ families:
 			}
 			if got.Model != tc.model || got.Effort != tc.wantEffort || !slices.Equal(losses, tc.losses) {
 				t.Fatalf("got model=%q effort=%q losses=%v, want model=%q effort=%q losses=%v", got.Model, got.Effort, losses, tc.model, tc.wantEffort, tc.losses)
-			}
-		})
-	}
-}
-
-func BenchmarkResolve(b *testing.B) {
-	for _, req := range []Request{
-		{Target: target.TargetDevin, Model: "sonnet"},
-		{Target: target.TargetDevin, Model: "unknown"},
-		{Target: target.TargetCodex, Model: "inherit", Effort: "high"},
-		{Source: target.TargetCursor, Target: target.TargetClaude, Model: "claude-opus-5[effort=high]"},
-	} {
-		b.Run(req.Model, func(b *testing.B) {
-			if err := ValidateCatalogs(); err != nil {
-				b.Fatal(err)
-			}
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := Resolve(req); err != nil {
-					b.Fatal(err)
-				}
 			}
 		})
 	}

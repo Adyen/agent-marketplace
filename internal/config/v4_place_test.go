@@ -74,7 +74,7 @@ func TestV4PlaceMarketplaceLockHydration(t *testing.T) {
 		badScopeLock.Scope = lockfile.ScopeRepo
 		_, err := cfg.ToLegacyConfigWithLock(layer, &badScopeLock)
 		if err == nil || !strings.Contains(err.Error(), "marketplace.profile.invalid-scope") {
-			t.Errorf("%s scoped request error = %v, want marketplace.profile.invalid-scope before lock validation", layer.name(), err)
+			t.Errorf("layer %d scoped request error = %v, want marketplace.profile.invalid-scope before lock validation", layer, err)
 		}
 	}
 
@@ -238,7 +238,7 @@ func TestV4VirtualProfileSelectionUsesItsOwnLockRecord(t *testing.T) {
 		badLock := lockfile.Document{APIVersion: lockfile.APIVersionV2, Scope: lockfile.ScopeRepo}
 		if _, err := virtualOnly.ToLegacyConfigWithLock(layer, &badLock); err == nil ||
 			!strings.Contains(err.Error(), "marketplace.profile.invalid-scope") {
-			t.Errorf("%s virtual request error = %v, want marketplace.profile.invalid-scope before lock validation", layer.name(), err)
+			t.Errorf("layer %d virtual request error = %v, want marketplace.profile.invalid-scope before lock validation", layer, err)
 		}
 	}
 	if _, err := (&Config{Marketplaces: []MarketplaceEntry{

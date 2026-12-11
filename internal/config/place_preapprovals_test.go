@@ -134,7 +134,7 @@ func TestV4OrganizationPlacePreapprovalsScope(t *testing.T) {
 		checkScopeError(t, err, "Ask your administrator to remove", "included.yaml:1")
 	}
 	for _, kind := range []layerKind{userLayer, repoLayer, localLayer} {
-		t.Run(kind.name(), func(t *testing.T) {
+		t.Run(fmt.Sprintf("layer-%d", kind), func(t *testing.T) {
 			data := []byte("apiVersion: agent-marketplace/v4\nadapter_pretrusts: []\n")
 			_, err := readRootLayerIntent("authored.yaml", data, kind)
 			checkScopeError(t, err, "Remove", "authored.yaml:2")

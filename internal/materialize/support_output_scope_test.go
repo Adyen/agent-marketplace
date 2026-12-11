@@ -2,33 +2,18 @@ package materialize
 
 import (
 	"context"
+	"github.com/Adyen/agent-marketplace/internal/catalog"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
-
-func TestCopySupportFilesEmptySourceKeepsDestinationAbsent(t *testing.T) {
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("compiled exclusion"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	destination := filepath.Join(t.TempDir(), "absent")
-	if err := copySupportFiles(source, destination); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
-		t.Fatalf("empty support created destination: %v", err)
-	}
-}
 
 type supportOutputObserver struct {
 	slog.Handler

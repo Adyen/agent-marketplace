@@ -104,11 +104,8 @@ var (
 	marketplaceDiscoveryInstallable = session.MarketplaceDiscoveryInstallable
 	rowsHaveUnavailable             = session.RowsHaveUnavailable
 	buildRows                       = session.BuildRows
-	appendUnavailableSelectionRows  = session.AppendUnavailableSelectionRows
-	loadCatalogsForTUI              = session.LoadCatalogs
 	validatedTUIWorkspace           = session.ValidatedWorkspace
 	defaultTUIWorkspace             = session.DefaultWorkspace
-	promoteReportErrors             = session.PromoteReportErrors
 	shouldShowInitModal             = session.NeedsFirstConfiguration
 	discoveryInstallOptions         = discoveryInstallOptionsForScope
 	snapshotDiagnostic              = session.SnapshotDiagnostic

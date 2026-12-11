@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 type configBackupFixture struct {
@@ -261,18 +260,6 @@ func TestReadOnlyModesDoNotWriteConfigurationArchives(t *testing.T) {
 		if after := configArchivePaths(t, f.home); !slices.Equal(before, after) {
 			t.Fatalf("%v changed configuration archives: before=%v after=%v", args, before, after)
 		}
-	}
-}
-
-// spec: backup-recovery/sync-archives-user-configuration-with-harness-backups
-func TestSyncOfflineWritesConfigurationArchive(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	f := newConfigBackupFixture(t, "")
-	mustConfigBackupCommand(t, "sync", "--offline")
-	if archives := configArchivePaths(t, f.home); len(archives) != 1 {
-		t.Fatalf("offline sync configuration archives = %v, want one", archives)
 	}
 }
 

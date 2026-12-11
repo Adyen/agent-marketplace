@@ -337,23 +337,6 @@ func removeEmptyDir(dir string) {
 	}
 }
 
-// resolveOrgOwnedArtifacts resolves the current effective organization
-// configuration and returns any organization-source artifacts. These are the
-// artifacts that a user-scoped deinit must preserve (organization and
-// mandatory policy output).
-//
-// It uses the read-only exact lock view. A present organization lock is exact
-// and fail-closed; an intentionally absent organization Marketplace lock may
-// reuse verified exact local evidence, never acquire or bootstrap it online.
-// When no machine-wide target harness set is configured, there is no organization-
-// owned output to preserve, so the function returns an empty slice rather than
-// defaulting artifacts to a target the user never requested.
-// On success the caller must release the returned exact-cache lease after its
-// final use of the artifacts.
-func resolveOrgOwnedArtifacts(ctx context.Context, repoRoot string) ([]resolver.ResolvedArtifact, func(), error) {
-	return resolveOrgOwnedArtifactsMode(ctx, repoRoot, catalog.LoadModeInspect)
-}
-
 func resolveOrgOwnedArtifactsMode(ctx context.Context, repoRoot string, mode catalog.LoadMode) ([]resolver.ResolvedArtifact, func(), error) {
 	marketplaceMode := resolver.MarketplaceResolveModeCachedNoFetch
 	ws, err := pipeline.NewWorkspace(repoRoot, config.FindLocalConfigDir())

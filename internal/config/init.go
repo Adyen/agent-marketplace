@@ -33,23 +33,6 @@ func UserPersonalConfigPath() (string, error) {
 	return GlobalConfigPath()
 }
 
-// UserPersonalConfigExists reports whether the user-personal config file
-// already exists.
-func UserPersonalConfigExists() (bool, error) {
-	path, err := GlobalConfigPath()
-	if err != nil {
-		return false, err
-	}
-	_, err = os.Stat(path)
-	if err == nil {
-		return true, nil
-	}
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	return false, fmt.Errorf("stat user personal config %q: %w", path, err)
-}
-
 // InitializeUserPersonal creates the user personal config file with the
 // provided harnesses if it does not already exist. The written config uses the
 // canonical agent-marketplace/v4 schema and contains only the apiVersion and

@@ -1716,10 +1716,6 @@ func validateStaged(file journalFile) error {
 	return nil
 }
 
-func validateJournal(j *journal) error {
-	return validateJournalAt(j, "")
-}
-
 func validateJournalAt(j *journal, stateRoot string) error {
 	for _, read := range j.Reads {
 		if err := validateReadAssertion(read); err != nil {
