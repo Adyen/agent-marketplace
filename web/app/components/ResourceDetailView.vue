@@ -28,6 +28,7 @@ type Props = {
   registryDetails?: Registry
   operator?: Marketplace
   initialTab?: Tab
+  showRequiredBy?: boolean
 }
 
 type Tab = 'content' | 'security' | 'revisions' | 'registry' | 'technical'
@@ -37,7 +38,7 @@ type CollectionMember = { kind: ResourceKind, name: string, description?: string
 
 const DESCRIPTION_PREVIEW_LENGTH = 320
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { showRequiredBy: true })
 const docsURL = marketplaceDocsUrl(useRuntimeConfig().public.docsEnabled)
 const activeTab = ref<Tab>(props.initialTab || 'content')
 const contentMode = ref<ContentMode>('preview')
@@ -328,7 +329,7 @@ function formatValue(value: unknown): string {
         </section>
       </div>
 
-      <div v-if="hasPrerequisiteData" data-testid="relations-panes" class="marketplace-record__relations">
+      <div v-if="hasPrerequisiteData" data-testid="relations-panes" class="marketplace-record__relations" :class="{ 'marketplace-record__relations--single': !showRequiredBy }">
         <section data-testid="requires-section" class="marketplace-record__relation-pane" aria-labelledby="requires-heading">
           <div class="marketplace-record__pane-header">
             <div class="flex items-center gap-1.5">
@@ -355,7 +356,7 @@ function formatValue(value: unknown): string {
           <p v-else class="mt-2.5 text-sm text-muted">This resource declares no requirements.</p>
         </section>
 
-        <section data-testid="required-by-section" class="marketplace-record__relation-pane" aria-labelledby="required-by-heading">
+        <section v-if="showRequiredBy" data-testid="required-by-section" class="marketplace-record__relation-pane" aria-labelledby="required-by-heading">
           <div class="marketplace-record__pane-header">
             <div class="flex items-center gap-1.5">
               <UIcon name="i-lucide-arrow-down-left" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />

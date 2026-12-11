@@ -92,7 +92,7 @@ const wellKnown = {
   features: ['search', 'registry-history', 'inspection'],
 }
 
-function resource(item, contentDigest = item.content_digest, revocation, prerequisites = false) {
+function resource(item, contentDigest = item.content_digest, revocation, prerequisites = false, includeRequiredBy = true) {
   const coordinate = { marketplace: 'e2e-marketplace', registry: item.registry_id, kind: item.kind, name: item.name }
   const reason = revocation?.reason ?? (revocation === undefined && item.name === 'deploy-preview' ? 'security review' : '')
   return {
@@ -124,10 +124,12 @@ function resource(item, contentDigest = item.content_digest, revocation, prerequ
         { kind: 'command', name: 'audit-export', registry: 'https://example.invalid/tools.git', path: 'commands/audit' },
         { kind: 'subagent', name: 'missing-helper' },
       ],
-      required_by: [
-        { registry: 'team-tools', kind: 'collection', name: 'security-starter' },
-        { registry: `registry-${'w'.repeat(120)}`, kind: 'skill', name: 'lint-check' },
-      ],
+      ...(includeRequiredBy ? {
+        required_by: [
+          { registry: 'team-tools', kind: 'collection', name: 'security-starter' },
+          { registry: `registry-${'w'.repeat(120)}`, kind: 'skill', name: 'lint-check' },
+        ],
+      } : {}),
     } : {}),
   }
 }
@@ -222,7 +224,7 @@ const server = createServer((request, response) => {
         { path: 'support/tool.bin', content_digest: `sha256:${'2'.repeat(64)}`, media_type: 'application/octet-stream', size: 4, inspection_class: 'metadata' },
       ] })
     }
-    const revision = resource(item, requestedRevision, requestedRevision === previousDigest && item.name === 'secure-review' ? { reason: 'superseded policy' } : undefined, parts[6] === undefined && item.name === 'secure-review')
+    const revision = resource(item, requestedRevision, requestedRevision === previousDigest && item.name === 'secure-review' ? { reason: 'superseded policy' } : undefined, item.name === 'secure-review', parts[6] === undefined)
     if (parts[6] === undefined && item.name === longRelationsItem.name) {
       revision.requires = Array.from({ length: 257 }, (_, index) => {
         const name = `required-${String(index).padStart(3, '0')}`
