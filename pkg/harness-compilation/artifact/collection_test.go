@@ -2,9 +2,11 @@ package artifact
 
 import (
 	"bytes"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 // spec: marketplace-api/collection-manifest-round-trip
@@ -24,13 +26,24 @@ func TestCollectionManifestRoundTrip(t *testing.T) {
 		t.Fatalf("EncodeCollectionManifest: %v", err)
 	}
 
-	if bytes.ContainsAny(payload, "\n\r\t") {
-		t.Fatalf("collection manifest payload is not compact: %q", payload)
-	}
-
 	got, payload2, err := DecodeCollectionManifest(bytes.NewReader(payload))
 	if err != nil {
 		t.Fatalf("DecodeCollectionManifest: %v", err)
+	}
+
+	// The payload must be the compact canonical encoding: re-encode the decoded
+	// manifest with a fresh compact encoder and require the exact same bytes, so
+	// any whitespace outside string values (indentation, spaces between tokens)
+	// fails here.
+	var compact bytes.Buffer
+	encoder := json.NewEncoder(&compact)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "")
+	if err := encoder.Encode(got); err != nil {
+		t.Fatalf("re-encode collection manifest: %v", err)
+	}
+	if want := bytes.TrimRight(compact.Bytes(), "\n"); !bytes.Equal(payload, want) {
+		t.Fatalf("collection manifest payload is not the compact canonical encoding:\n got: %q\nwant: %q", payload, want)
 	}
 
 	if got.ContentDigest != digest {
