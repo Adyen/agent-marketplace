@@ -1,0 +1,241 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "security:gomodIndirectSecurityUpdates"
+  ],
+  "ignorePresets": [
+    ":ignoreModulesAndTests"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/testdata/**"
+  ],
+  "internalChecksFilter": "strict",
+  "minimumReleaseAge": "21 days",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "minimumReleaseAge": "0 days",
+    "schedule": [
+      "at any time"
+    ],
+    "labels": [
+      "dependencies",
+      "security"
+    ]
+  },
+  "enabledManagers": [
+    "github-actions",
+    "gomod",
+    "npm",
+    "custom.regex"
+  ],
+  "postUpdateOptions": [
+    "gomodTidy"
+  ],
+  "gomod": {
+    "ignorePaths": [
+      "e2e/**"
+    ]
+  },
+  "npm": {
+    "ignorePaths": [
+      "web/**",
+      "site/**",
+      "gui/**"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Keep Go patch directive aligned across go.mod, e2e/go.mod, and go.work",
+      "managerFilePatterns": [
+        "/^go\\.mod$/",
+        "/^e2e\\/go\\.mod$/",
+        "/^go\\.work$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)go (?<currentValue>1\\.\\d+\\.\\d+)(?:\\r?\\n|$)"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep golang:X.Y.Z-bookworm container image pins aligned with go.mod",
+      "managerFilePatterns": [
+        "/^Dockerfile\\.marketplace$/",
+        "/^Makefile$/",
+        "/^compose\\.yaml$/",
+        "/^deploy\\/compose\\/postgres-s3\\/compose\\.yaml$/",
+        "/^deploy\\/compose\\/postgres-s3\\/\\.env\\.example$/"
+      ],
+      "matchStrings": [
+        "golang:(?<currentValue>1\\.\\d+\\.\\d+)-bookworm"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep Go patch version comment in scripts/security-race.sh aligned with go.mod",
+      "managerFilePatterns": [
+        "/^scripts\\/security-race\\.sh$/"
+      ],
+      "matchStrings": [
+        "with Go (?<currentValue>1\\.\\d+\\.\\d+) and CGO_ENABLED=1"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep public site Go version documentation aligned with go.mod",
+      "managerFilePatterns": [
+        "/^site\\/docs\\/install\\.md$/",
+        "/^site\\/docs\\/quick-start\\.md$/"
+      ],
+      "matchStrings": [
+        "Go (?<currentValue>1\\.\\d+\\.\\d+) or newer"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep public site Go version test assertion aligned with go.mod",
+      "managerFilePatterns": [
+        "/^site\\/tests\\/public-site\\.test\\.ts$/"
+      ],
+      "matchStrings": [
+        "'Go (?<currentValue>1\\.\\d+\\.\\d+)'"
+      ],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Let custom.regex manage the Go version directive across all 12 pinned files together",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchDepTypes": [
+        "golang"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep Go patch candidates separate from minor upgrades before Renovate selects an update",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "Open Go patch (security) releases immediately across all 12 pinned files in one PR",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "groupName": "Go patch version",
+      "minimumReleaseAge": "0 days",
+      "schedule": [
+        "at any time"
+      ],
+      "prConcurrentLimit": 0,
+      "branchConcurrentLimit": 0,
+      "prHourlyLimit": 0,
+      "commitMessagePrefix": "chore(go):",
+      "labels": [
+        "dependencies",
+        "go",
+        "security"
+      ]
+    },
+    {
+      "description": "Group Go minor/major upgrades across all 12 pinned files after the 21-day minimum release age",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "golang-version"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "groupName": "Go minor/major version",
+      "commitMessagePrefix": "chore(go):",
+      "labels": [
+        "dependencies",
+        "go"
+      ]
+    },
+    {
+      "description": "Keep GitHub Actions pinned to commit SHAs",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "pinDigests": true,
+      "commitMessagePrefix": "ci:",
+      "labels": [
+        "dependencies",
+        "ci"
+      ]
+    },
+    {
+      "description": "Root Go module updates",
+      "matchManagers": [
+        "gomod"
+      ],
+      "commitMessagePrefix": "deps:",
+      "labels": [
+        "dependencies",
+        "go"
+      ]
+    },
+    {
+      "description": "TUI QA pnpm dependencies",
+      "matchManagers": [
+        "npm"
+      ],
+      "commitMessagePrefix": "deps:",
+      "labels": [
+        "dependencies",
+        "ci"
+      ]
+    }
+  ]
+}

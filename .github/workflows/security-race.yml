@@ -51,8 +51,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          expected_go=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          test -n "$expected_go"
           go version | tee "$RUNNER_TEMP/go-version.txt"
-          grep -q '^go version go1\.27\.5 linux/' "$RUNNER_TEMP/go-version.txt"
+          case "$(cat "$RUNNER_TEMP/go-version.txt")" in
+            "go version go${expected_go} linux/"*) ;;
+            *) echo "unexpected Go toolchain: $(cat "$RUNNER_TEMP/go-version.txt") (expected go${expected_go} on linux)" >&2; exit 1 ;;
+          esac
 
       - name: Run contract race selections
         shell: bash
