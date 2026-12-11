@@ -91,6 +91,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   const organizationConfigPath = fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG!;
   const organizationBaseline = fs.readFileSync(organizationConfigPath);
   const scanWarningFrames = async (inspect: (frame: string) => void) => {
+    await locate(terminal, "esc/e close").unique().expect();
     terminal.write("g");
     await locate(terminal, /Warnings \(\d+\)/).unique().expect();
     const deadline = Date.now() + 30_000;
@@ -455,7 +456,7 @@ adapter_pretrusts:
   };
   const closeDiagnostics = async () => {
     terminal.write("\x1b");
-    await locate(terminal, "Adapters").unique().expect({ timeout: 15_000 });
+    await locate(terminal, "esc/e close").expect({ not: true });
   };
   await step("s completes with the refused queue-board upsert", () => terminal.write("s"), async () => {
     await locate(terminal, "Sync complete:").expect({ timeout: 30_000 });
@@ -652,17 +653,7 @@ adapter_pretrusts:
     assert.equal(fs.existsSync(path.join(fixture.home, "pending-app", "mods", "pending-helper", "main.js")), false,
       "untrusted adapter packages must not be deployed by sync");
   });
-  await step("close warnings after sync", () => terminal.write("\x1b"), async () => {
-    // esc closes the diagnostics overlay and also clears a leftover search.
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      try {
-        await locate(terminal, "Adapters").unique().expect({ timeout: 2_000 });
-        return;
-      } catch { terminal.write("\x1b"); }
-    }
-    assert.fail("diagnostics overlay never closed: " + await terminal.text());
-  });
+  await step("close warnings after sync", closeDiagnostics, () => {});
   await step("aggregate refusal leaves one settled out-of-sync item", () => {}, async () => {
     await locate(terminal, "~ 1 out of sync").unique().expect();
     assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys);
