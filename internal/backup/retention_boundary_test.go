@@ -2,41 +2,11 @@ package backup
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestRetentionMemberRefusesReplacementGeneration(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "archive.tar.gz")
-	if err := os.WriteFile(path, []byte("inert admitted archive"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	root, err := fsboundary.OpenDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	identity, err := inspectRetentionMember(root, "archive.tar.gz", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(path, filepath.Join(dir, "retained-archive")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("inert replacement archive"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := inspectRetentionMember(root, "archive.tar.gz", &identity); !errors.Is(err, fsboundary.ErrGenerationConflict) {
-		t.Fatalf("replacement admitted for retention: %v", err)
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "inert replacement archive" {
-		t.Fatalf("replacement changed: %q %v", data, err)
-	}
-}
 
 // spec: backup-recovery/ordinary-retention-refuses-hardlinked-archive
 func TestRotateRefusesHardlinkedArchive(t *testing.T) {

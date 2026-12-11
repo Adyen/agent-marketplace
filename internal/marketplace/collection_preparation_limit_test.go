@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
-	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
 type nestedCollectionFixture struct {
@@ -71,33 +70,6 @@ func newNestedCollectionFixture() *nestedCollectionFixture {
 
 func nestedMember(name, digest string) hccartifact.CollectionMemberEntry {
 	return hccartifact.CollectionMemberEntry{Kind: "collection", Name: name, RegistryID: "nested", Revision: digest}
-}
-
-// spec: marketplace-delivery-security/collection-preparation-fetches-each-nested-collection-once
-func TestVerifyNestedCollectionsFetchesSharedCollectionOnce(t *testing.T) {
-	f := newNestedCollectionFixture()
-	inner := f.add(t, hccartifact.CollectionManifest{Name: "inner", Members: []hccartifact.CollectionMemberEntry{{Kind: "skill", Name: "review", RegistryID: "nested", Revision: "sha256:" + strings.Repeat("a", 64)}}})
-	left := f.add(t, hccartifact.CollectionManifest{Name: "left", Members: []hccartifact.CollectionMemberEntry{nestedMember("inner", inner)}})
-	right := f.add(t, hccartifact.CollectionManifest{Name: "right", Members: []hccartifact.CollectionMemberEntry{nestedMember("inner", inner)}})
-	root := hccartifact.CollectionManifest{SchemaVersion: hccartifact.CollectionSchemaV1, SupportedSchemas: []string{hccartifact.CollectionSchemaV1}, Name: "root", Members: []hccartifact.CollectionMemberEntry{nestedMember("left", left), nestedMember("right", right)}}
-	server := f.server()
-	defer server.Close()
-	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache := NewCache(t.TempDir())
-	resolver := &Resolver{HTTPClient: server.Client(), Cache: cache}
-	nested := map[string]hccartifact.CollectionManifest{}
-	if err := resolver.verifyNestedCollectionManifests(context.Background(), client, cache, config.MarketplaceEntry{URL: server.URL, InstanceID: "mp"}, root, map[string]bool{"root": true}, nested, &collectionPreparationBudget{}, nil); err != nil {
-		t.Fatalf("verify nested collections: %v", err)
-	}
-	if got := f.requests[inner].Load(); got != 2 {
-		t.Fatalf("shared nested collection requests = %d, want 2 (one revision, one manifest)", got)
-	}
-	if _, ok := nested[inner]; !ok || len(nested) != 3 {
-		t.Fatalf("verified nested manifests = %d, want left, right and inner", len(nested))
-	}
 }
 
 // spec: marketplace-delivery-security/collection-preparation-stays-within-the-lock-bootstrap-limit

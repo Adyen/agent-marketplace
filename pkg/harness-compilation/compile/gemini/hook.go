@@ -1,7 +1,6 @@
 package gemini
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
@@ -80,19 +79,9 @@ func translateHook(h *ir.Hook, opts compile.Options) ([]artifact.Artifact, []dia
 		},
 	}
 
-	fragBytes, err := json.MarshalIndent(fragment, "", "  ")
+	art, err := compile.JSONFragmentArtifact(geminiSettingsPath, geminiSettingsPath, fragment, opts, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("gemini: marshal settings.json: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        geminiSettingsPath,
-		Bytes:       fragBytes,
-		Fragment:    true,
-		FragmentKey: geminiSettingsPath,
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
-
 	return []artifact.Artifact{art}, append(resolved.Diagnostics, diags...), nil
 }

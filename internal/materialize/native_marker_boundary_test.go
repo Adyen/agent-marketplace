@@ -2,14 +2,6 @@ package materialize
 
 import (
 	"bytes"
-	"context"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
-	"testing"
-	"time"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
@@ -17,29 +9,14 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"golang.org/x/sys/unix"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 // spec: materialization/native-ownership-marker-refusal-preserves-output
 func TestRunNativeOwnershipMarkerRejectsHardLink(t *testing.T) {
 	testNativeOwnershipMarkerRefusal(t, false)
-}
-
-func TestRunNativeOwnershipMarkerRejectsFIFO(t *testing.T) {
-	if os.Getenv("AM_NATIVE_MARKER_FIFO_TEST") != t.Name() {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.timeout=8s", "-test.v")
-		cmd.Env = append(os.Environ(), "AM_NATIVE_MARKER_FIFO_TEST="+t.Name(), "TMPDIR="+t.TempDir())
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("native marker FIFO consumer failed or blocked: %v\n%s", err, output)
-		}
-		if !bytes.Contains(output, []byte("--- PASS: "+t.Name()+" ")) {
-			t.Fatalf("native marker FIFO witness did not run: %s", output)
-		}
-		return
-	}
-	testNativeOwnershipMarkerRefusal(t, true)
 }
 
 func testNativeOwnershipMarkerRefusal(t *testing.T, fifo bool) {

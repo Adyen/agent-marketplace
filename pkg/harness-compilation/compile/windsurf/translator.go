@@ -77,56 +77,11 @@ func translateRule(rule *ir.Rule) ([]artifact.Artifact, []diag.Diagnostic, error
 }
 
 func translateSkill(skill *ir.Skill) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	// Windsurf supports the agentskills.io format (.windsurf/skills/<name>/SKILL.md).
-	// Render YAML frontmatter with name, description, triggers, and extra fields.
-	fm := &compilepkg.Frontmatter{}
-	fm.Set("name", skill.Name())
-	fm.Set("description", skill.Description)
-	if skill.Triggers != nil {
-		fm.Set("triggers", skill.Triggers)
-	}
-	if skill.ArgumentHint != "" {
-		fm.Set("argument-hint", skill.ArgumentHint)
-	}
-	if skill.Model != "" {
-		fm.Set("model", skill.Model)
-	}
-	if skill.AllowedTools != nil {
-		fm.Set("allowed-tools", skill.AllowedTools)
-	}
-	permissions := compilepkg.SkillPermissionsValueWithExtra(skill.Permissions.Allow, skill.Permissions.Ask, skill.Permissions.Deny, skill.Permissions.Extra, skill.PermissionsSet)
-	if permissions != nil {
-		fm.Set("permissions", permissions)
-	}
-	if skill.Subagent != "" {
-		fm.Set("subagent", skill.Subagent)
-	}
-	if skill.Agent != "" {
-		fm.Set("agent", skill.Agent)
-	}
-	present := make(map[string]bool, len(fm.Keys()))
-	for _, k := range fm.Keys() {
-		present[k] = true
-	}
-	extraKeys, extraDiags := compilepkg.ExtraKeys(skill.Extra, compilepkg.PresentFields(present), compilepkg.TargetWindsurf, skill.Name(), diag.SourceRef(skill.Source))
-	extraDiags = append(compilepkg.SupportFileDiagnostics(skill, compilepkg.TargetWindsurf), extraDiags...)
-	for _, k := range extraKeys {
-		fm.Set(k, skill.Extra[k])
-	}
-
-	frontmatter, err := fm.Render()
-	if err != nil {
-		return nil, nil, fmt.Errorf("windsurf: render skill frontmatter: %w", err)
-	}
-	body := frontmatter + skill.Body
-	if body != "" && !strings.HasSuffix(body, "\n") {
-		body += "\n"
-	}
-
-	return []artifact.Artifact{{
-		Path:  ".windsurf/skills/" + skill.Name() + "/SKILL.md",
-		Bytes: []byte(body),
-	}}, extraDiags, nil
+	return compilepkg.RenderSkillArtifact(skill, compilepkg.SkillRenderConfig{
+		Target:           compilepkg.TargetWindsurf,
+		PathPrefix:       ".windsurf/skills/",
+		EnsureTrailingNL: true,
+	})
 }
 
 func translateCommand(command *ir.Command) ([]artifact.Artifact, []diag.Diagnostic, error) {
@@ -291,63 +246,8 @@ func nativeFieldsUnsupportedDiagnostic(hook *ir.Hook) diag.Diagnostic {
 }
 
 func translateMcpServer(server *ir.McpServer, opts compilepkg.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	serverEntry := map[string]any{}
-	if server.Command != "" {
-		serverEntry["command"] = translateMcpEnvValue(server.Command)
-	}
-	if server.Args != nil {
-		args := make([]string, len(server.Args))
-		for i, arg := range server.Args {
-			args[i] = translateMcpEnvValue(arg)
-		}
-		serverEntry["args"] = args
-	}
-	if server.Env != nil {
-		env := make(map[string]string, len(server.Env))
-		for key, value := range server.Env {
-			env[key] = translateMcpEnvValue(value)
-		}
-		serverEntry["env"] = env
-	}
-	if server.URL != "" {
-		serverEntry["url"] = translateMcpEnvValue(server.URL)
-	}
-	if server.Transport != "" {
-		serverEntry["transport"] = server.Transport
-	}
-	if server.Headers != nil {
-		headers := make(map[string]string, len(server.Headers))
-		for key, value := range server.Headers {
-			headers[key] = translateMcpEnvValue(value)
-		}
-		serverEntry["headers"] = headers
-	}
-	if server.DisabledSet || server.Disabled {
-		serverEntry["disabled"] = server.Disabled
-	}
-	if server.OAuthClientID != "" {
-		serverEntry["oauthClientId"] = server.OAuthClientID
-	}
-	if server.OAuthClientSecret != "" {
-		serverEntry["oauthClientSecret"] = server.OAuthClientSecret
-	}
-	if server.OAuthResource != "" {
-		serverEntry["oauthResource"] = server.OAuthResource
-	}
-	// Pass through Extra fields (type, url, headers, disabled, etc.)
-	// so that HTTP/SSE MCP servers survive cross-compilation.
-	// String values within maps (e.g. header values) undergo the same
-	// interpolation translation as env values.
-	canonicalMcpKeys := []string{"description", "command", "args", "env", "url", "transport", "headers", "disabled", "oauthClientId", "oauthClientSecret", "oauthResource"}
-	present := make(map[string]bool, len(canonicalMcpKeys))
-	for _, k := range canonicalMcpKeys {
-		if k == "description" {
-			present[k] = true
-		} else if _, ok := serverEntry[k]; ok {
-			present[k] = true
-		}
-	}
-	extraKeys, diags := compilepkg.ExtraKeys(server.Extra, compilepkg.PresentFields(present), compilepkg.TargetWindsurf, server.Name(), compilepkg.DiagSource(server.Source))
+	serverEntry, canonical := compilepkg.McpServerEntry(server, translateMcpEnvValue, true)
+	extraKeys, diags := compilepkg.ExtraKeys(server.Extra, canonical, compilepkg.TargetWindsurf, server.Name(), compilepkg.DiagSource(server.Source))
 	diags = append(compilepkg.McpCredentialDiagnostics(server, compilepkg.TargetWindsurf, compilepkg.WithMcpOptions(opts)), diags...)
 	for _, k := range extraKeys {
 		serverEntry[k] = translateMcpExtraValue(server.Extra[k])

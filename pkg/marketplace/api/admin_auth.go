@@ -46,10 +46,6 @@ type adminIdentity struct {
 // error and returns false.
 type adminIdentityFunc func(w http.ResponseWriter, r *http.Request) (adminIdentity, bool)
 
-func newAdminGuard(options AdminAuthOptions, next http.Handler) (http.Handler, error) {
-	return newAdminGuardMode(options, nil, next)
-}
-
 func newAdminGuardMode(options AdminAuthOptions, oidc *adminOIDCAuthenticator, next http.Handler) (http.Handler, error) {
 	invalid := errors.New("invalid administration trust configuration")
 	options.Enabled = true

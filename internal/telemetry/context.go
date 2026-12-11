@@ -106,15 +106,3 @@ func RootSpanFromContext(ctx context.Context) Span {
 	}
 	return Span{}
 }
-
-// DiagnosticFromContext returns the diagnostic capture flag recorded in the
-// context.
-func DiagnosticFromContext(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	if v, ok := ctx.Value(telemetryCtxKey).(*commandContext); ok {
-		return v.diagnostic
-	}
-	return false
-}

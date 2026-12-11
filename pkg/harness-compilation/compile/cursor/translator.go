@@ -1,7 +1,6 @@
 package cursor
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,8 +27,6 @@ func init() {
 // skills/<name>/SKILL.md, commands/<name>.md, agents/<name>.md,
 // hooks/hooks.json, mcp.json.
 type cursorCompiler struct{}
-
-func newCursorCompiler() *cursorCompiler { return &cursorCompiler{} }
 
 func (c *cursorCompiler) Target() mapping.Target { return mapping.TargetCursor }
 
@@ -67,69 +64,12 @@ func (c *cursorCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag.
 	return []artifact.Artifact{{Path: fmt.Sprintf("rules/%s.mdc", r.Name()), Bytes: []byte(body)}}, diags, nil
 }
 
-// translateSkill emits skills/<name>/SKILL.md with YAML frontmatter.
 func (c *cursorCompiler) translateSkill(s *ir.Skill) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	var fm strings.Builder
-	fm.WriteString("---\n")
-	if err := writeYAMLKey(&fm, "name", s.Name()); err != nil {
-		return nil, nil, err
-	}
-	if err := writeYAMLKey(&fm, "description", s.Description); err != nil {
-		return nil, nil, err
-	}
-	if s.Triggers != nil {
-		if err := writeYAMLKey(&fm, "triggers", s.Triggers); err != nil {
-			return nil, nil, err
-		}
-	}
-	if s.ArgumentHint != "" {
-		if err := writeYAMLKey(&fm, "argument-hint", s.ArgumentHint); err != nil {
-			return nil, nil, err
-		}
-	}
-	if s.Model != "" {
-		if err := writeYAMLKey(&fm, "model", s.Model); err != nil {
-			return nil, nil, err
-		}
-	}
-	allowedTools, toolDiags := compile.PreApprovalSkillTools(s, mapping.TargetCursor)
-	if allowedTools != nil {
-		if err := writeYAMLKey(&fm, "allowed-tools", allowedTools); err != nil {
-			return nil, nil, err
-		}
-	}
-	permissions := compile.SkillPermissionsValueWithExtra(s.Permissions.Allow, s.Permissions.Ask, s.Permissions.Deny, s.Permissions.Extra, s.PermissionsSet)
-	if permissions != nil {
-		if err := writeYAMLKey(&fm, "permissions", permissions); err != nil {
-			return nil, nil, err
-		}
-	}
-	if s.Subagent != "" {
-		if err := writeYAMLKey(&fm, "subagent", s.Subagent); err != nil {
-			return nil, nil, err
-		}
-	}
-	if s.Agent != "" {
-		if err := writeYAMLKey(&fm, "agent", s.Agent); err != nil {
-			return nil, nil, err
-		}
-	}
-	extraKeys, extraDiags := compile.ExtraKeys(s.Extra, compile.PresentFields(map[string]bool{"name": true, "description": true, "triggers": s.Triggers != nil, "argument-hint": s.ArgumentHint != "", "model": s.Model != "", "allowed-tools": s.AllowedTools != nil, "permissions": permissions != nil, "subagent": s.Subagent != "", "agent": s.Agent != ""}), mapping.TargetCursor, s.Name(), diag.SourceRef(s.Source))
-	extraDiags = append(append(toolDiags, compile.SupportFileDiagnostics(s, mapping.TargetCursor)...), extraDiags...)
-	for _, key := range extraKeys {
-		if err := writeYAMLKey(&fm, key, s.Extra[key]); err != nil {
-			return nil, nil, err
-		}
-	}
-	fm.WriteString("---\n")
-	fm.WriteString(s.Body)
-
-	return []artifact.Artifact{
-		{
-			Path:  fmt.Sprintf("skills/%s/SKILL.md", s.Name()),
-			Bytes: []byte(fm.String()),
-		},
-	}, extraDiags, nil
+	return compile.RenderSkillArtifact(s, compile.SkillRenderConfig{
+		Target:           mapping.TargetCursor,
+		PathPrefix:       "skills/",
+		PreApprovalTools: true,
+	})
 }
 
 func writeYAMLKey(builder *strings.Builder, key string, value any) error {
@@ -369,20 +309,10 @@ func (c *cursorCompiler) translateHook(h *ir.Hook, opts compile.Options) ([]arti
 		},
 	}
 
-	bytes, err := json.MarshalIndent(hooksDoc, "", "  ")
+	art, err := compile.JSONFragmentArtifact("hooks/hooks.json", "hooks", hooksDoc, opts, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cursor: marshal hook JSON: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        "hooks/hooks.json",
-		Bytes:       bytes,
-		Fragment:    true,
-		FragmentKey: "hooks",
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
-
 	return []artifact.Artifact{art}, diags, nil
 }
 
@@ -401,18 +331,9 @@ func (c *cursorCompiler) translateMcpServer(m *ir.McpServer, opts compile.Option
 		},
 	}
 
-	bytes, err := json.MarshalIndent(doc, "", "  ")
+	art, err := compile.JSONFragmentArtifact("mcp.json", "mcp", doc, opts, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cursor: marshal MCP JSON: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        "mcp.json",
-		Bytes:       bytes,
-		Fragment:    true,
-		FragmentKey: "mcp",
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
 	return []artifact.Artifact{art}, diags, nil
 }

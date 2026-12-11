@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
 )
 
@@ -22,23 +21,6 @@ const (
 	exactGitCacheDirName    = "exact-git"
 	marketplaceCacheDirName = "marketplace"
 )
-
-// RegistryKey returns a stable, unique identifier for a registry entry's catalog.
-// For git registries it incorporates URL, ref, and path so that entries with
-// the same repo but different subdirectories produce distinct keys.
-// For local registries it uses the resolved absolute path (which already
-// includes any path component via BundlePath).
-// The baseDir parameter is used to resolve relative local paths.
-func RegistryKey(entry config.RegistryEntry, baseDir string) (string, error) {
-	if entry.IsLocal() {
-		localPath, err := entry.ResolveLocalPath(baseDir)
-		if err != nil {
-			return "", err
-		}
-		return entry.BundlePath(localPath), nil
-	}
-	return CatalogKeyForEntry(entry.URL, entry.Ref, entry.Path), nil
-}
 
 // CatalogKeyForEntry returns a stable, unique catalog key for a git registry
 // entry identified by url, ref, and path. Entries with the same URL+ref but

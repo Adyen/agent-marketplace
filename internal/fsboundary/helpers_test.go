@@ -3,7 +3,6 @@ package fsboundary
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"testing"
@@ -95,17 +94,4 @@ func mustNoErr(t *testing.T, what string, err error) {
 	if err != nil {
 		t.Fatalf("%s: %v", what, err)
 	}
-}
-
-// systemOwnedPath returns an existing path that the current (non-privileged)
-// user does not own.
-func systemOwnedPath(t *testing.T) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("SystemRoot"))
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("running as root, which owns the system paths")
-	}
-	return "/"
 }

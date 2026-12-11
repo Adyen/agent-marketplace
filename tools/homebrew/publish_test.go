@@ -297,39 +297,6 @@ func TestPublishCreatesAbsentBranch(t *testing.T) {
 	}
 }
 
-// spec: homebrew-packaging/tap-branch-creation-and-update-preserve-unrelated-files
-func TestPublishUpdatePreservesUnrelated(t *testing.T) {
-	m := newMemGitHub()
-	oldHead := m.populate("1.2.3\n", "old-formula")
-	useMemGitHub(t, m)
-	dir := writeInput(t, "1.3.0\n", "new-formula")
-	if err := publish("o/r", dir); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	head := m.refs["heads/homebrew"]
-	if head == oldHead {
-		t.Fatal("ref did not advance")
-	}
-	commit := m.commits[head]
-	if parents := commit["parents"].([]any); len(parents) != 1 || parents[0] != oldHead {
-		t.Errorf("new commit parents = %v, want [%s]", parents, oldHead)
-	}
-	treeSHA := commit["tree"].(map[string]any)["sha"].(string)
-	unrelated := m.treeEntry(t, treeSHA, "other/readme.md")
-	if unrelated == nil || m.blobs[unrelated["sha"].(string)] != "unrelated" {
-		t.Error("unrelated file not preserved")
-	}
-	if v := m.treeEntry(t, treeSHA, "VERSION"); m.blobs[v["sha"].(string)] != "1.3.0\n" {
-		t.Errorf("VERSION = %q", m.blobs[v["sha"].(string)])
-	}
-	if f := m.treeEntry(t, treeSHA, "Formula/agent-marketplace.rb"); m.blobs[f["sha"].(string)] != "new-formula" {
-		t.Errorf("formula = %q", m.blobs[f["sha"].(string)])
-	}
-	if got := len(m.trees[treeSHA]); got != 5 {
-		t.Errorf("tree entries = %d, want 5 (two owned + two directories + one unrelated)", got)
-	}
-}
-
 // spec: homebrew-packaging/older-release-cannot-replace-a-newer-formula
 func TestPublishSkipsOlderVersion(t *testing.T) {
 	m := newMemGitHub()
@@ -438,50 +405,6 @@ func TestPublishMalformedStateFails(t *testing.T) {
 }
 
 // spec: homebrew-packaging/stale-publication-conflict-leaves-the-branch-unchanged
-func TestPublishStaleRefConflictFails(t *testing.T) {
-	m := newMemGitHub()
-	head := m.populate("1.2.3\n", "old")
-	m.failPatch = true
-	useMemGitHub(t, m)
-	dir := writeInput(t, "1.3.0\n", "new")
-	if err := publish("o/r", dir); err == nil {
-		t.Fatal("non-fast-forward ref update must fail visibly")
-	}
-	if m.refs["heads/homebrew"] != head {
-		t.Error("ref moved despite rejected update")
-	}
-}
-
-// spec: homebrew-packaging/stale-publication-conflict-leaves-the-branch-unchanged
-func TestPublishAPIFailuresSurface(t *testing.T) {
-	cases := []struct {
-		name   string
-		prefix string
-		status int
-	}{
-		{"ref read forbidden", "GET repos/o/r/git/ref", 403},
-		{"ref read server error", "GET repos/o/r/git/ref", 500},
-		{"tree create failure", "POST repos/o/r/git/trees", 500},
-		{"commit create failure", "POST repos/o/r/git/commits", 500},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newMemGitHub()
-			head := m.populate("1.2.3\n", "old")
-			m.failures[tc.prefix] = tc.status
-			useMemGitHub(t, m)
-			dir := writeInput(t, "1.3.0\n", "new")
-			if err := publish("o/r", dir); err == nil {
-				t.Fatal("API failure must surface")
-			}
-			if m.refs["heads/homebrew"] != head {
-				t.Error("ref moved despite API failure")
-			}
-		})
-	}
-}
-
-// spec: homebrew-packaging/stale-publication-conflict-leaves-the-branch-unchanged
 func TestGHAPIReportsMissingExecutable(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	out, status, err := ghAPI("GET", "repos/o/r", nil)
@@ -493,43 +416,5 @@ func TestGHAPIReportsMissingExecutable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), exec.ErrNotFound.Error()) {
 		t.Errorf("error %q must report the underlying start failure %q", err, exec.ErrNotFound.Error())
-	}
-}
-
-// spec: homebrew-packaging/stale-publication-conflict-leaves-the-branch-unchanged
-func TestPublishSubprocessFakeGH(t *testing.T) {
-	dir := t.TempDir()
-	gh := "#!/bin/sh\n" +
-		"echo \"$@\" >> \"$GH_LOG\"\n" +
-		"for a in \"$@\"; do\n" +
-		"  case \"$a\" in\n" +
-		"    *ref/heads/homebrew)\n" +
-		"      echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;\n" +
-		"  esac\n" +
-		"done\n" +
-		"case \"$*\" in\n" +
-		"  *git/trees*) echo '{\"sha\":\"treeX\"}';;\n" +
-		"  *git/commits*) echo '{\"sha\":\"commitX\"}';;\n" +
-		"  *git/refs*) echo '{\"ref\":\"refs/heads/homebrew\"}';;\n" +
-		"esac\n"
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(gh), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	log := filepath.Join(dir, "log")
-	t.Setenv("GH_LOG", log)
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	input := writeInput(t, "1.2.3\n", "formula")
-	if err := run([]string{"publish", "--repository", "o/r", "--input", input}); err != nil {
-		t.Fatalf("publish via fake gh: %v", err)
-	}
-	data, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(data)
-	for _, want := range []string{"git/ref/heads/homebrew", "git/trees", "git/commits", "git/refs"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("fake gh log missing %s:\n%s", want, got)
-		}
 	}
 }

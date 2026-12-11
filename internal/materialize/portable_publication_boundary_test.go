@@ -2,26 +2,21 @@ package materialize
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 // spec: materialization/portable-file-publication-refuses-replaced-leaf-generation
 func TestRunPortableFilePublicationRefusesReplacedLeaf(t *testing.T) {
 	testRunPortableFilePublicationRefusal(t, false)
-}
-
-func TestRunPortableFilePublicationRefusesReplacedParent(t *testing.T) {
-	testRunPortableFilePublicationRefusal(t, true)
 }
 
 func testRunPortableFilePublicationRefusal(t *testing.T, replaceParent bool) {

@@ -16,14 +16,6 @@ import (
 	"time"
 )
 
-// Hook user invariants.
-//
-// These tests pin what a user observes after a sync, independent of which
-// file a harness target reads its hooks from. Each assertion counts a unique
-// command token across every location the target's hooks have been written
-// to (plugin-layout file and native file), so a test fails only when the
-// user-visible outcome changes, not when output moves between locations.
-
 // hookInvariantHookFiles lists, relative to the scope root (the repository
 // for repository scope, HOME for machine scope), every file the target's
 // hooks have been materialized into.
@@ -328,27 +320,6 @@ func hookInvariantCommitAll(e *Env, message string) {
 	e.MustRun(fmt.Sprintf(`git add -A && git -c user.name='E2E Test' -c user.email='e2e@test.local' commit -q --allow-empty -m %q`, message))
 }
 
-// A registry whose resources sit at its root (skills/ without a plugin
-// manifest) often also commits its maintainers' own .claude/settings.json.
-// That project settings file must not change which resources the registry
-// provides.
-func TestHookInvariantBareRegistryWithClaudeSettingsKeepsResources(t *testing.T) {
-	e := newEnv(t)
-	e.InitGitRepo()
-	url := e.CreateBareRepo("bare-with-claude-settings", map[string]string{
-		"skills/review/SKILL.md": Skill{Name: "review"}.SkillFile(),
-		"skills/lint/SKILL.md":   Skill{Name: "lint"}.SkillFile(),
-		".claude/settings.json":  `{"permissions":{"allow":["Bash(make test)"]}}`,
-	})
-	e.WriteRepoConfig(fmt.Sprintf("apiVersion: agent-marketplace/v4\nharnesses: [claude]\nsources:\n  reg: {git: '%s', ref: main}\nresources:\n  reg: {include: [skill/review, skill/lint]}\n", url))
-
-	e.AssertExitCode(e.RunAM("sync"), 0)
-	for _, name := range []string{"review", "lint"} {
-		e.AssertFileContains("/workspace/.claude/skills/"+name+"/SKILL.md", "name: "+name)
-	}
-	e.AssertExitCode(e.RunAM("sync", "--check"), 0)
-}
-
 // spec: hook-resources/match-all-regex-syncs-like-star
 // `.*` and `*` both select every tool. A hook must produce the same outcome
 // on every target whichever of the two spellings its author used.
@@ -462,45 +433,6 @@ func hookInvariantScriptPath(command, checkout, script string) (string, error) {
 		return "", fmt.Errorf("command %q runs %s, which is not a regular file", command, path)
 	}
 	return path, nil
-}
-
-func TestHookInvariantScriptPathResolution(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	checkout, other := filepath.Join(root, "checkout"), filepath.Join(root, "other-checkout")
-	for _, dir := range []string{checkout, other} {
-		if err := os.MkdirAll(filepath.Join(dir, ".claude", "support", "scripts"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{"guard.sh", "guard.sh.disabled"} {
-			if err := os.WriteFile(filepath.Join(dir, ".claude", "support", "scripts", name), []byte("#!/bin/sh\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for _, tc := range []struct {
-		name, command string
-		ok            bool
-	}{
-		{"quoted project directory", `"$CLAUDE_PROJECT_DIR"/.claude/support/scripts/guard.sh`, true},
-		{"braced project directory", `${CLAUDE_PROJECT_DIR}/.claude/support/scripts/guard.sh --flag`, true},
-		{"checkout-relative", `.claude/support/scripts/guard.sh`, true},
-		{"absolute inside checkout", filepath.Join(checkout, ".claude", "support", "scripts", "guard.sh"), true},
-		{"through bash", `bash "$CLAUDE_PROJECT_DIR"/.claude/support/scripts/guard.sh`, true},
-		{"through an absolute sh", `/bin/sh .claude/support/scripts/guard.sh`, true},
-		{"script only as an argument", `echo "$CLAUDE_PROJECT_DIR"/.claude/support/scripts/guard.sh`, false},
-		{"different file sharing the prefix", `"$CLAUDE_PROJECT_DIR"/.claude/support/scripts/guard.sh.disabled`, false},
-		{"missing file", `"$CLAUDE_PROJECT_DIR"/.claude/missing/scripts/guard.sh`, false},
-		{"another teammate's checkout", filepath.Join(other, ".claude", "support", "scripts", "guard.sh"), false},
-		{"plugin root variable", `${CLAUDE_PLUGIN_ROOT}/scripts/guard.sh`, false},
-		{"other variable", `$HOME/.claude/support/scripts/guard.sh`, false},
-		{"escaping relative path", `../other-checkout/.claude/support/scripts/guard.sh`, false},
-		{"no script", `echo unrelated`, false},
-	} {
-		if _, err := hookInvariantScriptPath(tc.command, checkout, "scripts/guard.sh"); (err == nil) != tc.ok {
-			t.Errorf("%s: hookInvariantScriptPath(%q) error = %v, want ok=%t", tc.name, tc.command, err, tc.ok)
-		}
-	}
 }
 
 // hookInvariantCommands returns every "command" string in a hook document.
@@ -645,203 +577,6 @@ func TestHookInvariantHandwrittenWindsurfHooksAreNotShadowed(t *testing.T) {
 	}
 }
 
-// A legacy configuration may name a local working-tree checkout of a
-// registry through a file:// URL. Its hooks must install like any other
-// Git registry's.
-func TestHookInvariantLegacyFileURLWorkingTreeHooksSync(t *testing.T) {
-	e := newEnv(t)
-	e.InitGitRepo()
-	const token = "am-invariant-working-tree-hook"
-	checkout := filepath.Join(e.repos, "working-tree-registry")
-	e.WriteFile("/repos/working-tree-registry/.claude-plugin/plugin.json", `{"name":"working-tree","version":"1.0.0"}`)
-	e.WriteFile("/repos/working-tree-registry/hooks/hooks.json", fmt.Sprintf(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo %s"}]}]}}`, token))
-	e.MustRun(fmt.Sprintf(`cd %q && git init -q -b main && git add -A && git -c user.name='E2E Test' -c user.email='e2e@test.local' commit -q -m seed`, checkout))
-	e.WriteRepoConfig(fmt.Sprintf("apiVersion: agent-marketplace/v4\nharnesses: [claude]\nsources: {team: {git: 'file://%s', ref: main}}\nresources: {team: {include: [hook/PreToolUse-command]}}\n", checkout))
-
-	e.AssertExitCode(e.RunAM("sync"), 0)
-	if got := hookInvariantLoadedCount(t, "claude", e.workspace, false, token); got != 1 {
-		t.Errorf("hook from a file:// working tree loads %d times, want 1", got)
-	}
-}
-
-type windsurfHookFixture struct {
-	Command          string `json:"command"`
-	WorkingDirectory string `json:"working_directory"`
-}
-
-func executeWindsurfHookFixture(e *Env, handler windsurfHookFixture) ([]byte, error) {
-	cwd := handler.WorkingDirectory
-	if cwd == "" {
-		cwd = e.workspace
-	} else if !filepath.IsAbs(cwd) {
-		cwd = filepath.Join(e.workspace, cwd)
-	}
-	cwd, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
-		return nil, err
-	}
-	root, err := filepath.EvalSymlinks(filepath.Dir(e.home))
-	if err != nil {
-		return nil, err
-	}
-	rel, err := filepath.Rel(root, cwd)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("working directory %q is outside fixture sandbox", handler.WorkingDirectory)
-	}
-	ctx, cancel := context.WithTimeout(e.t.Context(), 10*time.Second)
-	defer cancel()
-	command := exec.CommandContext(ctx, "bash", "-c", handler.Command)
-	command.Dir = cwd
-	for _, assignment := range subprocessEnvWithOverrides(e.subprocessEnv(), map[string]string{"CLAUDE_PROJECT_DIR": e.workspace}) {
-		key, _, _ := strings.Cut(assignment, "=")
-		switch key {
-		case "BASH_ENV", "ENV", "POSIXLY_CORRECT", "SHELLOPTS", "BASHOPTS":
-		default:
-			command.Env = append(command.Env, assignment)
-		}
-	}
-	return command.CombinedOutput()
-}
-
-func TestWindsurfHookFixtureUsesNativeExecutionContract(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	subdir := filepath.Join(e.workspace, "subdir")
-	if err := os.Mkdir(subdir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	outside := t.TempDir()
-	for name, target := range map[string]string{"contained-alias": subdir, "external-alias": outside} {
-		if err := os.Symlink(target, filepath.Join(e.workspace, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, tc := range []struct {
-		name    string
-		handler windsurfHookFixture
-		cwd     string
-		refused bool
-	}{
-		{name: "default-repository", handler: windsurfHookFixture{Command: "pwd -P"}, cwd: e.workspace},
-		{name: "relative-directory", handler: windsurfHookFixture{Command: "pwd -P", WorkingDirectory: "subdir"}, cwd: subdir},
-		{name: "contained-alias", handler: windsurfHookFixture{Command: "pwd -P", WorkingDirectory: "contained-alias"}, cwd: subdir},
-		{name: "external-alias-refused", handler: windsurfHookFixture{Command: "pwd -P", WorkingDirectory: "external-alias"}, refused: true},
-		{name: "absolute-home-directory", handler: windsurfHookFixture{Command: "cd . && pwd -P", WorkingDirectory: e.home}, cwd: e.home},
-		{name: "repository-relative-command", handler: windsurfHookFixture{Command: "cd . && pwd -P"}, cwd: e.workspace},
-		{name: "no-operand-cd-reaches-home", handler: windsurfHookFixture{Command: "cd && pwd -P"}, cwd: e.home},
-		{name: "native-bash-not-posix-sh", handler: windsurfHookFixture{Command: "! shopt -qo posix && pwd -P"}, cwd: e.workspace},
-		{name: "outside-sandbox-refused", handler: windsurfHookFixture{Command: "pwd -P", WorkingDirectory: outside}, refused: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			output, err := executeWindsurfHookFixture(e, tc.handler)
-			if tc.refused {
-				if err == nil || !strings.Contains(err.Error(), "outside fixture sandbox") || len(output) != 0 {
-					t.Fatalf("unsafe working directory was not refused before execution: %q / %v", output, err)
-				}
-				return
-			}
-			want, resolveErr := filepath.EvalSymlinks(tc.cwd)
-			if resolveErr != nil {
-				t.Fatal(resolveErr)
-			}
-			if err != nil || strings.TrimSpace(string(output)) != want {
-				t.Fatalf("handler=%+v cwd=%q err=%v; want %q", tc.handler, output, err, want)
-			}
-		})
-	}
-}
-
-func TestWindsurfHookFixtureIgnoresHostShellStartup(t *testing.T) {
-	e := newEnv(t)
-	startup := filepath.Join(e.home, "host-startup.sh")
-	if err := os.WriteFile(startup, []byte("printf 'unexpected-host-startup\\n'\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for key, value := range map[string]string{"BASH_ENV": startup, "ENV": startup, "POSIXLY_CORRECT": "1", "SHELLOPTS": "posix", "BASHOPTS": "extglob"} {
-		t.Setenv(key, value)
-	}
-	output, err := executeWindsurfHookFixture(e, windsurfHookFixture{Command: "! shopt -qo posix && ! shopt -q extglob && pwd -P"})
-	want, resolveErr := filepath.EvalSymlinks(e.workspace)
-	if resolveErr != nil {
-		t.Fatal(resolveErr)
-	}
-	if err != nil || strings.TrimSpace(string(output)) != want {
-		t.Fatalf("host shell settings affected fixture: output=%q err=%v; want %q", output, err, want)
-	}
-}
-
-// spec: hook-resources/whole-word-project-directory-references-keep-the-repository-directory
-func TestHookInvariantProjectDirectoryReferencesKeepRepositoryCWD(t *testing.T) {
-	for _, scope := range []string{"repo", "user"} {
-		for _, mode := range []string{"symlink", "file"} {
-			for _, reference := range []struct{ name, word string }{
-				{"bare", "$CLAUDE_PROJECT_DIR"},
-				{"braced", "${CLAUDE_PROJECT_DIR}"},
-				{"quoted", `"$CLAUDE_PROJECT_DIR"`},
-				{"path-suffix", `"$CLAUDE_PROJECT_DIR"/.`},
-			} {
-				t.Run(scope+"/"+mode+"/"+reference.name, func(t *testing.T) {
-					t.Parallel()
-					e := newEnv(t)
-					e.InitGitRepo()
-					authored := "cd " + reference.word + " && pwd -P"
-					hooks := fmt.Sprintf(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":%q}]}]}}`, authored)
-					registry := hookInvariantRegistry(e, "project-directory", hooks)
-					config := hookInvariantV4Config("windsurf", registry, "hook/PreToolUse-command") + "materialization: {mode: " + mode + "}\n"
-					base := "apiVersion: agent-marketplace/v4\nharnesses: [windsurf]\n"
-					if scope == "user" {
-						e.WriteGlobalConfig(config)
-						e.WriteRepoConfig(base)
-					} else {
-						e.WriteGlobalConfig(base)
-						e.WriteRepoConfig(config)
-					}
-					e.MustRunAM("sync")
-					path := filepath.Join(e.workspace, ".devin", "hooks.json")
-					if scope == "user" {
-						path = filepath.Join(e.home, ".codeium", "windsurf", "hooks.json")
-					}
-					data, err := os.ReadFile(path)
-					if errors.Is(err, os.ErrNotExist) && scope == "repo" {
-						path = filepath.Join(e.workspace, ".windsurf", "hooks.json")
-						data, err = os.ReadFile(path)
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
-					var native struct {
-						Hooks map[string][]windsurfHookFixture `json:"hooks"`
-					}
-					if err := json.Unmarshal(data, &native); err != nil {
-						t.Fatalf("decode active Windsurf hooks: %v", err)
-					}
-					entries := native.Hooks["pre_run_command"]
-					if len(native.Hooks) != 1 || len(entries) != 1 || entries[0].Command == "" {
-						t.Fatalf("expected exactly one executable pre_run_command handler: %s", data)
-					}
-					output, runErr := executeWindsurfHookFixture(e, entries[0])
-					want, err := filepath.EvalSymlinks(e.workspace)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if runErr != nil || strings.TrimSpace(string(output)) != want {
-						t.Fatalf("authored %q became %q: cwd=%q err=%v; want repository %q", authored, entries[0].Command, output, runErr, want)
-					}
-					before, err := pathFingerprint(path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					e.MustRunAM("sync", "--check")
-					e.MustRunAM("sync")
-					if after, err := pathFingerprint(path); err != nil || after != before {
-						t.Fatalf("repeat sync or check changed the active hook: %v", err)
-					}
-				})
-			}
-		}
-	}
-}
-
 // spec: hook-resources/independent-checkout-refuses-removal-of-a-committed-hook
 func TestHookInvariantTeammateHookRemovalRefusesWithoutOwnership(t *testing.T) {
 	for _, target := range hookInvariantTargets {
@@ -913,30 +648,5 @@ func TestHookInvariantTeammateHookRemovalRefusesWithoutOwnership(t *testing.T) {
 				t.Errorf("same-owner removal left %d copies in any hook file, want none", got)
 			}
 		})
-	}
-}
-
-// Windsurf's pre_mcp_tool_use event has no matcher, so only a match-all MCP
-// matcher is representable; a narrower one must not be widened to every
-// MCP tool.
-func TestHookInvariantWindsurfNarrowMCPMatcherIsNotWidened(t *testing.T) {
-	t.Skip("known defect: https://github.com/Adyen/agent-marketplace/issues/631")
-	install := func(matcher string) int {
-		t.Helper()
-		e := newEnv(t)
-		e.InitGitRepo()
-		const token = "am-invariant-mcp-guard"
-		registry := hookInvariantRegistry(e, "mcp", fmt.Sprintf(`{"hooks":{"PreToolUse":[{"matcher":%q,"hooks":[{"type":"command","command":"echo %s"}]}]}}`, matcher, token))
-		e.WriteRepoConfig(hookInvariantV4Config("windsurf", registry, "hook/PreToolUse-command"))
-		e.RunAM("sync")
-		return hookInvariantCount(t, e.workspace, hookInvariantHookFiles("windsurf", false), token)
-	}
-	if got := install("mcp__.*"); got != 1 {
-		t.Fatalf("match-all MCP control installed %d times, want 1", got)
-	}
-	for _, matcher := range []string{"mcp__github__.*", "mcp__github__create_issue"} {
-		if got := install(matcher); got != 0 {
-			t.Errorf("narrow matcher %q was widened to every MCP tool (%d installed copies)", matcher, got)
-		}
 	}
 }

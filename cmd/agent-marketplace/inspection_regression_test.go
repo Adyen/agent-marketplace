@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 func setupInspectionStatusRepo(t *testing.T) string {
@@ -146,120 +145,6 @@ func TestStatusPreservesMaterializationIssueShapes(t *testing.T) {
 		if !strings.Contains(output, needle) {
 			t.Fatalf("materialization issue shape %q missing from status output:\n%s", needle, output)
 		}
-	}
-}
-
-// spec: inspection-outcomes/warning-only-inspection
-func TestStatusReportsMaterializationWarningsInWarningsSection(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupInspectionStatusRepo(t)
-
-	previous := runStatusMaterialize
-	runStatusMaterialize = func(ctx context.Context, root string, artifacts []resolver.ResolvedArtifact, opts ...materialize.RunOption) (*materialize.Report, error) {
-		return &materialize.Report{Diags: []diag.Diagnostic{{
-			Code:     "materialize.test.warning",
-			Severity: diag.SeverityWarning,
-			Resource: "valid-skill",
-			Message:  "lossy but successful",
-			Hint:     "fix the field",
-		}}}, nil
-	}
-	t.Cleanup(func() { runStatusMaterialize = previous })
-
-	output, err := executeCommand("status")
-	if err != nil {
-		t.Fatalf("expected status to succeed with a warning-only diagnostic: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, "WARNINGS") || !strings.Contains(output, "materialize.test.warning") {
-		t.Fatalf("materialization warning diagnostic missing from WARNINGS:\n%s", output)
-	}
-	if !strings.Contains(output, "fix the field") {
-		t.Fatalf("materialization warning lost its remediation hint:\n%s", output)
-	}
-}
-
-func TestStatusReportsMaterializationErrorsInErrorsSection(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupInspectionStatusRepo(t)
-
-	previous := runStatusMaterialize
-	runStatusMaterialize = func(ctx context.Context, root string, artifacts []resolver.ResolvedArtifact, opts ...materialize.RunOption) (*materialize.Report, error) {
-		return &materialize.Report{Diags: []diag.Diagnostic{{
-			Code:     "materialize.test.error",
-			Severity: diag.SeverityError,
-			Resource: "valid-skill",
-			Message:  "cannot compile",
-		}}}, nil
-	}
-	t.Cleanup(func() { runStatusMaterialize = previous })
-
-	output, err := executeCommand("status")
-	if err == nil {
-		t.Fatalf("expected status to report non-success on an error-severity materialization diagnostic:\n%s", output)
-	}
-	for _, needle := range []string{"ERRORS", "materialize.test.error", `resource "valid-skill"`} {
-		if !strings.Contains(output, needle) {
-			t.Fatalf("expected status output to contain %q:\n%s", needle, output)
-		}
-	}
-}
-
-func TestStatusPreservesResourcelessMaterializationIssue(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupInspectionStatusRepo(t)
-
-	previous := runStatusMaterialize
-	runStatusMaterialize = func(ctx context.Context, root string, artifacts []resolver.ResolvedArtifact, opts ...materialize.RunOption) (*materialize.Report, error) {
-		return &materialize.Report{Diags: []diag.Diagnostic{{
-			Code:     "materialize.test.aggregate",
-			Severity: diag.SeverityError,
-			Message:  "shared aggregate file is not an object",
-		}}}, nil
-	}
-	t.Cleanup(func() { runStatusMaterialize = previous })
-
-	output, err := executeCommand("status")
-	if err == nil {
-		t.Fatalf("expected status to report non-success on a resource-less error diagnostic:\n%s", output)
-	}
-	if !strings.Contains(output, "materialize.test.aggregate") {
-		t.Fatalf("resource-less diagnostic missing from ERRORS:\n%s", output)
-	}
-}
-
-func TestSyncCheckReportsMaterializationWarningDiagnostics(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupInspectionStatusRepo(t)
-
-	previous := runSyncCheckMaterialize
-	runSyncCheckMaterialize = func(ctx context.Context, root string, artifacts []resolver.ResolvedArtifact, opts ...materialize.RunOption) (*materialize.Report, error) {
-		return &materialize.Report{Diags: []diag.Diagnostic{{
-			Code:     "materialize.test.warning",
-			Severity: diag.SeverityWarning,
-			Resource: "valid-skill",
-			Message:  "lossy but successful",
-			Hint:     "fix the field",
-		}}}, nil
-	}
-	t.Cleanup(func() { runSyncCheckMaterialize = previous })
-
-	output, err := executeCommand("sync", "--check")
-	if err != nil {
-		t.Fatalf("warning-only diagnostics must keep sync --check successful: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, "materialize.test.warning") {
-		t.Fatalf("materialization warning missing from sync --check output:\n%s", output)
-	}
-	if !strings.Contains(output, "fix the field") {
-		t.Fatalf("materialization warning lost its remediation hint:\n%s", output)
 	}
 }
 

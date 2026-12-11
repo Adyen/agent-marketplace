@@ -81,15 +81,6 @@ func LookupPackageLayout(format string) (PackageLayout, bool) {
 	return layout, true
 }
 
-// PackageLayouts returns every declared package layout keyed by format.
-func PackageLayouts() map[string]PackageLayout {
-	out := make(map[string]PackageLayout, len(packageLayouts))
-	for format := range packageLayouts {
-		out[format], _ = LookupPackageLayout(format)
-	}
-	return out
-}
-
 // ValidatePackageLayouts validates every declared package layout.
 // hcc.ValidateTargetRegistrations calls it so an invalid declaration fails
 // at the registration boundary rather than at the first consumer lookup.

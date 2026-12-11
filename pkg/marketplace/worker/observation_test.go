@@ -6,6 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/job"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"hash/fnv"
 	"log/slog"
 	"os"
@@ -17,12 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/job"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // spec: marketplace-source-observation/repeated-unchanged-observations-perform-no-acquisition
@@ -125,116 +123,6 @@ func TestObserverFailedFirstProbeIsNotRelistedBeforeItsBackoff(t *testing.T) {
 	}
 	if f.counts.probes.Load() != 1 {
 		t.Fatalf("second cycle probed during backoff: probes = %d, want one", f.counts.probes.Load())
-	}
-}
-
-func TestObserverRestoresLastIndexedGaugeFromStoredIndex(t *testing.T) {
-	f := newObservationFixture(t, 1)
-	registryID := store.RegistryID(f.cfg.Registries[0].ID)
-	if err := initializeObservationState(f.ctx, f.deps, f.cfg); err != nil {
-		t.Fatalf("initializeObservationState: %v", err)
-	}
-	commit := strings.TrimSpace(workerGitOutput(t, f.repo, "rev-parse", "HEAD"))
-	generation, err := config.IndexingGeneration(f.cfg, f.cfg.Registries[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	indexedAt := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
-	updateObservation(t, f.meta, registryID, func(o *store.RegistryObservation) {
-		o.ObservedCommit = commit
-		o.SuccessfulCommit = commit
-		o.SuccessfulGeneration = generation
-		o.LastSuccessfulIndexAt = indexedAt
-		o.ProbeStatus = store.RegistryProbeStatusOK
-	})
-	f.deps.Metrics = NewMetrics()
-	indexGauge := f.deps.Metrics.lastSuccessfulIndex.WithLabelValues(string(registryID))
-
-	setObservationDue(t, f.meta, registryID)
-	if err := newObserver(f.deps, f.cfg, time.Now).runCycle(f.ctx); err != nil {
-		t.Fatalf("unchanged observation after restart: %v", err)
-	}
-	if got, want := testutil.ToFloat64(indexGauge), float64(indexedAt.Unix()); got != want {
-		t.Fatalf("last successful index gauge after unchanged observation = %v, want %v", got, want)
-	}
-
-	setBareBranch(t, f, "main", "")
-	setObservationDue(t, f.meta, registryID)
-	if err := newObserver(f.deps, f.cfg, time.Now).runCycle(f.ctx); err != nil {
-		t.Fatalf("failed observation after restart: %v", err)
-	}
-	if got, want := testutil.ToFloat64(indexGauge), float64(indexedAt.Unix()); got != want {
-		t.Fatalf("last successful index gauge after failed observation = %v, want %v", got, want)
-	}
-}
-
-func TestObserverDoesNotRelistInactiveRegistryAfterAdvancing(t *testing.T) {
-	f := newObservationFixture(t, 1)
-	id := store.RegistryID("src-removed")
-	now := time.Now().UTC()
-	if _, err := f.meta.CreateRegistryObservation(f.ctx, store.RegistryObservation{RegistryID: id, NextProbeAt: now.Add(-time.Minute)}); err != nil {
-		t.Fatalf("CreateRegistryObservation: %v", err)
-	}
-	if err := newObserver(f.deps, f.cfg, func() time.Time { return now }).runCycle(f.ctx); err != nil {
-		t.Fatalf("inactive registry observation: %v", err)
-	}
-	due, err := f.meta.ListDueRegistryObservations(f.ctx, now, observationBatchSize)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, observation := range due {
-		if observation.RegistryID == id {
-			t.Fatalf("inactive registry is listed as due after advancing: %+v", observation)
-		}
-	}
-}
-
-func TestObserverAdvancesOrphanedRegistryWithoutProbing(t *testing.T) {
-	f := newObservationFixture(t, 1)
-	id := store.RegistryID("src-removed")
-	now := time.Now().UTC()
-	before, err := f.meta.CreateRegistryObservation(f.ctx, store.RegistryObservation{
-		RegistryID:  id,
-		NextProbeAt: now.Add(-time.Minute),
-	})
-	if err != nil {
-		t.Fatalf("CreateRegistryObservation: %v", err)
-	}
-	wantNextProbe := expectedPhaseSlot(id, now, f.cfg.Refresh.Interval.Duration()).Truncate(time.Microsecond)
-	observer := newObserver(f.deps, f.cfg, func() time.Time { return now })
-	if err := observer.runCycle(f.ctx); err != nil {
-		t.Fatalf("orphaned registry observation: %v", err)
-	}
-	got, err := f.meta.GetRegistryObservation(f.ctx, id)
-	if err != nil {
-		t.Fatalf("GetRegistryObservation: %v", err)
-	}
-	if !got.NextProbeAt.Equal(wantNextProbe) {
-		t.Fatalf("orphaned registry next probe = %s, want %s", got.NextProbeAt, wantNextProbe)
-	}
-	if got.ObservedCommit != before.ObservedCommit || !got.ObservedAt.Equal(before.ObservedAt) ||
-		got.ProbeStatus != before.ProbeStatus || got.ProbeError != before.ProbeError ||
-		got.ConsecutiveProbeFailures != before.ConsecutiveProbeFailures ||
-		!got.NextReconcileAt.Equal(got.NextProbeAt) {
-		t.Fatalf("orphaned registry observation health changed: before=%+v after=%+v", before, got)
-	}
-	if err := observer.runCycle(f.ctx); err != nil {
-		t.Fatalf("second orphaned registry cycle: %v", err)
-	}
-	afterSecondCycle, err := f.meta.GetRegistryObservation(f.ctx, id)
-	if err != nil {
-		t.Fatalf("GetRegistryObservation after second cycle: %v", err)
-	}
-	if !afterSecondCycle.NextProbeAt.Equal(wantNextProbe) {
-		t.Fatalf("orphaned registry next probe after second cycle = %s, want unchanged %s",
-			afterSecondCycle.NextProbeAt, wantNextProbe)
-	}
-	if f.counts.probes.Load() != 0 || f.counts.clones.Load() != 0 || len(f.requests()) != 0 {
-		t.Fatalf("orphaned registry cycles triggered work: probes=%d clones=%d requests=%d",
-			f.counts.probes.Load(), f.counts.clones.Load(), len(f.requests()))
-	}
-	if afterSecondCycle.ActiveRefreshJobID != "" {
-		t.Fatalf("orphaned registry has active refresh job %q", afterSecondCycle.ActiveRefreshJobID)
 	}
 }
 

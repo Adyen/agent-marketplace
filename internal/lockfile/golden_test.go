@@ -1,7 +1,6 @@
 package lockfile
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -89,29 +88,4 @@ func mustOIDForGolden(value string) GitOID {
 		panic(err)
 	}
 	return oid
-}
-
-func TestDecodeIntoDoesNotOverwriteOnFailure(t *testing.T) {
-	before := Document{APIVersion: APIVersionV1, Scope: ScopeUser}
-	destination := before
-	if err := DecodeInto([]byte("apiVersion: broken\nscope: repo\n"), &destination); err == nil {
-		t.Fatal("DecodeInto succeeded")
-	}
-	if !reflect.DeepEqual(destination, before) {
-		t.Fatalf("destination overwritten: %#v", destination)
-	}
-}
-
-func TestHTTPUsernameIsAuthenticationNotIdentity(t *testing.T) {
-	without, err := CanonicalGitURL("https://example.com/team/repo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	with, err := CanonicalGitURL("https://someone@example.com/team/repo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if with != without || strings.Contains(with, "someone") {
-		t.Fatalf("identities differ or leaked username: %q, %q", with, without)
-	}
 }

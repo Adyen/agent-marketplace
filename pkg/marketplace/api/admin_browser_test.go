@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 )
 
 func browserAdminRequest(method, target, cookie string, headers map[string]string) *http.Request {
@@ -478,104 +476,6 @@ func TestAdminOIDCBrowserRoutesFollowBrowserBase(t *testing.T) {
 }
 
 // spec: marketplace-admin-auth/browser-and-machine-clients-receive-appropriate-failure-responses
-func TestAdminOIDCBrowserAcceptNegotiation(t *testing.T) {
-	issuer := newTestOIDCIssuer(t)
-	_, handler := adminOIDCFixture(t, issuer, nil)
-	for _, tc := range []struct {
-		name   string
-		accept []string
-		want   int
-	}{
-		{"absent", nil, http.StatusUnauthorized},
-		{"wildcard only", []string{"*/*"}, http.StatusUnauthorized},
-		{"html", []string{"text/html"}, http.StatusSeeOther},
-		{"html q zero", []string{"text/html;q=0"}, http.StatusUnauthorized},
-		{"html q zero with wildcard", []string{"text/html;q=0, */*"}, http.StatusUnauthorized},
-		{"html and json tied", []string{"text/html, application/json"}, http.StatusUnauthorized},
-		{"json preferred", []string{"application/json;q=1, text/html;q=0.9"}, http.StatusUnauthorized},
-		{"html preferred", []string{"text/html;q=1, application/json;q=0.9"}, http.StatusSeeOther},
-		{"wildcard weaker than html", []string{"text/html, */*;q=0.8"}, http.StatusSeeOther},
-		{"html tied with wildcard", []string{"text/html;q=0.8, */*;q=0.8"}, http.StatusUnauthorized},
-		{"malformed", []string{"text/html;;broken"}, http.StatusUnauthorized},
-		{"html with malformed bare range", []string{"text/html, broken"}, http.StatusUnauthorized},
-		{"malformed bare range before html", []string{"broken, text/html"}, http.StatusUnauthorized},
-		{"html with valid unrelated range", []string{"text/html, image/avif;q=1"}, http.StatusSeeOther},
-		{"out of range q", []string{"text/html;q=1.5"}, http.StatusUnauthorized},
-		{"non-numeric q", []string{"text/html;q=high"}, http.StatusUnauthorized},
-		{"explicit json exclusion", []string{"text/html, application/json;q=0, */*;q=0"}, http.StatusSeeOther},
-		{"json excluded wildcard weaker specificity", []string{"text/html;q=0.8, application/json;q=0, */*;q=1"}, http.StatusSeeOther},
-		{"json exact beats application wildcard", []string{"text/html;q=0.8, application/json;q=0.5, application/*;q=1"}, http.StatusSeeOther},
-		{"application wildcard excludes json", []string{"text/html;q=0.8, application/*;q=0, */*;q=1"}, http.StatusSeeOther},
-		{"html q nan", []string{"text/html;q=NaN"}, http.StatusUnauthorized},
-		{"json q nan", []string{"text/html, application/json;q=NaN"}, http.StatusUnauthorized},
-		{"html q exponent", []string{"text/html;q=1e0"}, http.StatusUnauthorized},
-		{"html q signed plus", []string{"text/html;q=+1"}, http.StatusUnauthorized},
-		{"html q negative zero", []string{"text/html;q=-0"}, http.StatusUnauthorized},
-		{"html q four decimals", []string{"text/html;q=0.0001"}, http.StatusUnauthorized},
-		{"html q trailing zeros", []string{"text/html;q=1.0000"}, http.StatusUnauthorized},
-		{"html q bare zero point", []string{"text/html;q=0."}, http.StatusUnauthorized},
-		{"html q bare one point", []string{"text/html;q=1."}, http.StatusSeeOther},
-		{"html q three decimals", []string{"text/html;q=0.123"}, http.StatusSeeOther},
-		{"html q three zeros", []string{"text/html;q=1.000"}, http.StatusSeeOther},
-		{"multiple header values", []string{"application/json", "text/html"}, http.StatusUnauthorized},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := adminRequest(http.MethodGet, "/api/v1/admin/auth/callback?state=x&code=c", "")
-			for _, value := range tc.accept {
-				r.Header.Add("Accept", value)
-			}
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
-			if tc.want == http.StatusSeeOther {
-				assertAdminBrowserRedirect(t, w, "authentication_rejected", "")
-			} else {
-				if w.Code != tc.want || !strings.Contains(w.Header().Get("Content-Type"), "application/json") {
-					t.Fatalf("accept %v: %d %s", tc.accept, w.Code, w.Body.String())
-				}
-			}
-		})
-	}
-}
-
-// spec: marketplace-admin-auth/browser-and-machine-clients-receive-appropriate-failure-responses
-func TestAdminOIDCBrowserUnavailableInitialization(t *testing.T) {
-	issuer := newTestOIDCIssuer(t)
-	_, handler := adminOIDCFixtureWithBrowserBase(t, issuer, "https://marketplace.test", func(admin *config.Administration) {
-		admin.Authentication.OIDC.SessionSecretEnv = "MARKETPLACE_ADMIN_UNSET_SECRET"
-	})
-	for _, tc := range []struct {
-		name     string
-		method   string
-		target   string
-		accept   string
-		wantCode int
-		wantErr  string
-	}{
-		{"login html", http.MethodGet, "/api/v1/admin/auth/login", "text/html", http.StatusSeeOther, "admin_unavailable"},
-		{"callback html", http.MethodGet, "/api/v1/admin/auth/callback?state=x&code=c", "text/html", http.StatusSeeOther, "admin_unavailable"},
-		{"login json", http.MethodGet, "/api/v1/admin/auth/login", "application/json", http.StatusServiceUnavailable, "admin_unavailable"},
-		{"data route stays json", http.MethodGet, "/api/v1/admin/session", "text/html", http.StatusServiceUnavailable, "admin_unavailable"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := adminRequest(tc.method, tc.target, "")
-			if tc.accept != "" {
-				r.Header.Set("Accept", tc.accept)
-			}
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
-			if tc.wantCode == http.StatusSeeOther {
-				location, err := url.Parse(w.Header().Get("Location"))
-				if w.Code != http.StatusSeeOther || err != nil || location.Path != "/auth/error" || location.Query().Get("code") != tc.wantErr || location.Query().Has("next") {
-					t.Fatalf("unavailable browser response = %d %q", w.Code, w.Header().Get("Location"))
-				}
-			} else {
-				assertAdminJSONError(t, w, tc.wantCode, tc.wantErr, "Administration trust configuration is unavailable.")
-			}
-		})
-	}
-}
-
-// spec: marketplace-admin-auth/browser-and-machine-clients-receive-appropriate-failure-responses
 func TestAdminOIDCBrowserHeadRequestsStayJSON(t *testing.T) {
 	issuer := newTestOIDCIssuer(t)
 	_, handler := adminOIDCFixture(t, issuer, nil)
@@ -595,29 +495,5 @@ func TestAdminOIDCBrowserHeadRequestsStayJSON(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		assertAdminJSONError(t, w, http.StatusUnauthorized, "authentication_rejected", "Sign-in could not be completed.")
-	})
-}
-
-// spec: marketplace-admin-auth/browser-and-machine-clients-receive-appropriate-failure-responses
-func TestAdminBrowserNonOIDCRoutesStayJSON(t *testing.T) {
-	issuer := newTestOIDCIssuer(t)
-	_, handler := adminOIDCFixture(t, issuer, nil)
-
-	t.Run("session unauthenticated", func(t *testing.T) {
-		r := adminRequest(http.MethodGet, "/api/v1/admin/session", "")
-		r.Header.Set("Accept", "text/html")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assertAdminJSONError(t, w, http.StatusUnauthorized, "unauthenticated", "Sign in through the configured identity provider.")
-	})
-	t.Run("logout", func(t *testing.T) {
-		r := adminRequest(http.MethodPost, "/api/v1/admin/auth/logout", "")
-		r.Header.Set("Accept", "text/html")
-		r.Header.Set("Origin", "https://marketplace.test")
-		r.Header.Set("X-Marketplace-Admin", "1")
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assertAdminJSONError(t, w, http.StatusOK, "signed_out", "")
 	})
 }

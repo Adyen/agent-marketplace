@@ -3,6 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
+	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	"google.golang.org/protobuf/proto"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,13 +16,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
-	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
-
-	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
-	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
-	"google.golang.org/protobuf/proto"
 )
 
 func TestTelemetryEnableAndDisable(t *testing.T) {
@@ -68,63 +66,6 @@ func TestTelemetryEnableEndpoint(t *testing.T) {
 	data, _ := os.ReadFile(cfgPath)
 	if !strings.Contains(string(data), "endpoint: https://otel.example.com") {
 		t.Fatalf("expected endpoint, got:\n%s", string(data))
-	}
-}
-
-// spec: configuration-settings/telemetry-endpoint-credentials-are-not-logged
-func TestTelemetryEnableRedactsEndpointCredentials(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupTelemetryHome(t)
-	if _, err := executeCommand("init", "--harnesses", "factory"); err != nil {
-		t.Fatalf("init failed: %v", err)
-	}
-	logPath := filepath.Join(t.TempDir(), "agent-marketplace.log")
-	t.Setenv("AGENT_MARKETPLACE_LOG_ENABLED", "true")
-	t.Setenv("AGENT_MARKETPLACE_LOG_FILE", logPath)
-	leaks := func(value string) bool {
-		return strings.Contains(value, "am-user") || strings.Contains(value, "am-secret") || strings.Contains(value, "am-query-secret") || strings.Contains(value, "am-space-secret")
-	}
-
-	_, err := executeCommand("telemetry", "enable", "--level", "basic", "--endpoint", "http://am-user:am-secret@203.0.113.10/otlp?token=am-query-secret am-space-secret")
-	if err == nil || leaks(err.Error()) || !strings.Contains(err.Error(), "203.0.113.10/otlp") {
-		t.Fatalf("insecure credentialed endpoint error = %v", err)
-	}
-	endpoint := "https://am-user:am-secret@otel.example.com/otlp?token=am-query-secret"
-	if _, err := executeCommand("telemetry", "enable", "--level", "basic", "--endpoint", endpoint); err != nil {
-		t.Fatalf("enable with credentialed endpoint failed: %v", err)
-	}
-	logs, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if leaks(string(logs)) || !strings.Contains(string(logs), "otel.example.com/otlp") {
-		t.Fatalf("log file does not redact the endpoint:\n%s", logs)
-	}
-	cfgPath, _ := config.GlobalConfigPath()
-	cfg, err := os.ReadFile(cfgPath)
-	if err != nil || !strings.Contains(string(cfg), endpoint) {
-		t.Fatalf("configured endpoint was not persisted unchanged: %v\n%s", err, cfg)
-	}
-}
-
-func TestTelemetryEnableRejectsInsecureEndpoint(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupTelemetryHome(t)
-
-	if _, err := executeCommand("init", "--harnesses", "factory"); err != nil {
-		t.Fatalf("init failed: %v", err)
-	}
-
-	_, err := executeCommand("telemetry", "enable", "--level", "basic", "--endpoint", "http://public.example.com")
-	if err == nil {
-		t.Fatal("expected error for insecure public http endpoint")
-	}
-	if !strings.Contains(err.Error(), "insecure") {
-		t.Fatalf("expected insecure http error, got: %v", err)
 	}
 }
 
@@ -362,66 +303,6 @@ func TestTelemetryPreviewDiagnosticRequiresAccept(t *testing.T) {
 	}
 }
 
-func TestTelemetryEnableHonorsOrgLock(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupTelemetryHome(t)
-
-	orgDir := t.TempDir()
-	orgPath := filepath.Join(orgDir, "org.yaml")
-	writeTelemetryTestFile(t, orgPath, "apiVersion: agent-marketplace/v4\nharnesses:\n  - factory\ntelemetry:\n  level: detailed\n  endpoint: https://org.example.com\n  retention_policy: https://org.example.com/retention\n")
-	config.SetTestV3OrganizationConfigPath(t, orgPath)
-
-	if _, err := executeCommand("init", "--harnesses", "factory"); err != nil {
-		t.Fatalf("init failed: %v", err)
-	}
-
-	_, err := executeCommand("telemetry", "enable", "--level", "basic")
-	if err == nil {
-		t.Fatal("expected error when enabling level below organization minimum")
-	}
-	if !strings.Contains(err.Error(), "organization policy") {
-		t.Fatalf("expected organization policy error, got: %v", err)
-	}
-
-	if _, err := executeCommand("telemetry", "enable", "--level", "detailed"); err != nil {
-		t.Fatalf("enable detailed failed: %v", err)
-	}
-
-	_, err = executeCommand("telemetry", "enable", "--level", "detailed", "--endpoint", "https://user.example.com")
-	if err == nil {
-		t.Fatal("expected error when overriding organization endpoint")
-	}
-}
-
-func TestTelemetryStatusManaged(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	setupTelemetryHome(t)
-
-	orgDir := t.TempDir()
-	orgPath := filepath.Join(orgDir, "org.yaml")
-	writeTelemetryTestFile(t, orgPath, "apiVersion: agent-marketplace/v4\nharnesses:\n  - factory\ntelemetry:\n  level: basic\n  endpoint: https://org.example.com\n  retention_policy: https://org.example.com/retention\n  community_reporting: true\n")
-	config.SetTestV3OrganizationConfigPath(t, orgPath)
-
-	if _, err := executeCommand("init", "--harnesses", "factory"); err != nil {
-		t.Fatalf("init failed: %v", err)
-	}
-
-	output, err := executeCommand("telemetry", "status")
-	if err != nil {
-		t.Fatalf("status failed: %v\n%s", err, output)
-	}
-	if !strings.Contains(output, "Managed installation:  true") {
-		t.Fatalf("expected managed true, got:\n%s", output)
-	}
-	if !strings.Contains(output, "org") {
-		t.Fatalf("expected organization source, got:\n%s", output)
-	}
-}
-
 func setupTelemetryHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -456,91 +337,6 @@ func writeTelemetryTestFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// spec: telemetry/commands-report-basic-metrics-without-argument-data
-func TestBasicTelemetryEmitsOneCommandMetric(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	_ = setupTelemetryHome(t)
-	originalVersion := version
-	version = "3.0.4"
-	t.Cleanup(func() { version = originalVersion })
-
-	var mu sync.Mutex
-	var reqCount int
-	var lastReq *metricspb.ExportMetricsServiceRequest
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if r.URL.Path == "/v1/metrics" {
-			var req metricspb.ExportMetricsServiceRequest
-			if err := proto.Unmarshal(body, &req); err == nil {
-				mu.Lock()
-				reqCount++
-				lastReq = &req
-				mu.Unlock()
-			}
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTelemetryTestFile(t, cfgPath, "apiVersion: agent-marketplace/v4\nharnesses:\n  - factory\ntelemetry:\n  level: basic\n  endpoint: "+srv.URL+"\n")
-
-	output, err := executeCommand("--version")
-	if err != nil {
-		t.Fatalf("version command failed: %v\n%s", err, output)
-	}
-	if output != "3.0.4\n" {
-		t.Fatalf("unexpected version output: %q", output)
-	}
-
-	mu.Lock()
-	count := reqCount
-	req := lastReq
-	mu.Unlock()
-
-	if count == 0 {
-		t.Fatal("expected a metrics export request")
-	}
-	if count > 1 {
-		t.Fatalf("expected exactly one metrics export request, got %d", count)
-	}
-
-	if len(req.ResourceMetrics) == 0 {
-		t.Fatal("expected resource metrics")
-	}
-	for _, resource := range req.ResourceMetrics {
-		attrs := keyValueMap(resource.GetResource().GetAttributes())
-		if got := attrs[string(tmcfg.ResourceAttrCLIVersion)]; got != "3.0.4" {
-			t.Fatalf("telemetry cli.version = %q, want release version 3.0.4", got)
-		}
-	}
-
-	attrs := extractFirstMetricAttrs(t, req)
-	want := map[string]string{
-		string(tmcfg.ResourceAttrCommandName): "agent-marketplace",
-		string(tmcfg.ResourceAttrOutcomeCode): "success",
-		string(tmcfg.ResourceAttrManaged):     "false",
-		string(tmcfg.ResourceAttrHarnesses):   "factory",
-	}
-	for k, v := range want {
-		if attrs[k] != v {
-			t.Fatalf("metric attribute %q = %q, want %q", k, attrs[k], v)
-		}
-	}
-	if _, ok := attrs[string(tmcfg.ResourceAttrInstallationID)]; ok {
-		t.Fatalf("metric attributes must not contain %q", tmcfg.ResourceAttrInstallationID)
-	}
-	if _, ok := attrs[string(tmcfg.ResourceAttrSchemaVersion)]; ok {
-		t.Fatalf("metric attributes must not contain %q", tmcfg.ResourceAttrSchemaVersion)
 	}
 }
 

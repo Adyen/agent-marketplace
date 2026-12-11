@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/cache"
+	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,13 +16,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/cache"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
-	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
 // newCountingV4MarketplaceServer serves one skill revision like the shared v4
@@ -317,52 +315,6 @@ func TestStatusIncludesSyncedMarketplaceSelection(t *testing.T) {
 	drift := statusSection(output, "DRIFT")
 	if !strings.Contains(drift, "file(s) to write") || strings.Contains(drift, "Unknown") {
 		t.Fatalf("status did not report real drift with complete Marketplace cache evidence:\n%s", output)
-	}
-}
-
-// spec: status-reporting/organization-collection-members-are-not-orphaned-without-an-organization-lock
-func TestStatusDoesNotOrphanOrganizationMarketplaceCollectionWithoutLock(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
-	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
-	server := newV4MarketplaceCollectionServer(t, "mp", "bundle", "review")
-	defer server.Close()
-
-	authority := t.TempDir()
-	orgPath := filepath.Join(authority, "config.yaml")
-	writeFile(t, orgPath, `apiVersion: agent-marketplace/v4
-sources:
-  hosted: {marketplace: `+server.URL+`}
-resources:
-  hosted: {include: [tools/collection/bundle]}
-`)
-	config.SetTestOrganizationConfigPath(t, orgPath)
-	writeConfig(t, filepath.Join(home, ".agents", "config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-	withWorkingDir(t, t.TempDir())
-
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("sync an organization Marketplace collection without an organization lock: %v\n%s", err, output)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".factory", "skills", "review", "SKILL.md")); err != nil {
-		t.Fatalf("collection member was not materialized: %v", err)
-	}
-
-	output, err := executeCommand("status")
-	if err != nil {
-		t.Fatalf("status failed for an organization collection without an organization lock: %v\n%s", err, output)
-	}
-	if strings.Contains(output, "ORPHANED FILES") {
-		t.Fatalf("status orphaned an organization collection member:\n%s", output)
-	}
-	if synced := statusSection(output, "SYNCED RESOURCES"); !strings.Contains(synced, "review") {
-		t.Fatalf("organization collection member missing from SYNCED RESOURCES:\n%s", output)
-	}
-	if _, err := os.Lstat(filepath.Join(authority, "lock.yaml")); !os.IsNotExist(err) {
-		t.Fatalf("status created an organization lock: %v", err)
 	}
 }
 

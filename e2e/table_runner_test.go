@@ -387,9 +387,6 @@ func writeRepoCfg(body string) Step { return Step{Action: ActionWriteRepoConfig,
 // writeLocalCfg writes the repository-local config before the step runs.
 func writeLocalCfg(body string) Step { return Step{Action: ActionWriteLocalConfig, Body: body} }
 
-// writeOrgCfg writes the organization config before the step runs.
-func writeOrgCfg(body string) Step { return Step{Action: ActionWriteOrgConfig, Body: body} }
-
 // push publishes files to the named registry before the step runs.
 func push(target string, files map[string]string) Step {
 	return Step{Action: ActionPushRegistry, Target: target, Files: files}
@@ -397,11 +394,6 @@ func push(target string, files map[string]string) Step {
 
 // reindex rebuilds the named Marketplace before the step runs.
 func reindex(target string) Step { return Step{Action: ActionReindexMarketplace, Target: target} }
-
-// revoke revokes the given coordinates and revisions on the named Marketplace before the step runs.
-func revoke(target string, revocations MarketplaceRevocations) Step {
-	return Step{Action: ActionRevokeMarketplace, Target: target, Revoke: revocations}
-}
 
 // Chainable Step modifiers. Each returns a modified copy of the step.
 

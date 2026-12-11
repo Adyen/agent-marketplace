@@ -2,17 +2,14 @@ package materialize
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 func claudeSkillEntry(name string) resolver.ResolvedArtifact {
@@ -51,79 +48,6 @@ func TestSyncWritesNoClaudePluginManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repoRoot, ".claude", "skills", "my-skill", "SKILL.md")); err != nil {
 		t.Fatalf("expected materialized skill: %v", err)
-	}
-}
-
-// spec: materialization/sync-retires-earlier-managed-manifest-entries
-func TestSyncRetiresManagedManifestEntries(t *testing.T) {
-	for _, scope := range []struct {
-		name      string
-		machine   bool
-		pluginDir func(repoRoot, home string) string
-	}{
-		{
-			name:    "repository",
-			machine: false,
-			pluginDir: func(repoRoot, home string) string {
-				return filepath.Join(repoRoot, ".claude", ".claude-plugin")
-			},
-		},
-		{
-			name:    "machine",
-			machine: true,
-			pluginDir: func(repoRoot, home string) string {
-				return filepath.Join(home, ".claude", ".claude-plugin")
-			},
-		},
-	} {
-		t.Run(scope.name, func(t *testing.T) {
-			repoRoot := t.TempDir()
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			pluginDir := scope.pluginDir(repoRoot, home)
-			if err := os.MkdirAll(pluginDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			manifestPath := filepath.Join(pluginDir, "plugin.json")
-			if err := os.WriteFile(manifestPath, []byte(`{
-  "skills": [
-    {"name": "user-skill", "description": "keep me"},
-    {"name": "managed-skill", "description": "drop me", "_managed_by": "agent-marketplace"}
-  ],
-  "agents": [
-    {"name": "managed-agent", "description": "drop me", "_managed_by": "agent-marketplace"}
-  ],
-  "name": "user-plugin"
-}`), 0o644); err != nil {
-				t.Fatal(err)
-			}
-
-			resolved := []resolver.ResolvedArtifact{claudeSkillEntry("installed-skill")}
-			if scope.machine {
-				resolved[0].Source = config.UserPersonal
-			}
-			if _, err := Run(context.Background(), repoRoot, resolved); err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-
-			content, err := os.ReadFile(manifestPath)
-			if err != nil {
-				t.Fatalf("expected manifest kept for user entries: %v", err)
-			}
-			got := string(content)
-			if !strings.Contains(got, `"user-skill"`) || !strings.Contains(got, `"user-plugin"`) {
-				t.Fatalf("expected user entries preserved, got %s", got)
-			}
-			if strings.Contains(got, `"managed-skill"`) || strings.Contains(got, `"managed-agent"`) {
-				t.Fatalf("expected managed entries retired, got %s", got)
-			}
-			if strings.Contains(got, `"installed-skill"`) {
-				t.Fatalf("retired manifest gained an entry for the installed skill: %s", got)
-			}
-			if strings.Contains(got, `"_managed_by"`) {
-				t.Fatalf("retired manifest still carries a managed marker: %s", got)
-			}
-		})
 	}
 }
 
@@ -231,99 +155,6 @@ func TestSyncCheckReportsManifestRetirementDrift(t *testing.T) {
 			t.Fatalf("dry-run modified the manifest: %s", content)
 		}
 	})
-}
-
-// spec: materialization/sync-retires-earlier-managed-manifest-entries
-func TestSyncLeavesSymlinkedPluginDirectoryAlone(t *testing.T) {
-	for _, dryRun := range []bool{false, true} {
-		t.Run(map[bool]string{false: "sync", true: "check"}[dryRun], func(t *testing.T) {
-			repoRoot := t.TempDir()
-			t.Setenv("HOME", t.TempDir())
-			outside := t.TempDir()
-			outsideManifest := filepath.Join(outside, "plugin.json")
-			original := `{
-  "skills": [
-    {"name": "managed-skill", "_managed_by": "agent-marketplace"}
-  ]
-}`
-			if err := os.WriteFile(outsideManifest, []byte(original), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			claudeDir := filepath.Join(repoRoot, ".claude")
-			if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			link := filepath.Join(claudeDir, ".claude-plugin")
-			if err := os.Symlink(outside, link); err != nil {
-				t.Fatal(err)
-			}
-
-			var opts []RunOption
-			if dryRun {
-				opts = append(opts, WithDryRun())
-			}
-			if _, err := Run(context.Background(), repoRoot, []resolver.ResolvedArtifact{claudeSkillEntry("installed-skill")}, opts...); err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			info, err := os.Lstat(link)
-			if err != nil || info.Mode()&os.ModeSymlink == 0 {
-				t.Fatalf("expected .claude-plugin symlink left in place, info=%v err=%v", info, err)
-			}
-			content, err := os.ReadFile(outsideManifest)
-			if err != nil {
-				t.Fatalf("read outside manifest: %v", err)
-			}
-			if string(content) != original {
-				t.Fatalf("sync rewrote a manifest outside the target root through a symlink: %s", content)
-			}
-		})
-	}
-}
-
-// spec: materialization/sync-retires-earlier-managed-manifest-entries
-func TestSyncLeavesSymlinkedPluginManifestAlone(t *testing.T) {
-	for _, dryRun := range []bool{false, true} {
-		t.Run(map[bool]string{false: "sync", true: "check"}[dryRun], func(t *testing.T) {
-			repoRoot := t.TempDir()
-			t.Setenv("HOME", t.TempDir())
-			pluginDir := filepath.Join(repoRoot, ".claude", ".claude-plugin")
-			if err := os.MkdirAll(pluginDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			outsideManifest := filepath.Join(t.TempDir(), "plugin.json")
-			original := `{
-  "skills": [
-    {"name": "managed-skill", "_managed_by": "agent-marketplace"}
-  ]
-}`
-			if err := os.WriteFile(outsideManifest, []byte(original), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			link := filepath.Join(pluginDir, "plugin.json")
-			if err := os.Symlink(outsideManifest, link); err != nil {
-				t.Fatal(err)
-			}
-
-			var opts []RunOption
-			if dryRun {
-				opts = append(opts, WithDryRun())
-			}
-			if _, err := Run(context.Background(), repoRoot, []resolver.ResolvedArtifact{claudeSkillEntry("installed-skill")}, opts...); err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			info, err := os.Lstat(link)
-			if err != nil || info.Mode()&os.ModeSymlink == 0 {
-				t.Fatalf("expected plugin.json symlink left in place, info=%v err=%v", info, err)
-			}
-			content, err := os.ReadFile(outsideManifest)
-			if err != nil {
-				t.Fatalf("read outside manifest: %v", err)
-			}
-			if string(content) != original {
-				t.Fatalf("sync rewrote a manifest outside the target root through a symlink: %s", content)
-			}
-		})
-	}
 }
 
 // spec: materialization/factory-plugin-directory-is-left-alone

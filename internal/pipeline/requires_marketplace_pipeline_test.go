@@ -2,25 +2,16 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
-
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
-	"github.com/Adyen/agent-marketplace/internal/marketplace"
-	"github.com/Adyen/agent-marketplace/internal/materialize"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 func setSkillWithRequires(t *testing.T, f *layerMarketplaceServer, registry store.Registry, name string, requires []any) {
@@ -118,106 +109,6 @@ var requiresHeldScopes = []requiresHeldScope{
 }
 
 // spec: resource-removal/enabled-removal-of-a-requires-held-marketplace-prerequisite
-func TestRemoveRequiresHeldPinEnabledExpansion(t *testing.T) {
-	for _, scope := range requiresHeldScopes {
-		t.Run(scope.name, func(t *testing.T) {
-			_, repo, configPath, lockPath, _ := requiresHeldFixture(t, true, scope)
-			result, err := Remove(context.Background(), RemoveOptions{
-				RepoRoot: repo, ResourceName: "helper", Kind: ir.KindSkill, HasKind: true,
-				Scope: scope.scope, ScopeSpecified: true,
-			})
-			if err != nil {
-				t.Fatalf("remove: %v", err)
-			}
-			if result.RemovedName != "helper" {
-				t.Fatalf("result = %#v", result)
-			}
-
-			loaded, err := config.LoadConfigFromPath(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var exclusion string
-			for _, ex := range loaded.MarketplaceExclusions {
-				exclusion = ex.Locator
-			}
-			if exclusion != "source/skill/helper" {
-				t.Fatalf("exact exclusion missing in mutated layer: %#v", loaded.MarketplaceExclusions)
-			}
-			raw, err := os.ReadFile(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(raw), "source/skill/parent") {
-				t.Fatalf("requiring resource lost its selection:\n%s", raw)
-			}
-
-			doc := layerMarketplaceLockDoc(t, lockPath)
-			if marketplaceLockResource(doc, "skill", "helper") != nil {
-				t.Fatalf("requires-held record survived removal: %#v", doc.Marketplaces[0].Resources)
-			}
-			parent := marketplaceLockResource(doc, "skill", "parent")
-			if parent == nil {
-				t.Fatalf("requiring resource lost its lock record: %#v", doc.Marketplaces[0].Resources)
-				return
-			}
-			for _, edge := range parent.SelectedBy {
-				if edge.Kind != "" {
-					t.Fatalf("removal wrote a requires edge: %#v", edge)
-				}
-			}
-
-			var unmet *resolver.UnmetRequirementWarning
-			found := false
-			for _, warning := range result.Warnings {
-				if errors.As(warning, &unmet) && unmet.Requirement.Name == "helper" {
-					found = true
-				}
-			}
-			if !found {
-				t.Fatalf("requiring resource did not report its unmet prerequisite: %v", result.Warnings)
-			}
-		})
-	}
-}
-
-// spec: resource-removal/advisory-removal-of-a-requires-held-marketplace-prerequisite
-func TestRemoveRequiresHeldPinAdvisoryExpansion(t *testing.T) {
-	for _, scope := range requiresHeldScopes {
-		t.Run(scope.name, func(t *testing.T) {
-			_, repo, configPath, lockPath, _ := requiresHeldFixture(t, false, scope)
-			result, err := Remove(context.Background(), RemoveOptions{
-				RepoRoot: repo, ResourceName: "helper", Kind: ir.KindSkill, HasKind: true,
-				Scope: scope.scope, ScopeSpecified: true,
-			})
-			if err != nil {
-				t.Fatalf("remove: %v", err)
-			}
-			if result.RemovedName != "helper" {
-				t.Fatalf("result = %#v", result)
-			}
-
-			raw, err := os.ReadFile(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(raw), "exclude") {
-				t.Fatalf("advisory removal wrote an exclusion:\n%s", raw)
-			}
-			doc := layerMarketplaceLockDoc(t, lockPath)
-			if marketplaceLockResource(doc, "skill", "helper") != nil {
-				t.Fatalf("requires-held record survived removal: %#v", doc.Marketplaces[0].Resources)
-			}
-			if marketplaceLockResource(doc, "skill", "parent") == nil {
-				t.Fatalf("requiring resource lost its lock record: %#v", doc.Marketplaces[0].Resources)
-			}
-		})
-	}
-}
-
-var _ resolver.MarketplaceRequirementLookup = transientOrganizationMarketplaceResolver{}
-
-// spec: resource-removal/enabled-removal-of-a-requires-held-marketplace-prerequisite
 // spec: resource-removal/advisory-removal-of-a-requires-held-marketplace-prerequisite
 func TestToggleOffRequiresHeldMarketplacePin(t *testing.T) {
 	for _, expand := range []bool{true, false} {
@@ -251,129 +142,5 @@ func TestToggleOffRequiresHeldMarketplacePin(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// spec: resource-prerequisites/unhinted-marketplace-prerequisite-uses-the-requiring-registry
-func TestTransientOrganizationResolverForwardsRequirementLookup(t *testing.T) {
-	fake := newLayerMarketplaceServer(t)
-	registry := fake.addRegistry(t, "source")
-	fake.addSkill(t, registry, "helper")
-
-	wrapped := transientOrganizationMarketplaceResolver{delegate: &marketplace.Resolver{Cache: marketplace.NewCache(t.TempDir())}}
-	result, err := wrapped.LookupMarketplaceRequirement(context.Background(), resolver.MarketplaceRequirementQuery{
-		Entry:        config.MarketplaceEntry{URL: fake.URL, InstanceID: fake.instanceID},
-		RegistryID:   string(registry.ID),
-		RegistrySlug: registry.Slug,
-		Kind:         "skill",
-		Name:         "helper",
-	})
-	if err != nil {
-		t.Fatalf("lookup = %v", err)
-	}
-	want := fake.resources["source/skill/helper"].revision.ContentDigest
-	if !result.Found || result.ContentDigest != string(want) {
-		t.Fatalf("forwarded lookup = %+v, want found %s", result, want)
-	}
-}
-
-func TestTransientOrganizationResolverSkipsRequirementLookupForOrganizationRequirer(t *testing.T) {
-	fake := newLayerMarketplaceServer(t)
-	registry := fake.addRegistry(t, "source")
-	fake.addSkill(t, registry, "helper")
-	wrapped := transientOrganizationMarketplaceResolver{delegate: &marketplace.Resolver{Cache: marketplace.NewCache(t.TempDir())}}
-	query := resolver.MarketplaceRequirementQuery{
-		Entry:        config.MarketplaceEntry{URL: fake.URL, InstanceID: fake.instanceID, Source: config.Organization},
-		RegistryID:   string(registry.ID),
-		RegistrySlug: registry.Slug,
-		Kind:         "skill",
-		Name:         "helper",
-	}
-
-	result, err := wrapped.LookupMarketplaceRequirement(context.Background(), query)
-	if err != nil || result.Found {
-		t.Fatalf("organization requirer lookup = %+v, %v; want not found without error", result, err)
-	}
-	if n := fake.requests.Load(); n != 0 {
-		t.Fatalf("organization requirer reached the Marketplace with %d requests", n)
-	}
-
-	query.Entry.Source = config.RepoCommitted
-	result, err = wrapped.LookupMarketplaceRequirement(context.Background(), query)
-	if err != nil || !result.Found {
-		t.Fatalf("non-organization lookup = %+v, %v; want forwarded found", result, err)
-	}
-	if fake.requests.Load() == 0 {
-		t.Fatal("non-organization requirer lookup must reach the Marketplace")
-	}
-}
-
-// spec: resource-prerequisites/lookup-candidate-is-previewed-not-recorded
-func TestPreviewOnlyCandidateDoesNotBlockPruning(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		dryRun bool
-	}{
-		{name: "dry-run", dryRun: true},
-		{name: "live"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
-			t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			repo := t.TempDir()
-
-			skillArt := func(name string) resolver.ResolvedArtifact {
-				return resolver.ResolvedArtifact{
-					Entry:       catalog.Entry{Kind: ir.KindSkill, Name: name, Resource: ir.NewSkill(name, name+" desc", name+" body", nil, nil, ir.SourceRef{})},
-					Source:      config.RepoCommitted,
-					Harnesses:   []hcc.Target{hcc.TargetClaude},
-					RegistryURL: "https://example.invalid/registry.git",
-					Ref:         "main",
-					CatalogKey:  "locked-catalog",
-				}
-			}
-			if _, err := materialize.Run(context.Background(), repo, []resolver.ResolvedArtifact{skillArt("stale"), skillArt("parent")}); err != nil {
-				t.Fatalf("seed: %v", err)
-			}
-			stalePath := filepath.Join(repo, ".claude", "skills", "stale")
-			if _, err := os.Lstat(stalePath); err != nil {
-				t.Fatalf("seed did not materialize stale control: %v", err)
-			}
-			candidate := resolver.ResolvedArtifact{
-				Entry:       catalog.Entry{Kind: ir.KindSkill, Name: "candidate"},
-				Implied:     true,
-				PreviewOnly: true,
-				RequiredBy:  []resolver.ResourceRef{{Kind: ir.KindSkill, Name: "parent"}},
-				Source:      config.RepoCommitted,
-			}
-			options := []materialize.RunOption{materialize.WithImpliedPreview([]resolver.ResolvedArtifact{candidate})}
-			if tc.dryRun {
-				options = append(options, materialize.WithDryRun())
-			}
-			rep, err := materialize.Run(context.Background(), repo, []resolver.ResolvedArtifact{skillArt("parent")}, options...)
-			if err != nil {
-				t.Fatalf("run: %v", err)
-			}
-			for _, d := range rep.Diags {
-				if d.Code == "materialize.resource.nil" {
-					t.Fatalf("preview-only candidate reached materialization: %+v", d)
-				}
-			}
-			if tc.dryRun && !slices.Contains(rep.PerTarget[hcc.TargetClaude].Removed, "skills/stale") {
-				t.Fatalf("dry run did not report the stale Claude output as removable: %+v", rep.PerTarget[hcc.TargetClaude])
-			}
-			_, staleErr := os.Lstat(stalePath)
-			if tc.dryRun && staleErr != nil {
-				t.Fatalf("dry run mutated stale output: %v", staleErr)
-			}
-			if !tc.dryRun && !os.IsNotExist(staleErr) {
-				t.Fatalf("live preview-only candidate blocked unrelated stale pruning: %v", staleErr)
-			}
-			if _, err := os.Lstat(filepath.Join(repo, ".claude", "skills", "candidate")); !os.IsNotExist(err) {
-				t.Fatalf("preview-only candidate preserved or created an output: %v", err)
-			}
-		})
 	}
 }

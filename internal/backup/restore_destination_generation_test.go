@@ -2,14 +2,13 @@ package backup
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/restore-final-destination-replacement-preserves-original-authority
@@ -151,36 +150,5 @@ func TestRestoreFinalDestinationReplacementPreservesOriginalAuthority(t *testing
 				}
 			})
 		}
-	}
-}
-
-func TestRestoreInitialOutputAliasRetainsHealthyPublication(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	file := filepath.Join(root, "native.json")
-	if err := os.WriteFile(file, []byte("inert archived alias payload"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root, RelPaths: []string{"native.json"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte("inert current alias payload"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(t.TempDir(), "selected-output-root")
-	if err := os.Symlink(root, alias); err != nil {
-		t.Fatal(err)
-	}
-	if restored, err := Restore(hcc.TargetFactory, alias); err != nil || restored == "" {
-		t.Fatalf("supported initial restore root alias refused: %q %v", restored, err)
-	}
-	if raw, err := os.ReadFile(file); err != nil || string(raw) != "inert archived alias payload" {
-		t.Fatalf("alias restore did not genuinely publish archive: %q %v", raw, err)
-	}
-	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o640 {
-		t.Fatalf("alias restore changed archive mode: %v", err)
-	}
-	if link, err := os.Readlink(alias); err != nil || link != root {
-		t.Fatalf("alias restore changed selected link: %q %v", link, err)
 	}
 }

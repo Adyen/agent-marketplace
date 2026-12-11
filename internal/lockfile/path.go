@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 )
 
-func LockPathForConfig(configPath string) (string, error) { return PathForConfig(configPath) }
-
 func PathForConfig(configPath string) (string, error) {
 	if !filepath.IsAbs(configPath) {
 		return "", coded(CodeInvalidPath, "config path must be absolute")

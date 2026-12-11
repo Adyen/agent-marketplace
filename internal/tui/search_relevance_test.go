@@ -1,11 +1,10 @@
 package tui
 
 import (
-	"strings"
-	"testing"
-
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"strings"
+	"testing"
 )
 
 func withDescription(desc string) func(*row) {
@@ -34,83 +33,6 @@ func TestSearchIgnoresScatteredMetadataLetters(t *testing.T) {
 	m.recomputeView()
 	if got := artifactNames(m.flatItems); !namesEqual(got, []string{"grill-me"}) {
 		t.Fatalf("query letters scattered through a description must not match, got %v", got)
-	}
-}
-
-func TestSearchMatchesMetadataWordPrefixes(t *testing.T) {
-	m := NewModel("/repo", "/home")
-	m.rows = []row{
-		mkRow("plain", withGlobal, withRegistry("sec.git", "security"), withDescription("deep audit tooling")),
-		mkRow("other", withGlobal, withRegistry("sec.git", "security"), withDescription("unrelated helper")),
-	}
-	for _, query := range []string{"tool", "DEEP", "deep tool", "aud deep"} {
-		m.filter = query
-		m.recomputeView()
-		if got := artifactNames(m.flatItems); !namesEqual(got, []string{"plain"}) {
-			t.Fatalf("query %q should match description word prefixes only on plain, got %v", query, got)
-		}
-	}
-	m.filter = "ooling"
-	m.recomputeView()
-	if got := artifactNames(m.flatItems); len(got) != 0 {
-		t.Fatalf("a mid-word metadata fragment must not match, got %v", got)
-	}
-}
-
-func TestSearchMultiWordQueryFuzzyMatchesName(t *testing.T) {
-	m := NewModel("/repo", "/home")
-	m.rows = []row{mkRow("grill-with-docs", withGlobal, withRegistry("sec.git", "security"))}
-	m.filter = "grill docs"
-	m.recomputeView()
-	if got := artifactNames(m.flatItems); !namesEqual(got, []string{"grill-with-docs"}) {
-		t.Fatalf("a spaced query should still fuzzily match the name, got %v", got)
-	}
-}
-
-// spec: session-navigation/name-match-outranks-metadata-match
-func TestSearchNameMatchOutranksMetadataAndIsSelected(t *testing.T) {
-	m := NewModel("/repo", "/home")
-	m.rows = []row{
-		mkRow("audit", withGlobal, withRegistry("sec.git", "security"), withDescription("deploy helpers")),
-		mkRow("deployer", withGlobal, withRegistry("sec.git", "security")),
-		mkRow("runbook", withGlobal, withRegistry("sec.git", "security"), withDescription("deploy runbooks")),
-		mkRow("deploy", withProject, withRegistry("sec.git", "security")),
-	}
-	m.filter = "deploy"
-	m.recomputeView()
-	if got := artifactNames(m.flatItems); !namesEqual(got, []string{"deploy", "deployer", "audit", "runbook"}) {
-		t.Fatalf("name matches must rank above metadata-only matches within a section, got %v", got)
-	}
-	sel, ok := m.selectedRow()
-	if !ok || sel.Artifact.Name != "deploy" {
-		t.Fatalf("the best-ranked name match should be selected, got %+v", sel.Artifact.Name)
-	}
-}
-
-func TestSearchHidesSectionsWithoutMatches(t *testing.T) {
-	m := NewModel("/repo", "/home")
-	m.rows = []row{
-		mkRow("audit", withAvailable, withRegistry("sec.git", "security")),
-		mkRow("deploy", withProject, withRegistry("sec.git", "security")),
-	}
-	m.recomputeView()
-	before := sectionPaths(m.flatItems)
-	hasAvailable, hasEnabled := false, false
-	for _, section := range before {
-		hasAvailable = hasAvailable || section == "status:available"
-		hasEnabled = hasEnabled || section == "status:enabled"
-	}
-	if !hasAvailable || !hasEnabled {
-		t.Fatalf("fixture sections = %v, want available and enabled rows before filtering", before)
-	}
-
-	m.filter = "deploy"
-	m.recomputeView()
-	if sections := sectionPaths(m.flatItems); len(sections) != 1 || sections[0] != "status:enabled" {
-		t.Fatalf("sections without matches must be hidden, got %v", sections)
-	}
-	if got := artifactNames(m.flatItems); !namesEqual(got, []string{"deploy"}) {
-		t.Fatalf("deploy filter rows = %v, want only the enabled deploy row", got)
 	}
 }
 

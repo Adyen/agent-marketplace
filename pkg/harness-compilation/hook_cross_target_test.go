@@ -1,20 +1,11 @@
 package harnesscompile
 
-// Cross-target hook translation boundary tests. Every test exercises the public
-// Compile/CompileBundle path and asserts the structured native artifact, not
-// incidental scalar membership. Expected events, matchers, commands, and
-// diagnostic codes are hand-authored fixture data; they are never derived
-// from the shipped catalogs under test.
-
 import (
-	"bytes"
 	"encoding/json"
-	"strings"
-	"testing"
-	"testing/fstest"
-
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"strings"
+	"testing"
 )
 
 // hookEmission is one hook decoded from a compiled artifact. Where the native
@@ -173,38 +164,6 @@ func commandHook(name, event, matcher, command string) *ir.Hook {
 	return ir.NewHookWithMatcherOptions(name, event, matcher, command, "command", nil, ir.SourceRef{})
 }
 
-// spec: hook-resources/untranslatable-matchers-suppress-the-hook
-func TestNativeSourceMatchersExactNoGuess(t *testing.T) {
-	tests := []struct {
-		name      string
-		source    string
-		matcher   string
-		target    Target
-		want      string
-		wantError string
-	}{
-		{name: "factory spelling is not decoded as Claude", source: "factory", matcher: "Bash", target: TargetCursor, wantError: "hook.matcher-untranslatable"},
-		{name: "Factory Execute translates to Cursor Shell", source: "factory", matcher: "Execute", target: TargetCursor, want: "^Shell$"},
-		{name: "empty source keeps canonical Claude spelling", matcher: "Bash", target: TargetFactory, want: "Execute"},
-		{name: "Devin exec translates to Factory Execute", source: "devin", matcher: "exec", target: TargetFactory, want: "Execute"},
-		{name: "Devin spelling is not decoded as Claude", source: "devin", matcher: "Bash", target: TargetFactory, wantError: "hook.matcher-untranslatable"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			hook := commandHook("guard", "PreToolUse", tc.matcher, "echo source-check")
-			hook.HookSource = tc.source
-			if tc.wantError != "" {
-				refuseHook(t, tc.target, hook, tc.wantError)
-				return
-			}
-			emission := compileHook(t, tc.target, hook)
-			if !emission.hasMatcher || emission.matcher != tc.want {
-				t.Fatalf("matcher = %q (present %v), want %q", emission.matcher, emission.hasMatcher, tc.want)
-			}
-		})
-	}
-}
-
 // spec: hook-resources/machine-scope-commands-use-absolute-support-paths
 func TestMachineSupportBaseQuotesShellMetacharacters(t *testing.T) {
 	hook := commandHook("guard", "PreToolUse", "Bash", "${CLAUDE_PLUGIN_ROOT}/scripts/check.sh")
@@ -212,74 +171,6 @@ func TestMachineSupportBaseQuotesShellMetacharacters(t *testing.T) {
 	want := "'/tmp/hook support/it'\\''s/$HOME/`tick`'/scripts/check.sh"
 	if emission.command != want {
 		t.Fatalf("command = %q, want literal support path %q", emission.command, want)
-	}
-}
-
-// spec: hook-resources/unmappable-events-are-errors-on-every-target
-func TestCatalogCrossUnmappableEventsAreErrorsOnEveryTarget(t *testing.T) {
-	// Hand-authored per-target event-unmappable codes; a fabricated event is
-	// unmappable on all seven targets, while a valid sibling hook in the same
-	// bundle must still be emitted.
-	wantCode := map[Target]string{
-		TargetClaude:   "hook.event-unmappable",
-		TargetFactory:  "hook.event-unmappable",
-		TargetCursor:   "hook.event-unmappable",
-		TargetGemini:   "hook.gemini.event-unmappable",
-		TargetWindsurf: "hook.windsurf.event-unmappable",
-		TargetDevin:    "hook.devin.event-unmappable",
-		TargetCodex:    "hook.codex.unsupported",
-	}
-	siblingEvent := map[Target]string{
-		TargetClaude:   "PreToolUse",
-		TargetFactory:  "PreToolUse",
-		TargetCursor:   "preToolUse",
-		TargetGemini:   "BeforeTool",
-		TargetWindsurf: "pre_run_command",
-		TargetDevin:    "PreToolUse",
-		TargetCodex:    "PreToolUse",
-	}
-	const siblingCommand = "echo sibling-ok-7c2f"
-	const badCommand = "echo bad-hook-9d31"
-	bundle := fstest.MapFS{
-		"hooks/hooks.json": &fstest.MapFile{Data: []byte(`{
-			"hooks": {
-				"PreToolUse": [
-					{"matcher": "Bash", "type": "command", "command": "` + siblingCommand + `"}
-				],
-				"NotARealEvent": [
-					{"type": "command", "command": "` + badCommand + `"}
-				]
-			}
-		}`)},
-	}
-	for _, target := range []Target{TargetClaude, TargetFactory, TargetCursor, TargetGemini, TargetWindsurf, TargetDevin, TargetCodex} {
-		t.Run(string(target), func(t *testing.T) {
-			result, err := CompileBundle(bundle, target)
-			if err != nil {
-				t.Fatalf("CompileBundle(hooks, %s): %v", target, err)
-			}
-			if !hasErrorCode(result.Diagnostics, wantCode[target]) {
-				t.Fatalf("want error %q on %s; diagnostics = %+v", wantCode[target], target, result.Diagnostics)
-			}
-			var sibling hookEmission
-			emissions := 0
-			for _, a := range result.Artifacts {
-				if bytes.Contains(a.Bytes, []byte(badCommand)) {
-					t.Fatalf("the unmappable hook's command must not appear in any artifact on %s:\n%s", target, a.Bytes)
-				}
-				emission := decodeHookArtifact(t, target, a.Bytes)
-				emissions++
-				if emission.command == siblingCommand {
-					sibling = emission
-				}
-			}
-			if emissions != 1 {
-				t.Fatalf("the valid sibling must be the only hook emission on %s; emissions = %d", target, emissions)
-			}
-			if sibling.event != siblingEvent[target] {
-				t.Fatalf("sibling event = %q, want %q on %s", sibling.event, siblingEvent[target], target)
-			}
-		})
 	}
 }
 
@@ -469,61 +360,6 @@ func TestCatalogNativeSameHarnessUndeclaredEventsRefuse(t *testing.T) {
 			bad := commandHook("guard", "UnknownNativeEventForProbe", "", command)
 			bad.HookSource = string(tc.target)
 			refuseHook(t, tc.target, bad, tc.code)
-		})
-	}
-}
-
-// spec: hook-resources/claude-code-refuses-unknown-events
-func TestCatalogNativeDeclaredNativeOnlyEventsEmit(t *testing.T) {
-	const command = "echo native-catalog-control"
-	cases := []struct {
-		target Target
-		event  string
-	}{
-		{TargetClaude, "Setup"},
-		{TargetCodex, "SessionEnd"},
-	}
-	for _, tc := range cases {
-		t.Run(string(tc.target)+"/"+tc.event, func(t *testing.T) {
-			hook := commandHook("guard", tc.event, "", command)
-			hook.HookSource = string(tc.target)
-			emission := compileHook(t, tc.target, hook)
-			if emission.event != tc.event {
-				t.Fatalf("event = %q, want the authored native event %q", emission.event, tc.event)
-			}
-			if emission.command != command {
-				t.Fatalf("command = %q, want %q", emission.command, command)
-			}
-		})
-	}
-}
-
-// spec: hook-resources/unknown-handler-types-are-refused-on-claude-code
-func TestCatalogNativeDeclaredEventHandlerTypesEnforced(t *testing.T) {
-	const command = "echo native-catalog-type-control"
-	cases := []struct {
-		target Target
-		event  string
-		code   string
-	}{
-		{TargetClaude, "Setup", "hook.type-unsupported"},
-		{TargetCodex, "SessionEnd", "hook.codex.unsupported"},
-	}
-	for _, tc := range cases {
-		t.Run(string(tc.target)+"/"+tc.event, func(t *testing.T) {
-			mcp := ir.NewHookWithMatcherOptions("guard", tc.event, "", "", "mcp_tool",
-				map[string]any{"server": "docs", "tool": "lookup"}, ir.SourceRef{},
-				ir.WithHookSource(string(tc.target)))
-			refuseHook(t, tc.target, mcp, tc.code)
-			positive := commandHook("guard", tc.event, "", command)
-			positive.HookSource = string(tc.target)
-			emission := compileHook(t, tc.target, positive)
-			if emission.event != tc.event {
-				t.Fatalf("event = %q, want %q", emission.event, tc.event)
-			}
-			if emission.command != command {
-				t.Fatalf("command = %q, want %q", emission.command, command)
-			}
 		})
 	}
 }

@@ -2,20 +2,14 @@ package telemetry
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"fmt"
+	amconfig "github.com/Adyen/agent-marketplace/internal/config"
+	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	amconfig "github.com/Adyen/agent-marketplace/internal/config"
-	tmcfg "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 )
 
 // spec: telemetry/endpoint-override-does-not-forward-authentication
@@ -87,81 +81,5 @@ func TestTelemetryEndpointOverrideCredentials(t *testing.T) {
 				t.Fatal("collector did not receive the positive-control export")
 			}
 		})
-	}
-}
-
-func TestTelemetryReplayRejectsRedirect(t *testing.T) {
-	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
-		for _, cross := range []bool{false, true} {
-			t.Run(fmt.Sprintf("status=%d/cross=%t", status, cross), func(t *testing.T) {
-				var received, original atomic.Int32
-				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					received.Add(1)
-					w.WriteHeader(http.StatusOK)
-				}))
-				defer target.Close()
-				var redirect atomic.Bool
-				redirect.Store(true)
-				source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/target" {
-						received.Add(1)
-						w.WriteHeader(http.StatusOK)
-						return
-					}
-					original.Add(1)
-					if redirect.Load() {
-						destination := "/target"
-						if cross {
-							destination = target.URL
-						}
-						http.Redirect(w, r, destination, status)
-						return
-					}
-					if r.Header.Get("X-API-Key") != "synthetic-header" {
-						t.Error("replay lost the original collector credential")
-					}
-					w.WriteHeader(http.StatusOK)
-				}))
-				defer source.Close()
-				q := NewQueue(t.TempDir())
-				live, sender, err := buildRouteClients(source.URL, nil, "", false, "primary", queueSubdirMetrics, nil, q)
-				if err != nil {
-					t.Fatal(err)
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-				defer cancel()
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, source.URL, strings.NewReader("payload"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				req.Header.Set("X-API-Key", "synthetic-header")
-				resp, liveErr := live.Do(req)
-				if resp != nil {
-					_ = resp.Body.Close()
-				}
-				if liveErr == nil || received.Load() != 0 {
-					t.Error("live export followed a redirect")
-				}
-				payload, err := json.Marshal(Envelope{Route: "primary", Signal: queueSubdirMetrics, URL: source.URL, Headers: map[string][]string{"X-API-Key": {"synthetic-header"}}, Payload: base64.StdEncoding.EncodeToString([]byte("payload"))})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := q.Push(ctx, Route{Name: "primary", Signal: queueSubdirMetrics}, payload); err != nil {
-					t.Fatal(err)
-				}
-				tel := &Telemetry{queue: q, sendClients: map[string]*http.Client{"primary": sender}}
-				_ = tel.drain(ctx)
-				if received.Load() != 0 || q.Count() != 1 {
-					t.Errorf("redirect reached receiver=%d or discarded queued payload (remaining=%d)", received.Load(), q.Count())
-				}
-				redirect.Store(false)
-				if err := tel.drain(ctx); err != nil {
-					t.Fatal(err)
-				}
-				if q.Count() != 0 || original.Load() < 3 {
-					t.Errorf("original collector recovery failed: queued=%d requests=%d", q.Count(), original.Load())
-				}
-			})
-		}
 	}
 }

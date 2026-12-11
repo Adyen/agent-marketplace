@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
@@ -67,59 +66,17 @@ func (c *claudeCompiler) translateSkill(s *ir.Skill, opts compile.Options) ([]ar
 	if err != nil {
 		return nil, nil, err
 	}
-	// Build frontmatter with name, description, triggers, and extra fields.
-	fm := compile.Frontmatter{}
-	fm.Set("name", s.Name())
-	fm.Set("description", s.Description)
-	if s.Triggers != nil {
-		fm.Set("triggers", s.Triggers)
-	}
-	if s.ArgumentHint != "" {
-		fm.Set("argument-hint", s.ArgumentHint)
-	}
-	if selection.Model != "" {
-		fm.Set("model", selection.Model)
-	}
-	allowedTools, toolDiags := compile.PreApprovalSkillTools(s, mapping.TargetClaude)
-	if allowedTools != nil {
-		fm.Set("allowed-tools", allowedTools)
-	}
-	permissions := compile.SkillPermissionsValueWithExtra(s.Permissions.Allow, s.Permissions.Ask, s.Permissions.Deny, s.Permissions.Extra, s.PermissionsSet)
-	if permissions != nil {
-		fm.Set("permissions", permissions)
-	}
-	if s.Subagent != "" {
-		fm.Set("subagent", s.Subagent)
-	}
-	if s.Agent != "" {
-		fm.Set("agent", s.Agent)
-	}
-	canonical := compile.PresentFields(map[string]bool{
-		"name": true, "description": true, "triggers": s.Triggers != nil,
-		"argument-hint": s.ArgumentHint != "", "model": s.Model != "",
-		"allowed-tools": s.AllowedTools != nil, "permissions": permissions != nil,
-		"subagent": s.Subagent != "", "agent": s.Agent != "",
-	})
 	extra, controlDiags := compile.ClaudeExtraWithNativeControls(ir.KindSkill, s.Extra, s.Ext.Claude, mapping.TargetClaude, s.Name(), s.Source)
-	extraKeys, extraDiags := compile.SkillModelExtraKeys(extra, canonical, mapping.TargetClaude, s.Name(), diag.SourceRef(s.Source))
-	extraDiags = append(append(append(append(modelDiags, toolDiags...), controlDiags...), compile.SupportFileDiagnostics(s, mapping.TargetClaude)...), extraDiags...)
-	for _, k := range extraKeys {
-		fm.Set(k, extra[k])
-	}
-
-	frontmatter, err := fm.Render()
-	if err != nil {
-		return nil, nil, fmt.Errorf("claude: render skill frontmatter: %w", err)
-	}
-	content := frontmatter + s.Body
-
-	// Skill body artifact at skills/<name>/SKILL.md.
-	bodyArt := artifact.Artifact{
-		Path:  fmt.Sprintf("skills/%s/SKILL.md", s.Name()),
-		Bytes: []byte(content),
-	}
-
-	return []artifact.Artifact{bodyArt}, extraDiags, nil
+	return compile.RenderSkillArtifact(s, compile.SkillRenderConfig{
+		Target:             mapping.TargetClaude,
+		PathPrefix:         "skills/",
+		Model:              selection.Model,
+		UseCustomModel:     true,
+		PreApprovalTools:   true,
+		Extra:              extra,
+		UseModelExtraKeys:  true,
+		InitialDiagnostics: append(modelDiags, controlDiags...),
+	})
 }
 
 func (c *claudeCompiler) translateCommand(cmd *ir.Command) ([]artifact.Artifact, []diag.Diagnostic, error) {
@@ -309,20 +266,10 @@ func (c *claudeCompiler) hookFragmentArtifact(h *ir.Hook, opts compile.Options, 
 			event: []any{rule},
 		},
 	}
-	fragBytes, err := json.Marshal(fragment)
+	art, err := compile.JSONFragmentArtifact("hooks/hooks.json", "hooks.json", fragment, opts, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("claude: marshal hooks.json: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        "hooks/hooks.json",
-		Bytes:       fragBytes,
-		Fragment:    true,
-		FragmentKey: "hooks.json",
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
-
 	return []artifact.Artifact{art}, diags, nil
 }
 
@@ -340,24 +287,9 @@ func (c *claudeCompiler) translateMcpServer(m *ir.McpServer, opts compile.Option
 			m.Name(): serverEntry,
 		},
 	}
-	fragBytes, err := json.Marshal(fragment)
+	art, err := compile.JSONFragmentArtifact(".mcp.json", ".mcp.json", fragment, opts, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("claude: marshal .mcp.json: %w", err)
 	}
-
-	art := artifact.Artifact{
-		Path:        ".mcp.json",
-		Bytes:       fragBytes,
-		Fragment:    true,
-		FragmentKey: ".mcp.json",
-	}
-	art.ManagedByField, art.ManagedByValue = opts.ManagedBy()
-	art.MergeWithExisting = art.ManagedByField != ""
-
 	return []artifact.Artifact{art}, diags, nil
-}
-
-// getCompiler returns the registered Claude compiler. Used by tests.
-func getCompiler() (compile.Compiler, bool) {
-	return compile.Lookup(mapping.TargetClaude)
 }

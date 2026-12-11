@@ -25,7 +25,6 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/urlutil"
-
 	"gopkg.in/yaml.v3"
 )
 
@@ -2215,23 +2214,6 @@ func v4ExclusionMatches(exclude, locator string) bool {
 // the adapter is read-only compatibility, not a second v4 serializer.
 func (c *V4Config) ToLegacyConfig(kind layerKind) (*Config, error) {
 	return c.toLegacyConfig(kind, nil)
-}
-
-// ToLegacyConfigWithLock adapts a validated v4 document with its owning
-// acquisition lock. Marketplace sources hydrate exact pins from normalized v2
-// lock records; a nil or non-v2 lock fails closed for Marketplace state.
-func (c *V4Config) ToLegacyConfigWithLock(kind layerKind, doc *lockfile.Document) (*Config, error) {
-	if doc != nil && doc.APIVersion == lockfile.APIVersionV2 {
-		normalized, err := lockfile.Normalize(*doc)
-		if err != nil {
-			validation := v4errVariant(v4MarketplaceLockMismatchCode, "", 0, "lock-restore", "the acquisition lock could not be read: %v", err)
-			attachV4ValidationContext(validation, firstV4File(c), kind)
-			attachV4ValidationLockFile(validation, firstV4File(c))
-			return nil, validation
-		}
-		doc = &normalized
-	}
-	return c.toLegacyConfig(kind, doc)
 }
 
 // validateLayerFields enforces which fields each layer kind may carry. It is

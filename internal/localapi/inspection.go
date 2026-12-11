@@ -174,7 +174,7 @@ func inspectionPreview(data []byte) (string, bool) {
 	return content, truncated
 }
 
-func (a *API) inspectionFailure(w http.ResponseWriter, r *http.Request) {
+func (a *API) previewFailure(w http.ResponseWriter, r *http.Request, code string) {
 	if r.Context().Err() != nil {
 		return
 	}
@@ -185,35 +185,71 @@ func (a *API) inspectionFailure(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, codeClosed)
 		return
 	}
-	writeError(w, http.StatusBadGateway, codeInspectionUnavailable)
+	writeError(w, http.StatusBadGateway, code)
 }
 
-func (a *API) handleInspection(w http.ResponseWriter, r *http.Request) {
+func (a *API) preparePreviewRequest(w http.ResponseWriter, r *http.Request, eligible func(session.Row) bool) (context.Context, func(), inspectionRequest, session.Row, session.RequestGeneration, bool) {
 	if !a.userOnly {
 		writeError(w, http.StatusBadRequest, codeNotSupported)
-		return
+		return nil, nil, inspectionRequest{}, session.Row{}, 0, false
 	}
 	request, ok := parseInspectionRequest(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest)
-		return
+		return nil, nil, inspectionRequest{}, session.Row{}, 0, false
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	stop := context.AfterFunc(a.ctx, cancel)
-	defer func() {
+	cleanup := func() {
 		stop()
 		cancel()
-	}()
-
-	row, generation, code := a.visibleResourceRow(request.rowID, session.MarketplaceInspectableSkill)
+	}
+	if r.Context().Err() != nil {
+		cleanup()
+		return nil, nil, inspectionRequest{}, session.Row{}, 0, false
+	}
+	row, generation, code := a.visibleResourceRow(request.rowID, eligible)
 	if code != "" {
+		cleanup()
 		status := http.StatusBadRequest
 		if code == codeClosed {
 			status = http.StatusServiceUnavailable
 		}
 		writeError(w, status, code)
+		return nil, nil, inspectionRequest{}, session.Row{}, 0, false
+	}
+	return ctx, cleanup, request, row, generation, true
+}
+
+func (a *API) deliverPreviewResponse(w http.ResponseWriter, r *http.Request, rowID string, generation session.RequestGeneration, eligible func(session.Row) bool, response any) {
+	current, closed := a.visibleResourceRowStillCurrent(rowID, generation, eligible)
+	if closed {
+		writeError(w, http.StatusServiceUnavailable, codeClosed)
 		return
 	}
+	if !current {
+		writeError(w, http.StatusBadRequest, codeNotReady)
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (a *API) inspectionFailure(w http.ResponseWriter, r *http.Request) {
+	a.previewFailure(w, r, codeInspectionUnavailable)
+}
+
+func (a *API) handleInspection(w http.ResponseWriter, r *http.Request) {
+	ctx, cleanup, request, row, generation, ok := a.preparePreviewRequest(w, r, session.MarketplaceInspectableSkill)
+	if !ok {
+		return
+	}
+	defer cleanup()
 	inspectionSource, err := session.OpenMarketplaceInspection(ctx, row)
 	if err != nil {
 		a.inspectionFailure(w, r)
@@ -276,20 +312,5 @@ func (a *API) handleInspection(w http.ResponseWriter, r *http.Request) {
 		}
 		response.Content, response.Truncated = inspectionPreview(data)
 	}
-	current, closed := a.visibleResourceRowStillCurrent(request.rowID, generation, session.MarketplaceInspectableSkill)
-	if closed {
-		writeError(w, http.StatusServiceUnavailable, codeClosed)
-		return
-	}
-	if !current {
-		writeError(w, http.StatusBadRequest, codeNotReady)
-		return
-	}
-	if r.Context().Err() != nil {
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	a.deliverPreviewResponse(w, r, request.rowID, generation, session.MarketplaceInspectableSkill, response)
 }

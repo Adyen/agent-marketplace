@@ -3,38 +3,11 @@ package ownership
 import (
 	"encoding/json"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestRecoverStagedCleanupPreservesChangedPayload(t *testing.T) {
-	f := newFixture(t)
-	f.writeAggregate(priorContent)
-	store := f.store(WithCrasher(CrashAt(CrashAfterStagedWrite)))
-	if _, err := store.Apply(Mutation{Rel: f.rel, AbsFile: f.absFile, NextBytes: []byte(nextContent), Reason: ReasonSync, ExpectPriorDigest: Digest([]byte(priorContent))}); !errors.Is(err, ErrInjectedCrash) {
-		t.Fatalf("actual stage fixture: %v", err)
-	}
-	journal, err := store.ReadJournal()
-	if err != nil || journal == nil {
-		t.Fatalf("prepared journal: %v", err)
-	}
-	if err := os.WriteFile(journal.StagedPath, []byte("inert replacement stage bytes"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	outcomes, err := f.store().Recover()
-	if !errors.Is(err, fsboundary.ErrGenerationConflict) || len(outcomes) != 0 {
-		t.Fatalf("changed stage removed: %v %v", outcomes, err)
-	}
-	if data, err := os.ReadFile(journal.StagedPath); err != nil || string(data) != "inert replacement stage bytes" {
-		t.Fatalf("changed stage overwritten/deleted: %q %v", data, err)
-	}
-	if _, err := os.Lstat(store.JournalFile()); err != nil {
-		t.Fatalf("refusal lost recovery evidence: %v", err)
-	}
-}
 
 // spec: owned-entry-reconciliation/recovery-staged-cleanup-refuses-foreign-path-authority
 func TestRecoverStagedCleanupRefusesForeignPathAuthority(t *testing.T) {

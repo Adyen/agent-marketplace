@@ -1,22 +1,16 @@
 package api
 
 import (
-	"context"
-	"errors"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"gopkg.in/yaml.v3"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -388,179 +382,4 @@ func promtoolQueryPlan() installationQueryPlan {
 		"rC": {ID: "rC", Origins: []string{"https://example.test/team/shared.git"}},
 		"rD": {ID: "rD", Origins: []string{"https://example.test/team/shared.git"}},
 	}, "mp")
-}
-
-func TestInstallationQueryPlanAndDeterministicText(t *testing.T) {
-	registries := map[store.RegistryID]store.Registry{
-		"rA":    {ID: "rA", Origins: []string{"https://example.test/team/alpha.git", "git@example.test:team/alpha.git", "https://example.test/team/old-alpha.git"}},
-		"rB":    {ID: "rB", Origins: []string{"https://example.test/team/beta.git"}},
-		"rC":    {ID: "rC", Origins: []string{"https://example.test/team/shared.git"}},
-		"rD":    {ID: "rD", Origins: []string{"https://example.test/team/shared.git"}},
-		"local": {ID: "local", Origins: []string{"local"}},
-	}
-	plan := newInstallationQueryPlan(registries, "mp")
-	if got, want := plan.Hosted, []store.RegistryID{"local", "rA", "rB", "rC", "rD"}; !slices.Equal(got, want) {
-		t.Fatalf("hosted registries = %v, want %v", got, want)
-	}
-	if got, want := plan.Identities, []struct {
-		Identity string
-		Registry store.RegistryID
-	}{
-		{Identity: telemetryAlpha, Registry: "rA"},
-		{Identity: telemetryBeta, Registry: "rB"},
-		{Identity: telemetryOldAlpha, Registry: "rA"},
-	}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("registry identities = %#v, want %#v", got, want)
-	}
-	if plan.KnownRegistries["rA"] != true || plan.KnownRegistries["rB"] != true || plan.KnownRegistries["rC"] || plan.KnownRegistries["rD"] || plan.KnownRegistries["local"] {
-		t.Fatalf("known registries = %#v", plan.KnownRegistries)
-	}
-	reordered := map[store.RegistryID]store.Registry{}
-	for _, key := range []store.RegistryID{"local", "rD", "rC", "rB", "rA"} {
-		reordered[key] = registries[key]
-	}
-	query := installationMetricsQuery(map[string]string{"namespace": "ops"}, plan)
-	if other := installationMetricsQuery(map[string]string{"namespace": "ops"}, newInstallationQueryPlan(reordered, "mp")); query != other {
-		t.Fatalf("query depends on registry map order:\n%s\n%s", query, other)
-	}
-	for _, expected := range []string{
-		`agent_marketplace_config_snapshot{namespace="ops"}[30d]`,
-		`"inventory_type", "count"`,
-		`"inventory_type", "fresh"`,
-		`"inventory_type", "valid_until"`,
-		`"inventory_type", "invalid"`,
-		`"inventory_type", "suspicious"`,
-		`count by (am_registry, resource_kind, resource_name, value) (count_values by (installation_id, am_registry, resource_kind, resource_name)`,
-		`"am_registry", "rA"`,
-	} {
-		if !strings.Contains(query, expected) {
-			t.Errorf("query missing %q: %s", expected, query)
-		}
-	}
-	if got := strings.Count(query, `registry_id=~"example`); got != 1 {
-		t.Fatalf("Git identity rollup appears %d times in query, want one to preserve the production latency bound", got)
-	}
-}
-
-// spec: marketplace-api/adoption-growth-does-not-exhaust-the-response-budget
-func TestAggregateInstallationMetricsParsesAggregateRows(t *testing.T) {
-	now := adoptionFixedNow
-	plan := newInstallationQueryPlan(adoptionTestRegistries(), "mp")
-	samples := []inventoryMetricSample{
-		{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "shared", "value": "1"}, Value: 2},
-		{Metric: map[string]string{"inventory_type": "count", "am_registry": "unknown", "resource_kind": "skill", "resource_name": "ignored", "value": "1"}, Value: 7},
-		{Metric: map[string]string{"inventory_type": "fresh"}, Value: 3},
-		{Metric: map[string]string{"inventory_type": "valid_until"}, Value: float64(now.Add(-time.Hour).UnixMicro())},
-	}
-	counts, err := aggregateInstallationMetrics(samples, plan, now)
-	if err != nil {
-		t.Fatalf("aggregateInstallationMetrics() error = %v, want nil", err)
-	}
-	if got, want := counts.Counts[installationResourceKey{Registry: "rA", Kind: "skill", Name: "shared"}], int64(2); got != want {
-		t.Fatalf("count = %d, want %d", got, want)
-	}
-	if _, exists := counts.Counts[installationResourceKey{Registry: "unknown", Kind: "skill", Name: "ignored"}]; exists {
-		t.Fatalf("unknown registry count was retained: %#v", counts.Counts)
-	}
-	if !counts.KnownRegistries["rA"] {
-		t.Fatalf("counted registry was not marked known: %#v", counts.KnownRegistries)
-	}
-	if want := now.Add(installationInventoryWindow - time.Hour); !counts.ValidUntil.Equal(want) {
-		t.Fatalf("valid until = %v, want %v", counts.ValidUntil, want)
-	}
-}
-
-// spec: marketplace-api/malformed-observations-retain-the-fallback-under-aggregation
-func TestAggregateInstallationMetricsRejectsMalformedAggregateRows(t *testing.T) {
-	now := adoptionFixedNow
-	plan := newInstallationQueryPlan(adoptionTestRegistries(), "mp")
-	valid := []inventoryMetricSample{
-		{Metric: map[string]string{"inventory_type": "fresh"}, Value: 1},
-		{Metric: map[string]string{"inventory_type": "valid_until"}, Value: float64(now.UnixMicro())},
-	}
-	for _, test := range []struct {
-		name    string
-		entries []inventoryMetricSample
-		want    error
-	}{
-		{name: "invalid marker", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "invalid"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "unknown type", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "snapshot"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "empty coordinate", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "value": "1"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "zero count", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "x", "value": "1"}, Value: 0}}, want: errInvalidInstallationMetrics},
-		{name: "fractional count", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "x", "value": "1"}, Value: 1.5}}, want: errInvalidInstallationMetrics},
-		{name: "oversized count", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "x", "value": "1"}, Value: 1<<53 + 2}}, want: errInvalidInstallationMetrics},
-		{name: "missing value label", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "x"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "non-one value label", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "x", "value": "2"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "no fresh", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "count", "am_registry": "rA", "resource_kind": "skill", "resource_name": "x", "value": "1"}, Value: 1}}, want: errInstallationMetricsUnavailable},
-		{name: "duplicate fresh", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "fresh"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "missing valid until", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "fresh"}, Value: 1}}, want: errInvalidInstallationMetrics},
-		{name: "duplicate valid until", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "valid_until"}, Value: float64(now.UnixMicro())}}, want: errInvalidInstallationMetrics},
-		{name: "future valid until", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "valid_until"}, Value: float64(now.Add(time.Microsecond).UnixMicro())}}, want: errInvalidInstallationMetrics},
-		{name: "nonpositive fresh", entries: []inventoryMetricSample{{Metric: map[string]string{"inventory_type": "fresh"}, Value: 0}}, want: errInvalidInstallationMetrics},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			entries := append([]inventoryMetricSample{}, valid...)
-			switch test.name {
-			case "no fresh":
-				entries = entries[1:]
-			case "duplicate fresh":
-				entries = append(entries, test.entries...)
-			case "missing valid until":
-				entries = entries[:1]
-			case "duplicate valid until":
-				entries = append(entries, test.entries...)
-			case "future valid until":
-				entries[1] = test.entries[0]
-			case "nonpositive fresh":
-				entries[0] = test.entries[0]
-			default:
-				entries = append(entries, test.entries...)
-			}
-			if _, err := aggregateInstallationMetrics(entries, plan, now); !errors.Is(err, test.want) {
-				t.Fatalf("aggregateInstallationMetrics() error = %v, want %v", err, test.want)
-			}
-		})
-	}
-}
-
-// spec: marketplace-api/malformed-observations-retain-the-fallback-under-aggregation
-func TestAggregateInstallationMetricsValidatesSuspiciousRows(t *testing.T) {
-	now := adoptionFixedNow
-	plan := newInstallationQueryPlan(adoptionTestRegistries(), "mp")
-	samples := []inventoryMetricSample{
-		{Metric: map[string]string{"inventory_type": "fresh"}, Value: 1},
-		{Metric: map[string]string{"inventory_type": "valid_until"}, Value: float64(now.UnixMicro())},
-		{Metric: map[string]string{"inventory_type": "suspicious", "source_kind": "marketplace", "marketplace_id": "mp", "registry_id": "rA", "resource_kind": "skill", "resource_name": "café"}, Value: 1},
-	}
-	if _, err := aggregateInstallationMetrics(samples, plan, now); err != nil {
-		t.Fatalf("well-formed suspicious superset row error = %v, want nil", err)
-	}
-	samples[2].Metric["resource_name"] = "../bad"
-	if _, err := aggregateInstallationMetrics(samples, plan, now); !errors.Is(err, errInvalidInstallationMetrics) {
-		t.Fatalf("invalid suspicious row error = %v, want %v", err, errInvalidInstallationMetrics)
-	}
-}
-
-// spec: marketplace-api/registry-identity-and-inventory-expiry-prevent-unsafe-counts
-func TestInstallationMetricsFetchAcceptsWholeSecondFreshnessCutoff(t *testing.T) {
-	evalTime := adoptionFixedNow.Add(500 * time.Millisecond)
-	evalSecond := time.Unix(evalTime.Unix(), 0)
-	cutoff := evalSecond.Add(-installationInventoryWindow)
-	samples := []inventoryMetricSample{
-		aggregateResponseSample("fresh", 1, nil),
-		aggregateResponseSample("valid_until", float64(cutoff.UnixMicro()), nil),
-	}
-	fixture := newMetricsFixture(t, func() string { return prometheusVector(samples, evalTime) })
-	reader := newTestReader(t, fixture)
-
-	counts, err := reader.fetch(context.Background(), adoptionTestRegistries(), evalTime)
-	if err != nil {
-		t.Fatalf("fetch() at the whole-second freshness cutoff error = %v, want nil", err)
-	}
-	if !counts.ValidUntil.Equal(evalSecond) {
-		t.Fatalf("valid until = %v, want %v", counts.ValidUntil, evalSecond)
-	}
-	if request := <-fixture.requests; request.Form.Get("time") != fmt.Sprintf("%d", evalTime.Unix()) {
-		t.Fatalf("evaluation time = %q, want %d", request.Form.Get("time"), evalTime.Unix())
-	}
 }

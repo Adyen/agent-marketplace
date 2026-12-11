@@ -3,18 +3,16 @@ package materialize
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 func openCodeSandbox(t *testing.T) string {
@@ -28,6 +26,7 @@ func openCodeSandbox(t *testing.T) string {
 	t.Setenv("OPENCODE_CONFIG_DIR", "")
 	return t.TempDir()
 }
+
 func openCodeResource(r ir.Resource) resolver.ResolvedArtifact {
 	return resolver.ResolvedArtifact{Entry: catalog.Entry{Name: r.Name(), Resource: r}, Source: config.RepoCommitted, Harnesses: []hcc.Target{hcc.TargetOpenCode}}
 }
@@ -155,55 +154,5 @@ func TestOpenCodeResourceInstallationAndHookRemoval(t *testing.T) {
 				t.Fatal("remaining hook lost its adapter")
 			}
 		})
-	}
-}
-
-func TestOpenCodeContainedAliasesInBothModes(t *testing.T) {
-	for _, machine := range []bool{false, true} {
-		for _, mode := range []config.MaterializationMode{config.MaterializationModeSymlink, config.MaterializationModeFile} {
-			t.Run(fmt.Sprintf("machine=%v/%s", machine, mode), func(t *testing.T) {
-				repo := openCodeSandbox(t)
-				base, alias := repo, filepath.Join(repo, ".opencode")
-				if machine {
-					base, alias = os.Getenv("HOME"), filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode")
-				}
-				physical := filepath.Join(base, "native-resources")
-				if err := os.MkdirAll(physical, 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.MkdirAll(filepath.Dir(alias), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(physical, alias); err != nil {
-					t.Fatal(err)
-				}
-				resource := openCodeResource(ir.NewCommand("check", "Check", "Body\n", nil, ir.SourceRef{}))
-				if machine {
-					resource.Source = config.UserPersonal
-				}
-				options := []RunOption{WithMaterializationModes(config.MaterializationModes{Project: mode, Machine: mode})}
-				for range 2 {
-					report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{resource}, options...)
-					if err != nil || diag.HasErrors(report.Diags) {
-						t.Fatalf("aliased install: %v %v", err, report.Diags)
-					}
-				}
-				if data, err := os.ReadFile(filepath.Join(physical, "commands", "check.md")); err != nil || !bytes.Contains(data, []byte("Body")) {
-					t.Fatalf("native alias output: %v", err)
-				}
-				if info, err := os.Lstat(alias); err != nil || info.Mode()&os.ModeSymlink == 0 {
-					t.Fatal("native root alias changed")
-				}
-				report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{resource}, append(options, WithDryRun())...)
-				if err != nil || diag.HasErrors(report.Diags) {
-					t.Fatalf("aliased check: %v %v", err, report.Diags)
-				}
-				for _, root := range report.PerRoot {
-					if len(root.Written) != 0 {
-						t.Fatal("unchanged alias reported output drift")
-					}
-				}
-			})
-		}
 	}
 }

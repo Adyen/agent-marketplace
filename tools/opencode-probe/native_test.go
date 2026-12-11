@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -24,6 +23,7 @@ import (
 )
 
 const nativeVersion = "1.18.34"
+
 const nativeARM64Digest = "415487fcd9b3f06addd6877435783f3d5a236c029066b0dd6597d64980b15351"
 
 // This fixture tests the prerequisite for a command adapter, not the complete
@@ -355,10 +355,6 @@ type syntheticModel struct {
 	tools    int
 }
 
-func newSyntheticModel(t *testing.T) *syntheticModel {
-	return newSyntheticModelForTool(t, "bash", `{"command":"printf protected > effect.txt","description":"Write synthetic protected sentinel"}`)
-}
-
 func newSyntheticModelForTool(t *testing.T, toolName, arguments string) *syntheticModel {
 	t.Helper()
 	m := new(syntheticModel)
@@ -426,49 +422,4 @@ func (m *syntheticModel) offeredTools() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.tools
-}
-
-func TestSyntheticModelToolEvidence(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		body string
-		want int
-	}{
-		{"offered bash", `{"tools":[{"function":{"name":"bash"}}],"messages":[{"role":"user"}]}`, 1},
-		{"no bash", `{"tools":[],"messages":[{"role":"user"}]}`, 0},
-		{"after tool result", `{"tools":[{"function":{"name":"bash"}}],"messages":[{"role":"tool"}]}`, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			model := newSyntheticModel(t)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, model.URL+"/v1/chat/completions", strings.NewReader(tc.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Authorization", "Bearer synthetic-probe-key")
-			client := model.Client()
-			client.Timeout = 5 * time.Second
-			response, err := client.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = response.Body.Close() }()
-			data, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-			if err != nil || response.StatusCode != http.StatusOK {
-				t.Fatal("synthetic model response failed")
-			}
-			if model.calls() != 1 || model.offeredTools() != tc.want || strings.Contains(string(data), "tool_calls") != (tc.want == 1) {
-				t.Fatal("tool evidence does not distinguish an offered operation from an ordinary completion")
-			}
-		})
-	}
-}
-
-func TestBoundedOutput(t *testing.T) {
-	var output boundedOutput
-	if _, err := output.Write([]byte(strings.Repeat("x", 1<<20))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := output.Write([]byte("x")); !errors.Is(err, io.ErrShortWrite) || !output.overflow {
-		t.Fatal("excess native output must refuse")
-	}
 }

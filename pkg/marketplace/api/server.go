@@ -938,18 +938,26 @@ func (s *Server) handleRegistryDetail(w http.ResponseWriter, r *http.Request, sl
 	writeJSON(w, http.StatusOK, public)
 }
 
+func (s *Server) resolveRegistryHTTP(w http.ResponseWriter, r *http.Request, slugOrID string) (store.Registry, bool) {
+	src, err := s.resolveRegistry(r.Context(), slugOrID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "registry not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load registry")
+		}
+		return store.Registry{}, false
+	}
+	return src, true
+}
+
 func (s *Server) handleRegistryOccurrence(w http.ResponseWriter, r *http.Request, slugOrID, commit string) {
 	if !IsCanonicalGitCommit(commit) {
 		writeError(w, http.StatusBadRequest, "invalid registry occurrence commit")
 		return
 	}
-	src, err := s.resolveRegistry(r.Context(), slugOrID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "registry not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to load registry")
+	src, ok := s.resolveRegistryHTTP(w, r, slugOrID)
+	if !ok {
 		return
 	}
 	occurrence, err := s.meta.GetRegistryOccurrence(r.Context(), src.ID, commit)
@@ -997,13 +1005,8 @@ func (s *Server) handleRegistryOccurrence(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleRegistryHistory(w http.ResponseWriter, r *http.Request, slugOrID string) {
-	src, err := s.resolveRegistry(r.Context(), slugOrID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "registry not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to load registry")
+	src, ok := s.resolveRegistryHTTP(w, r, slugOrID)
+	if !ok {
 		return
 	}
 
@@ -1076,13 +1079,8 @@ func (s *Server) handleResourceDetail(w http.ResponseWriter, r *http.Request, re
 		writeError(w, http.StatusBadRequest, "invalid kind")
 		return
 	}
-	src, err := s.resolveRegistry(r.Context(), registrySlug)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "registry not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to load registry")
+	src, ok := s.resolveRegistryHTTP(w, r, registrySlug)
+	if !ok {
 		return
 	}
 
@@ -1288,13 +1286,8 @@ func (s *Server) handleResourceRevisions(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "invalid kind")
 		return
 	}
-	src, err := s.resolveRegistry(r.Context(), registrySlug)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "registry not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to load registry")
+	src, ok := s.resolveRegistryHTTP(w, r, registrySlug)
+	if !ok {
 		return
 	}
 
@@ -1333,13 +1326,8 @@ func (s *Server) handleResourceRevision(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, "invalid kind")
 		return
 	}
-	src, err := s.resolveRegistry(r.Context(), registrySlug)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "registry not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to load registry")
+	src, ok := s.resolveRegistryHTTP(w, r, registrySlug)
+	if !ok {
 		return
 	}
 

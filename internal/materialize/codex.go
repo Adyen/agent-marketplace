@@ -739,11 +739,6 @@ func lineEnd(raw []byte, offset int) int {
 	return len(raw)
 }
 
-func reconcileCodexMCP(ctx context.Context, report *Report, key outputKey, rootID, root string, desired, preview []codexMCPEntry, incomplete, dryRun bool) *Report {
-	logCodexMCPReconciliationStart(key, root, len(desired), incomplete, dryRun)
-	return reconcileCodexMCPWithSession(ctx, report, key, rootID, root, desired, preview, nil, incomplete, dryRun, nil, nil)
-}
-
 func logCodexMCPReconciliationStart(key outputKey, root string, desiredEntries int, incomplete, dryRun bool) {
 	slog.Debug("Codex MCP reconciliation start", "target", key.target, "machine_scope", key.machineScope, "root", root, "desired_entries", desiredEntries, "incomplete", incomplete, "dry_run", dryRun)
 }

@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"path"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 func Decode(data []byte) (Document, error) {
@@ -47,26 +46,6 @@ func Decode(data []byte) (Document, error) {
 		return Document{}, coded(code, "decode lock: %v", err)
 	}
 	return Normalize(doc)
-}
-
-func DecodeInto(data []byte, dst *Document) error {
-	if dst == nil {
-		return coded(CodeInvalidDocument, "nil decode destination")
-	}
-	doc, err := Decode(data)
-	if err != nil {
-		return err
-	}
-	*dst = doc
-	return nil
-}
-
-func DecodeReader(r io.Reader) (Document, error) {
-	data, err := io.ReadAll(io.LimitReader(r, MaxFileSize+1))
-	if err != nil {
-		return Document{}, fmt.Errorf("read lock: %w", err)
-	}
-	return Decode(data)
 }
 
 func Encode(doc Document) ([]byte, error) {

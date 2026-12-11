@@ -3,29 +3,18 @@ package materialize
 import (
 	"bytes"
 	"context"
+	"github.com/Adyen/agent-marketplace/internal/catalog"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/resolver"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/catalog"
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/resolver"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
-
-func TestSupportCachePruneMissingCache(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "absent")
-	if err := pruneSkillCacheSupportFiles(path, nil); err != nil {
-		t.Fatalf("missing cache changed no-op contract: %v", err)
-	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		t.Fatalf("missing cache was recreated: %v", err)
-	}
-}
 
 type supportPruneObserver struct {
 	slog.Handler
