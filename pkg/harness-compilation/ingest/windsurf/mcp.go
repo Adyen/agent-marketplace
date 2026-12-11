@@ -117,12 +117,6 @@ func normalizeWindsurfMcpExtra(value any) any {
 	}
 }
 
-// normalizeWindsurfEnvValue is retained for focused tests and compatibility.
-func normalizeWindsurfEnvValue(value string) (string, bool) {
-	normalized := normalizeWindsurfMcpString(value)
-	return normalized, normalized != value
-}
-
 func looksLiteralPath(value string) bool {
 	if value == "" {
 		return false

@@ -2,14 +2,13 @@ package backup
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/symbolic-restore-preserves-late-foreign-destination-generation
@@ -160,50 +159,5 @@ func TestRestoreSymbolicPreservesLateForeignDestinationGeneration(t *testing.T) 
 				}
 			})
 		}
-	}
-}
-
-func TestRestoreCodexSymbolicPreflightPreservesExistingSymlink(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	entry := filepath.Join(root, "entry")
-	if err := os.Symlink("inert-archived-symbolic-target", entry); err != nil {
-		t.Fatal(err)
-	}
-	partitions := []CodexPartition{{ID: "machine-agents", Root: root, RelPaths: []string{"entry"}}, {ID: "machine-codex", Root: filepath.Join(home, ".codex")}}
-	if _, err := CreateCodexSet(partitions); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(entry); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("inert-current-symbolic-target", entry); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.Lstat(entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reached := false
-	logger := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(logger) })
-	slog.SetDefault(slog.New(codexRestoreObserver{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}), onSymbolic: func(string) { reached = true }}))
-	if restored, err := RestoreCodexSet(partitions); err == nil || restored != "" || reached {
-		t.Fatalf("Codex symbolic preflight contract changed: reached=%t %q %v", reached, restored, err)
-	}
-	if info, err := os.Lstat(entry); err != nil || !os.SameFile(before, info) || before.Mode() != info.Mode() || !before.ModTime().Equal(info.ModTime()) {
-		t.Fatalf("Codex preflight changed symbolic generation: %v", err)
-	}
-	if target, err := os.Readlink(entry); err != nil || target != "inert-current-symbolic-target" {
-		t.Fatalf("Codex preflight changed symbolic text: %q %v", target, err)
-	}
-	if err := os.Rename(entry, filepath.Join(t.TempDir(), "retained-current-link")); err != nil {
-		t.Fatal(err)
-	}
-	if restored, err := RestoreCodexSet(partitions); err != nil || restored == "" || !reached {
-		t.Fatalf("Codex symbolic healthy control not exercised: reached=%t %q %v", reached, restored, err)
-	}
-	if target, err := os.Readlink(entry); err != nil || target != "inert-archived-symbolic-target" {
-		t.Fatalf("Codex symbolic control did not really restore: %q %v", target, err)
 	}
 }

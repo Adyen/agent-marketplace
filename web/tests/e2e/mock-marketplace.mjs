@@ -126,6 +126,7 @@ function resource(item, contentDigest = item.content_digest, revocation, prerequ
       ],
       required_by: [
         { registry: 'team-tools', kind: 'collection', name: 'security-starter' },
+        { registry: `registry-${'w'.repeat(120)}`, kind: 'skill', name: 'lint-check' },
       ],
     } : {}),
   }
@@ -225,7 +226,7 @@ const server = createServer((request, response) => {
     if (parts[6] === undefined && item.name === longRelationsItem.name) {
       revision.requires = Array.from({ length: 257 }, (_, index) => {
         const name = `required-${String(index).padStart(3, '0')}`
-        return { kind: 'skill', name, resolved: { registry: 'team-tools', kind: 'skill', name } }
+        return { kind: 'skill', name, ...(index === 256 ? { resolved: { registry: 'team-tools', kind: 'skill', name } } : {}) }
       })
       revision.required_by = Array.from({ length: 257 }, (_, index) => ({
         registry: 'team-tools',

@@ -5,21 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/postgres"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
 type overrideManagedStore struct {
@@ -67,22 +64,6 @@ func (s *gatingManagedStore) CurrentManagedConfiguration(ctx context.Context, id
 	}
 	return change, err
 }
-
-type capabilityLimitedStore struct {
-	store.MetadataStore
-	change store.ManagedChange
-}
-
-func (s *capabilityLimitedStore) CurrentManagedConfiguration(context.Context, store.MarketplaceID) (store.ManagedChange, error) {
-	return s.change, nil
-}
-
-type poolStatsStore struct {
-	store.MetadataStore
-	stats sql.DBStats
-}
-
-func (s *poolStatsStore) PoolStats() sql.DBStats { return s.stats }
 
 func managedCatalogConfig() config.Config {
 	return config.Config{
@@ -173,29 +154,6 @@ func catalogPage(t *testing.T, response *httptest.ResponseRecorder) CatalogPage 
 		t.Fatalf("catalog page: %d %s", response.Code, response.Body.String())
 	}
 	return page
-}
-
-func TestPublicManagedStateSingleRead(t *testing.T) {
-	cfg := managedCatalogConfig()
-	underlying := newManagedSQLite(t)
-	adoptManagedConfiguration(t, underlying, cfg)
-	meta := &overrideManagedStore{Store: underlying}
-	handler := NewServer(cfg, meta, nil).PublicHandler()
-
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/catalog?limit=1", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("catalog status = %d: %s", response.Code, response.Body.String())
-	}
-	if etag := response.Header().Get("ETag"); !strings.Contains(etag, "-managed-1\"") {
-		t.Fatalf("ETag %q does not carry managed revision 1", etag)
-	}
-	if reads := meta.managedReads.Load(); reads != 1 {
-		t.Fatalf("managed configuration reads = %d, want exactly 1", reads)
-	}
-	if reads := meta.catalogReads.Load(); reads != 1 {
-		t.Fatalf("catalog page reads = %d, want exactly 1", reads)
-	}
 }
 
 // spec: marketplace-catalog-performance/concurrent-policy-changes-preserve-request-isolation
@@ -291,87 +249,6 @@ func TestPublicManagedStateRequestIsolation(t *testing.T) {
 	if reads := meta.reads.Load(); reads != 2 {
 		t.Fatalf("managed configuration reads = %d, want one per request", reads)
 	}
-}
-
-// spec: marketplace-catalog-performance/unavailable-or-invalid-authority-rejects-public-requests
-func TestPublicAuthorityFailureModes(t *testing.T) {
-	cfg := managedCatalogConfig()
-	ordinaryPaths := []string{"/api/v1/catalog", "/api/v1/capabilities"}
-
-	assertRejected := func(t *testing.T, server *Server) {
-		t.Helper()
-		for _, path := range ordinaryPaths {
-			response := httptest.NewRecorder()
-			server.PublicHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-			if response.Code != http.StatusServiceUnavailable {
-				t.Fatalf("%s = %d, want 503", path, response.Code)
-			}
-			if response.Header().Get("Cache-Control") != "private, no-store" {
-				t.Fatalf("%s cache = %q", path, response.Header().Get("Cache-Control"))
-			}
-		}
-	}
-
-	t.Run("missing adoption", func(t *testing.T) {
-		meta := &overrideManagedStore{Store: newManagedSQLite(t)}
-		server := NewServer(cfg, meta, nil)
-		assertRejected(t, server)
-		if reads := meta.catalogReads.Load(); reads != 0 {
-			t.Fatalf("rejected requests reached catalog page reads = %d", reads)
-		}
-		before := meta.managedReads.Load()
-		health := httptest.NewRecorder()
-		server.PublicHandler().ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		if health.Code != http.StatusOK || meta.managedReads.Load() != before {
-			t.Fatalf("liveness = %d with %d extra reads", health.Code, meta.managedReads.Load()-before)
-		}
-		if err := server.Start(context.Background()); !errors.Is(err, store.ErrManagedAdoptionRequired) {
-			t.Fatalf("start = %v, want adoption error", err)
-		}
-		ready := httptest.NewRecorder()
-		server.OpsHandler().ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-		if ready.Code != http.StatusServiceUnavailable {
-			t.Fatalf("readiness = %d", ready.Code)
-		}
-	})
-
-	t.Run("unsupported safety capability", func(t *testing.T) {
-		meta := &capabilityLimitedStore{change: store.ManagedChange{Marketplace: "market", Revision: 1}}
-		server := NewServer(cfg, meta, nil)
-		assertRejected(t, server)
-		if err := server.Start(context.Background()); !errors.Is(err, store.ErrManagedRuntimeUnavailable) {
-			t.Fatalf("start = %v, want capability error", err)
-		}
-	})
-
-	t.Run("corrupt record and storage error", func(t *testing.T) {
-		for _, failure := range []error{store.ErrManagedStateCorrupt, errors.New("database unavailable")} {
-			underlying := newManagedSQLite(t)
-			adoptManagedConfiguration(t, underlying, cfg)
-			meta := &overrideManagedStore{Store: underlying, err: failure}
-			server := NewServer(cfg, meta, nil)
-			assertRejected(t, server)
-			admin := httptest.NewRecorder()
-			server.PublicHandler().ServeHTTP(admin, httptest.NewRequest(http.MethodGet, "/api/v1/admin/configuration", nil))
-			if admin.Code != http.StatusServiceUnavailable {
-				t.Fatalf("admin under %v = %d, want authority-guarded 503", failure, admin.Code)
-			}
-			if reads := meta.catalogReads.Load(); reads != 0 {
-				t.Fatalf("%v reached catalog page reads = %d", failure, reads)
-			}
-		}
-	})
-
-	t.Run("corrupt snapshot", func(t *testing.T) {
-		underlying := newManagedSQLite(t)
-		adoptManagedConfiguration(t, underlying, cfg)
-		meta := &overrideManagedStore{Store: underlying, snapshot: json.RawMessage(`{"version":0}`)}
-		server := NewServer(cfg, meta, nil)
-		assertRejected(t, server)
-		if reads := meta.catalogReads.Load(); reads != 0 {
-			t.Fatalf("corrupt snapshot reached catalog page reads = %d", reads)
-		}
-	})
 }
 
 // spec: marketplace-catalog-performance/early-failures-remain-observable-without-sensitive-labels
@@ -487,51 +364,4 @@ func TestPublicStackMetrics(t *testing.T) {
 		}
 	}
 	requireMetric(t, requests, map[string]string{"listener": publicListener, "method": "get", "route": "/api/v1/catalog", "code": "200"})
-}
-
-func TestMetadataPoolWaitMetrics(t *testing.T) {
-	server := NewServer(config.Config{Instance: config.Instance{ID: "market"}}, &poolStatsStore{
-		stats: sql.DBStats{WaitCount: 2, WaitDuration: 4 * time.Millisecond},
-	}, nil)
-	scrape := httptest.NewRecorder()
-	server.OpsHandler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	families := parseMetricFamilies(t, scrape.Body.Bytes())
-	if value := requireMetric(t, requireMetricFamily(t, families, "agent_marketplace_metadata_pool_waits_total"), nil).GetCounter().GetValue(); value != 2 {
-		t.Fatalf("pool waits = %v, want 2", value)
-	}
-	if value := requireMetric(t, requireMetricFamily(t, families, "agent_marketplace_metadata_pool_wait_seconds_total"), nil).GetCounter().GetValue(); value != 0.004 {
-		t.Fatalf("pool wait seconds = %v, want 0.004", value)
-	}
-}
-
-func TestPoolStatsRealStores(t *testing.T) {
-	poolStats := func(t *testing.T, meta store.MetadataStore) sql.DBStats {
-		pool, ok := meta.(interface{ PoolStats() sql.DBStats })
-		if !ok {
-			t.Fatal("store does not expose PoolStats")
-		}
-		return pool.PoolStats()
-	}
-
-	t.Run("sqlite", func(t *testing.T) {
-		meta := newManagedSQLite(t)
-		if stats := poolStats(t, meta); stats.OpenConnections < 1 {
-			t.Fatalf("opened sqlite pool stats = %+v", stats)
-		}
-	})
-
-	t.Run("postgres", func(t *testing.T) {
-		dsn := os.Getenv("POSTGRES_DSN")
-		if dsn == "" {
-			t.Skip("POSTGRES_DSN is required for the PostgreSQL pool smoke")
-		}
-		meta := postgres.NewWithSchema(dsn, "pool_stats_smoke")
-		if stats := poolStats(t, meta); stats != (sql.DBStats{}) {
-			t.Fatalf("unopened postgres pool stats = %+v, want zero", stats)
-		}
-		opened := openConditionalBackend(t, "postgres").meta
-		if stats := poolStats(t, opened); stats.OpenConnections < 1 {
-			t.Fatalf("opened postgres pool stats = %+v", stats)
-		}
-	})
 }

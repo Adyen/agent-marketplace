@@ -144,27 +144,6 @@ func PublishRegistryRevision(ctx context.Context, meta MetadataStore, blobs Blob
 	})
 }
 
-// ResourceRevisionPublication groups a single resource revision with its archive blob.
-type ResourceRevisionPublication struct {
-	Revision     ResourceRevision
-	ArchiveBytes []byte
-}
-
-// PublishResourceRevision uploads the resource archive and writes the resource
-// revision in a single transaction.
-func PublishResourceRevision(ctx context.Context, meta MetadataStore, blobs BlobStore, pub ResourceRevisionPublication) error {
-	archive := string(pub.Revision.ArchiveDigest)
-	if archive != "" && len(pub.ArchiveBytes) > 0 {
-		if err := putImmutableBlob(ctx, blobs, BlobUpload{Digest: pub.Revision.ArchiveDigest, Data: pub.ArchiveBytes}); err != nil {
-			return fmt.Errorf("upload resource archive %s: %w", pub.Revision.ArchiveDigest, err)
-		}
-	}
-
-	return meta.WithTx(ctx, func(txCtx context.Context, tx MetadataStore) error {
-		return tx.PutResourceRevision(txCtx, pub.Revision)
-	})
-}
-
 func validateRegistryRevisionPublication(req RegistryRevisionPublication) error {
 	for _, rev := range req.Resources {
 		if rev.Coordinate.Kind == "collection" && rev.ArchiveDigest != "" {

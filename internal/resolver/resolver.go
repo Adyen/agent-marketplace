@@ -725,11 +725,6 @@ func collectionRemoveTarget(via string) string {
 	return name
 }
 
-func IsSelectedNotFound(err error) bool {
-	var snf *SelectedNotFoundError
-	return errors.As(err, &snf)
-}
-
 // SelectedMalformedError indicates that a resource was explicitly selected in
 // the config, exists in the referenced registry, and was dropped from the
 // catalog because it failed ingest validation.
@@ -803,12 +798,6 @@ func (e *SelectedMalformedError) Remediation() string {
 	}
 	parts = append(parts, "the selection itself is correct and should be kept; run 'agent-marketplace sync --verbose' to list every resource that failed validation")
 	return strings.Join(parts, "; ")
-}
-
-// IsSelectedMalformed reports whether err is a SelectedMalformedError.
-func IsSelectedMalformed(err error) bool {
-	var sme *SelectedMalformedError
-	return errors.As(err, &sme)
 }
 
 // IsSoftSelectedMalformed reports whether err is a SelectedMalformedError that

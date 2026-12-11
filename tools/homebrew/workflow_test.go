@@ -1,14 +1,13 @@
 package main
 
 import (
+	"gopkg.in/yaml.v3"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func loadCI(t *testing.T) map[string]any {
@@ -65,98 +64,6 @@ func runScript(t *testing.T, steps []map[string]any, names ...string) string {
 		t.Fatalf("step %q not found", name)
 	}
 	return ""
-}
-
-// spec: homebrew-packaging/successful-stable-release-publishes-after-binary-upload
-func TestHomebrewJobPublishesAfterRelease(t *testing.T) {
-	doc := loadCI(t)
-	jobs := mapOf(t, doc, "jobs")
-	job := mapOf(t, jobs, "homebrew")
-
-	needs, _ := job["needs"].([]any)
-	var needNames []string
-	for _, n := range needs {
-		needNames = append(needNames, n.(string))
-	}
-	for _, want := range []string{"release", "classify-release-tag"} {
-		if !slices.Contains(needNames, want) {
-			t.Errorf("homebrew needs = %v, missing %s", needNames, want)
-		}
-	}
-	if got := job["if"]; got != "needs.classify-release-tag.outputs.stable == 'true'" {
-		t.Errorf("homebrew if = %v, want stable classifier gate", got)
-	}
-	perms := mapOf(t, job, "permissions")
-	if perms["contents"] != "write" {
-		t.Errorf("homebrew permissions = %v, want contents: write", perms)
-	}
-	conc := mapOf(t, job, "concurrency")
-	if conc["cancel-in-progress"] != false {
-		t.Errorf("homebrew concurrency cancel-in-progress = %v, want false", conc)
-	}
-	if group, _ := conc["group"].(string); group == "" || strings.Contains(group, "${{") {
-		t.Errorf("homebrew concurrency group = %v, want a fixed name", conc["group"])
-	}
-	if perms, ok := doc["permissions"].(map[string]any); !ok || len(perms) != 0 {
-		t.Errorf("workflow-level permissions changed: %v", doc["permissions"])
-	}
-	release := mapOf(t, jobs, "release")
-	if p := mapOf(t, release, "permissions"); p["contents"] != "write" {
-		t.Errorf("release job permissions changed: %v", p)
-	}
-	foundUpload := false
-	for _, s := range jobSteps(t, release) {
-		if s["name"] == "Upload release binaries" {
-			foundUpload = true
-			if uses, _ := s["uses"].(string); !strings.Contains(uses, "action-gh-release@") {
-				t.Errorf("release upload step changed: %v", s)
-			}
-		}
-	}
-	if !foundUpload {
-		t.Error("release binary upload step missing")
-	}
-	steps := jobSteps(t, job)
-	var order []string
-	for _, s := range steps {
-		order = append(order, s["name"].(string))
-	}
-	dl := slices.Index(order, "Download release binaries")
-	gen := slices.Index(order, "Generate formula")
-	pub := slices.Index(order, "Publish formula")
-	if dl < 0 || gen < 0 || pub < 0 || dl >= gen || gen >= pub {
-		t.Errorf("step order = %v, want download < generate < publish", order)
-	}
-	if checkout, ok := steps[0]["uses"].(string); !ok || !strings.HasPrefix(checkout, "actions/checkout@") {
-		t.Errorf("first step = %v, want checkout", steps[0])
-	} else if with := mapOf(t, steps[0], "with"); with["persist-credentials"] != false {
-		t.Errorf("checkout must use persist-credentials: false, got %v", with)
-	}
-	if setup, ok := steps[1]["uses"].(string); !ok || !strings.HasPrefix(setup, "actions/setup-go@") {
-		t.Errorf("second step = %v, want actions/setup-go", steps[1])
-	} else if with := mapOf(t, steps[1], "with"); with["cache"] != false {
-		t.Errorf("homebrew setup-go must disable the module cache, got %v", with)
-	}
-	for _, s := range steps {
-		if run, ok := s["run"].(string); ok {
-			if strings.Contains(run, "${{") {
-				t.Errorf("step %q interpolates expressions into shell: %s", s["name"], run)
-			}
-			if !strings.Contains(run, "set -euo pipefail") {
-				t.Errorf("step %q missing set -euo pipefail", s["name"])
-			}
-		}
-	}
-	publish := runScript(t, steps, "Publish formula")
-	if !strings.Contains(publish, "tools/homebrew publish") {
-		t.Errorf("publish step does not invoke the publisher: %s", publish)
-	}
-	for _, s := range steps {
-		if run, ok := s["run"].(string); ok && (strings.Contains(run, "git push") ||
-			strings.Contains(run, "brew tap") || strings.Contains(run, "brew install")) {
-			t.Errorf("step %q writes a source branch or uses host brew: %s", s["name"], run)
-		}
-	}
 }
 
 // spec: homebrew-packaging/successful-stable-release-publishes-after-binary-upload

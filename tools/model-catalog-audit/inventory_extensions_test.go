@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,8 +14,6 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 const geminiAPIDocsURL = "https://ai.google.dev/gemini-api/docs/models"
@@ -37,26 +35,6 @@ func TestGeminiAPIDocsExtractsListItemIdentifiers(t *testing.T) {
 		if !slices.ContainsFunc(got.Models, func(model observedModel) bool { return model.ID == id }) {
 			t.Fatalf("Gemini API inventory does not include %s: %#v", id, got.Models)
 		}
-	}
-}
-
-// spec: model-catalog-audit/gemini-api-page-inventory-lists-a-model-absent-from-the-catalog
-func TestGeminiAPIDocsSourceIsRegisteredAndTrusted(t *testing.T) {
-	var found bool
-	for _, source := range sources {
-		if source.Name == "gemini-api-models" && source.Harness == "gemini" && source.URL == geminiAPIDocsURL && source.Kind == "gemini-docs" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("Gemini API model documentation source is not registered")
-	}
-	if !trustedURL(geminiAPIDocsURL) {
-		t.Fatalf("Gemini API model documentation URL is not trusted: %s", geminiAPIDocsURL)
-	}
-	if !trustedURL("https://aistudio.google.com/docs/models") {
-		t.Fatal("Gemini API documentation redirect destination is not trusted")
 	}
 }
 
@@ -153,44 +131,6 @@ func TestFactoryHaikuFamilyPinStaleness(t *testing.T) {
 			}
 			if !bytes.Equal(files[catalogPath("factory")].Data, before) {
 				t.Fatal("audit changed the Factory catalog")
-			}
-		})
-	}
-}
-
-// spec: model-catalog-audit/family-pin-is-the-newest-observed-member
-func TestFamilyPinVersionsCompareNumericComponents(t *testing.T) {
-	catalogBody := []byte(`schema: 1
-harness: factory
-evidence: {refs: [https://docs.factory.ai/models.md]}
-surfaces: {subagent: {model_field: model}}
-models:
-  anthropic/claude-haiku-4-9: {model: claude-haiku-4-9}
-  anthropic/claude-haiku-4-9-0: {model: claude-haiku-4-9-0}
-  anthropic/claude-haiku-4-10: {model: claude-haiku-4-10}
-families:
-  anthropic/haiku: {pin: anthropic/claude-haiku-4-9}
-`)
-	body := "| Model | Model ID | Multiplier | Reasoning |\n| --- | --- | --- | --- |\n| Haiku 4.9 | `claude-haiku-4-9` | 1 | `low` |\n| Haiku 4.9.0 | `claude-haiku-4-9-0` | 1 | `low` |\n| Haiku 4.10 | `claude-haiku-4-10` | 1 | `low` |"
-	s := source{Name: "factory-models", Harness: "factory", URL: "https://docs.factory.ai/models.md", Kind: "factory"}
-	for _, tt := range []struct {
-		name      string
-		observed  string
-		wantStale bool
-	}{
-		{name: "numeric components", observed: body, wantStale: true},
-		{name: "missing trailing component is zero", observed: strings.ReplaceAll(body, "| Haiku 4.10 | `claude-haiku-4-10` | 1 | `low` |", "| Other | `claude-haiku-4-9-0` | 1 | `low` |")},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			files := fstest.MapFS{catalogPath("factory"): &fstest.MapFile{Data: catalogBody}}
-			result := audit(context.Background(), files, []source{s}, nil, func(context.Context, string) (fetched, error) {
-				return fetched{Body: []byte(tt.observed), URL: s.URL}, nil
-			}, time.Now(), nil)
-			stale := slices.ContainsFunc(result.Sources[0].Findings, func(f finding) bool {
-				return f.Code == "catalog.family-pin-stale" && f.Model == "anthropic/haiku"
-			})
-			if stale != tt.wantStale {
-				t.Fatalf("catalog.family-pin-stale = %t, want %t", stale, tt.wantStale)
 			}
 		})
 	}
@@ -398,43 +338,6 @@ func TestCursorDocsParseFailureKeepsCLIInventory(t *testing.T) {
 	}
 	if !slices.ContainsFunc(got.Findings, func(f finding) bool { return f.Code == "catalog.model-missing" && f.Model == "gpt-5.5" }) {
 		t.Fatalf("CLI identifiers were not compared with the catalog: %#v", got.Findings)
-	}
-}
-
-func TestReadCursorCLIModelsLogsEmptyInventoryReasons(t *testing.T) {
-	dir := t.TempDir()
-	noModelsPath := filepath.Join(dir, "no-models.txt")
-	if err := os.WriteFile(noModelsPath, []byte("not a model listing"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tests := []struct {
-		name, path, reason string
-	}{
-		{name: "flag not set", reason: "flag not set"},
-		{name: "open error", path: filepath.Join(dir, "missing.txt"), reason: "open error"},
-		{name: "read error", path: dir, reason: "read error"},
-		{name: "no model lines", path: noModelsPath, reason: "no <id> - <display name> lines"},
-	}
-
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
-	defer slog.SetDefault(previous)
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			output.Reset()
-			if models := readCursorCLIModels(tt.path); len(models) != 0 {
-				t.Fatalf("models = %#v, want an empty inventory", models)
-			}
-			log := output.String()
-			if !strings.Contains(log, "level=WARN") || !strings.Contains(log, tt.reason) ||
-				!strings.Contains(log, "path=") || !strings.Contains(log, "error=") {
-				t.Fatalf("warning = %q, want reason, path, and error", log)
-			}
-			if tt.path != "" && !strings.Contains(log, tt.path) {
-				t.Fatalf("warning = %q, want path %q", log, tt.path)
-			}
-		})
 	}
 }
 

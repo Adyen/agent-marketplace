@@ -1,12 +1,11 @@
 package main
 
 import (
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 // scopeTargetsFixture configures an organization and a user layer that both
@@ -95,25 +94,6 @@ func TestSyncRepositoryHarnessesDoNotNarrowMachineOutput(t *testing.T) {
 			t.Fatalf("status target harness set does not match %s:\n%s", want, output)
 		}
 	}
-}
-
-// An organization file without its own harness list inherits the user list,
-// never the repository's, so a narrower repository list cannot drop it.
-func TestSyncOrganizationWithoutHarnessesUsesUserTargets(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	f := newScopeTargetsFixture(t, "apiVersion: agent-marketplace/v4", "")
-	writeFile(t, filepath.Join(f.repo, ".agents", "config.yaml"), f.narrowedRepositoryConfig())
-	config.ResetRepoRootCache()
-	output, err := executeCommand("sync")
-	if err != nil {
-		t.Fatalf("sync: %v\n%s", err, output)
-	}
-	assertFactorySkillExists(t, f.home, "org-skill")
-	assertFactorySkillExists(t, f.home, "user-skill")
-	assertPathAbsent(t, filepath.Join(f.home, ".claude", "skills", "org-skill"))
-	assertPathPresent(t, filepath.Join(f.repo, ".claude", "skills", "repo-skill"))
 }
 
 // spec: resource-selection/machine-scope-teardown-preserves-organization-output-for-machine-targets

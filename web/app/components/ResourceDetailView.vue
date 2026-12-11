@@ -178,6 +178,17 @@ function resolvedRequirementRoute(requirement: ResourceRequirement): string {
   return requirement.resolved ? resourceRelationRoute(requirement.resolved) : ''
 }
 
+function requirementBadgeClass(requirement: ResourceRequirement): string {
+  switch (requirementBadge(requirement)) {
+    case 'resolved':
+      return 'border-primary/25 bg-(--am-color-action-soft) text-primary'
+    case 'external':
+      return 'border-default bg-(--am-color-bg-subtle) text-toned'
+    default:
+      return 'border-warning/30 bg-warning/10 text-warning'
+  }
+}
+
 function formatDate(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
@@ -253,66 +264,126 @@ function formatValue(value: unknown): string {
 
 <template>
   <article data-testid="resource-detail" class="marketplace-record">
-    <header class="marketplace-record__hero">
-      <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:gap-x-4">
-        <!-- The same mark the index row carries, at reading size. -->
-        <ResourceFingerprint :digest="resource.content_digest" :size="40" class="hidden shrink-0 sm:block" />
-        <h1 class="marketplace-record__title min-w-0 max-w-full wrap-break-word text-highlighted"><span v-if="titleHasBrandSlash" class="am-brand-slash am-brand-slash--title" data-testid="resource-title-slash" aria-hidden="true">/</span>{{ name }}</h1>
-        <span data-testid="resource-kind-badge" class="marketplace-record__kind inline-flex shrink-0 border border-default px-2 py-1 text-muted">{{ kindLabel(kind) }}</span>
-      </div>
-      <div v-if="resource.description" class="mt-2">
-        <p id="resource-description" data-testid="resource-description" class="whitespace-pre-wrap wrap-break-word text-sm leading-6 text-toned sm:text-base">{{ visibleDescription }}</p>
-        <button v-if="descriptionOverflows" type="button" class="mt-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-controls="resource-description" :aria-expanded="descriptionExpanded" @click="descriptionExpanded = !descriptionExpanded">{{ descriptionExpanded ? 'Show less' : 'Read more' }}</button>
-      </div>
-      <div data-testid="revision-row" class="marketplace-record__metadata mt-5 flex flex-col items-start gap-3 text-sm sm:flex-row sm:gap-9">
-        <div v-if="sourceLink" data-testid="source-group" class="min-w-0 max-w-full">
-          <div class="flex items-center gap-2">
-            <span data-testid="source-label" class="text-xs font-medium text-highlighted">Source</span>
-          </div>
-          <div class="mt-1 flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <a data-testid="source-link" :href="sourceLink" target="_blank" rel="noopener noreferrer" :aria-label="`View source of ${name} in ${sourceLabel} (opens in a new tab)`" class="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-              <span class="break-all">{{ sourceLabel }}</span>
-              <UIcon name="i-lucide-external-link" class="size-3.5 shrink-0" data-testid="source-external-icon" aria-hidden="true" />
-            </a>
-            <span data-testid="source-path" class="min-w-0 break-all font-mono text-xs text-muted" :title="resource.source?.path">{{ resource.source?.path }}</span>
-          </div>
-        </div>
-        <div data-testid="revision-group" class="min-w-0">
-          <div class="flex items-center gap-2">
-            <span data-testid="revision-label" class="text-xs font-medium text-highlighted">Revision<template v-if="selectedIsCurrent"> (latest)</template></span>
-            <NuxtLink v-if="!selectedIsCurrent && currentRevisionURL" :to="currentRevisionURL" class="rounded-full bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Newer revision available</NuxtLink>
-          </div>
-          <div data-testid="revision-value" class="mt-1 flex min-h-8 items-center gap-1">
-            <span data-testid="revision-id" class="font-mono text-xs font-medium text-toned">{{ compactRevisionLabel(resource) }}</span>
-            <CopyButton :copied="copied === 'revision'" :copy-label="`Copy revision ${compactRevisionLabel(resource)}`" copied-label="Revision copied" icon-only variant="ghost" @click="copy(resource.content_digest, 'revision')" />
-            <span v-if="copied === 'revision'" data-testid="revision-copy-status" role="status" class="text-xs font-medium text-muted">Copied</span>
-          </div>
-        </div>
-      </div>
-    </header>
     <p class="sr-only" aria-live="polite">Install status for {{ name }}: {{ availabilityCopy.label }}.</p>
+    <div data-testid="resource-top-panes" class="marketplace-record__panes">
+      <div class="marketplace-record__primary-row">
+        <header class="marketplace-record__hero">
+          <div class="min-w-0">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 sm:gap-x-4">
+              <!-- The same mark the index row carries, at reading size. -->
+              <ResourceFingerprint :digest="resource.content_digest" :size="40" class="hidden shrink-0 sm:block" />
+              <h1 class="marketplace-record__title min-w-0 max-w-full wrap-break-word text-highlighted"><span v-if="titleHasBrandSlash" class="am-brand-slash am-brand-slash--title" data-testid="resource-title-slash" aria-hidden="true">/</span>{{ name }}</h1>
+              <span data-testid="resource-kind-badge" class="marketplace-record__kind inline-flex shrink-0 border border-default px-2 py-1 text-muted">{{ kindLabel(kind) }}</span>
+            </div>
+            <div v-if="resource.description" class="mt-2.5 max-w-[68ch]">
+              <p id="resource-description" data-testid="resource-description" class="whitespace-pre-wrap wrap-break-word text-sm leading-6 text-toned sm:text-base">{{ visibleDescription }}</p>
+              <button v-if="descriptionOverflows" type="button" class="mt-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-controls="resource-description" :aria-expanded="descriptionExpanded" @click="descriptionExpanded = !descriptionExpanded">{{ descriptionExpanded ? 'Show less' : 'Read more' }}</button>
+            </div>
+          </div>
+          <div data-testid="revision-row" class="marketplace-record__metadata flex flex-col items-start gap-3 text-sm sm:flex-row sm:flex-wrap sm:gap-x-8 sm:gap-y-3">
+            <div v-if="sourceLink" data-testid="source-group" class="min-w-0 max-w-full">
+              <div class="flex items-center gap-2">
+                <span data-testid="source-label" class="text-xs font-medium text-highlighted">Source</span>
+              </div>
+              <div class="mt-1 flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <a data-testid="source-link" :href="sourceLink" target="_blank" rel="noopener noreferrer" :aria-label="`View source of ${name} in ${sourceLabel} (opens in a new tab)`" class="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                  <span class="break-all">{{ sourceLabel }}</span>
+                  <UIcon name="i-lucide-external-link" class="size-3.5 shrink-0" data-testid="source-external-icon" aria-hidden="true" />
+                </a>
+                <span data-testid="source-path" class="min-w-0 break-all font-mono text-xs text-muted" :title="resource.source?.path">{{ resource.source?.path }}</span>
+              </div>
+            </div>
+            <div data-testid="revision-group" class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span data-testid="revision-label" class="text-xs font-medium text-highlighted">Revision<template v-if="selectedIsCurrent"> (latest)</template></span>
+                <NuxtLink v-if="!selectedIsCurrent && currentRevisionURL" :to="currentRevisionURL" class="rounded-full bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Newer revision available</NuxtLink>
+              </div>
+              <div data-testid="revision-value" class="mt-1 flex min-h-8 items-center gap-1">
+                <span data-testid="revision-id" class="font-mono text-xs font-medium text-toned">{{ compactRevisionLabel(resource) }}</span>
+                <CopyButton :copied="copied === 'revision'" :copy-label="`Copy revision ${compactRevisionLabel(resource)}`" copied-label="Revision copied" icon-only variant="ghost" @click="copy(resource.content_digest, 'revision')" />
+                <span v-if="copied === 'revision'" data-testid="revision-copy-status" role="status" class="text-xs font-medium text-muted">Copied</span>
+              </div>
+            </div>
+          </div>
+        </header>
 
-    <section data-testid="installation-panel" class="marketplace-installation" aria-labelledby="installation-heading">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="installation-heading" class="text-sm font-semibold text-highlighted">Install</h2>
-        <a v-if="commandAvailable" :href="docsURL" target="_blank" rel="noopener noreferrer" aria-label="Set up CLI (opens in a new tab)" class="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Set up CLI<UIcon name="i-lucide-external-link" class="size-3.5" data-testid="setup-external-icon" aria-hidden="true" /></a>
+        <section data-testid="installation-panel" class="marketplace-installation" aria-labelledby="installation-heading">
+          <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="installation-heading" class="text-sm font-semibold text-highlighted">Install</h2>
+            <a v-if="commandAvailable" :href="docsURL" target="_blank" rel="noopener noreferrer" aria-label="Set up CLI (opens in a new tab)" class="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Set up CLI<UIcon name="i-lucide-external-link" class="size-3.5" data-testid="setup-external-icon" aria-hidden="true" /></a>
+          </div>
+          <template v-if="commandAvailable">
+            <CommandBlock :command="command" :label="`pinned CLI install command for ${name}`" />
+            <p v-if="showRequirementNote" data-testid="requires-note" class="mt-2.5 text-xs leading-5 text-muted">Requires {{ requirementCount }} resource{{ requirementCount === 1 ? '' : 's' }}. agent-marketplace selects them automatically when <code class="font-mono text-toned">requires.expand</code> is enabled.</p>
+          </template>
+          <div v-else data-testid="unavailable-notice" role="status" aria-labelledby="unavailable-title" class="flex gap-2.5 rounded border border-default bg-(--am-color-bg-subtle) p-3 text-sm text-toned">
+            <UIcon name="i-lucide-circle-alert" class="mt-0.5 size-4 shrink-0" :class="availability === 'no-artifact' ? 'text-warning' : 'text-error'" data-testid="unavailable-status-icon" aria-hidden="true" />
+            <div class="min-w-0">
+              <p id="unavailable-title" class="font-semibold text-highlighted">Not available</p>
+              <p class="mt-0.5 leading-6">{{ unavailableReason }}</p>
+              <button v-if="availability === 'policy-blocked'" type="button" class="mt-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-controls="security-panel" @click="selectTab('security')">View security details</button>
+            </div>
+          </div>
+          <p class="sr-only" aria-live="polite">{{ copied === 'url' ? 'Detail URL copied.' : '' }}</p>
+        </section>
       </div>
-      <template v-if="commandAvailable">
-        <CommandBlock :command="command" :label="`pinned CLI install command for ${name}`" />
-        <p v-if="showRequirementNote" data-testid="requires-note" class="mt-2 text-sm text-muted">Requires {{ requirementCount }} resource{{ requirementCount === 1 ? '' : 's' }}. agent-marketplace selects them automatically when <code class="font-mono">requires.expand</code> is enabled.</p>
-      </template>
-      <div v-else data-testid="unavailable-notice" role="status" aria-labelledby="unavailable-title" class="flex gap-2.5 rounded border border-default bg-(--am-color-bg-subtle) p-3 text-sm text-toned">
-        <UIcon name="i-lucide-circle-alert" class="mt-0.5 size-4 shrink-0" :class="availability === 'no-artifact' ? 'text-warning' : 'text-error'" data-testid="unavailable-status-icon" aria-hidden="true" />
-        <div class="min-w-0">
-          <p id="unavailable-title" class="font-semibold text-highlighted">Not available</p>
-          <p class="mt-0.5 leading-6">{{ unavailableReason }}</p>
-          <button v-if="availability === 'policy-blocked'" type="button" class="mt-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-controls="security-panel" @click="selectTab('security')">View security details</button>
-        </div>
-      </div>
-      <p class="sr-only" aria-live="polite">{{ copied === 'url' ? 'Detail URL copied.' : '' }}</p>
-    </section>
 
-    <div class="mt-7 border-b border-default">
+      <div v-if="hasPrerequisiteData" data-testid="relations-panes" class="marketplace-record__relations">
+        <section data-testid="requires-section" class="marketplace-record__relation-pane" aria-labelledby="requires-heading">
+          <div class="marketplace-record__pane-header">
+            <div class="flex items-center gap-1.5">
+              <UIcon name="i-lucide-arrow-up-right" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <h2 id="requires-heading" class="text-sm font-semibold text-highlighted">Requires</h2>
+            </div>
+            <span data-testid="requires-count" class="marketplace-record__pane-count">{{ resource.requires?.length ?? 0 }}</span>
+          </div>
+          <ResourceRelationPage v-if="resource.requires?.length" v-slot="{ entries, start }" :items="resource.requires" label="prerequisites">
+            <div class="marketplace-record__relation-scroll" tabindex="0" role="group" aria-labelledby="requires-heading">
+              <ul class="marketplace-record__relation-list">
+                <li v-for="(requirement, index) in entries" :key="start + index" class="marketplace-record__relation-item">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(requirement.kind) }}</span>
+                    <NuxtLink v-if="resolvedRequirementRoute(requirement)" :to="resolvedRequirementRoute(requirement)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ requirement.name }}</NuxtLink>
+                    <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ requirement.name }}</span>
+                    <span data-testid="requirement-badge" class="ml-auto inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-xs font-medium" :class="requirementBadgeClass(requirement)">{{ requirementBadge(requirement) }}</span>
+                  </div>
+                  <p v-if="requirement.registry || requirement.path" class="mt-0.5 break-all font-mono text-xs text-muted"><template v-if="requirement.registry">{{ requirement.registry }}</template><template v-if="requirement.registry && requirement.path"> · </template>{{ requirement.path }}</p>
+                </li>
+              </ul>
+            </div>
+          </ResourceRelationPage>
+          <p v-else class="mt-2.5 text-sm text-muted">This resource declares no requirements.</p>
+        </section>
+
+        <section data-testid="required-by-section" class="marketplace-record__relation-pane" aria-labelledby="required-by-heading">
+          <div class="marketplace-record__pane-header">
+            <div class="flex items-center gap-1.5">
+              <UIcon name="i-lucide-arrow-down-left" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <h2 id="required-by-heading" class="text-sm font-semibold text-highlighted">Required by</h2>
+            </div>
+            <span v-if="resource.required_by" data-testid="required-by-count" class="marketplace-record__pane-count">{{ resource.required_by.length }}</span>
+          </div>
+          <ResourceRelationPage v-if="resource.required_by?.length" v-slot="{ entries }" :items="resource.required_by" label="dependents">
+            <div class="marketplace-record__relation-scroll" tabindex="0" role="group" aria-labelledby="required-by-heading">
+              <ul class="marketplace-record__relation-list">
+                <li v-for="dependent in entries" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="marketplace-record__relation-item">
+                  <div class="flex min-w-0 items-center gap-2.5">
+                    <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(dependent.kind) }}</span>
+                    <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
+                    <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
+                    <span v-if="dependent.registry && dependent.registry !== registry" class="ml-auto min-w-0 max-w-[40%] truncate font-mono text-xs text-muted">{{ dependent.registry }}</span>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </ResourceRelationPage>
+          <p v-else-if="resource.required_by" class="mt-2.5 text-sm text-muted">None.</p>
+          <p v-else class="mt-2.5 text-sm text-muted">Dependents are unknown because some revisions are not yet indexed.</p>
+        </section>
+      </div>
+    </div>
+
+    <div class="mt-6 border-b border-default">
       <div role="tablist" aria-label="Resource details" class="flex gap-1 overflow-x-auto">
         <button v-for="tab in ([['content', 'Content'], ['security', 'Security'], ['revisions', 'Revisions'], ['registry', 'Registry'], ['technical', 'Technical details']] as const)" :id="`${tab[0]}-tab`" :key="tab[0]" type="button" role="tab" :aria-selected="activeTab === tab[0]" :aria-controls="`${tab[0]}-panel`" class="shrink-0 border-b-2 px-3 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary" :class="activeTab === tab[0] ? 'border-primary text-highlighted' : 'border-transparent text-muted hover:text-highlighted'" @click="selectTab(tab[0])">{{ tab[1] }}</button>
       </div>
@@ -361,39 +432,6 @@ function formatValue(value: unknown): string {
         <p v-else-if="selectedContentUnavailable || !selectedIsImage" class="my-5 border-l-2 border-warning pl-3 text-sm text-toned" role="status">{{ selectedIsPrimary ? 'Primary content is unavailable or intentionally withheld for safe inspection.' : 'This file is unavailable for safe inspection.' }}</p>
       </div>
       <p v-else class="text-sm text-muted">No resource content is available for preview.</p>
-      <div v-if="hasPrerequisiteData" class="mt-7 grid gap-6 border-t border-default pt-6 sm:grid-cols-2">
-        <section data-testid="requires-section" aria-labelledby="requires-heading">
-          <h2 id="requires-heading" class="text-sm font-semibold text-highlighted">Requires</h2>
-          <ResourceRelationPage v-if="resource.requires?.length" v-slot="{ entries, start }" :items="resource.requires" label="prerequisites">
-            <ul class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
-              <li v-for="(requirement, index) in entries" :key="start + index" class="py-3">
-                <div class="flex min-w-0 items-baseline gap-3">
-                  <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(requirement.kind) }}</span>
-                  <NuxtLink v-if="resolvedRequirementRoute(requirement)" :to="resolvedRequirementRoute(requirement)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ requirement.name }}</NuxtLink>
-                  <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ requirement.name }}</span>
-                  <span data-testid="requirement-badge" class="ml-auto inline-flex shrink-0 rounded border border-default bg-(--am-color-bg-subtle) px-2 py-0.5 text-xs font-medium text-muted">{{ requirementBadge(requirement) }}</span>
-                </div>
-                <p v-if="requirement.registry || requirement.path" class="mt-1 break-all font-mono text-xs text-muted"><template v-if="requirement.registry">{{ requirement.registry }}</template><template v-if="requirement.registry && requirement.path"> · </template>{{ requirement.path }}</p>
-              </li>
-            </ul>
-          </ResourceRelationPage>
-          <p v-else class="mt-3 text-sm text-muted">This resource declares no requirements.</p>
-        </section>
-        <section data-testid="required-by-section" aria-labelledby="required-by-heading">
-          <h2 id="required-by-heading" class="text-sm font-semibold text-highlighted">Required by</h2>
-          <ResourceRelationPage v-if="resource.required_by?.length" v-slot="{ entries }" :items="resource.required_by" label="dependents">
-            <ul class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
-              <li v-for="dependent in entries" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="flex min-w-0 items-baseline gap-3 py-3">
-                <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(dependent.kind) }}</span>
-                <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
-                <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
-              </li>
-            </ul>
-          </ResourceRelationPage>
-          <p v-else-if="resource.required_by" class="mt-3 text-sm text-muted">None.</p>
-          <p v-else class="mt-3 text-sm text-muted">Dependents are unknown because some revisions are not yet indexed.</p>
-        </section>
-      </div>
     </section>
 
     <section v-else-if="activeTab === 'security'" id="security-panel" role="tabpanel" aria-labelledby="security-tab" class="py-6">

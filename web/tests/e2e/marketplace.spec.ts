@@ -997,6 +997,29 @@ test.describe('Marketplace browser discovery', () => {
     await expect(requires.locator('li')).toHaveCount(1)
   })
 
+  for (const { section, heading, previousButton } of [
+    { section: 'requires-section', heading: 'Requires', previousButton: 'Copy pinned CLI install command for long-relations' },
+    { section: 'required-by-section', heading: 'Required by', previousButton: 'Next prerequisites' },
+  ]) {
+    test(`scrolls the ${heading} pane with the keyboard`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.goto('/r/team-tools/skill/long-relations')
+      const pane = page.getByTestId(section)
+      const scroller = pane.getByRole('group', { name: heading, exact: true })
+
+      if (heading === 'Requires') await expect(pane.getByRole('link')).toHaveCount(0)
+      await page.getByRole('button', { name: previousButton, exact: true }).focus()
+      await page.keyboard.press('Tab')
+      await expect(scroller).toBeFocused()
+      await expect(scroller).toBeVisible()
+      await expect(scroller).toHaveCSS('outline-width', '2px')
+      await page.keyboard.press('ArrowDown')
+      await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+      await page.keyboard.press('End')
+      await expect.poll(() => scroller.evaluate(element => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+    })
+  }
+
   test('follows an exact resource link and exposes the same install pin', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: appURL })
     const previousDigest = `sha256:${'9'.repeat(64)}`

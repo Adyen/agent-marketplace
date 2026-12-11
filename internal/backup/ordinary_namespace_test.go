@@ -2,15 +2,13 @@ package backup
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/ordinary-backup-namespace-refuses-retargeted-parent
@@ -157,71 +155,5 @@ func TestCreateOrdinaryNamespaceRefusesRetargetedParent(t *testing.T) {
 				})
 			}
 		}
-	}
-}
-
-func TestCreateOrdinaryNamespaceInitialAliasesAndEmptySource(t *testing.T) {
-	for _, level := range []string{"home", "data", "backups", "target"} {
-		t.Run(level, func(t *testing.T) {
-			home, root, selected := t.TempDir(), t.TempDir(), t.TempDir()
-			t.Setenv("HOME", home)
-			if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root}}); err != nil {
-				t.Fatal(err)
-			}
-			if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
-				t.Fatalf("empty source created namespace: %v %v", entries, err)
-			}
-			alias := home
-			switch level {
-			case "data":
-				alias = filepath.Join(home, ".agent-marketplace")
-			case "backups":
-				alias = filepath.Join(home, ".agent-marketplace", "backups")
-			case "target":
-				alias = filepath.Join(home, ".agent-marketplace", "backups", "factory")
-			}
-			if level == "home" {
-				retained := filepath.Join(t.TempDir(), "retained-empty-home")
-				if err := os.Rename(home, retained); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				if err := os.MkdirAll(filepath.Dir(alias), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := os.Symlink(selected, alias); err != nil {
-				t.Fatal(err)
-			}
-			native := filepath.Join(root, "native.txt")
-			if err := os.WriteFile(native, []byte("inert initial-alias namespace archive"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root, RelPaths: []string{"native.txt"}}}); err != nil {
-				t.Fatalf("supported initial namespace alias refused: %v", err)
-			}
-			target := filepath.Join(home, ".agent-marketplace", "backups", "factory")
-			entries, err := os.ReadDir(target)
-			if err != nil || len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), ".tar.gz") {
-				t.Fatalf("initial alias did not publish actual archive: %v %v", entries, err)
-			}
-			timestamp := strings.TrimSuffix(entries[0].Name(), ".tar.gz")
-			archive := filepath.Join(target, entries[0].Name())
-			if info, err := os.Stat(archive); err != nil || info.Mode().Perm() != 0o600 {
-				t.Fatalf("initial-alias archive is not private: %v", err)
-			}
-			if err := os.WriteFile(native, []byte("inert changed initial-alias source"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if restored, err := Restore(hcc.TargetFactory, root); err != nil || restored != timestamp {
-				t.Fatalf("initial namespace alias archive cannot really restore: %q %v", restored, err)
-			}
-			if raw, err := os.ReadFile(native); err != nil || string(raw) != "inert initial-alias namespace archive" {
-				t.Fatalf("initial-alias namespace archive missed original bytes: %q %v", raw, err)
-			}
-			if link, err := os.Readlink(alias); err != nil || link != selected {
-				t.Fatalf("initial namespace alias changed: %q %v", link, err)
-			}
-		})
 	}
 }

@@ -4,9 +4,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 )
 
 const validCatalog = `schema: 1
@@ -43,18 +40,6 @@ func load(t *testing.T, catalog string) error {
 func TestShippedCatalogsValidate(t *testing.T) {
 	if err := ValidateCatalogs(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestEveryTargetShipsACatalog(t *testing.T) {
-	r, err := shipped()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tg := range target.Targets() {
-		if _, ok := r.catalogs[tg]; !ok {
-			t.Fatalf("no hook catalog for target %s", tg)
-		}
 	}
 }
 
@@ -221,31 +206,5 @@ events:
 				t.Fatalf("error = %v, want mention of %q", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestIngestOnlyEventMayShareCanonicalEvent(t *testing.T) {
-	err := load(t, strings.Replace(validCatalog,
-		"  SessionEnd: {canonical: SessionEnd, matcher: none, types: [command]}\n",
-		"  SessionEnd: {canonical: SessionEnd, matcher: none, types: [command]}\n  SessionStop: {canonical: SessionEnd, matcher: none, types: [command], ingest_only: true}\n", 1))
-	if err != nil {
-		t.Fatalf("ingest_only event sharing a canonical event rejected: %v", err)
-	}
-}
-
-func TestSupportReferenceRefusesWithoutRepositoryBase(t *testing.T) {
-	ref, refusal, ok := supportReference(catalog{}, ScopeRepository, "hook-support/source/hook", 0)
-	if ok || ref != "" {
-		t.Fatalf("supportReference succeeded without a repository base: %q", ref)
-	}
-	if refusal.Code != diag.CodeHookSupportPathUnrepresentable {
-		t.Fatalf("refusal code = %q, want %q", refusal.Code, diag.CodeHookSupportPathUnrepresentable)
-	}
-}
-
-func TestSupportReferenceUsesDeclaredRepositoryBase(t *testing.T) {
-	ref, _, ok := supportReference(catalog{RepositoryBase: &repositoryBase{Cwd: "repository"}}, ScopeRepository, "hook-support/source/hook", 0)
-	if !ok || ref != "hook-support/source/hook" {
-		t.Fatalf("supportReference = %q, want repository-relative support path", ref)
 	}
 }

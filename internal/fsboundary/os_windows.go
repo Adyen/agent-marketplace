@@ -361,43 +361,6 @@ func FileInfoIdentity(info os.FileInfo) (Identity, error) {
 // honored, so no link target is ever accepted.
 func ownedByCurrentUser(Identity) bool { return false }
 
-// pathIdentity reads the identity from an opened handle, so it carries the
-// volume serial number and file ID that an os.FileInfo does not.
-func pathIdentity(path string, follow bool) (Identity, error) {
-	name := path
-	if filepath.IsAbs(path) {
-		name = longPath(path)
-	}
-	encoded, err := windows.UTF16PtrFromString(name)
-	if err != nil {
-		return Identity{}, &fs.PathError{Op: "stat", Path: path, Err: err}
-	}
-	flags := uint32(windows.FILE_FLAG_BACKUP_SEMANTICS)
-	if !follow {
-		flags |= windows.FILE_FLAG_OPEN_REPARSE_POINT
-	}
-	handle, err := windows.CreateFile(encoded, windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, shareAll, nil, windows.OPEN_EXISTING, flags, 0)
-	if err != nil {
-		return Identity{}, &fs.PathError{Op: "stat", Path: path, Err: err}
-	}
-	file := os.NewFile(uintptr(handle), path)
-	defer func() { _ = file.Close() }()
-	return identityOf(file)
-}
-
-// ownerSID returns the owner of the object at path.
-func ownerSID(path string) (*windows.SID, error) {
-	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return nil, &fs.PathError{Op: "owner", Path: path, Err: err}
-	}
-	owner, _, err := descriptor.Owner()
-	if err != nil || owner == nil {
-		return nil, &fs.PathError{Op: "owner", Path: path, Err: errors.Join(errors.New("no owner"), err)}
-	}
-	return owner, nil
-}
-
 // currentPrincipals returns the SIDs that count as "the current user": the token
 // user and the token's default owner, which is Administrators for an elevated
 // process.
@@ -423,16 +386,6 @@ func currentPrincipals() ([]*windows.SID, error) {
 	return sids, nil
 }
 
-// pathOwnedByCurrentUser compares the owner SID of the object at path with the
-// process token's user and its default owner.
-func pathOwnedByCurrentUser(path string) (bool, error) {
-	owner, err := ownerSID(path)
-	if err != nil {
-		return false, err
-	}
-	return isCurrentPrincipal(owner)
-}
-
 // isCurrentPrincipal reports whether sid is the token user or its default owner.
 func isCurrentPrincipal(sid *windows.SID) (bool, error) {
 	principals, err := currentPrincipals()
@@ -445,51 +398,6 @@ func isCurrentPrincipal(sid *windows.SID) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// administrativeSIDs are the principals that own files an administrator provides.
-var administrativeSIDs = []string{
-	"S-1-5-18",     // SYSTEM
-	"S-1-5-32-544", // BUILTIN\Administrators
-	"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", // NT SERVICE\TrustedInstaller
-}
-
-func pathOwnedByTrustedPrincipal(path string) (bool, error) {
-	if owned, err := pathOwnedByCurrentUser(path); err != nil || owned {
-		return owned, err
-	}
-	owner, err := ownerSID(path)
-	if err != nil {
-		return false, err
-	}
-	for _, text := range administrativeSIDs {
-		sid, err := windows.StringToSid(text)
-		if err != nil {
-			return false, err
-		}
-		if owner.Equals(sid) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// tryLock takes a non-blocking LockFileEx lock on the first byte. Windows drops
-// it when the handle closes or the process exits.
-func tryLock(file *os.File, exclusive bool) error {
-	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
-	if exclusive {
-		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
-	}
-	err := windows.LockFileEx(windows.Handle(file.Fd()), flags, 0, 1, 0, new(windows.Overlapped))
-	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-		return errors.Join(ErrLockBusy, err)
-	}
-	return err
-}
-
-func unlock(file *os.File) error {
-	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, new(windows.Overlapped))
 }
 
 // openNoFollow opens path with FILE_FLAG_OPEN_REPARSE_POINT, so a reparse point
@@ -550,19 +458,6 @@ func openNoFollow(path string, flag int, perm os.FileMode, _ bool) (*os.File, er
 func openNonblocking(path string) (*os.File, error) { return os.Open(path) }
 
 func restoreBlocking(*os.File) error { return nil }
-
-// syncDirectoryPath cannot flush on Windows; it checks that path is a directory.
-func syncDirectoryPath(path string) error {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return fmt.Errorf("resolve directory %s: %w", path, err)
-	}
-	dir, err := openDirectoryPath(absolute)
-	if err != nil {
-		return err
-	}
-	return dir.Close()
-}
 
 // syncDir cannot flush a directory handle on Windows; NTFS journals metadata.
 func syncDir(*os.File) error { return nil }
@@ -882,21 +777,6 @@ func openFilesystemRoot() (*os.File, error) {
 	return nil, fmt.Errorf("%w: links outside the captured root are not honored on Windows", ErrUnsafePath)
 }
 
-// volumeRoot returns the drive or UNC share root of path, with its separator.
-func volumeRoot(path string) string {
-	return filepath.VolumeName(path) + string(filepath.Separator)
-}
-
-// pathComponents splits absolute below its volume root.
-func pathComponents(absolute string) []string {
-	rest := strings.TrimPrefix(filepath.Clean(absolute), filepath.VolumeName(absolute))
-	rest = strings.TrimPrefix(rest, string(filepath.Separator))
-	if rest == "" || rest == "." {
-		return nil
-	}
-	return strings.Split(rest, string(filepath.Separator))
-}
-
 // leafIdentity reads the identity of name below the captured directory from a
 // handle opened on the entry itself, without following a link.
 func (d *Dir) leafIdentity(name string) (Identity, error) {
@@ -922,4 +802,38 @@ func (d *Dir) ownedPrivately() (bool, error) {
 		return false, &fs.PathError{Op: "owner", Path: d.path, Err: errors.Join(errors.New("no owner"), err)}
 	}
 	return isCurrentPrincipal(owner)
+}
+
+func pathIdentity(path string, follow bool) (Identity, error) {
+	name := path
+	if filepath.IsAbs(path) {
+		name = longPath(path)
+	}
+	encoded, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return Identity{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	flags := uint32(windows.FILE_FLAG_BACKUP_SEMANTICS)
+	if !follow {
+		flags |= windows.FILE_FLAG_OPEN_REPARSE_POINT
+	}
+	handle, err := windows.CreateFile(encoded, windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, shareAll, nil, windows.OPEN_EXISTING, flags, 0)
+	if err != nil {
+		return Identity{}, &fs.PathError{Op: "stat", Path: path, Err: err}
+	}
+	file := os.NewFile(uintptr(handle), path)
+	defer func() { _ = file.Close() }()
+	return identityOf(file)
+}
+
+func syncDirectoryPath(path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve directory %s: %w", path, err)
+	}
+	dir, err := openDirectoryPath(absolute)
+	if err != nil {
+		return err
+	}
+	return dir.Close()
 }

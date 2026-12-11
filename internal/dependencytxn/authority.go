@@ -34,17 +34,6 @@ const (
 	AuthorityRepository
 )
 
-func (a Authority) String() string {
-	switch a {
-	case AuthorityUser:
-		return "user"
-	case AuthorityRepository:
-		return "repository"
-	default:
-		return "legacy"
-	}
-}
-
 // managedLeafNames are the only leaf names carrying layer authority.
 var managedLeafNames = map[string]bool{
 	"config.yaml":       true,

@@ -26,14 +26,6 @@ var (
 	ErrFileTooLarge = errors.New("lock file too large")
 )
 
-func Read(path string) (Document, error) {
-	data, err := ReadBytes(path)
-	if err != nil {
-		return Document{}, err
-	}
-	return Decode(data)
-}
-
 func ReadBytes(path string) ([]byte, error) {
 	data, _, err := ReadBytesInfo(path)
 	return data, err

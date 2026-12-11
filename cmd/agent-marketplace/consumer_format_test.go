@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,10 +16,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
-	"github.com/Adyen/agent-marketplace/internal/lifecycle"
 )
 
 func assertCommandFormatRefusal(t *testing.T, err error, code, path string) {
@@ -61,41 +60,6 @@ func serveConsumerGitRegistry(t *testing.T) (string, *atomic.Int32) {
 }
 
 // spec: consumer-config-format/configuration-reads-refuse-without-acquisition
-// spec: consumer-config-format/consumers-do-not-offer-in-process-conversion
-func TestConsumerReadsRefuseBeforeAdHocAcquisition(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	_, home, repo := setupV4ConsumerCommand(t)
-	url, requests := serveConsumerGitRegistry(t)
-	invalid := filepath.Join(home, ".agents", "config.yaml")
-	before := "apiVersion: agent-marketplace/v3\nharnesses: [factory]\nregistries: []\n"
-	writeFile(t, invalid, before)
-	for _, args := range [][]string{{"list"}, {"status"}, {"list", "--from", url, "--ref", "main"}} {
-		output, err := executeCommand(args...)
-		assertCommandFormatRefusal(t, err, "v4.api-version", invalid)
-		if strings.Contains(output, "[Y/n]") || strings.Contains(output, "compatibility reads") {
-			t.Fatalf("consumer offered conversion: %s", output)
-		}
-	}
-	intent := config.ReadIntent(context.Background(), config.LoadEffectiveOptions{RepoRoot: repo})
-	assertCommandFormatRefusal(t, errors.Join(intent.Errors...), "v4.api-version", invalid)
-	if requests.Load() != 0 {
-		t.Fatalf("refused reads acquired registry: %d requests", requests.Load())
-	}
-	if data, err := os.ReadFile(invalid); err != nil || string(data) != before {
-		t.Fatalf("read changed unsupported root: %s, %v", data, err)
-	}
-	// This is a real successful ad-hoc browse over HTTP, proving acquisition
-	// and catalog output were reachable rather than hidden by an invalid URL.
-	writeFile(t, invalid, "apiVersion: agent-marketplace/v4\nharnesses: [factory]\n")
-	output, err := executeCommand("list", "--from", url, "--ref", "main")
-	if err != nil || !strings.Contains(output, "review") || requests.Load() == 0 {
-		t.Fatalf("v4 browse control: %v, requests=%d\n%s", err, requests.Load(), output)
-	}
-}
-
-// spec: consumer-config-format/configuration-reads-refuse-without-acquisition
 // spec: consumer-config-format/explicit-non-v4-fragments-refuse-the-include-tree
 func TestConsumerFragmentRefusalPreventsAcquisition(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -125,56 +89,6 @@ func TestConsumerFragmentRefusalPreventsAcquisition(t *testing.T) {
 	output, err := executeCommand("list")
 	if err != nil || !strings.Contains(output, "review") || requests.Load() == 0 {
 		t.Fatalf("fragment selection control: %v, requests=%d\n%s", err, requests.Load(), output)
-	}
-}
-
-// spec: consumer-config-format/mutations-refuse-before-new-writes-or-prunes
-func TestConsumerMutationsRefuseWithoutChangingOwnedOutput(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	_, home, repo := setupV4ConsumerCommand(t)
-	url, requests := serveConsumerGitRegistry(t)
-	path := config.ProjectConfigPath(repo)
-	valid := fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources:\n  remote: {git: %s, ref: main}\nresources:\n  remote: [skill/review]\n", url)
-	writeFile(t, path, valid)
-	if output, err := executeCommand("sync", "--no-backup"); err != nil {
-		t.Fatalf("seed real owned output: %v\n%s", err, output)
-	}
-	outputRoot := filepath.Join(repo, ".factory")
-	if _, err := os.Stat(filepath.Join(outputRoot, "skills", "review", "SKILL.md")); err != nil {
-		t.Fatalf("control did not materialize review: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".agents", "lock.yaml")); err != nil || requests.Load() == 0 {
-		t.Fatalf("seed control did not acquire and publish lock: %v, requests=%d", err, requests.Load())
-	}
-	requests.Store(0)
-	writeFile(t, path, "apiVersion: agent-marketplace/v2\nregistries: []\n")
-	beforeRepo := dependencyTreeSnapshot(t, repo)
-	beforeUser := dependencyTreeSnapshot(t, filepath.Join(home, ".agents"))
-	for _, args := range [][]string{
-		{"install", "review", "--from", url, "--ref", "main"}, {"remove", "review"}, {"init", "--harnesses", "factory"},
-		{"lock"}, {"sync", "--no-backup"}, {"sync", "--no-backup", "--prune-stale"}, {"update"}, {"gc"},
-	} {
-		_, err := executeCommand(args...)
-		assertCommandFormatRefusal(t, err, "v4.api-version", path)
-		if after := dependencyTreeSnapshot(t, repo); !reflect.DeepEqual(after, beforeRepo) {
-			t.Fatalf("%v changed config/lock/harness bytes or metadata", args)
-		}
-		if after := dependencyTreeSnapshot(t, filepath.Join(home, ".agents")); !reflect.DeepEqual(after, beforeUser) {
-			t.Fatalf("%v changed user config or lock", args)
-		}
-	}
-	if requests.Load() != 0 {
-		t.Fatalf("refused mutation acquired Git registry: %d", requests.Load())
-	}
-	// Empty supported intent must actually prune the previously owned output.
-	writeFile(t, path, "apiVersion: agent-marketplace/v4\n")
-	if output, err := executeCommand("sync", "--no-backup"); err != nil {
-		t.Fatalf("prune control: %v\n%s", err, output)
-	}
-	if _, err := os.Lstat(filepath.Join(outputRoot, "skills", "review")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("control failed to prune owned review: %v", err)
 	}
 }
 

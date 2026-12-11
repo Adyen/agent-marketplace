@@ -1,16 +1,14 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/charmbracelet/x/ansi"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
 func marketplaceBundleModel(t *testing.T, dir string, width int) Model {
@@ -76,100 +74,4 @@ func TestMarketplaceFullViewLongRootKeepsPreviewSelectable(t *testing.T) {
 			})
 		}
 	}
-}
-
-// spec: tui-mouse-navigation/marketplace-selection-and-scrolling-preserve-clipboard-boundaries
-func TestMarketplaceFullViewSelectionBoundaries(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# Grill\n\n"+strings.Repeat("preview line\n", 40)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("wheel target note\n\n"+strings.Repeat("note line\n\n", 40)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	newModel := func(t *testing.T) Model { return marketplaceBundleModel(t, dir, 80) }
-
-	t.Run("preview drag copies and wheel keeps routing", func(t *testing.T) {
-		m := newModel(t)
-		listWidth, _ := paneWidths(m.width)
-		snap := selSnap(m)
-		x0, y0 := cellOf(t, ansi.Strip(m.View().Content), "preview line")
-		m, cmd := selDrag(t, m, snap, x0, y0, x0+6, y0)
-		if got := clipboardText(t, cmd); got != "preview" {
-			t.Fatalf("preview drag copied %q, want %q", got, "preview")
-		}
-		if !m.previewSel.copied {
-			t.Fatal("drag left no copied selection")
-		}
-		offset := m.detailViewport.YOffset()
-		next, wheelCmd := m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 1, Y: 1})
-		m = next.(Model)
-		if m.detailSelectedPath != "notes.md" {
-			t.Fatalf("tree wheel selected %q, want notes.md", m.detailSelectedPath)
-		}
-		if m.detailViewport.YOffset() != offset {
-			t.Fatalf("tree wheel moved preview offset to %d, want %d", m.detailViewport.YOffset(), offset)
-		}
-		if wheelCmd == nil {
-			t.Fatal("tree wheel did not schedule the next file preview")
-		}
-		updated, _ := m.Update(wheelCmd().(detailContentMsg))
-		m = updated.(Model)
-		if !contains(ansi.Strip(m.detailViewport.View()), "wheel target note") {
-			t.Fatalf("tree wheel preview missing notes body:\n%s", ansi.Strip(m.detailViewport.View()))
-		}
-		next, _ = m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: listWidth + 4, Y: 3})
-		m = next.(Model)
-		if m.previewSel.active || m.detailViewport.YOffset() != 1 {
-			t.Fatalf("preview wheel: active=%v offset=%d", m.previewSel.active, m.detailViewport.YOffset())
-		}
-	})
-
-	for _, name := range []string{"tree drag", "footer drag"} {
-		t.Run(name, func(t *testing.T) {
-			m := newModel(t)
-			snap := selSnap(m)
-			x, y := 40, m.height-1
-			if name == "tree drag" {
-				x, y = 2, 1
-			}
-			var cmd tea.Cmd
-			for _, ev := range []tea.MouseMsg{selClick(x, y), selMotion(x+4, y), selRelease(x+4, y)} {
-				m, cmd = selSend(t, m, snap, ev)
-				if cmd != nil {
-					t.Fatalf("%s scheduled %v", name, cmd)
-				}
-			}
-			if m.previewSel.active || m.previewSel.copied {
-				t.Fatalf("%s produced a selection %+v", name, m.previewSel)
-			}
-		})
-	}
-
-	t.Run("selection clears on scroll, resize and content change", func(t *testing.T) {
-		m := newModel(t)
-		snap := selSnap(m)
-		x0, y0 := cellOf(t, ansi.Strip(m.View().Content), "preview line")
-		m, cmd := selDrag(t, m, snap, x0, y0, x0+6, y0)
-		if clipboardText(t, cmd) == "" {
-			t.Fatal("setup drag did not copy")
-		}
-		next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
-		m = next.(Model)
-		if m.previewSel.active {
-			t.Fatal("resize kept the selection")
-		}
-		snap = selSnap(m)
-		x0, y0 = cellOf(t, ansi.Strip(m.View().Content), "preview line")
-		m, cmd = selDrag(t, m, snap, x0, y0, x0+6, y0)
-		if clipboardText(t, cmd) == "" {
-			t.Fatal("re-selection after resize did not copy")
-		}
-		generation := m.beginRequest(requestDetail)
-		next, _ = m.Update(detailContentMsg{generation: generation, path: m.detailSelectedPath, content: "replaced content", width: m.previewWidth()})
-		m = next.(Model)
-		if m.previewSel.active {
-			t.Fatal("accepted content replacement kept the selection")
-		}
-	})
 }

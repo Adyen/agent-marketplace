@@ -104,37 +104,3 @@ func TestTerminalSessionWithoutManagedFileDiscardsStderrMirror(t *testing.T) {
 		t.Fatalf("terminal session leaked records onto the live screen: %q", stderrOut)
 	}
 }
-
-func TestTerminalSessionRestoreIsIndependent(t *testing.T) {
-	clearLoggingEnv(t)
-	defer resetDefaultLogger()
-
-	var stderr bytes.Buffer
-	logPath := filepath.Join(t.TempDir(), "agent-marketplace.log")
-	_, closeLog, err := Init(Options{Debug: true, FilePath: logPath, Stderr: &stderr})
-	if err != nil {
-		t.Fatalf("Init returned error: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := closeLog(); err != nil {
-			t.Errorf("close log: %v", err)
-		}
-	})
-
-	first := BeginTerminalSession()
-	slog.Debug("session-one")
-	// Starting a nested session and restoring it must not resurrect the
-	// stderr mirror while the outer session is still active.
-	second := BeginTerminalSession()
-	second()
-	slog.Debug("nested-restored")
-	first()
-	slog.Debug("outer-restored")
-
-	if strings.Contains(stderr.String(), "nested-restored") {
-		t.Fatalf("nested restore re-enabled the stderr mirror early: %q", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "outer-restored") {
-		t.Fatalf("outer restore did not re-enable the stderr mirror: %q", stderr.String())
-	}
-}

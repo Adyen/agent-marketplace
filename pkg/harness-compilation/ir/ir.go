@@ -316,9 +316,6 @@ type Subagent struct {
 // SubagentOption customizes fields added after the original constructor API.
 type SubagentOption func(*Subagent)
 
-// WithSubagentMaxNesting sets an explicit maximum recursive nesting depth.
-func WithSubagentMaxNesting(v int) SubagentOption { return func(s *Subagent) { s.MaxNesting = &v } }
-
 // WithSubagentMaxNestingPtr sets the maximum recursive nesting depth pointer.
 func WithSubagentMaxNestingPtr(v *int) SubagentOption { return func(s *Subagent) { s.MaxNesting = v } }
 

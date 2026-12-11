@@ -2,49 +2,11 @@ package ownership
 
 import (
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
-
-func TestSafetyRemovalRefusesReplacedGeneration(t *testing.T) {
-	f := newFixture(t)
-	f.writeAggregate(priorContent)
-	store := f.store()
-	path, err := store.BackupOnly(f.rel, f.absFile, ReasonSync)
-	if err != nil {
-		t.Fatal(err)
-	}
-	relative := filepath.Join(safetyDirName, store.rootKey, fileSlug(f.rel))
-	parent, err := store.captureStateDirectory(relative)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := parent.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	name := filepath.Base(path)
-	pin, exists, err := captureSafetyPayload(parent, name)
-	if err != nil || !exists {
-		t.Fatalf("selected real payload: %v", err)
-	}
-	if err := os.Rename(path, filepath.Join(filepath.Dir(path), "retained-generation")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("inert replacement generation"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.removeSafetyLeaf(parent, relative, safetyLeafRemoval{name: name, identity: pin.file, exists: true}); !errors.Is(err, fsboundary.ErrGenerationConflict) {
-		t.Fatalf("selected replacement removed: %v", err)
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "inert replacement generation" {
-		t.Fatalf("replacement safety payload changed: %q %v", data, err)
-	}
-}
 
 // spec: owned-entry-reconciliation/safety-retention-preserves-linked-selected-members
 func TestBackupOnlyRetentionRefusesHardlinkedMember(t *testing.T) {

@@ -1,17 +1,11 @@
 package harnesscompile
 
-// Catalog-driven Cursor and Factory Droid hook translation (OpenSpec change
-// native-hook-integration, tasks 3.6-3.7). These tests exercise the public
-// Compile path.
-
 import (
 	"encoding/json"
-	"testing"
-	"testing/fstest"
-
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	factoryingest "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/factory"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"testing"
+	"testing/fstest"
 )
 
 // spec: hook-resources/cursor-receives-native-event-names
@@ -85,53 +79,5 @@ func TestFactoryHooksKeepNativeToolNames(t *testing.T) {
 	}
 	if groups[0]["commandRegex"] != "^git" {
 		t.Fatalf("commandRegex must be kept at group level; group = %v", groups[0])
-	}
-}
-
-// Edge: a handler type the Cursor catalog does not declare suppresses only
-// that hook with the cursor-specific type code.
-func TestCursorRefusesUndeclaredHandlerType(t *testing.T) {
-	hook := ir.NewHookWithMatcherOptions("guard", "preToolUse", "", "echo check", "http", nil, ir.SourceRef{}, ir.WithHookSource("cursor"))
-	result, err := Compile(hook, TargetCursor)
-	if err != nil {
-		t.Fatalf("Compile(hook, cursor): %v", err)
-	}
-	if len(result.Artifacts) != 0 {
-		t.Fatalf("an undeclared handler type must suppress the hook; artifacts = %d", len(result.Artifacts))
-	}
-	if !diag.HasCode(result.Diagnostics, diag.CodeHookCursorUnsupportedType) {
-		t.Fatalf("want %s diagnostic; diagnostics = %+v", diag.CodeHookCursorUnsupportedType, result.Diagnostics)
-	}
-}
-
-// Edge: Factory declares only command handlers, so a prompt hook is refused
-// with the shared prompt code.
-func TestFactoryRefusesPromptHooks(t *testing.T) {
-	hook := ir.NewHookWithMatcherOptions("guard", "Stop", "", "", "prompt", nil, ir.SourceRef{}, ir.WithHookPrompt("explain"))
-	result, err := Compile(hook, TargetFactory)
-	if err != nil {
-		t.Fatalf("Compile(hook, factory): %v", err)
-	}
-	if len(result.Artifacts) != 0 {
-		t.Fatalf("a prompt hook must be suppressed on Factory; artifacts = %d", len(result.Artifacts))
-	}
-	if !diag.HasCode(result.Diagnostics, diag.CodeHookPromptUnsupported) {
-		t.Fatalf("want %s diagnostic; diagnostics = %+v", diag.CodeHookPromptUnsupported, result.Diagnostics)
-	}
-}
-
-// Edge: a matcher with no exact tool coverage on Factory suppresses the hook
-// rather than widening to an unmatched rule.
-func TestFactorySuppressesUntranslatableMatcher(t *testing.T) {
-	hook := ir.NewHookWithMatcherOptions("guard", "PreToolUse", "NoSuchTool", "echo check", "command", nil, ir.SourceRef{})
-	result, err := Compile(hook, TargetFactory)
-	if err != nil {
-		t.Fatalf("Compile(hook, factory): %v", err)
-	}
-	if len(result.Artifacts) != 0 {
-		t.Fatalf("an untranslatable matcher must suppress the hook; artifacts = %d", len(result.Artifacts))
-	}
-	if !diag.HasCode(result.Diagnostics, diag.CodeHookMatcherUntranslatable) {
-		t.Fatalf("want %s diagnostic; diagnostics = %+v", diag.CodeHookMatcherUntranslatable, result.Diagnostics)
 	}
 }

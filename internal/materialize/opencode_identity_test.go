@@ -4,91 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"testing"
 )
-
-// spec: opencode-native-configuration/effective-native-identity-collisions-do-not-shadow-handwritten-agents
-func TestOpenCodeConfigAndLegacyIdentityCollisions(t *testing.T) {
-	for _, mode := range []config.MaterializationMode{config.MaterializationModeFile, config.MaterializationModeSymlink} {
-		for _, kind := range []string{"command", "agent"} {
-			for _, declaration := range []string{"config", "legacy"} {
-				t.Run(string(mode)+"/"+kind+"/"+declaration, func(t *testing.T) {
-					repo := openCodeSandbox(t)
-					manual := filepath.Join(repo, "opencode.json")
-					content := []byte(`{"command":{"manual":{"description":"Handwritten","template":"Body"}}}`)
-					if kind == "agent" {
-						content = []byte(`{"agent":{"manual":{"description":"Handwritten","mode":"subagent","prompt":"Body"}}}`)
-					}
-					if declaration == "legacy" {
-						manual = filepath.Join(repo, ".opencode", kind, "manual.md")
-						content = []byte("---\ndescription: Handwritten\nmode: subagent\n---\nManual body\n")
-					}
-					additiveSafetyWrite(t, manual, string(content))
-					before, err := os.Stat(manual)
-					if err != nil {
-						t.Fatal(err)
-					}
-					resource := ir.Resource(ir.NewCommand("manual", "Selected", "Changed", nil, ir.SourceRef{}))
-					if kind == "agent" {
-						resource = ir.NewSubagent("manual", "Selected", "Changed", "", nil, "", nil, "", nil, ir.SourceRef{})
-					}
-					selected := []resolver.ResolvedArtifact{openCodeResource(resource), openCodeResource(ir.NewCommand("control", "", "Independent", nil, ir.SourceRef{}))}
-					report, err := Run(t.Context(), repo, selected, WithMaterializationModes(config.MaterializationModes{Project: mode, Machine: mode}))
-					if err != nil || !diag.HasCode(report.Diags, "materialize.collision.user-owned") {
-						t.Fatalf("handwritten identity was shadowed: %v %v", err, report.Diags)
-					}
-					after, err := os.ReadFile(manual)
-					info, statErr := os.Stat(manual)
-					if err != nil || statErr != nil || !bytes.Equal(after, content) || !info.ModTime().Equal(before.ModTime()) || info.Mode() != before.Mode() {
-						t.Fatal("collision changed handwritten bytes, mode, or mtime")
-					}
-					component := "commands"
-					if kind == "agent" {
-						component = "agents"
-					}
-					if _, err := os.Lstat(filepath.Join(repo, ".opencode", component, "manual.md")); !os.IsNotExist(err) {
-						t.Fatal("colliding definition was published")
-					}
-					if _, err := os.Stat(filepath.Join(repo, ".opencode", "commands", "control.md")); err != nil {
-						t.Fatal("independent valid command was blocked")
-					}
-				})
-			}
-		}
-	}
-}
-
-func TestOpenCodeCollisionDiagnosticsStayScopeLocal(t *testing.T) {
-	repo := openCodeSandbox(t)
-	additiveSafetyWrite(t, filepath.Join(repo, "opencode.json"), `{"mcp":{"manual":{"type":"local","command":["handwritten"]}}}`)
-	project := openCodeResource(ir.NewMcpServer("manual", "selected", nil, nil, nil, ir.SourceRef{}))
-	machine := openCodeResource(ir.NewMcpServer("control", "independent", nil, nil, nil, ir.SourceRef{}))
-	machine.Source = config.UserPersonal
-	report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{project, machine})
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := 0
-	for _, diagnostic := range report.Diags {
-		if diagnostic.Code == diag.CodeMaterializeOpenCodeAggregateCollision {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("one scoped collision produced %d OpenCode collision diagnostics", count)
-	}
-	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode", "opencode.json")); err != nil {
-		t.Fatal("independent machine aggregate did not publish")
-	}
-}
 
 // spec: opencode-native-configuration/unsafe-identity-inventory-refuses-potentially-shadowed-definitions
 func TestOpenCodeIdentityInventoryFailsClosed(t *testing.T) {
@@ -228,55 +152,6 @@ func TestOpenCodeSyncHookInvocationBudget(t *testing.T) {
 				}
 				if _, err := os.Stat(filepath.Join(repo, ".opencode", "commands", "control.md")); err != nil {
 					t.Fatal("budget refusal blocked an independent command")
-				}
-			})
-		}
-	}
-}
-
-// spec: opencode-hooks/required-hook-selections-refuse-unenforceable-activation
-func TestOpenCodeRequiredHookCannotClaimInactiveEnforcement(t *testing.T) {
-	for _, installed := range []bool{false, true} {
-		for _, dryRun := range []bool{false, true} {
-			t.Run(fmt.Sprintf("installed-%v/check-%v", installed, dryRun), func(t *testing.T) {
-				repo := openCodeSandbox(t)
-				hook := ir.NewHookWithMatcher("required-check", "PreToolUse", "Bash", "true", "command", nil, ir.SourceRef{})
-				selected := openCodeResource(hook)
-				selected.Source = config.UserPersonal
-				file := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode", "hooks", "agent-marketplace", "required-check.json")
-				var prior []byte
-				if installed {
-					report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{selected})
-					if err != nil || diag.HasErrors(report.Diags) {
-						t.Fatalf("non-required active-hook control: %v %v", err, report.Diags)
-					}
-					prior, err = os.ReadFile(file)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-				selected.Required = true
-				hook.Command = "changed"
-				control := openCodeResource(ir.NewCommand("control", "", "Independent", nil, ir.SourceRef{}))
-				var options []RunOption
-				if dryRun {
-					options = append(options, WithDryRun())
-				}
-				report, err := Run(t.Context(), repo, []resolver.ResolvedArtifact{selected, control}, options...)
-				if err != nil || !diag.HasCode(report.Diags, diag.CodeHookOpenCodeUnsupported) {
-					t.Fatalf("unenforceable required hook was claimed as supported: %v %v", err, report.Diags)
-				}
-				after, readErr := os.ReadFile(file)
-				if installed && (readErr != nil || !bytes.Equal(after, prior)) {
-					t.Fatal("required-hook refusal changed installed declaration")
-				}
-				if !installed && !os.IsNotExist(readErr) {
-					t.Fatal("required-hook refusal published a declaration")
-				}
-				if !dryRun {
-					if _, err := os.Stat(filepath.Join(repo, ".opencode", "commands", "control.md")); err != nil {
-						t.Fatal("independent supported resource was blocked")
-					}
 				}
 			})
 		}

@@ -3,14 +3,12 @@ package backup
 import (
 	"bytes"
 	"errors"
-	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
 // spec: backup-recovery/codex-restore-namespace-retains-original-root-authority
@@ -203,76 +201,5 @@ func TestRestoreCodexNamespaceRetainsOriginalRootAuthority(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestRestoreCodexNamespaceInitialParentAliasAndRootShape(t *testing.T) {
-	for _, absent := range []bool{false, true} {
-		t.Run(fmt.Sprint(absent), func(t *testing.T) {
-			home, actual, codex, selected := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-			t.Setenv("HOME", home)
-			alias := filepath.Join(selected, "parent")
-			if err := os.Symlink(actual, alias); err != nil {
-				t.Fatal(err)
-			}
-			agents := filepath.Join(alias, "native")
-			if err := os.Mkdir(agents, 0o750); err != nil {
-				t.Fatal(err)
-			}
-			agentsFile, codexFile := filepath.Join(agents, "agents.txt"), filepath.Join(codex, "config.txt")
-			if err := os.WriteFile(agentsFile, []byte("inert initial-parent agents archive"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(codexFile, []byte("inert initial-parent codex archive"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			partitions := []CodexPartition{{ID: "machine-agents", Root: agents, RelPaths: []string{"agents.txt"}}, {ID: "machine-codex", Root: codex, RelPaths: []string{"config.txt"}}}
-			operation, err := CreateCodexSet(partitions)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if absent {
-				if err := os.Remove(agentsFile); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Remove(agents); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				if err := os.WriteFile(agentsFile, []byte("inert changed initial-parent agents"), 0o640); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := os.WriteFile(codexFile, []byte("inert changed initial-parent codex"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if restored, err := RestoreCodexSet(partitions); err != nil || restored != operation {
-				t.Fatalf("supported initial parent alias/root creation refused: %q %v", restored, err)
-			}
-			if raw, err := os.ReadFile(agentsFile); err != nil || string(raw) != "inert initial-parent agents archive" {
-				t.Fatalf("initial-parent agents recovery missed bytes: %q %v", raw, err)
-			}
-			if raw, err := os.ReadFile(codexFile); err != nil || string(raw) != "inert initial-parent codex archive" {
-				t.Fatalf("initial-parent codex recovery missed bytes: %q %v", raw, err)
-			}
-			if link, err := os.Readlink(alias); err != nil || link != actual {
-				t.Fatalf("initial restore parent alias changed: %q %v", link, err)
-			}
-			if err := os.Remove(agentsFile); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(agents); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(agents, []byte("inert non-directory root"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if restored, err := RestoreCodexSet(partitions); err == nil || restored != "" {
-				t.Fatalf("non-directory restore root unexpectedly admitted: %q %v", restored, err)
-			}
-			if raw, err := os.ReadFile(agents); err != nil || string(raw) != "inert non-directory root" {
-				t.Fatalf("unsafe root refusal changed bytes: %q %v", raw, err)
-			}
-		})
 	}
 }

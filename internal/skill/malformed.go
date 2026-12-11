@@ -43,13 +43,6 @@ var resourceFileExtensions = map[string]struct{}{
 	".toml": {},
 }
 
-// MatchMalformed returns the malformed resource that the selection name refers
-// to, if any, without constraining the resource kind. Prefer
-// MatchMalformedForKind wherever the caller knows what kind it is looking for.
-func MatchMalformed(malformed []MalformedSkill, name string) (MalformedSkill, bool) {
-	return MatchMalformedForKind(malformed, "", name)
-}
-
 // MatchMalformedForKind returns the malformed resource of the given kind that
 // the selection name refers to, if any. Matching is deliberately broader than
 // an equality check on DirName: ingesters attach either the resource directory

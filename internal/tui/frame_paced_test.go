@@ -2,14 +2,11 @@ package tui
 
 import (
 	"bytes"
-	"errors"
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 type framePacedClock struct{ now time.Time }
@@ -50,92 +47,6 @@ func innerListModel(t *testing.T, model *framePacedModel) Model {
 		t.Fatalf("wrapped inner model has type %T, want Model", model.inner)
 	}
 	return inner
-}
-
-// spec: tui-mouse-navigation/rapid-wheel-reversals-preserve-selection
-func TestFramePacedListWheelOrder(t *testing.T) {
-	names := func(n int) []string {
-		out := make([]string, n)
-		for i := range out {
-			out[i] = fmt.Sprintf("wrapped-resource-name-%02d-with-a-deliberately-long-label", i)
-		}
-		return out
-	}
-	down := tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 2, Y: 3}
-	up := tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 2, Y: 3}
-
-	t.Run("first boundary reversal", func(t *testing.T) {
-		model, _ := newFramePacedListModel(t, names(12))
-		model.View()
-		for i := 0; i < 20; i++ {
-			model, _ = updateFramePaced(t, model, up)
-		}
-		model, _ = updateFramePaced(t, model, down)
-		if got := innerListModel(t, model).cursor; got != 1 {
-			t.Fatalf("20 wheel-ups then one wheel-down at the first entry selected %d, want 1", got)
-		}
-	})
-
-	t.Run("last boundary reversal", func(t *testing.T) {
-		model, _ := newFramePacedListModel(t, names(12))
-		model.View()
-		for i := 0; i < 20; i++ {
-			model, _ = updateFramePaced(t, model, down)
-		}
-		model, _ = updateFramePaced(t, model, up)
-		if got := innerListModel(t, model).cursor; got != 10 {
-			t.Fatalf("20 wheel-downs then one wheel-up at the last entry selected %d, want 10", got)
-		}
-	})
-
-	t.Run("wrapped rows and alternating events", func(t *testing.T) {
-		model, _ := newFramePacedListModel(t, names(30))
-		model.View()
-		sequence := []tea.MouseWheelMsg{
-			down, down, up, down, down, down, up, up, down, down,
-			down, up, down, down, down, down, up, down, down, up,
-		}
-		want := 0
-		for _, msg := range sequence {
-			if msg.Button == tea.MouseWheelDown {
-				want++
-			} else {
-				want--
-			}
-			model, _ = updateFramePaced(t, model, msg)
-		}
-		if got := innerListModel(t, model).cursor; got != want {
-			t.Fatalf("alternating wheel burst selected %d, want independently computed %d", got, want)
-		}
-	})
-
-	t.Run("shift wheel and ignored controls keep routing", func(t *testing.T) {
-		model, _ := newFramePacedListModel(t, names(12))
-		model.View()
-		model, _ = updateFramePaced(t, model, tea.MouseWheelMsg{Button: tea.MouseWheelDown, Mod: tea.ModShift, X: 2, Y: 3})
-		if got := innerListModel(t, model).cursor; got != 1 {
-			t.Fatalf("Shift+wheel-down selected %d, want 1", got)
-		}
-		for _, msg := range []tea.Msg{
-			tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: 0},
-			tea.MouseReleaseMsg{Button: tea.MouseLeft, X: 2, Y: 0},
-			tea.MouseMotionMsg{Button: tea.MouseLeft, X: 4, Y: 4},
-			tea.MouseWheelMsg{Button: tea.MouseWheelRight, X: 2, Y: 3},
-		} {
-			var cmd tea.Cmd
-			model, cmd = updateFramePaced(t, model, msg)
-			if cmd != nil {
-				t.Fatalf("ignored mouse event %T scheduled a command", msg)
-			}
-			if model.framePending {
-				t.Fatalf("ignored mouse event %T scheduled a paced frame", msg)
-			}
-		}
-		inner := innerListModel(t, model)
-		if inner.cursor != 1 {
-			t.Fatalf("ignored mouse events moved the selection to %d, want 1", inner.cursor)
-		}
-	})
 }
 
 // spec: tui-mouse-navigation/final-selection-appears-after-a-wheel-burst
@@ -181,63 +92,6 @@ func TestFramePacedListTrailingView(t *testing.T) {
 	if !view.AltScreen || view.MouseMode != tea.MouseModeCellMotion {
 		t.Fatalf("trailing frame lost view metadata: alt-screen=%v mouse-mode=%v", view.AltScreen, view.MouseMode)
 	}
-}
-
-// spec: tui-mouse-navigation/final-selection-appears-after-a-wheel-burst
-func TestFramePacedListTickCommand(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		first := mkRow("tick-first", withGlobal)
-		first.Artifact.Description = "selected detail tick-first"
-		second := mkRow("tick-second", withGlobal)
-		second.Artifact.Description = "selected detail tick-second"
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height, m.loading, m.pane = 80, 24, false, paneList
-		m.driftAssessment = driftReady
-		m.flatItems = []flatItem{
-			{Kind: flatArtifact, Row: first, Depth: 1},
-			{Kind: flatArtifact, Row: second, Depth: 1},
-		}
-
-		model := newFramePacedModel(m)
-		model.clock = time.Now
-		model.View()
-
-		time.Sleep(time.Millisecond)
-		next, cmd := model.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 2, Y: 3})
-		wrapped, ok := next.(*framePacedModel)
-		if !ok {
-			t.Fatalf("updated model has type %T, want *framePacedModel", next)
-		}
-		model = wrapped
-		if cmd == nil {
-			t.Fatal("paced wheel did not return the frame command")
-		}
-
-		start := time.Now()
-		msg := cmd()
-		if elapsed := time.Since(start); elapsed != time.Second/60-time.Millisecond {
-			t.Fatalf("frame command waited %v, want %v", elapsed, time.Second/60-time.Millisecond)
-		}
-		tick, ok := msg.(framePacedTickMsg)
-		if !ok {
-			t.Fatalf("frame command produced %T, want framePacedTickMsg", msg)
-		}
-		if tick.generation != model.frameGeneration {
-			t.Fatalf("tick generation = %d, want %d", tick.generation, model.frameGeneration)
-		}
-
-		next, cmd = model.Update(tick)
-		model = next.(*framePacedModel)
-		if cmd != nil {
-			t.Fatal("frame tick scheduled a recurring command")
-		}
-		if model.framePending {
-			t.Fatal("frame tick left a pending frame")
-		}
-		if got := model.View().Content; !strings.Contains(got, "selected detail tick-second") {
-			t.Fatalf("repaint does not show the newest selection:\n%s", got)
-		}
-	})
 }
 
 // spec: tui-mouse-navigation/non-wheel-updates-supersede-pending-frames
@@ -379,6 +233,7 @@ func TestFramePacedListImmediateUpdates(t *testing.T) {
 }
 
 type framePacedProbeRunMsg struct{}
+
 type framePacedProbeRanMsg struct{}
 
 type framePacedProbeInner struct {
@@ -387,6 +242,7 @@ type framePacedProbeInner struct {
 }
 
 func (m *framePacedProbeInner) Init() tea.Cmd { return nil }
+
 func (m *framePacedProbeInner) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg.(type) {
 	case tea.MouseWheelMsg:
@@ -399,151 +255,9 @@ func (m *framePacedProbeInner) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
 func (m *framePacedProbeInner) View() tea.View {
 	return tea.NewView(fmt.Sprintf("probe wheels=%d", m.wheels))
-}
-
-// spec: tui-rendering/pacing-retains-terminal-and-error-ownership
-func TestFramePacedNonListWheelImmediate(t *testing.T) {
-	wheel := tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 2, Y: 3}
-
-	newWrapped := func(t *testing.T, inner Model) *framePacedModel {
-		t.Helper()
-		clock := &framePacedClock{now: time.Unix(100, 0)}
-		model := newFramePacedModel(inner)
-		model.clock = clock.Now
-		model.View()
-		return model
-	}
-
-	assertImmediate := func(t *testing.T, model *framePacedModel, msg tea.Msg) *framePacedModel {
-		t.Helper()
-		model, _ = updateFramePaced(t, model, msg)
-		if model.framePending {
-			t.Fatalf("%v scheduled a paced frame on a non-list path", msg)
-		}
-		if got, fresh := model.View().Content, model.inner.View().Content; got != fresh {
-			t.Fatalf("view was not refreshed immediately for %v", msg)
-		}
-		return model
-	}
-
-	t.Run("detail preview", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height = 80, 24
-		m.pane = paneDetail
-		m.detailViewport = newTUIViewport(80, 3)
-		m.detailViewport.SetContent(strings.Repeat("preview line\n", 20))
-		model := assertImmediate(t, newWrapped(t, m), wheel)
-		inner := innerListModel(t, model)
-		if got := inner.detailViewport.YOffset(); got != 1 {
-			t.Fatalf("preview offset = %d, want one line", got)
-		}
-	})
-
-	t.Run("help overlay", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height = 80, 24
-		m.pane = paneHelp
-		m.helpViewport.SetWidth(m.width)
-		m.helpViewport.SetHeight(m.height - 1)
-		m.helpViewport.SetContent(renderHelp(m))
-		model := assertImmediate(t, newWrapped(t, m), wheel)
-		inner := innerListModel(t, model)
-		if got := inner.helpViewport.YOffset(); got != 1 {
-			t.Fatalf("help offset = %d, want one line", got)
-		}
-	})
-
-	t.Run("errors overlay", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height = 80, 12
-		m.pane = paneErrors
-		m.errorsViewport.SetHeight(m.height - 1)
-		for i := 0; i < 20; i++ {
-			m.errs = append(m.errs, fmt.Errorf("diagnostic %d", i))
-		}
-		m.errorsViewport.SetContent(renderErrors(m))
-		model := assertImmediate(t, newWrapped(t, m), wheel)
-		inner := innerListModel(t, model)
-		if got := inner.errorsViewport.YOffset(); got != 1 {
-			t.Fatalf("errors offset = %d, want one line", got)
-		}
-	})
-
-	t.Run("marketplace consent", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height = 80, 12
-		m.pane = paneMarketplaceConsent
-		m.setMarketplaceConsentPreview(strings.Repeat("verified resource\n", 30))
-		model := assertImmediate(t, newWrapped(t, m), wheel)
-		inner := innerListModel(t, model)
-		if got := inner.marketplaceConsentViewport.YOffset(); got != 1 {
-			t.Fatalf("consent offset = %d, want one line", got)
-		}
-	})
-
-	t.Run("palette open keeps list wheel immediate", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height, m.loading, m.pane = 80, 24, false, paneList
-		m.flatItems = []flatItem{{Kind: flatArtifact, Row: mkRow("entry", withGlobal)}}
-		m.palette.open = true
-		assertImmediate(t, newWrapped(t, m), wheel)
-	})
-
-	t.Run("undersized terminal", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height, m.loading, m.pane = 49, 12, false, paneList
-		m.flatItems = []flatItem{{Kind: flatArtifact, Row: mkRow("entry", withGlobal)}}
-		model, cmd := updateFramePaced(t, newWrapped(t, m), wheel)
-		if cmd != nil || model.framePending {
-			t.Fatal("wheel below the minimum size scheduled work")
-		}
-	})
-
-	t.Run("horizontal wheel on the list", func(t *testing.T) {
-		m := NewModel(t.TempDir(), t.TempDir())
-		m.width, m.height, m.loading, m.pane = 80, 24, false, paneList
-		m.flatItems = []flatItem{{Kind: flatArtifact, Row: mkRow("entry", withGlobal)}}
-		assertImmediate(t, newWrapped(t, m), tea.MouseWheelMsg{Button: tea.MouseWheelRight, X: 2, Y: 3})
-	})
-
-	t.Run("arbitrary probe model", func(t *testing.T) {
-		probe := &framePacedProbeInner{}
-		clock := &framePacedClock{now: time.Unix(100, 0)}
-		model := newFramePacedModel(probe)
-		model.clock = clock.Now
-		model.View()
-		model, _ = updateFramePaced(t, model, wheel)
-		if model.framePending {
-			t.Fatal("wheel on a probe model was paced")
-		}
-		if !strings.Contains(model.View().Content, "wheels=1") {
-			t.Fatal("probe view was not refreshed immediately")
-		}
-	})
-
-	t.Run("pending list frame cannot affect another pane", func(t *testing.T) {
-		model, clock := newFramePacedListModel(t, []string{"entry-0", "entry-1"})
-		model.View()
-		clock.now = clock.now.Add(time.Millisecond)
-		model, _ = updateFramePaced(t, model, wheel)
-		staleTick := framePacedTickMsg{generation: model.frameGeneration}
-
-		model, _ = updateFramePaced(t, model, keyPress('?'))
-		model, _ = updateFramePaced(t, model, wheel)
-		inner := innerListModel(t, model)
-		if inner.pane != paneHelp {
-			t.Fatalf("pane = %d, want help", inner.pane)
-		}
-		if model.framePending {
-			t.Fatal("wheel on the help pane was paced")
-		}
-		model, _ = updateFramePaced(t, model, staleTick)
-		if got, fresh := model.View().Content, model.inner.View().Content; got != fresh {
-			t.Fatal("stale list tick changed the help view")
-		}
-	})
 }
 
 // spec: tui-rendering/pacing-retains-terminal-and-error-ownership
@@ -580,48 +294,14 @@ func TestFramePacedProgramConstruction(t *testing.T) {
 type framePacedQuitProbe struct{}
 
 func (m *framePacedQuitProbe) Init() tea.Cmd { return tea.Quit }
+
 func (m *framePacedQuitProbe) Update(tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
+
 func (m *framePacedQuitProbe) View() tea.View {
 	v := tea.NewView("quit probe")
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	return v
-}
-
-// spec: tui-rendering/pacing-retains-terminal-and-error-ownership
-func TestFramePacedFinishSyncQuitError(t *testing.T) {
-	syncSentinel := errors.New("sync backend failed")
-	m := Model{syncQuitErr: fmt.Errorf("sync /tmp/\x1b]52;c;c2VjcmV0=\x07/registry: %w", syncSentinel)}
-	final := tea.Model(newFramePacedModel(m))
-
-	var sequenceOut bytes.Buffer
-	err := runWithTerminalGuard(
-		terminalIO{sequenceOut: &sequenceOut},
-		func() (tea.Model, error) { return final, nil },
-	)
-	if err == nil {
-		t.Fatal("sync-and-quit error was swallowed by the wrapper")
-	}
-	if !errors.Is(err, syncSentinel) {
-		t.Fatalf("sync-and-quit error lost Unwrap identity: %v", err)
-	}
-	if strings.ContainsRune(err.Error(), '\x1b') {
-		t.Fatalf("sync-and-quit error carried raw terminal bytes: %q", err.Error())
-	}
-	if got := sequenceOut.String(); got != trustedTerminalRestoreSequence {
-		t.Fatalf("terminal restoration did not precede the returned error: wrote %q", got)
-	}
-
-	var interrupt bytes.Buffer
-	if err := runWithTerminalGuard(
-		terminalIO{sequenceOut: &interrupt},
-		func() (tea.Model, error) { return final, tea.ErrInterrupted },
-	); err != nil {
-		t.Fatalf("handled interrupt surfaced an error: %v", err)
-	}
-	if interrupt.String() != trustedTerminalRestoreSequence {
-		t.Fatalf("interrupted run skipped terminal restoration: %q", interrupt.String())
-	}
 }

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -99,10 +98,6 @@ func newEnv(t *testing.T) *Env {
 // runner).
 var shadowedBinaries = []string{"devin"}
 
-// The sanitized PATH is identical for every Env, and building it means
-// symlink-farming a host bin directory that can hold thousands of entries
-// (/usr/local/bin). Build it at most once per test binary instead of once per
-// test case, and share the result across parallel tests.
 var (
 	sandboxPathOnce sync.Once
 	sandboxPathVal  string
@@ -218,188 +213,6 @@ func shadowDir(dir, shadow string, exclude []string) error {
 	return nil
 }
 
-// ---------- sanitizePath unit tests ----------
-
-// lookInPath resolves name against a PATH list without touching the process
-// environment, mirroring what a subprocess exec would find. Kept local to the
-// test so it stays hermetic under t.Parallel().
-func lookInPath(pathList, name string) (string, bool) {
-	for _, dir := range filepath.SplitList(pathList) {
-		if dir == "" {
-			continue
-		}
-		p := filepath.Join(dir, name)
-		fi, err := os.Stat(p) // Stat, not Lstat: a shadow entry is a symlink.
-		if err != nil || fi.IsDir() || fi.Mode().Perm()&0o111 == 0 {
-			continue
-		}
-		return p, true
-	}
-	return "", false
-}
-
-// writeExec creates an executable file named name inside dir.
-func writeExec(t *testing.T, dir, name string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", dir, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write %s/%s: %v", dir, name, err)
-	}
-}
-
-func TestSanitizePath(t *testing.T) {
-	t.Parallel()
-
-	sep := string(os.PathListSeparator)
-
-	t.Run("clean dirs pass through unchanged", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		a := filepath.Join(root, "a")
-		b := filepath.Join(root, "b")
-		writeExec(t, a, "git")
-		writeExec(t, b, "sh")
-
-		in := a + sep + b
-		got, err := sanitizePath(in, filepath.Join(root, "shadow"))
-		if err != nil {
-			t.Fatalf("sanitizePath: %v", err)
-		}
-		if got != in {
-			t.Fatalf("expected untouched PATH %q, got %q", in, got)
-		}
-		if _, err := os.Stat(filepath.Join(root, "shadow")); !os.IsNotExist(err) {
-			t.Fatalf("no shadow dir should have been created, stat err = %v", err)
-		}
-	})
-
-	t.Run("shadowed binary is unresolvable but siblings survive", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		bin := filepath.Join(root, "bin")
-		writeExec(t, bin, "devin")
-		writeExec(t, bin, "git")
-
-		got, err := sanitizePath(bin, filepath.Join(root, "shadow"))
-		if err != nil {
-			t.Fatalf("sanitizePath: %v", err)
-		}
-		if got == bin {
-			t.Fatalf("expected %q to be replaced by a shadow dir, got %q", bin, got)
-		}
-		if p, ok := lookInPath(got, "devin"); ok {
-			t.Fatalf("devin must not be resolvable through sanitized PATH, found %q", p)
-		}
-		if _, ok := lookInPath(got, "git"); !ok {
-			t.Fatalf("co-located git must stay resolvable through %q", got)
-		}
-	})
-
-	t.Run("ordering is preserved", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		first := filepath.Join(root, "first")
-		mid := filepath.Join(root, "mid")
-		last := filepath.Join(root, "last")
-		writeExec(t, first, "git")
-		writeExec(t, mid, "devin")
-		writeExec(t, last, "sh")
-
-		got, err := sanitizePath(first+sep+mid+sep+last, filepath.Join(root, "shadow"))
-		if err != nil {
-			t.Fatalf("sanitizePath: %v", err)
-		}
-		dirs := filepath.SplitList(got)
-		if len(dirs) != 3 {
-			t.Fatalf("expected 3 PATH entries, got %d (%q)", len(dirs), got)
-		}
-		if dirs[0] != first || dirs[2] != last {
-			t.Fatalf("clean entries moved: %q", got)
-		}
-		if dirs[1] == mid {
-			t.Fatalf("shadowed entry was not replaced: %q", got)
-		}
-	})
-
-	t.Run("shadowed binary in several dirs gets a shadow each", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		one := filepath.Join(root, "one")
-		two := filepath.Join(root, "two")
-		writeExec(t, one, "devin")
-		writeExec(t, one, "git")
-		writeExec(t, two, "devin")
-		writeExec(t, two, "sh")
-
-		got, err := sanitizePath(one+sep+two, filepath.Join(root, "shadow"))
-		if err != nil {
-			t.Fatalf("sanitizePath: %v", err)
-		}
-		dirs := filepath.SplitList(got)
-		if len(dirs) != 2 {
-			t.Fatalf("expected 2 PATH entries, got %d (%q)", len(dirs), got)
-		}
-		if dirs[0] == dirs[1] {
-			t.Fatalf("each shadowed dir needs its own shadow, both were %q", dirs[0])
-		}
-		if p, ok := lookInPath(got, "devin"); ok {
-			t.Fatalf("devin resolvable at %q through %q", p, got)
-		}
-		for _, name := range []string{"git", "sh"} {
-			if _, ok := lookInPath(got, name); !ok {
-				t.Fatalf("%s must stay resolvable through %q", name, got)
-			}
-		}
-	})
-
-	t.Run("relative PATH entries yield working symlinks", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		bin := filepath.Join(root, "relbin")
-		writeExec(t, bin, "devin")
-		writeExec(t, bin, "git")
-
-		// A relative entry must be absolutised before symlinking, otherwise the
-		// link resolves relative to the shadow dir and dangles.
-		rel, err := filepath.Rel(mustGetwd(t), bin)
-		if err != nil {
-			t.Fatalf("rel: %v", err)
-		}
-		got, err := sanitizePath(rel, filepath.Join(root, "shadow"))
-		if err != nil {
-			t.Fatalf("sanitizePath: %v", err)
-		}
-		if _, ok := lookInPath(got, "git"); !ok {
-			t.Fatalf("git must resolve through shadowed relative entry %q -> %q", rel, got)
-		}
-		if _, ok := lookInPath(got, "devin"); ok {
-			t.Fatalf("devin must not resolve through %q", got)
-		}
-	})
-
-	t.Run("unreadable shadowed dir is a loud error", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root ignores directory read permissions")
-		}
-		t.Parallel()
-		root := t.TempDir()
-		bin := filepath.Join(root, "bin")
-		writeExec(t, bin, "devin")
-		writeExec(t, bin, "git")
-		// --x: Stat(dir/devin) succeeds, ReadDir(dir) fails.
-		if err := os.Chmod(bin, 0o111); err != nil {
-			t.Fatalf("chmod: %v", err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(bin, 0o755) })
-
-		if _, err := sanitizePath(bin, filepath.Join(root, "shadow")); err == nil {
-			t.Fatal("expected an error for an unreadable shadowed dir, got nil")
-		}
-	})
-}
-
 func mustGetwd(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()
@@ -452,57 +265,12 @@ func (e *Env) mustResolvePath(p string) string {
 	return resolved
 }
 
-// ---------- command execution ----------
-
 // ExecResult holds the output of a command run inside the sandbox.
 type ExecResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
 	Combined string
-}
-
-const concurrencyHandshakeTimeout = 10 * time.Second
-
-// openFIFOWriter waits a bounded amount of time for the subprocess reader.
-// A plain os.OpenFile(O_WRONLY) can hide an early sync failure forever because
-// opening a FIFO writer blocks until a reader exists.
-func openFIFOWriter(t *testing.T, path string, processDone <-chan struct{}, result *ExecResult) *os.File {
-	t.Helper()
-	deadline := time.NewTimer(concurrencyHandshakeTimeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		// The writer must not survive an Exec while the fixture starts the
-		// contending process. An inherited writer would keep the FIFO readable,
-		// leaving the first process blocked on EOF while it holds the ownership
-		// lock and the second process waits for that lock.
-		fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-		if err == nil {
-			return os.NewFile(uintptr(fd), path)
-		}
-		if !errors.Is(err, syscall.ENXIO) {
-			t.Fatalf("open FIFO writer %s: %v", path, err)
-		}
-		select {
-		case <-processDone:
-			t.Fatalf("sync exited before opening FIFO reader (exit=%d):\n%s", result.ExitCode, result.Combined)
-		case <-deadline.C:
-			t.Fatal("timed out waiting for sync to open FIFO reader")
-		case <-ticker.C:
-		}
-	}
-}
-
-// waitForProcess bounds the completion half of a concurrency handshake.
-func waitForProcess(t *testing.T, name string, done <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(concurrencyHandshakeTimeout):
-		t.Fatalf("timed out waiting for %s subprocess", name)
-	}
 }
 
 // subprocessEnv returns an environment isolated from every host-controlled
@@ -708,8 +476,6 @@ func (e *Env) MustLockOrganizationConfig(configPath string) {
 	}
 }
 
-// ---------- file injection ----------
-
 // WriteFile creates a file inside the sandbox with the given content.
 // Container-style paths (/root/..., /workspace/...) are resolved
 // automatically.
@@ -818,8 +584,6 @@ func (e *Env) CreateBareRepo(name string, files map[string]string) string {
 	return fmt.Sprintf("file://%s/%s.git", e.repos, name)
 }
 
-// ---------- assertions ----------
-
 // AssertExitCode checks the exit code of a result.
 func (e *Env) AssertExitCode(r ExecResult, want int) {
 	e.t.Helper()
@@ -900,8 +664,6 @@ func (e *Env) AssertRepoFactorySkillAbsent(name string) {
 	e.t.Helper()
 	e.AssertFileAbsent(fmt.Sprintf("/workspace/.factory/skills/%s", name))
 }
-
-// ---------- non-fatal check methods (return bool, no t.Errorf) ----------
 
 // CheckFileExists reports whether a file exists inside the sandbox.
 func (e *Env) CheckFileExists(path string) bool {

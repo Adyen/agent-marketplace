@@ -9,7 +9,7 @@ import (
 
 // maxCachedStatements bounds the prepared read statements a store keeps. Query
 // text whose shape depends on the request must not go through the cache (see
-// [Store.uncached]); past the bound, further text runs unprepared.
+// sqlstore.Base.uncached); past the bound, further text runs unprepared.
 const maxCachedStatements = 256
 
 // stmtCache prepares each distinct read query once. SQLite plans a statement
@@ -163,14 +163,4 @@ func (c cachedTx) QueryRowContext(ctx context.Context, query string, args ...any
 		return stmt.QueryRowContext(ctx, args...)
 	}
 	return c.Tx.QueryRowContext(ctx, query, args...)
-}
-
-// uncached returns the store's queries without the statement cache, for query
-// text whose shape depends on the request, such as one condition per requested
-// item. Caching such text would let requests fill the bounded cache.
-func (s *Store) uncached() queryer {
-	if s.tx != nil {
-		return s.tx
-	}
-	return s.db
 }

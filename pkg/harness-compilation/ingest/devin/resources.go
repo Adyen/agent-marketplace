@@ -12,6 +12,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile/mapping"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/yamlfm"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/toolpolicy"
 )
@@ -389,26 +390,4 @@ func reservedFieldDropped(resource, file, field, message string) diag.Diagnostic
 	}
 }
 
-// toStringSlice accepts the YAML shapes a tool list can take. It is
-// deliberately strict: a shape it does not recognize is an error rather than a
-// guess, because guessing rewrites an explicit tool restriction.
-func toStringSlice(value any) ([]string, error) {
-	switch typed := value.(type) {
-	case []string:
-		return append([]string(nil), typed...), nil
-	case []any:
-		result := make([]string, 0, len(typed))
-		for i, element := range typed {
-			text, ok := element.(string)
-			if !ok {
-				return nil, fmt.Errorf("list item %d has unsupported type %T", i, element)
-			}
-			result = append(result, text)
-		}
-		return result, nil
-	case string:
-		return []string{typed}, nil
-	default:
-		return nil, fmt.Errorf("value must be a string list, got %T", value)
-	}
-}
+func toStringSlice(value any) ([]string, error) { return yamlfm.ToStringSlice(value) }

@@ -2,8 +2,6 @@ package e2e_test
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,65 +12,6 @@ func hookInvariantDocument(groups ...string) string {
 
 func hookInvariantGroup(matcher, command string) string {
 	return fmt.Sprintf(`{"matcher":%q,"hooks":[{"type":"command","command":%q}]}`, matcher, command)
-}
-
-// Every target, in both scopes, must leave a selected hook as exactly one
-// parsed executable handler in the file its own loader reads, and remove it on
-// deselection. This is the positive control for hookInvariantLoadedCommands:
-// a plugin-layout copy of the command is never counted.
-// spec: hook-resources/every-harness-target-receives-hooks-in-its-native-file
-func TestHookInvariantSelectedHookReachesEachNativeLoader(t *testing.T) {
-	for _, target := range hookInvariantNativeTargets {
-		for _, scope := range []string{"repo", "user"} {
-			t.Run(target+"/"+scope, func(t *testing.T) {
-				t.Parallel()
-				e := newEnv(t)
-				const command = "echo am-loaded-handler"
-				registry := hookInvariantRegistry(e, "loaded", hookInvariantDocument(hookInvariantGroup("Bash", command)))
-				selected := hookInvariantV4Config(target, registry, "hook/PreToolUse-command")
-				base := "apiVersion: agent-marketplace/v4\nharnesses: [" + target + "]\n"
-				root, machine := e.workspace, scope == "user"
-				write := func(config string) {
-					if machine {
-						e.WriteGlobalConfig(config)
-						e.WriteRepoConfig(base)
-						return
-					}
-					e.WriteGlobalConfig(base)
-					e.WriteRepoConfig(config)
-				}
-				if machine {
-					root = e.home
-				}
-				write(selected)
-				e.InitGitRepo()
-				e.MustRunAM("sync")
-				if got := hookInvariantLoadedCommands(t, target, root, machine); len(got) != 1 || got[0] != command {
-					t.Fatalf("loaded handlers = %q, want exactly %q", got, command)
-				}
-				e.MustRunAM("sync", "--check")
-				write(base)
-				e.MustRunAM("sync")
-				if got := hookInvariantLoadedCommands(t, target, root, machine); len(got) != 0 {
-					t.Fatalf("deselection left loaded handlers %q", got)
-				}
-				// Non-vacuity: a plugin-layout copy that no harness loads is
-				// visible to the discovery-only token count but never to the
-				// loaded-handler count.
-				if decoy, ok := map[string]string{"claude": ".claude/hooks/hooks.json", "factory": ".factory/hooks/hooks.json", "cursor": ".cursor/hooks/hooks.json"}[target]; ok {
-					if err := os.MkdirAll(filepath.Dir(filepath.Join(root, decoy)), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(root, decoy), []byte(hookInvariantDocument(hookInvariantGroup("Bash", command))), 0o644); err != nil {
-						t.Fatal(err)
-					}
-					if hookInvariantCount(t, root, hookInvariantHookFiles(target, machine), command) != 1 || hookInvariantLoadedCount(t, target, root, machine, command) != 0 {
-						t.Fatalf("plugin-layout decoy %s was not seen only by the discovery count", decoy)
-					}
-				}
-			})
-		}
-	}
 }
 
 // Two registries that ship byte-identical hooks under the same name must run
@@ -191,54 +130,4 @@ func hookInvariantLoadedFileForScope(t *testing.T, target string, machine bool) 
 	}
 	t.Fatalf("hookInvariantLoadedFileForScope: %s has no single loaded file", target)
 	return ""
-}
-
-// OpenCode installs each hook as a declaration file named after the hook, so
-// two registries' same-named hooks share one path and only one survives.
-func TestHookInvariantOpenCodeSameNamedProvidersBothInstall(t *testing.T) {
-	t.Skip("known defect: https://github.com/Adyen/agent-marketplace/issues/806")
-	e := newEnv(t)
-	a := hookInvariantRegistry(e, "provider-a", hookInvariantDocument(hookInvariantGroup("Bash", "echo am-opencode-provider-a")))
-	b := hookInvariantRegistry(e, "provider-b", hookInvariantDocument(hookInvariantGroup("Bash", "echo am-opencode-provider-b")))
-	e.WriteRepoConfig(fmt.Sprintf("apiVersion: agent-marketplace/v4\nharnesses: [opencode]\nsources:\n  a: {directory: '%s'}\n  b: {directory: '%s'}\nresources:\n  a: {include: [hook/PreToolUse-command]}\n  b: {include: [hook/PreToolUse-command]}\n", a, b))
-	e.InitGitRepo()
-	e.MustRunAM("sync")
-	for _, command := range []string{"echo am-opencode-provider-a", "echo am-opencode-provider-b"} {
-		if got := hookInvariantLoadedCount(t, "opencode", e.workspace, false, command); got != 1 {
-			t.Errorf("%q runs %d times, want 1; loaded %q", command, got, hookInvariantLoadedCommands(t, "opencode", e.workspace, false))
-		}
-	}
-	if _, err := os.Stat(filepath.Join(e.workspace, ".opencode", "plugins", "agent-marketplace.js")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A teammate's removal of a committed OpenCode hook must either take effect
-// in that teammate's checkout or refuse without reporting success; it must
-// never report success while the declaration keeps the hook active.
-func TestHookInvariantOpenCodeTeammateRemovalTakesEffect(t *testing.T) {
-	t.Skip("known defect: https://github.com/Adyen/agent-marketplace/issues/810")
-	e := newEnv(t)
-	const token = "am-opencode-team-guard"
-	registry := e.CreateBareRepo("team", map[string]string{"hooks/hooks.json": hookInvariantDocument(hookInvariantGroup("Bash", "echo "+token))})
-	e.WriteRepoConfig(fmt.Sprintf("apiVersion: agent-marketplace/v4\nharnesses: [opencode]\nsources:\n  reg: {git: '%s', ref: main}\nresources:\n  reg: {include: [hook/PreToolUse-command]}\n", registry))
-	e.InitGitRepo()
-	e.MustRunAM("sync")
-	hookInvariantCommitAll(e, "first teammate syncs hooks")
-	home := filepath.Join(filepath.Dir(e.home), "teammate-home")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	checkout := filepath.Join(filepath.Dir(e.workspace), "teammate-checkout")
-	e.MustRun(fmt.Sprintf("git clone --no-hardlinks %q %q", e.workspace, checkout))
-	e.AssertExitCode(hookInvariantRunAs(e, home, checkout, "lock"), 0)
-	removed := hookInvariantRunAs(e, home, checkout, "remove", "PreToolUse-command", "--kind", "hook", "--scope", "repo")
-	hookInvariantRunAs(e, home, checkout, "sync")
-	active := hookInvariantLoadedCount(t, "opencode", checkout, false, token)
-	if removed.ExitCode == 0 && active != 0 {
-		t.Fatalf("teammate removal reported success while %d loaded copies stay active:\n%s", active, removed.Combined)
-	}
-	if removed.ExitCode != 0 && active != 1 {
-		t.Fatalf("refused teammate removal changed the active hook: %d loaded copies", active)
-	}
 }

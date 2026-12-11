@@ -45,13 +45,6 @@ func WithFreshExactGitVerificationScope(ctx context.Context) context.Context {
 	})
 }
 
-// ExactGitVerificationScopePresent reports whether ctx carries a verification
-// scope. Commands that must keep the strict per-open path, such as serve, run
-// without one.
-func ExactGitVerificationScopePresent(ctx context.Context) bool {
-	return exactGitVerificationScopeFrom(ctx) != nil
-}
-
 func exactGitVerificationScopeFrom(ctx context.Context) *exactGitVerificationScope {
 	if ctx == nil {
 		return nil

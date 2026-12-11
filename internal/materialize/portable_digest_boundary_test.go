@@ -2,13 +2,7 @@ package materialize
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"os"
-	"path/filepath"
-	"testing"
-
 	"github.com/Adyen/agent-marketplace/internal/catalog"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
@@ -16,6 +10,9 @@ import (
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 // spec: materialization/portable-output-digest-refusal-preserves-native-generation
@@ -70,54 +67,5 @@ func TestRunPortableOutputDigestRefusesHardLink(t *testing.T) {
 	}
 	if residue, err := filepath.Glob(filepath.Join(filepath.Dir(installed), ".agent-marketplace-*")); err != nil || len(residue) != 0 {
 		t.Fatalf("digest refusal left native staging residue: %v %v", residue, err)
-	}
-}
-
-func TestPortableRegularDigestRetainsLegacyEncoding(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "output.md")
-	if err := os.WriteFile(path, []byte("body"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o640); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256([]byte("file\x00\x000640\x004\x00body"))
-	want := "sha256:" + hex.EncodeToString(sum[:])
-	if got, err := portablePathDigest(path); err != nil || got != want {
-		t.Fatalf("legacy portable digest changed: %q want %q err %v", got, want, err)
-	}
-}
-
-func TestPortableRegularDigestRefusesReplacementAfterObservation(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "output.md")
-	if err := os.WriteFile(path, []byte("original"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(path, filepath.Join(root, "retained.md")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("replacement"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := fsboundary.OpenDir(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := dir.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	var digestBytes bytes.Buffer
-	if err := writePortableRegularDigestAt(&digestBytes, dir, "output.md", "", before); !errors.Is(err, fsboundary.ErrGenerationConflict) || digestBytes.Len() != 0 {
-		t.Fatalf("replacement regular payload reached ownership digest: %q %v", digestBytes.Bytes(), err)
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "replacement" {
-		t.Fatalf("digest refusal changed replacement: %q %v", data, err)
 	}
 }

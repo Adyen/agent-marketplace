@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,10 +18,6 @@ type skillFrontmatter struct {
 	Metadata    struct {
 		Tags []string `yaml:"tags"`
 	} `yaml:"metadata"`
-}
-
-func parseFrontmatter(skillMdPath string) (name, description string, tags []string, err error) {
-	return parseFrontmatterSource(filepath.Dir(skillMdPath), skillMdPath)
 }
 
 func parseFrontmatterSource(rootPath, skillMdPath string) (name, description string, tags []string, err error) {

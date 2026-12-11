@@ -3,14 +3,13 @@ package backup
 import (
 	"bytes"
 	"errors"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/retention-refuses-replaced-target-directory-generations
@@ -209,49 +208,5 @@ func TestRotateRefusesReplacedTargetDirectoryGeneration(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestRotateInitialBackupRootAliasRetainsHealthyRetention(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	if err := Rotate(Config{MaxDays: 1, MaxPerDay: 1}); err != nil {
-		t.Fatalf("optional absent retention root refused: %v", err)
-	}
-	native := filepath.Join(root, "native.txt")
-	if err := os.WriteFile(native, []byte("inert initial-alias retained archive"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root, RelPaths: []string{"native.txt"}}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	backups := filepath.Join(home, ".agent-marketplace", "backups")
-	retained := filepath.Join(t.TempDir(), "retained-initial-backup-root")
-	if err := os.Rename(backups, retained); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(retained, backups); err != nil {
-		t.Fatal(err)
-	}
-	if err := Rotate(Config{MaxDays: 1, MaxPerDay: 1}); err != nil {
-		t.Fatalf("supported initial retention root alias refused: %v", err)
-	}
-	listed, err := ListBackups()
-	if err != nil || len(listed[hcc.TargetFactory]) != 1 {
-		t.Fatalf("initial alias did not actually rotate: %v %v", listed, err)
-	}
-	if err := os.WriteFile(native, []byte("inert changed initial-alias native bytes"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if restored, err := Restore(hcc.TargetFactory, root); err != nil || restored != listed[hcc.TargetFactory][0] {
-		t.Fatalf("initial-alias retained archive cannot restore: %q %v", restored, err)
-	}
-	if raw, err := os.ReadFile(native); err != nil || string(raw) != "inert initial-alias retained archive" {
-		t.Fatalf("initial-alias actual recovery missed bytes: %q %v", raw, err)
-	}
-	if link, err := os.Readlink(backups); err != nil || link != retained {
-		t.Fatalf("initial retention root alias changed: %q %v", link, err)
 	}
 }

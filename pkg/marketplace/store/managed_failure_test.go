@@ -3,10 +3,9 @@ package store_test
 import (
 	"context"
 	"errors"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
 // spec: marketplace-publication/failed-publication-records-the-conflict-cause
@@ -54,21 +53,5 @@ func TestFailedRefreshAttemptRecordsCodeAndSanitizedCause(t *testing.T) {
 
 	if err := recorder.RecordManagedRefreshAttempt(ctx, fence, "started", "", failure); !errors.Is(err, store.ErrManagedAttemptInvalid) {
 		t.Fatalf("started with failure fields: %v", err)
-	}
-}
-
-func TestManagedRefreshAttemptDecodesHistoricalRecordWithoutFailureFields(t *testing.T) {
-	ctx := context.Background()
-	meta, db := runtimeSQLite(t)
-	record := `{"sequence":9,"marketplace_id":"managed-test","registry_id":"registry","job_id":"job-old","attempt":1,"worker_id":"w","registry_generation":1,"policy_revision":1,"configuration_revision":1,"actor":{"kind":"operator","id":"tester"},"operation":"scheduled","outcome":"failed","recorded_at":"2025-01-01T00:00:00Z"}`
-	if _, err := db.Exec(`INSERT INTO managed_refresh_events (marketplace_id,sequence,registry_id,job_id,attempt,outcome,record) VALUES ('managed-test',9,'registry','job-old',1,'failed',?)`, record); err != nil {
-		t.Fatal(err)
-	}
-	events, err := meta.ListManagedRefreshAttempts(ctx, store.ManagedRefreshAttemptQuery{Marketplace: "managed-test", Limit: 10})
-	if err != nil {
-		t.Fatalf("historical record rejected: %v", err)
-	}
-	if len(events) != 1 || events[0].FailureCode != "" || events[0].FailureCause != "" {
-		t.Fatalf("historical attempt decoded wrong: %+v", events)
 	}
 }

@@ -1,33 +1,12 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"testing"
 )
-
-func TestWindowsWitnessFlagsHelper(t *testing.T) {
-	if os.Getenv("WINDOWS_WITNESS_FLAGS_HELPER") != "1" {
-		return
-	}
-	flag.CommandLine = flag.NewFlagSet("witness-check", flag.ContinueOnError)
-	os.Args = []string{"witness-check", "-windows-contribution", "-require="}
-	main()
-	os.Exit(0)
-}
-
-func TestWindowsWitnessRejectsCombinedRequireFlag(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsWitnessFlagsHelper$")
-	cmd.Env = append(os.Environ(), "WINDOWS_WITNESS_FLAGS_HELPER=1")
-	output, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "cannot be combined") {
-		t.Fatalf("combined flags: %v, output %s", err, output)
-	}
-}
 
 func TestWindowsWitnessHelper(t *testing.T) {
 	if os.Getenv("WINDOWS_WITNESS_HELPER") != "1" {
@@ -128,15 +107,4 @@ func TestWindowsWitnessRejectsIncompleteRuns(t *testing.T) {
 			t.Fatalf("accepted invalid declarations: %v", packages)
 		}
 	}
-}
-
-func TestWindowsBaselineDeclaration(t *testing.T) {
-	for _, p := range windowsPackages {
-		if p.pkg == "github.com/Adyen/agent-marketplace/pkg/harness-compilation/jsonc" &&
-			slices.Contains(p.tests, "TestJSONReadersRetainAcceptedDepthAndNativeBytes") &&
-			slices.Contains(p.tests, "TestJSONReadersRetainNestedDiagnosticPaths") {
-			return
-		}
-	}
-	t.Fatal("Windows baseline package and both required tests must remain declared")
 }

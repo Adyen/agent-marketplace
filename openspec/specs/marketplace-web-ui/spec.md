@@ -365,7 +365,7 @@ The resource detail Security tab MUST show the Marketplace policy outcome separa
 
 ### Requirement: Resource prerequisite presentation
 
-When the latest resource detail response includes `requires`, the resource page SHALL show a "Requires" list in response order. Each entry SHALL show its kind and name and exactly one badge: `resolved` when the entry includes `resolved`, linking to that resource's latest page; `external` when `resolved` is absent and a `registry` hint is present; and `unresolved` otherwise. An empty `requires` array SHALL state that the resource declares no requirements. Registry-authored hint text SHALL render as plain text and MUST NOT produce markup or links. When `required_by` is present, the page SHALL show a "Required by" list linking each dependent to its latest resource page, and an empty array SHALL show "none". When `requires` is present and `required_by` is absent, the page SHALL state that dependents are unknown because some revisions are not yet indexed. When `requires` is absent, neither section SHALL be shown and existing page behavior SHALL remain unchanged.
+When the latest resource detail response includes `requires`, the resource page SHALL show `Requires` and `Required by` in dedicated split panes in the top section above the detail tabs so relationships remain visible without scrolling past content or switching tabs. Each pane SHALL show its count when known and bound long lists with internal scrolling while keeping pagination controls reachable. Each `Requires` entry SHALL show its kind and name and exactly one badge: `resolved` when the entry includes `resolved`, linking to that resource's latest page; `external` when `resolved` is absent and a `registry` hint is present; and `unresolved` otherwise. An empty `requires` array SHALL state that the resource declares no requirements. Registry-authored hint text SHALL render as plain text and MUST NOT produce markup or links. When `required_by` is present, the page SHALL show a `Required by` list linking each dependent to its latest resource page, and an empty array SHALL show "none". When `requires` is present and `required_by` is absent, the page SHALL state that dependents are unknown because some revisions are not yet indexed. When `requires` is absent, neither section SHALL be shown and the top section SHALL keep only the identity and installation panes.
 
 #### Scenario: Requires entries carry one badge each
 
@@ -387,6 +387,12 @@ When the latest resource detail response includes `requires`, the resource page 
 
 - **WHEN** the response has no `requires`, including on a revision-by-digest page
 - **THEN** neither the Requires nor the Required by section MUST be shown
+
+#### Scenario: Requires and required by appear in top split panes above tabs
+
+- **WHEN** a user views a latest resource detail page that includes prerequisite data and switches detail tabs
+- **THEN** the `Requires` and `Required by` panes MUST appear in the top split-pane section above the tab list with their item counts
+- **AND** both panes MUST remain visible after switching away from the Content tab
 
 ### Requirement: Conditional prerequisite install note
 

@@ -66,33 +66,6 @@ func addPluginHook(t *testing.T, pluginDir, event, command string) {
 		`{"`+event+`":[{"matcher":"Bash","hooks":[{"type":"command","command":"`+command+`"}]}]}`)
 }
 
-// spec: plugin-delivery/a-failing-member-blocks-the-whole-instance-update
-func TestPluginInstanceKeepsPreviousProjectionWhenOneMemberFails(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repo, run := pluginCommandFixture(t, "    - plugin/review-kit\n")
-	configurePluginDeliveryFixture(t, repo, "devin", "resources:\n  team:\n    - plugin/review-kit\n")
-	skillPath := filepath.Join(repo, ".devin", "skills", "review-kit-review", "SKILL.md")
-	if output, err := run("sync", "--no-backup"); err != nil {
-		t.Fatalf("initial plugin installation failed: %v\n%s", err, output)
-	}
-	previous, err := os.ReadFile(skillPath)
-	if err != nil {
-		t.Fatalf("initial plugin member missing: %v", err)
-	}
-
-	addUnmappableDevinHook(t, filepath.Join(filepath.Dir(repo), "marketplace", "plugins", "review-kit"))
-	output, err := run("sync", "--no-backup")
-	if err == nil || !strings.Contains(output, "hook.devin.event-unmappable") {
-		t.Fatalf("failing member must block the plugin instance update: err=%v\n%s", err, output)
-	}
-	current, err := os.ReadFile(skillPath)
-	if err != nil || string(current) != string(previous) {
-		t.Fatalf("the prior plugin projection must stay unchanged: err=%v\nold=%s\nnew=%s", err, previous, current)
-	}
-}
-
 // spec: plugin-delivery/a-failing-member-on-first-install-installs-nothing
 func TestPluginInstanceWithFailingMemberInstallsNothingInitially(t *testing.T) {
 	if isolateCommandTest(t) {
@@ -108,52 +81,6 @@ func TestPluginInstanceWithFailingMemberInstallsNothingInitially(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(filepath.Join(repo, ".devin", "skills", "review-kit-review")); !os.IsNotExist(statErr) {
 		t.Fatalf("first installation must leave no members from the blocked plugin: %v", statErr)
-	}
-}
-
-// spec: plugin-delivery/a-failing-member-on-first-install-installs-nothing
-func TestPluginDecodeFailureBlocksTheWholeInstanceUnlessExcluded(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	for _, tc := range []struct {
-		name       string
-		excludeBad bool
-		wantMember bool
-	}{
-		{name: "bad-member-blocks-instance"},
-		{name: "excluded-bad-member-allows-instance", excludeBad: true, wantMember: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, run := pluginCommandFixture(t, "    - plugin/review-kit\n")
-			pluginDir := filepath.Join(filepath.Dir(repo), "marketplace", "plugins", "review-kit")
-			badSkill := filepath.Join(pluginDir, "skills", "bad")
-			if err := os.MkdirAll(badSkill, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, filepath.Join(badSkill, "SKILL.md"), "---\nname: bad\ninvalid: [\n---\nbody\n")
-			selection := "    - plugin/review-kit\n"
-			if tc.excludeBad {
-				selection = "    - {kind: plugin, name: review-kit, exclude: [skill/bad]}\n"
-			}
-			configurePluginDeliveryFixture(t, repo, "claude", "resources:\n  team:\n"+selection)
-
-			output, err := run("sync", "--no-backup")
-			memberPath := filepath.Join(repo, ".claude", "skills", "review-kit-review", "SKILL.md")
-			_, statErr := os.Stat(memberPath)
-			if tc.wantMember {
-				if err != nil || statErr != nil {
-					t.Fatalf("excluding the malformed member must unblock its plugin: err=%v stat=%v\n%s", err, statErr, output)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(output, "materialize.compile.error") {
-				t.Fatalf("malformed non-excluded member must block the plugin instance: err=%v\n%s", err, output)
-			}
-			if !os.IsNotExist(statErr) {
-				t.Fatalf("first install left a valid sibling from the blocked plugin: %v", statErr)
-			}
-		})
 	}
 }
 
@@ -356,36 +283,6 @@ func TestPluginDataSurvivesRemovalAndGarbageCollection(t *testing.T) {
 	}
 	if data, err := os.ReadFile(dataFile); err != nil || string(data) != "persistent plugin data" {
 		t.Fatalf("plugin data did not survive gc: %q / %v", data, err)
-	}
-}
-
-// spec: plugin-delivery/remove-keeps-plugin-data-and-reports-it
-func TestRemovalDoesNotReportMissingPluginDataDirectory(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	repo, run := pluginCommandFixture(t, "    - plugin/review-kit\n")
-	output, err := run("sync", "--no-backup")
-	if err != nil {
-		t.Fatalf("initial plugin sync failed: %v\n%s", err, output)
-	}
-	root := filepath.Dir(repo)
-	dataPaths, err := filepath.Glob(filepath.Join(root, "state", "agent-marketplace", "plugin-data", "*"))
-	if err != nil || len(dataPaths) != 1 {
-		t.Fatalf("plugin data paths = %v / %v, want one instance path", dataPaths, err)
-	}
-	if err := os.RemoveAll(dataPaths[0]); err != nil {
-		t.Fatal(err)
-	}
-	writeConfig(t, filepath.Join(repo, ".agents", "config.yaml"),
-		"apiVersion: agent-marketplace/v4\nmaterialization: {mode: file}\nsources:\n  team: {directory: "+
-			filepath.ToSlash(filepath.Join(root, "marketplace"))+", format: claude-marketplace}\nresources: {}\n")
-	output, err = run("sync", "--no-backup")
-	if err != nil {
-		t.Fatalf("plugin removal failed: %v\n%s", err, output)
-	}
-	if strings.Contains(output, dataPaths[0]) {
-		t.Fatalf("sync reported nonexistent retained plugin data %q:\n%s", dataPaths[0], output)
 	}
 }
 

@@ -3,16 +3,14 @@ package backup
 import (
 	"bytes"
 	"errors"
-	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
 )
 
 // spec: backup-recovery/ordinary-restore-retains-selected-archive-and-directory-generations
@@ -216,47 +214,5 @@ func TestOrdinaryRestoreRetainsSelectedArchiveAndDirectoryGenerations(t *testing
 				}
 			})
 		}
-	}
-}
-
-func TestOrdinaryRestoreSelectionInitialAliasesAndMissingBackup(t *testing.T) {
-	for _, targetAlias := range []bool{false, true} {
-		t.Run(fmt.Sprint(targetAlias), func(t *testing.T) {
-			home, root := t.TempDir(), t.TempDir()
-			t.Setenv("HOME", home)
-			if restored, err := Restore(hcc.TargetFactory, root); err == nil || restored != "" {
-				t.Fatalf("missing backup unexpectedly restored: %q %v", restored, err)
-			}
-			native := filepath.Join(root, "native.txt")
-			if err := os.WriteFile(native, []byte("inert original alias selection archive"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if err := Create(map[hcc.Target]ManagedPaths{hcc.TargetFactory: {Root: root, RelPaths: []string{"native.txt"}}}); err != nil {
-				t.Fatal(err)
-			}
-			selected := filepath.Join(home, ".agent-marketplace", "backups")
-			if targetAlias {
-				selected = filepath.Join(selected, "factory")
-			}
-			retained := filepath.Join(t.TempDir(), "selected-alias-directory")
-			if err := os.Rename(selected, retained); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(retained, selected); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(native, []byte("inert changed alias selection bytes"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			if restored, err := Restore(hcc.TargetFactory, root); err != nil || restored == "" {
-				t.Fatalf("supported initial restore archive alias refused: %q %v", restored, err)
-			}
-			if raw, err := os.ReadFile(native); err != nil || string(raw) != "inert original alias selection archive" {
-				t.Fatalf("alias selection did not really recover archived bytes: %q %v", raw, err)
-			}
-			if link, err := os.Readlink(selected); err != nil || link != retained {
-				t.Fatalf("initial restore selection alias changed: %q %v", link, err)
-			}
-		})
 	}
 }

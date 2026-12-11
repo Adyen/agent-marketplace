@@ -33,10 +33,9 @@ type InstallationAdapter struct {
 	resolve      func(bool, string, string) ([]Destination, error)
 }
 
-func (a InstallationAdapter) Layout() targetmeta.NativeLayout { return a.layout }
-func (a InstallationAdapter) Info() TargetInfo                { return a.info }
-func (a InstallationAdapter) AggregateHandlerKey() string     { return a.aggregateKey }
-func (a InstallationAdapter) RepairKey() string               { return a.repairKey }
+func (a InstallationAdapter) Info() TargetInfo            { return a.info }
+func (a InstallationAdapter) AggregateHandlerKey() string { return a.aggregateKey }
+func (a InstallationAdapter) RepairKey() string           { return a.repairKey }
 func (a InstallationAdapter) Resolve(machineScope bool, repoRoot, homeDir string) ([]Destination, error) {
 	if a.resolve == nil {
 		return nil, fmt.Errorf("harness: installation adapter %q has no destination resolver", a.target)

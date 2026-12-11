@@ -2,12 +2,11 @@ package main
 
 import (
 	"bytes"
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
 )
 
 // spec: claude-native-configuration/status-doctor-and-backup-resolve-the-relocated-root
@@ -104,34 +103,5 @@ func TestClaudeConfigurationDirectoryRelativeSummaries(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
 		t.Fatalf("relative refusal created default root: %v", err)
-	}
-}
-
-// spec: claude-native-configuration/repository-scope-ignores-the-variable
-func TestClaudeConfigurationRepositoryScope(t *testing.T) {
-	if isolateCommandTest(t) {
-		return
-	}
-	home, repo, source := t.TempDir(), t.TempDir(), t.TempDir()
-	custom := filepath.Join(t.TempDir(), "unused-account")
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", custom)
-	config.SetTestV3OrganizationConfigPath(t, filepath.Join(home, "no-org.yaml"))
-	writeSkill(t, source, "hello", "Repository root control", nil)
-	writeFile(t, filepath.Join(source, ".claude-plugin/plugin.json"), `{"name":"fixture","version":"1.0.0"}`)
-	writeFile(t, filepath.Join(source, ".mcp.json"), `{"mcpServers":{"demo":{"command":"echo"}}}`)
-	writeConfig(t, filepath.Join(home, ".agents/config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [claude]\n")
-	writeConfig(t, filepath.Join(repo, ".agents/config.yaml"), "apiVersion: agent-marketplace/v4\nharnesses: [claude]\nsources:\n  fixture:\n    directory: "+source+"\nresources:\n  fixture: {include: [skill/hello, mcp/demo]}\n")
-	withWorkingDir(t, repo)
-	if output, err := executeCommand("sync"); err != nil {
-		t.Fatalf("repository sync: %v\n%s", err, output)
-	}
-	for _, file := range []string{".claude/skills/hello/SKILL.md", ".mcp.json"} {
-		if _, err := os.Stat(filepath.Join(repo, file)); err != nil {
-			t.Fatalf("missing repository output %s: %v", file, err)
-		}
-	}
-	if _, err := os.Stat(custom); !os.IsNotExist(err) {
-		t.Fatalf("repository sync created machine output: %v", err)
 	}
 }

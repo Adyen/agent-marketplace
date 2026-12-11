@@ -72,7 +72,6 @@ type Options struct {
 	managedByValue           string
 	nativeHookOutput         bool
 	scope                    Scope
-	mcpCredentialKeyTokens   []string
 	mcpInterpolationPattern  *regexp.Regexp
 }
 
@@ -101,14 +100,10 @@ func (o Options) Scope() Scope {
 	return o.scope
 }
 
-// McpCredentialKeyTokens returns the configured credential-key token list for
-// MCP literal-credential detection. The zero value uses the default list.
+// McpCredentialKeyTokens returns the credential-key token list for MCP
+// literal-credential detection.
 func (o Options) McpCredentialKeyTokens() []string {
-	tokens := o.mcpCredentialKeyTokens
-	if len(tokens) == 0 {
-		tokens = defaultMcpCredentialKeyTokens
-	}
-	return slices.Clone(tokens)
+	return slices.Clone(defaultMcpCredentialKeyTokens)
 }
 
 // McpInterpolationPattern returns the configured interpolation pattern for
@@ -270,12 +265,6 @@ func WithScope(scope Scope) Option {
 	}
 }
 
-// WithMcpCredentialKeyTokens overrides the credential-key token list used by
-// MCP literal-credential detection. An empty list clears the override.
-func WithMcpCredentialKeyTokens(tokens ...string) Option {
-	return func(o *Options) { o.mcpCredentialKeyTokens = slices.Clone(tokens) }
-}
-
 // WithMcpInterpolationPattern overrides the interpolation pattern used by
 // MCP literal-credential detection. If pattern is not a valid regular
 // expression, the option is ignored and the previous pattern is kept.
@@ -294,7 +283,6 @@ func WithMcpInterpolationPattern(pattern string) Option {
 // helpers that accept variadic Options.
 func WithMcpOptions(opts Options) Option {
 	return func(o *Options) {
-		o.mcpCredentialKeyTokens = slices.Clone(opts.mcpCredentialKeyTokens)
 		o.mcpInterpolationPattern = opts.mcpInterpolationPattern
 	}
 }

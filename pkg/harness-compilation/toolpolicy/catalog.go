@@ -81,13 +81,6 @@ var shipped = sync.OnceValues(func() (*registry, error) {
 	return loadCatalogs(catalogFiles, "concepts.yaml", "catalogs/*.yaml")
 })
 
-// ValidateCatalogs validates the embedded concepts vocabulary and every
-// shipped harness catalog.
-func ValidateCatalogs() error {
-	_, err := shipped()
-	return err
-}
-
 // IsToolConcept reports whether name is a declared tool concept.
 func IsToolConcept(name string) bool {
 	r, err := shipped()

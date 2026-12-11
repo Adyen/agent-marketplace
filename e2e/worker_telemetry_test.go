@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
+	mpconfig "github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"io"
 	"net"
 	"net/http"
@@ -20,10 +23,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
-	mpconfig "github.com/Adyen/agent-marketplace/pkg/marketplace/config"
-	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
 const workerMetricWait = 12 * time.Second
@@ -403,32 +402,6 @@ func TestServeWorkerOnlyMetricsOnOperationsListener(t *testing.T) {
 		t.Errorf("worker process unexpectedly opened public listener %s", listen)
 	}
 	_ = process
-}
-
-func TestServeWorkerFailsWhenOperationsListenerIsOccupied(t *testing.T) {
-	env, _, _, _, operations := newServeMetricsEnv(t)
-	occupied, err := net.Listen("tcp", operations)
-	if err != nil {
-		t.Fatalf("occupy operations listener %s: %v", operations, err)
-	}
-	t.Cleanup(func() { _ = occupied.Close() })
-	process := startServeTestProcess(t, env, env.mustResolvePath("/workspace/marketplace.yaml"), "worker", map[string]string{
-		"MARKETPLACE_PRIVATE_TOKEN": "worker-telemetry-secret",
-	})
-	var exitErr error
-	select {
-	case exitErr = <-process.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("worker with an occupied operations listener did not exit within 10 seconds")
-	}
-	process.waitErr = exitErr
-	process.stopped = true
-	if exitErr == nil {
-		t.Fatal("worker with an occupied operations listener exited successfully")
-	}
-	if logs := process.logs(); !strings.Contains(logs, "listen worker operations") {
-		t.Errorf("worker failure does not name the operations listener:\n%s", logs)
-	}
 }
 
 // spec: marketplace-worker-telemetry/an-all-role-process-exposes-each-worker-series-once

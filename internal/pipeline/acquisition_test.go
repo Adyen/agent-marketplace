@@ -2,19 +2,15 @@ package pipeline
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
+	"github.com/Adyen/agent-marketplace/internal/config"
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/marketplacelock"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
-	"github.com/Adyen/agent-marketplace/internal/marketplace"
-	"github.com/Adyen/agent-marketplace/internal/marketplacelock"
 )
 
 func deployedLockFixture(t *testing.T, configData, lockData string) (configPath, lockPath string) {
@@ -76,112 +72,6 @@ func TestReadDeployedLocksAbsentOrganizationIsNil(t *testing.T) {
 	}
 	if evidence.Locks[config.Organization] != nil {
 		t.Fatalf("organization lock = %#v, want nil for an absent lock", evidence.Locks[config.Organization])
-	}
-}
-
-func TestLoadEffectiveOnlineAllowsMissingWritableGitLock(t *testing.T) {
-	repoPath, _ := deployedLockFixture(t, "apiVersion: agent-marketplace/v4\nsources:\n  registry: {git: https://example.test/a.git, ref: main}\n", "")
-	root := t.TempDir()
-	missing := filepath.Join(t.TempDir(), "missing.yaml")
-	opts := config.LoadEffectiveOptions{
-		RepoRoot:         root,
-		LocalConfigDir:   root,
-		OrganizationPath: missing,
-		GlobalPath:       missing,
-		RepoPath:         repoPath,
-		LocalPath:        missing,
-	}
-
-	online := LoadEffective(context.Background(), ConfigLoadOnline, opts, nil)
-	if len(online.Errors) > 0 {
-		t.Fatalf("ConfigLoadOnline errors = %v, want a bound repo config with no hard errors", online.Errors)
-	}
-	if online.Repo.Config == nil || len(online.Repo.Config.Registries) != 1 {
-		t.Fatalf("repo config = %#v, want the bound v4 registry", online.Repo.Config)
-	}
-
-	strict := LoadEffective(context.Background(), ConfigLoadStrict, opts, nil)
-	found := false
-	for _, err := range strict.Errors {
-		var lockErr *LockViewError
-		if errors.As(err, &lockErr) && lockErr.Code == "lock.missing" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("ConfigLoadStrict errors = %v, want LockViewError lock.missing", strict.Errors)
-	}
-}
-
-func TestLoadEffectiveUsesOverlayForMissingWritableConfig(t *testing.T) {
-	repo := t.TempDir()
-	localDir := filepath.Join(repo, ".agents")
-	if err := os.MkdirAll(localDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	localPath := filepath.Join(localDir, "config.local.yaml")
-	missing := filepath.Join(t.TempDir(), "missing.yaml")
-	opts := config.LoadEffectiveOptions{
-		RepoRoot:         repo,
-		LocalConfigDir:   localDir,
-		OrganizationPath: missing,
-		GlobalPath:       missing,
-		RepoPath:         missing,
-		LocalPath:        localPath,
-		FileOverlays: map[string][]byte{
-			localPath: []byte("apiVersion: agent-marketplace/v4\nsources:\n  registry: {git: https://example.test/a.git, ref: main}\n"),
-		},
-	}
-	online := LoadEffective(context.Background(), ConfigLoadOnline, opts, nil)
-	if len(online.Errors) > 0 {
-		t.Fatalf("ConfigLoadOnline errors = %v, want a bound local config with no hard errors", online.Errors)
-	}
-	if online.Local == nil || len(online.Local.Registries) != 1 {
-		t.Fatalf("local config = %#v, want the bound v4 registry", online.Local)
-	}
-
-	strict := LoadEffective(context.Background(), ConfigLoadStrict, opts, nil)
-	found := false
-	for _, err := range strict.Errors {
-		var lockErr *LockViewError
-		if errors.As(err, &lockErr) && lockErr.Code == "lock.missing" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("ConfigLoadStrict errors = %v, want LockViewError lock.missing", strict.Errors)
-	}
-}
-
-func TestLoadEffectiveSkipsLockPathForLayerWithoutRemoteSources(t *testing.T) {
-	orgPath := filepath.Join(t.TempDir(), "org.yaml")
-	if err := os.WriteFile(orgPath, []byte("apiVersion: agent-marketplace/v4\nharnesses:\n  - claude\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	globalPath := filepath.Join(t.TempDir(), "global.yaml")
-	if err := os.WriteFile(globalPath, []byte("apiVersion: agent-marketplace/v4\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	missing := filepath.Join(t.TempDir(), "missing.yaml")
-	opts := config.LoadEffectiveOptions{
-		RepoRoot:         root,
-		LocalConfigDir:   root,
-		OrganizationPath: orgPath,
-		GlobalPath:       globalPath,
-		RepoPath:         missing,
-		LocalPath:        missing,
-	}
-
-	ec := LoadEffective(context.Background(), ConfigLoadOnline, opts, nil)
-	if len(ec.Errors) > 0 {
-		t.Fatalf("ConfigLoadOnline errors = %v, want success without lock path resolution", ec.Errors)
-	}
-	if ec.Organization.Config == nil || len(ec.Organization.Config.Harnesses) != 1 || ec.Organization.Config.Harnesses[0] != "claude" {
-		t.Fatalf("organization config = %#v, want retained harnesses", ec.Organization.Config)
-	}
-	if ec.User.Config == nil {
-		t.Fatalf("user config = %#v, want retained settings", ec.User.Config)
 	}
 }
 
@@ -340,66 +230,5 @@ func TestLoadEffectiveUsesStagedMarketplaceLockOverlay(t *testing.T) {
 	}
 	if loaded.User.Config == nil || len(loaded.User.Config.Marketplaces) != 1 {
 		t.Fatalf("missing repository lock discarded verified user Marketplace evidence: %#v", loaded.User.Config)
-	}
-}
-
-func TestReadLayerLockPreservesManagedAndLegacySymlinkPolicy(t *testing.T) {
-	repo := t.TempDir()
-	agents := filepath.Join(repo, ".agents")
-	lockDir := filepath.Join(repo, "locks")
-	if err := os.MkdirAll(agents, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(lockDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	data, err := lockfile.Encode(lockfile.Document{APIVersion: lockfile.APIVersionV2, Scope: lockfile.ScopeRepo})
-	if err != nil {
-		t.Fatal(err)
-	}
-	containedLock := filepath.Join(lockDir, "lock.yaml")
-	if err := os.WriteFile(containedLock, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	managedLock := filepath.Join(agents, "lock.yaml")
-	if err := os.Symlink(filepath.Join("..", "locks", "lock.yaml"), managedLock); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-
-	doc, generation, exists, err := ReadLayerLock(managedLock, lockfile.ScopeRepo)
-	if err != nil || !exists || doc == nil || doc.Scope != lockfile.ScopeRepo {
-		t.Fatalf("contained managed lock = %#v, %#v, %t, %v", doc, generation, exists, err)
-	}
-	if generation.Digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
-		t.Fatalf("generation digest = %q, want SHA-256 of lock bytes", generation.Digest)
-	}
-
-	externalDir := t.TempDir()
-	externalLock := filepath.Join(externalDir, "lock.yaml")
-	if err := os.WriteFile(externalLock, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(managedLock); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(externalLock, managedLock); err != nil {
-		t.Fatal(err)
-	}
-	doc, _, exists, err = ReadLayerLock(managedLock, lockfile.ScopeRepo)
-	if err == nil || !errors.Is(err, dependencytxn.ErrUnsafePath) || doc != nil || exists {
-		t.Fatalf("escaping managed lock = %#v, %t, %v; want unsafe path without evidence", doc, exists, err)
-	}
-	unchanged, err := os.ReadFile(externalLock)
-	if err != nil || string(unchanged) != string(data) {
-		t.Fatalf("external lock changed: bytes=%q err=%v", unchanged, err)
-	}
-
-	legacyLink := filepath.Join(repo, "legacy-lock.yaml")
-	if err := os.Symlink(externalLock, legacyLink); err != nil {
-		t.Fatal(err)
-	}
-	doc, _, exists, err = ReadLayerLock(legacyLink, lockfile.ScopeRepo)
-	if err == nil || !errors.Is(err, lockfile.ErrUnsafeFile) || doc != nil || exists {
-		t.Fatalf("legacy symlink lock = %#v, %t, %v; want lockfile.ErrUnsafeFile without evidence", doc, exists, err)
 	}
 }

@@ -177,15 +177,6 @@ func LocalConfigAsLayer(localCfg *LocalConfig) *Layer {
 	return &Layer{Source: RepoPersonal, Config: &cfg}
 }
 
-// Merge is a backwards-compatible wrapper around MergeLayers.
-// global is treated as UserPersonal scope; repo as RepoCommitted scope.
-func Merge(global, repo *Config) *Config {
-	return MergeLayers([]Layer{
-		{Source: UserPersonal, Config: global},
-		{Source: RepoCommitted, Config: repo},
-	})
-}
-
 func mergeMaterializationConfig(base, override *MaterializationConfig) *MaterializationConfig {
 	if base == nil && override == nil {
 		return nil
