@@ -280,7 +280,7 @@ func TestStatusFromNestedLocalDryRunsTheWorkspaceMaterializeRoot(t *testing.T) {
 	}
 	t.Cleanup(func() { runStatusMaterialize = previous })
 
-	if err := runStatus(context.Background(), io.Discard, time.Now()); err != nil {
+	if err := runStatus(context.Background(), io.Discard, time.Now(), statusOutputOptions{}); err != nil {
 		t.Fatalf("status from nested local dir: %v", err)
 	}
 	if got, want := canonicalTestPath(t, gotRoot), canonicalTestPath(t, nested); got != want {

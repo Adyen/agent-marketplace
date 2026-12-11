@@ -117,7 +117,7 @@ Adapter herdr-app enabled in user config.
 Expected output from `sync` includes:
 
 ```text
-Place delivery: herdr-app: 1 changed path(s)
+Adapter delivery: herdr-app: 1 changed path(s)
 ```
 
 Notice that `sync` placed `mods/night-light/guide.md` under your Herdr App folder without running any upstream installer, recorded ownership under `$XDG_STATE_HOME/agent-marketplace`, and ran the profile's `initial-load` check.

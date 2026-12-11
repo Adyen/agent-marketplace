@@ -112,16 +112,54 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 	if err != nil {
 		return nil, err
 	}
-	reader := deployedPlaceProfileReader(intent, evidence, effective.Merged, marketplace.DefaultCache())
+	// Direct local-directory and pinned-Git adapters are configured through
+	// place requests rather than Marketplace pins; discover them read-only so
+	// `adapter list` sees every configured adapter. `adapter show` resolves
+	// through the deployed selector, which preserves source ambiguity instead
+	// of silently choosing the first source.
+	directProfiles := make(map[targetprofile.Identity][]byte)
+	directConfigured := make(map[targetprofile.Identity]bool)
+	var directIdentities []targetprofile.Identity
+	for _, entry := range effective.Merged.Registries {
+		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
+			continue
+		}
+		for _, request := range entry.V4PlaceRequests {
+			if request.Kind != nameutil.TargetProfileKind {
+				continue
+			}
+			identity, raw, readErr := readDirectPlaceProfile(ctx, entry, evidence, request.Name)
+			if readErr != nil {
+				identity = targetprofile.Identity{TargetID: request.Name}
+			} else {
+				directProfiles[identity] = raw
+			}
+			directIdentities = append(directIdentities, identity)
+			if !resolver.DirectPlaceRequestExcluded(entry, request, effective.Merged.Registries) {
+				directConfigured[identity] = true
+			}
+		}
+	}
+	lockedReader := deployedPlaceProfileReader(intent, evidence, effective.Merged, marketplace.DefaultCache())
+	reader := func(ctx context.Context, identity targetprofile.Identity, mode resolver.MarketplaceResolveMode) ([]byte, error) {
+		if raw, ok := directProfiles[identity]; ok {
+			return append([]byte(nil), raw...), nil
+		}
+		return lockedReader(ctx, identity, mode)
+	}
 	enabled := make(map[string]bool, len(effective.PlaceTargets))
 	for _, targetID := range effective.PlaceTargets {
 		enabled[targetID] = true
+	}
+	configured := func(identity targetprofile.Identity) bool {
+		return selected[identity.TargetID] == identity || directConfigured[identity]
 	}
 
 	selectedCounts := countSelectedPlaceResources(effective.Merged)
 
 	if selector != "" {
-		inspections, err := inspectOnePlaceProfile(ctx, selector, selected, enabled, reader, environment)
+		inspections, err := inspectOnePlaceProfile(ctx, selector, intent, evidence, effective.Merged,
+			enabled, configured, reader, environment)
 		if err == nil && len(inspections) > 0 {
 			inspections[0].SelectedCount = totalSelectedForAdapter(selectedCounts[inspections[0].TargetID])
 		}
@@ -140,6 +178,9 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 	for _, identity := range selected {
 		identities = appendPlaceProfileIdentity(identities, seen, identity)
 	}
+	for _, identity := range directIdentities {
+		identities = appendPlaceProfileIdentity(identities, seen, identity)
+	}
 	sort.Slice(identities, func(i, j int) bool {
 		if identities[i].TargetID != identities[j].TargetID {
 			return identities[i].TargetID < identities[j].TargetID
@@ -152,7 +193,7 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		inspection, err := loadPlaceProfileInspection(ctx, identity, selected, enabled, reader, environment)
+		inspection, err := loadPlaceProfileInspection(ctx, identity, configured(identity), enabled, reader, environment)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
@@ -161,7 +202,7 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 				return nil, err
 			}
 			inspection = PlaceProfileInspection{
-				Identity: identity, Enabled: selected[identity.TargetID] == identity && enabled[identity.TargetID],
+				Identity: identity, Enabled: configured(identity) && enabled[identity.TargetID],
 				Approval: "adapter-unavailable",
 			}
 		}
@@ -175,8 +216,11 @@ func InspectPlaceProfiles(ctx context.Context, ws Workspace, selector string) ([
 func inspectOnePlaceProfile(
 	ctx context.Context,
 	selector string,
-	selected map[string]targetprofile.Identity,
+	intent config.Intent,
+	evidence config.Evidence,
+	cfg *config.Config,
 	enabled map[string]bool,
+	configured func(targetprofile.Identity) bool,
 	reader PlaceProfileReader,
 	environment targetprofile.ApprovalEnvironment,
 ) ([]PlaceProfileInspection, error) {
@@ -185,8 +229,17 @@ func inspectOnePlaceProfile(
 	if targetID == "" {
 		return nil, targetProfileNotFound(targetID)
 	}
-	identity, configured := selected[targetID]
-	if explicitBuiltin || !configured {
+	var identity targetprofile.Identity
+	if !explicitBuiltin {
+		selectProfile := deployedPlaceProfileSelector(intent, evidence, cfg, marketplace.DefaultCache())
+		resolved, _, err := selectProfile(ctx, targetID, resolver.MarketplaceResolveModeCachedNoFetch)
+		if err == nil {
+			identity = resolved
+		} else if !strings.Contains(err.Error(), "has no selected profile") {
+			return nil, err
+		}
+	}
+	if identity == (targetprofile.Identity{}) {
 		var exists bool
 		var err error
 		identity, exists, err = shippedPlaceProfileIdentity(targetID)
@@ -197,7 +250,7 @@ func inspectOnePlaceProfile(
 			return nil, targetProfileNotFound(targetID)
 		}
 	}
-	inspection, err := loadPlaceProfileInspection(ctx, identity, selected, enabled, reader, environment)
+	inspection, err := loadPlaceProfileInspection(ctx, identity, configured(identity), enabled, reader, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -207,12 +260,11 @@ func inspectOnePlaceProfile(
 func loadPlaceProfileInspection(
 	ctx context.Context,
 	identity targetprofile.Identity,
-	selected map[string]targetprofile.Identity,
+	configured bool,
 	enabled map[string]bool,
 	reader PlaceProfileReader,
 	environment targetprofile.ApprovalEnvironment,
 ) (PlaceProfileInspection, error) {
-	configured := selected[identity.TargetID] == identity
 	inspection := PlaceProfileInspection{
 		Identity: identity, Enabled: configured && enabled[identity.TargetID],
 		Approval: "not-selected",

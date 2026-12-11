@@ -39,7 +39,7 @@ type PlaceApprovalPendingError struct {
 }
 
 func (e *PlaceApprovalPendingError) Error() string {
-	msg := fmt.Sprintf("target.approval.required: target %s is pending local approval", e.TargetID)
+	msg := fmt.Sprintf("target.approval.required: adapter %s is pending-trust", e.TargetID)
 	if e.Cause != nil {
 		msg += ": " + e.Cause.Error()
 	}

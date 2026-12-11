@@ -3,10 +3,13 @@ package targetprofile
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/rootkey"
 )
 
 func TestApprovalReceiptPersistsAndRequiresExactBinding(t *testing.T) {
@@ -314,4 +317,53 @@ func TestRecordApprovalCreatesMissingStateRoot(t *testing.T) {
 	if err := RequireApproval(binding); err != nil {
 		t.Fatalf("RequireApproval after RecordApproval: %v", err)
 	}
+}
+
+func TestRequireApprovalMissingStateRootIsNoReceipt(t *testing.T) {
+	fixture := newApprovalTestFixture(t, profileWithoutCommandRoles())
+	binding := resolveApprovalTest(t, fixture.profile, fixture.identity, fixture.env)
+	if err := os.RemoveAll(fixture.stateRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequireApproval(binding); !errors.Is(err, ErrApprovalRequired) {
+		t.Fatalf("RequireApproval missing state root = %v; want ErrApprovalRequired", err)
+	}
+	withStateRoot := func(stateRoot string) ApprovalBinding {
+		binding.CanonicalStateRoot = stateRoot
+		binding.StateRootKey = rootkey.ForCanonicalRoot(stateRoot)
+		return binding
+	}
+	missingParent := withStateRoot(filepath.Join(filepath.Dir(fixture.stateRoot), "absent", "agent-marketplace"))
+	if err := RequireApproval(missingParent); !errors.Is(err, ErrApprovalRequired) {
+		t.Fatalf("RequireApproval missing state root parent = %v; want ErrApprovalRequired", err)
+	}
+	realDir := filepath.Join(fixture.env.Home, "real-state")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(fixture.env.Home, "state-link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	requireApprovalError(t, RequireApproval(withStateRoot(filepath.Join(linkDir, "absent"))), "target.approval.state-root-invalid")
+	binding = resolveApprovalTest(t, fixture.profile, fixture.identity, fixture.env)
+	if err := os.Symlink(filepath.Join(fixture.root, "missing"), fixture.stateRoot); err != nil {
+		t.Fatal(err)
+	}
+	requireApprovalError(t, RequireApproval(binding), "target.approval.state-root-invalid")
+	if err := os.Remove(fixture.stateRoot); err != nil {
+		t.Fatal(err)
+	}
+	writeApprovalTestFile(t, fixture.stateRoot, "not a directory\n", 0o600)
+	requireApprovalError(t, RequireApproval(binding), "target.approval.state-root-invalid")
+	if err := os.Remove(fixture.stateRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fixture.stateRoot, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(fixture.stateRoot, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	requireApprovalError(t, RequireApproval(binding), "target.approval.state-root-invalid")
 }

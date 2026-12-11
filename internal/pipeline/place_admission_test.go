@@ -247,6 +247,9 @@ func TestPreparePlaceAdmissionPreservesPendingOnPackageError(t *testing.T) {
 	if !errors.As(admission.Skipped[0], &pendingErr) || pendingErr.TargetID != secondIdentity.TargetID {
 		t.Fatalf("skipped error = %v, want pending approval for %s", admission.Skipped[0], secondIdentity.TargetID)
 	}
+	if got, want := pendingErr.Error(), "target.approval.required: adapter untrusted-app is pending-trust"; got != want {
+		t.Fatalf("pending approval error = %q, want %q", got, want)
+	}
 	if len(admission.Packages) != 0 {
 		t.Fatalf("failed package resolution returned packages: %#v", admission.Packages)
 	}

@@ -301,6 +301,8 @@ func TestPublicCommandPathsHaveBehaviorTests(t *testing.T) {
 		"serve reset --config":                    TestServeResetMaintenance,
 		"serve reset --confirm-maintenance":       TestServeResetMaintenance,
 		"serve reset --dry-run":                   TestServeResetMaintenance,
+		"status --json":                           TestStatusVerboseAndJSONFlags,
+		"status --verbose":                        TestStatusVerboseAndJSONFlags,
 		"sync --allow-revoked":                    TestSyncTransientOrganizationLockHonorsRevocationOverride,
 		"sync --check":                            TestSyncCheckExitsZeroWhenInSync,
 		"sync --locked":                           TestSyncCLIAndTUIParity,
