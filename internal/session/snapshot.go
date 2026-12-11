@@ -334,6 +334,30 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 	if hardCatalogFailure || unavailable || dryRunReport == nil || !inspection.Healthy() {
 		driftState = DriftFailed
 	}
+	if driftState == DriftReady {
+		placeCheck, placeErr := pipeline.CheckDeployedPlace(ctx, resolvedResult)
+		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placeCheck.AggregateWarnings...)
+		for _, skipped := range placeCheck.Skipped {
+			var pending *pipeline.PlaceApprovalPendingError
+			if errors.As(skipped, &pending) {
+				base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, pending)
+			}
+		}
+		if placeErr != nil {
+			// A refused adapter check is not evidence of being in sync: keep
+			// the error visible, keep the partial results the check already
+			// collected for healthy adapter groups, and let s still reach
+			// dependency sync.
+			base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, fmt.Errorf("target.place.check-unavailable: %w", placeErr))
+		}
+		base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
+		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
+		base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
+		driftReport = mergePlaceDrift(driftReport, placeCheck, base.PlaceView)
+		if placeErr != nil && driftReport.InSync() {
+			driftState = DriftFailed
+		}
+	}
 	base.Rows = ApplyDriftItems(inventoryRows, driftReport)
 	attachDetailSources(base.Rows, detailSources)
 	base.DriftReport = driftReport

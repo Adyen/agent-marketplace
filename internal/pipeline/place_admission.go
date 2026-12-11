@@ -29,6 +29,29 @@ type PlaceAdmission struct {
 	profiles  map[targetprofile.Identity][]byte
 }
 
+// PlaceApprovalPendingError reports a selected adapter awaiting local trust.
+// Its typed Remediation names the exact `adapter trust` command so warnings
+// stay actionable instead of falling back to generic doctor advice. Cause
+// preserves any wrapped reason, such as a preapproval state-root mismatch.
+type PlaceApprovalPendingError struct {
+	TargetID string
+	Cause    error
+}
+
+func (e *PlaceApprovalPendingError) Error() string {
+	msg := fmt.Sprintf("target.approval.required: adapter %s is pending-trust", e.TargetID)
+	if e.Cause != nil {
+		msg += ": " + e.Cause.Error()
+	}
+	return msg
+}
+
+func (e *PlaceApprovalPendingError) Unwrap() error { return e.Cause }
+
+func (e *PlaceApprovalPendingError) Remediation() string {
+	return fmt.Sprintf("Approve the adapter with `agent-marketplace adapter trust %s --enable`.", e.TargetID)
+}
+
 // PreparePlaceAdmission validates approved place profiles before resolving
 // their locked packages. It does not create receipts, execute host commands,
 // or authorize later writes; a transaction must re-resolve and recheck
@@ -134,9 +157,9 @@ func preparePlaceAdmission(
 		approvalErr := preapproval.requireApproval(binding)
 		if errors.Is(approvalErr, targetprofile.ErrApprovalRequired) || errors.Is(approvalErr, errPreapprovalStateRootMismatch) {
 			admission.Pending = append(admission.Pending, identity)
-			reason := fmt.Errorf("target.approval.required: adapter %s is pending-trust", targetID)
+			reason := error(&PlaceApprovalPendingError{TargetID: targetID})
 			if errors.Is(approvalErr, errPreapprovalStateRootMismatch) {
-				reason = fmt.Errorf("%w: %w", reason, errPreapprovalStateRootMismatch)
+				reason = &PlaceApprovalPendingError{TargetID: targetID, Cause: errPreapprovalStateRootMismatch}
 			}
 			skipReasons[targetID] = reason
 			admission.Skipped = append(admission.Skipped, reason)
@@ -157,13 +180,14 @@ func preparePlaceAdmission(
 	}
 	resolved, err := packages.ResolvePlacePackages(ctx, cfg, approvedProfiles, mode)
 	if err != nil {
-		return PlaceAdmission{}, fmt.Errorf("resolve approved place packages: %w", err)
+		return admission, fmt.Errorf("resolve approved place packages: %w", err)
 	}
 	admission.Packages = resolved
 	if selectProfile != nil {
 		direct, err := resolveDirectPlacePackages(ctx, cfg, evidence, approvedProfiles)
 		if err != nil {
-			return PlaceAdmission{}, fmt.Errorf("resolve direct place packages: %w", err)
+			admission.Packages = nil
+			return admission, fmt.Errorf("resolve direct place packages: %w", err)
 		}
 		admission.Packages = append(admission.Packages, direct...)
 	}

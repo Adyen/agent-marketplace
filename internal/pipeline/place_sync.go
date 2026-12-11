@@ -127,12 +127,15 @@ func (w *PlaceUnmetRequirementWarning) Resource() string {
 	return w.ResourceKind + "/" + w.ResourceName
 }
 
-// PlaceCheckResult reports pending approval and target IDs whose place plan
-// would change their installed projection.
+// PlaceCheckResult separates executable changes from aggregate refusals.
+// Drift includes both for callers that need an out-of-sync verdict.
 type PlaceCheckResult struct {
-	Pending []targetprofile.Identity
-	Skipped []error
-	Drift   []string
+	Pending           []targetprofile.Identity
+	Skipped           []error
+	Drift             []string
+	Actionable        []string
+	AggregateRefused  []string
+	AggregateWarnings []error
 }
 
 type placeSyncGroup struct {
@@ -541,11 +544,11 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		marketplace.NewResolver(), resolver.MarketplaceResolveModeCachedNoFetch, pruneDeselected, preapproval,
 		resolved.placeProfileSelector, resolved.placeEvidence,
 	)
+	result.Pending = append([]targetprofile.Identity(nil), admission.Pending...)
+	result.Skipped = append([]error(nil), admission.Skipped...)
 	if err != nil {
 		return result, fmt.Errorf("prepare deployed place check: %w", err)
 	}
-	result.Pending = append([]targetprofile.Identity(nil), admission.Pending...)
-	result.Skipped = append([]error(nil), admission.Skipped...)
 	sort.Slice(result.Pending, func(i, j int) bool {
 		return result.Pending[i].TargetID < result.Pending[j].TargetID
 	})
@@ -574,8 +577,18 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		if err != nil {
 			return result, fmt.Errorf("check place upserts for target %s: %w", group.identity.TargetID, err)
 		}
-		if registerDrift || prepared.changed || len(prepared.profileAggregates.Refused) != 0 ||
-			len(prepared.placeRefusals) != 0 {
+		for _, warning := range placeAggregateWarnings(prepared.profileAggregates) {
+			result.AggregateWarnings = append(result.AggregateWarnings, errors.New(warning))
+		}
+		actionable := registerDrift || prepared.changed
+		refused := len(prepared.profileAggregates.Refused) != 0
+		if actionable {
+			result.Actionable = append(result.Actionable, group.identity.TargetID)
+		}
+		if refused {
+			result.AggregateRefused = append(result.AggregateRefused, group.identity.TargetID)
+		}
+		if actionable || refused || len(prepared.placeRefusals) != 0 {
 			result.Drift = append(result.Drift, group.identity.TargetID)
 		}
 	}

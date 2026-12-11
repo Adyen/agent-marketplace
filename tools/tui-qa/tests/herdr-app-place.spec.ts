@@ -13,7 +13,9 @@ const journey = defineFixture("herdr-app-place", ["tui"], 80, 24);
 let marketplaceStub: MarketplaceStub | undefined;
 before(async () => {
   await journey.setup();
-  marketplaceStub = await createMarketplaceStub();
+  marketplaceStub = await createMarketplaceStub({
+    placeDataDir: path.join(journey.current().root, "marketplace-stub-place"),
+  });
   const fixture = journey.current();
   const marketplaceCacheRoot = path.join(fixture.cacheDir, "marketplace");
   for (const directory of [fixture.env.XDG_CONFIG_HOME, fixture.env.XDG_STATE_HOME, fixture.stateDir, marketplaceCacheRoot]) {
@@ -34,6 +36,10 @@ before(async () => {
   fixture.env.XDG_STATE_HOME = xdgStateHome;
   fixture.env.HERDR_APP_HOME = targetRoot;
   fixture.env.PATH = `${bin}${path.delimiter}${fixture.env.PATH}`;
+  const organizationConfigPath = path.join(fixture.root, "etc", "agent-marketplace", "config.yaml");
+  fs.mkdirSync(path.dirname(organizationConfigPath), { recursive: true });
+  fs.writeFileSync(organizationConfigPath, "apiVersion: agent-marketplace/v4\n");
+  fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG = organizationConfigPath;
   const repositoryRoot = process.env.AM_TUI_QA_REPO_ROOT;
   if (!repositoryRoot) throw new Error("repository root is unavailable");
   execFileSync("go", [
@@ -66,13 +72,15 @@ after(() => {
 // spec: target-profile-place/direct-aggregate-fragments-are-not-whole-file-collisions
 // spec: tui-navigation/adapters-subgroup-resources-per-adapter-with-independent-folding-and-search
 // spec: tui-navigation/harness-modal-preserves-adapters-and-adapter-rows-report-accurate-kind-drift-search-and-toggle-guards
+// spec: tui-navigation/full-width-adapter-detail-drift-triggered-sync-and-trust-remediation-in-tui
 journey.test("selected Herdr targets and package evidence are visible", async (terminal) => {
   await step("settled fixture baseline", () => {}, async () => {
     await locate(terminal, "beta-skill").expect({ timeout: 30_000 });
-    await locate(terminal, "~ in sync").unique().expect();
+    await locate(terminal, /~ \d+ out of sync/).unique().expect();
   });
   await step("pending profile skips its uncached package archive", () => terminal.write("e"), async () => {
     await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+    await locate(terminal, /agent-marketplace\s+adapter\s+trust\s+pending-app\s+--\s*enable/).expect();
     const screen = await terminal.text();
     assert.doesNotMatch(screen, /pending-helper|place-archive-missing/);
   });
@@ -80,6 +88,66 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "Adapters").unique().expect();
   });
   const fixture = journey.current();
+  const organizationConfigPath = fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG!;
+  const organizationBaseline = fs.readFileSync(organizationConfigPath);
+  const scanWarningFrames = async (inspect: (frame: string) => void) => {
+    await locate(terminal, "esc/e close").unique().expect();
+    terminal.write("g");
+    await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+    const deadline = Date.now() + 30_000;
+    let frame = (await terminal.text()).replace(/\s+/g, " ");
+    while (true) {
+      inspect(frame);
+      if (frame.includes("Press esc to close")) {
+        terminal.write("g");
+        await locate(terminal, /Warnings \(\d+\)/).unique().expect();
+        return;
+      }
+      const previous = frame;
+      terminal.write("\x04");
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        frame = (await terminal.text()).replace(/\s+/g, " ");
+        if (frame !== previous) break;
+      }
+      assert.notEqual(frame, previous, "Ctrl-D must advance to an overlapping warning frame before the bounded deadline");
+    }
+  };
+  const pendingAppDigest = fs.readFileSync(path.join(fixture.home, ".agents", "lock.yaml"), "utf8").match(
+    /kind: adapter\n\s+name: pending-app\n[\s\S]*?revision_digest: (sha256:[0-9a-f]{64})/,
+  )?.[1];
+  assert.ok(pendingAppDigest, "fixture lock must pin the pending-app adapter identity digest");
+  fs.writeFileSync(organizationConfigPath, `apiVersion: agent-marketplace/v4
+adapter_pretrusts:
+  - os: ${JSON.stringify(process.platform === "darwin" ? "macos" : "linux")}
+    adapter_id: pending-app
+    adapter_digest: ${JSON.stringify(pendingAppDigest)}
+    canonical_root: ${JSON.stringify(path.join(fixture.env.HOME!, "pending-app"))}
+    canonical_state_root: ${JSON.stringify(fs.realpathSync(fixture.stateDir))}
+    executable: no-execution
+`);
+  await step("reload with exact organization pretrust for pending-app", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, /~ \d+ out of sync/).unique().expect();
+  });
+  await step("organization-preapproved adapter advises no trust command", () => terminal.write("e"), async () => {
+    let sawArchiveControl = false;
+    await scanWarningFrames((frame) => {
+      assert.doesNotMatch(frame, /agent-marketplace adapter trust pending-app --\s*enable/,
+        "an organization-preapproved adapter must not advise a local trust command");
+      sawArchiveControl ||= frame.includes("place-archive-missing");
+    });
+    assert.equal(sawArchiveControl, true,
+      "the admitted pending-app archive complaint must appear somewhere in the warnings");
+  });
+  await step("close pretrust warnings", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "Adapters").unique().expect();
+  });
+  fs.writeFileSync(organizationConfigPath, organizationBaseline);
+  await step("reload the restored organization config", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, /~ \d+ out of sync/).unique().expect();
+  });
   const acquisitionRequests = marketplaceStub?.acquisitionDataRequestCount() ?? 0;
   const collisionPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "queue-board", "main.js");
   const unmanaged = fs.readFileSync(collisionPath);
@@ -103,7 +171,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /▼ herdr-app\s+\(6\)/).unique().expect();
     await locate(terminal, "midnight-theme").unique().expect();
     await locate(terminal, "not-configured").expect();
-    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, "unowned").expect();
   });
   await step("open pending target search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
@@ -118,7 +186,9 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("inspect pending target root", () => terminal.write("\r"), async () => {
     await locate(terminal, "adapter: pending-app").unique().expect();
     await locate(terminal, "trust: pending-trust").unique().expect();
-    await locate(terminal, "home/pending-app").unique().expect();
+    await locate(terminal, /home\/pending-\s*app/).unique().expect();
+    await locate(terminal, "esc/q back").unique().expect();
+    await locate(terminal, /No bundle tree available/).expect({ not: true });
   });
   await step("return to Place target list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
@@ -160,8 +230,10 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, "adapter: herdr-app").unique().expect();
     await locate(terminal, "trust: trusted").unique().expect();
     await locate(terminal, "canonical root:").unique().expect();
-    await locate(terminal, "home/herdr-app").unique().expect();
+    await locate(terminal, /home\/herdr-\s*app/).unique().expect();
     await locate(terminal, "installation:").unique().expect();
+    await locate(terminal, "esc/q back").unique().expect();
+    await locate(terminal, /No bundle tree available/).expect({ not: true });
   });
   await step("return to the package list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
@@ -180,7 +252,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, /▼ herdr-app\s+\(1\)/).unique().expect();
     await locate(terminal, /pending-app/).expect({ not: true });
-    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, /mod\s+pane-switcher/).expect();
     await locate(terminal, "pane-switcher").expect();
     await locate(terminal, "passed").expect();
     await locate(terminal, /manual\s+setup\s+pending/).expect();
@@ -188,9 +260,10 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("inspect the verified mod", () => terminal.write("\r"), async () => {
     await locate(terminal, "initial-load").unique().expect();
     await locate(terminal, "eager-package-load").unique().expect();
-    await locate(terminal, /passe\s+d/).unique().expect();
+    await locate(terminal, "passed").unique().expect();
     await locate(terminal, "pending manual setup").unique().expect();
     await locate(terminal, "runtime evidence: not exercised").unique().expect();
+    await locate(terminal, "esc/q back").unique().expect();
   });
   await step("return to the mod list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
@@ -208,7 +281,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("apply the layout filter", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
     await locate(terminal, /▼ herdr-app\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/layout").expect();
+    await locate(terminal, /layout\s+workspace-bundle/).expect();
     await locate(terminal, "workspace-bundle").expect();
     await locate(terminal, "unmet").expect();
     await locate(terminal, "prerequisite").expect();
@@ -233,7 +306,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("apply the theme filter", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/theme").expect();
+    await locate(terminal, /theme\s+midnight-theme/).expect();
     await locate(terminal, "midnight-theme").expect();
     await locate(terminal, "not-configured").expect();
   });
@@ -283,9 +356,9 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("apply the collision filter", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, /mod\s+queue-board/).expect();
     await locate(terminal, "queue-board").expect();
-    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, "unowned").expect();
   });
   await step("inspect the unowned collision", () => terminal.write("\r"), async () => {
     await locate(terminal, "unowned collision:").unique().expect();
@@ -333,10 +406,96 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   fs.renameSync(movedRoot, fixture.env.HERDR_APP_HOME!);
   fs.writeFileSync(repositoryConfigPath, repositoryConfig);
   await step("reload restored fixture", () => terminal.write("r"), async () => {
-    await locate(terminal, "~ in sync").unique().expect();
+    await locate(terminal, /~ \d+ out of sync/).unique().expect();
   });
+  const paneSwitcherPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "pane-switcher", "main.js");
+  const deployedPaneSwitcher = fs.readFileSync(paneSwitcherPath);
   const userConfigPath = path.join(fixture.home, ".agents", "config.yaml");
   const restoredUserConfig = fs.readFileSync(userConfigPath, "utf8");
+  const queueBoardInclude = restoredUserConfig.match(/^      - \S*herdr-app\.mod\/queue-board\n/m);
+  assert.ok(queueBoardInclude, "fixture user config must select the queue-board collision");
+  const withoutQueueBoard = restoredUserConfig.replace(queueBoardInclude[0], "");
+  assert.notEqual(withoutQueueBoard, restoredUserConfig);
+  const removeLockResource = (lockText: string, name: string): string => {
+    const lines = lockText.split("\n");
+    let itemStart = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s+- /.test(lines[i])) itemStart = i;
+      if (new RegExp(`\\bname: ${name}\\s*$`).test(lines[i]) && itemStart >= 0) {
+        const indent = lines[itemStart].match(/^\s*/)![0].length;
+        let end = lines.length;
+        for (let j = itemStart + 1; j < lines.length; j++) {
+          if (!lines[j].trim()) continue;
+          if (lines[j].match(/^\s*/)![0].length <= indent) { end = j; break; }
+        }
+        lines.splice(itemStart, end - itemStart);
+        return lines.join("\n");
+      }
+    }
+    assert.fail(`lock resource ${name} not found`);
+  };
+  const lockWithoutQueueBoard = removeLockResource(userLock.toString("utf8"), "queue-board");
+  assert.notEqual(lockWithoutQueueBoard, userLock.toString("utf8"));
+  const collapse = (text: string) => text.replace(/\s+/g, "");
+  const awaitSyncRefusal = async (evidence: string) => {
+    // s must reach real dependency sync and surface the specific planner
+    // refusal in the recorded sync diagnostic — never the in-sync toast.
+    await locate(terminal, /! \d+ errors?/).expect({ timeout: 30_000 });
+    terminal.write("e");
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const flat = collapse(await terminal.text());
+      assert.equal(flat.includes("alreadyinsync"), false,
+        "pressing s fell back to the already-in-sync toast");
+      if (flat.includes("placeupsertrefused") && flat.includes(collapse(evidence))) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.fail(`sync diagnostic never showed the place upsert refusal for ${evidence}: ${collapse(await terminal.text())}`);
+  };
+  const closeDiagnostics = async () => {
+    terminal.write("\x1b");
+    await locate(terminal, "esc/e close").expect({ not: true });
+  };
+  await step("s completes with the refused queue-board upsert", () => terminal.write("s"), async () => {
+    await locate(terminal, "Sync complete:").expect({ timeout: 30_000 });
+    assert.deepEqual(fs.readFileSync(collisionPath), unmanaged,
+      "collision refusal must preserve the unmanaged file");
+  });
+  await step("queue-board collision remains visible as a warning", () => terminal.write("e"), async () => {
+    let sawCollision = false;
+    let sawPath = false;
+    await scanWarningFrames((frame) => {
+      sawCollision ||= frame.includes("target.place.collision");
+      sawPath ||= collapse(frame).includes("mods/queue-board/main.js:unownedpathisoccupied");
+    });
+    assert.equal(sawCollision, true, "the refused package must retain its collision diagnostic");
+    assert.equal(sawPath, true, "the warning must identify the refused queue-board path");
+    await closeDiagnostics();
+    assert.deepEqual(fs.readFileSync(collisionPath), unmanaged,
+      "the soft collision refusal must preserve the unmanaged file");
+  });
+  fs.writeFileSync(paneSwitcherPath, Buffer.concat([deployedPaneSwitcher, Buffer.from("// user tamper\n")]));
+  const tamperedPaneSwitcher = fs.readFileSync(paneSwitcherPath);
+  fs.writeFileSync(userConfigPath, withoutQueueBoard);
+  fs.writeFileSync(userLockPath, lockWithoutQueueBoard);
+  await step("reload with drifted owned file and no collision selection", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+  });
+  await step("s refuses the drifted owned pane-switcher file", () => terminal.write("s"), async () => {
+    await awaitSyncRefusal("mods/pane-switcher/main.js: owned file drifted");
+    await closeDiagnostics();
+    assert.deepEqual(fs.readFileSync(paneSwitcherPath), tamperedPaneSwitcher,
+      "owned-file refusal must preserve the drifted file");
+    assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
+  });
+  fs.writeFileSync(paneSwitcherPath, deployedPaneSwitcher);
+  fs.writeFileSync(userConfigPath, restoredUserConfig);
+  fs.writeFileSync(userLockPath, userLock);
+  await step("reload the restored fixture", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+  });
   const reviewSource = path.join(fixture.root, "review-source");
   const reviewKeysPath = path.join(fixture.env.HERDR_APP_HOME!, "keys.json");
   const reviewKeys = fs.readFileSync(reviewKeysPath);
@@ -374,9 +533,9 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("confirm direct reload marker collision", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, /mod\s+review-reload/).expect();
     await locate(terminal, "review-reload").expect();
-    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, "unowned").expect();
     assert.deepEqual(fs.readFileSync(reviewReloadMarkerPath), reviewReloadMarker);
   });
   await step("clear direct reload marker search", () => terminal.write("\x1b"), async () => {
@@ -391,9 +550,9 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("confirm aggregate package is not a whole-file collision", () => terminal.write("\r"), async () => {
     await locate(terminal, /enter apply/).expect({ not: true });
-    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, /mod\s+review-reload/).expect();
     await locate(terminal, "review-reload").unique().expect();
-    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, "unowned").expect();
     await locate(terminal, /herdr-app\/shortcuts/).expect({ not: true });
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
@@ -410,7 +569,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("confirm aggregate search has no collision", () => terminal.write("\r"), async () => {
     await locate(terminal, /enter apply/).expect({ not: true });
     await locate(terminal, /\/ review-shortcuts\s+0 matches\b/).unique().expect();
-    await locate(terminal, /unowned\s+collision/).expect({ not: true });
+    await locate(terminal, "unowned").expect({ not: true });
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
   await step("clear aggregate package search", () => terminal.write("\x1b"), async () => {
@@ -429,7 +588,10 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   await step("open target inspection warnings", () => terminal.write("e"), async () => {
     await locate(terminal, /Warnings \(\d+\)/).unique().expect();
   });
-  await step("scroll to the affected target's inspection warning", () => terminal.write("\x1b[6~"), async () => {
+  await step("scroll to the affected target's inspection warning", async () => {
+    terminal.write("\x1b[6~");
+    terminal.write("\x1b[6~");
+  }, async () => {
     await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target broken-app:/).unique().expect();
     await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target herdr-app:/).expect({ not: true });
   });
@@ -444,13 +606,57 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   });
   await step("retain collision guidance for the complete target", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, /mod\s+queue-board/).expect();
     await locate(terminal, "queue-board").expect();
-    await locate(terminal, /unowned\s+collision/).expect();
+    await locate(terminal, "unowned").expect();
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
     assert.deepEqual(fs.readFileSync(repositoryLockPath), repositoryLock);
     assert.deepEqual(fs.readFileSync(userLockPath), userLock);
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
+  });
+  fs.writeFileSync(userConfigPath, reviewConfig([
+    "herdr-app.mod/review-reload",
+    "herdr-app.shortcuts/review-shortcuts",
+  ], false).replace(queueBoardInclude[0], ""));
+  fs.writeFileSync(userLockPath, lockWithoutQueueBoard);
+  fs.rmSync(reviewReloadMarkerPath);
+  const unmanagedReviewKeys = Buffer.from(
+    '{"global":{"user":{"key":"alt+u"},"review-shortcut":{"key":"alt+r"}}}',
+  );
+  fs.writeFileSync(reviewKeysPath, unmanagedReviewKeys);
+  await step("reload with the pending trusted direct package", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+  });
+  await step("s publishes the pending place plan", () => terminal.write("s"), async () => {
+    await locate(terminal, "Sync complete:").expect({ timeout: 30_000 });
+    assert.equal(fs.readFileSync(reviewReloadMarkerPath).toString("utf8"), "export const review = true\n",
+      "s must deploy the review-reload payload");
+    assert.deepEqual(fs.readFileSync(collisionPath), unmanaged,
+      "the deselected queue-board collision file must stay untouched");
+    assert.deepEqual(fs.readFileSync(paneSwitcherPath), deployedPaneSwitcher);
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys,
+      "the aggregate refusal must preserve the unmanaged same-key entry");
+  });
+  await step("open warnings after sync", () => terminal.write("e"), () => {});
+  await step("aggregate refusal and untrusted adapter warnings remain visible", () => {}, async () => {
+    let sawAggregateRefusal = false;
+    let sawTrustReminder = false;
+    await scanWarningFrames((frame) => {
+      sawAggregateRefusal ||= frame.includes("target.place.aggregate-conflict") &&
+        frame.includes("aggregate key collides with an unmanaged entry");
+      sawTrustReminder ||= /agent-marketplace adapter trust pending-app --\s*enable/.test(frame);
+    });
+    assert.equal(sawAggregateRefusal, true, "the same-key aggregate refusal must be diagnosed");
+    assert.equal(sawTrustReminder, true, "the untrusted adapter must retain its exact trust reminder");
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys,
+      "the aggregate refusal diagnostic must correspond to unchanged keys.json bytes");
+    assert.equal(fs.existsSync(path.join(fixture.home, "pending-app", "mods", "pending-helper", "main.js")), false,
+      "untrusted adapter packages must not be deployed by sync");
+  });
+  await step("close warnings after sync", closeDiagnostics, () => {});
+  await step("aggregate refusal leaves one settled out-of-sync item", () => {}, async () => {
+    await locate(terminal, "~ 1 out of sync").unique().expect();
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), unmanagedReviewKeys);
   });
   await step("clear the settled queue-board filter", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ queue-board").expect({ not: true });
@@ -522,14 +728,14 @@ resources:
   });
   await step("confirm the sibling deployed alongside the refusal", () => terminal.write("\r"), async () => {
     await locate(terminal, /Adapters\s+\(1\)/).unique().expect();
-    await locate(terminal, "herdr-app/mod").expect();
+    await locate(terminal, /mod\s+collision-sibling/).expect();
     await locate(terminal, "collision-sibling").expect();
     await locate(terminal, /unowned\s+collision/).expect({ not: true });
   });
   await step("inspect the deployed sibling evidence", () => terminal.write("\r"), async () => {
-    await locate(terminal, "placement: placed").unique().expect();
-    await locate(terminal, /passe\s+d/).unique().expect();
-    await locate(terminal, "runtime evidence: not exercised").unique().expect();
+    await locate(terminal, /placement:\s*placed/).unique().expect();
+    await locate(terminal, /pass(?:ed|e\s*d)/).unique().expect();
+    await locate(terminal, /runtime\s+evidence:\s+not\s+exercised/).unique().expect();
   });
   await step("return to the list", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
@@ -550,7 +756,10 @@ resources:
     assert.deepEqual(fs.readFileSync(blockedPath), blockedBytes);
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
   });
-  await step("quit", () => terminal.write("q"), async () => {
+  await step("clear refused resource search", () => terminal.write("\x1b"), async () => {
+    await locate(terminal, "/ collision-blocked").expect({ not: true });
+  });
+  await step("quit directly with broken-only drift", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
     assert.deepEqual(fs.readFileSync(blockedPath), blockedBytes);
