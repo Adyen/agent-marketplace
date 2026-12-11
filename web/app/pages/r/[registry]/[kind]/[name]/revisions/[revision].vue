@@ -81,7 +81,7 @@ useHead(() => ({
         <p class="mt-3 text-sm leading-6 text-toned">This exact revision could not be loaded. It may be revoked, retained only by policy, or unavailable from the Marketplace.</p>
         <UButton class="mt-6" color="error" @click="retry">Try again</UButton>
       </section>
-      <ResourceDetailView v-else-if="resource" :resource="resource" :registry="registry" :acquisition="registryRecord?.acquisition" :registry-details="registryRecord" :operator="operator" :kind="kind" :name="name" :canonical-url="canonicalUrl" :browser-base="browserBase" :api-base="runtimeConfig.public.apiBase" :inspection="inspection" :primary-content="primaryContent" :load-inspection-file="loadInspectionFile" :revisions="revisions || []" :revisions-error="Boolean(revisionsError)" :current-revision-digest="currentResource?.content_digest" :related-resources="relatedResources?.items || []" :initial-tab="route.query.tab === 'revisions' ? 'revisions' : 'content'" />
+      <ResourceDetailView v-else-if="resource" :resource="resource" :registry="registry" :acquisition="registryRecord?.acquisition" :registry-details="registryRecord" :operator="operator" :kind="kind" :name="name" :canonical-url="canonicalUrl" :browser-base="browserBase" :api-base="runtimeConfig.public.apiBase" :inspection="inspection" :primary-content="primaryContent" :load-inspection-file="loadInspectionFile" :revisions="revisions || []" :revisions-error="Boolean(revisionsError)" :current-revision-digest="currentResource?.content_digest" :related-resources="relatedResources?.items || []" :initial-tab="route.query.tab === 'revisions' ? 'revisions' : 'content'" :show-required-by="false" />
     </main>
   </div>
 </template>

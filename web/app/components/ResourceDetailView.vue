@@ -28,6 +28,7 @@ type Props = {
   registryDetails?: Registry
   operator?: Marketplace
   initialTab?: Tab
+  showRequiredBy?: boolean
 }
 
 type Tab = 'content' | 'security' | 'revisions' | 'registry' | 'technical'
@@ -37,7 +38,7 @@ type CollectionMember = { kind: ResourceKind, name: string, description?: string
 
 const DESCRIPTION_PREVIEW_LENGTH = 320
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { showRequiredBy: true })
 const docsURL = marketplaceDocsUrl(useRuntimeConfig().public.docsEnabled)
 const activeTab = ref<Tab>(props.initialTab || 'content')
 const contentMode = ref<ContentMode>('preview')
@@ -328,7 +329,7 @@ function formatValue(value: unknown): string {
         </section>
       </div>
 
-      <div v-if="hasPrerequisiteData" data-testid="relations-panes" class="marketplace-record__relations">
+      <div v-if="hasPrerequisiteData" data-testid="relations-panes" class="marketplace-record__relations" :class="{ 'marketplace-record__relations--single': !showRequiredBy }">
         <section data-testid="requires-section" class="marketplace-record__relation-pane" aria-labelledby="requires-heading">
           <div class="marketplace-record__pane-header">
             <div class="flex items-center gap-1.5">
@@ -343,7 +344,7 @@ function formatValue(value: unknown): string {
                 <li v-for="(requirement, index) in entries" :key="start + index" class="marketplace-record__relation-item">
                   <div class="flex min-w-0 items-center gap-2.5">
                     <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(requirement.kind) }}</span>
-                    <NuxtLink v-if="resolvedRequirementRoute(requirement)" :to="resolvedRequirementRoute(requirement)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ requirement.name }}</NuxtLink>
+                    <NuxtLink v-if="resolvedRequirementRoute(requirement)" :to="resolvedRequirementRoute(requirement)" :prefetch="false" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ requirement.name }}</NuxtLink>
                     <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ requirement.name }}</span>
                     <span data-testid="requirement-badge" class="ml-auto inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-xs font-medium" :class="requirementBadgeClass(requirement)">{{ requirementBadge(requirement) }}</span>
                   </div>
@@ -355,7 +356,7 @@ function formatValue(value: unknown): string {
           <p v-else class="mt-2.5 text-sm text-muted">This resource declares no requirements.</p>
         </section>
 
-        <section data-testid="required-by-section" class="marketplace-record__relation-pane" aria-labelledby="required-by-heading">
+        <section v-if="showRequiredBy" data-testid="required-by-section" class="marketplace-record__relation-pane" aria-labelledby="required-by-heading">
           <div class="marketplace-record__pane-header">
             <div class="flex items-center gap-1.5">
               <UIcon name="i-lucide-arrow-down-left" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
@@ -369,7 +370,7 @@ function formatValue(value: unknown): string {
                 <li v-for="dependent in entries" :key="`${dependent.registry}:${dependent.kind}:${dependent.name}`" class="marketplace-record__relation-item">
                   <div class="flex min-w-0 items-center gap-2.5">
                     <span class="shrink-0 text-xs font-medium text-muted">{{ kindLabel(dependent.kind) }}</span>
-                    <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
+                    <NuxtLink v-if="resourceRelationRoute(dependent)" :to="resourceRelationRoute(dependent)" :prefetch="false" class="min-w-0 truncate font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">{{ dependent.name }}</NuxtLink>
                     <span v-else class="min-w-0 truncate font-mono text-sm font-semibold text-highlighted">{{ dependent.name }}</span>
                     <span v-if="dependent.registry && dependent.registry !== registry" class="ml-auto min-w-0 max-w-[40%] truncate font-mono text-xs text-muted">{{ dependent.registry }}</span>
                   </div>

@@ -286,6 +286,68 @@ func TestResourceDetailRequiredBy(t *testing.T) {
 	}
 }
 
+func (f requiresFixture) revisionDetail(t *testing.T, slug, kind, name string, digest store.RevisionDigest) map[string]any {
+	t.Helper()
+	resp := mustGet(t, f.public.URL+"/api/v1/resources/"+slug+"/"+kind+"/"+name+"/revisions/"+string(digest))
+	body := mustRead(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revision detail %s/%s/%s@%s status %d: %s", slug, kind, name, digest, resp.StatusCode, body)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatalf("revision detail body: %v", err)
+	}
+	return decoded
+}
+
+// spec: marketplace-api/revision-detail-lists-its-indexed-prerequisites
+func TestRevisionDetailRequires(t *testing.T) {
+	f := newRequiresFixture(t)
+	reg := f.addRegistry(t, "src-a", "source-a", true, ".agents")
+	f.seed(t, reg, "skill", "helper-v1", "[]", ".agents/skills/helper-v1/SKILL.md", true)
+	f.seed(t, reg, "skill", "helper-v2", "[]", ".agents/skills/helper-v2/SKILL.md", true)
+
+	historical := f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"helper-v1"},{"kind":"skill","name":"missing"}]`, ".agents/skills/parent/SKILL.md", true)
+	latest := f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"helper-v2"}]`, ".agents/skills/parent/SKILL.md", true)
+	unindexed := f.seed(t, reg, "skill", "legacy", "", ".agents/skills/legacy/SKILL.md", true)
+	empty := f.seed(t, reg, "skill", "standalone", "[]", ".agents/skills/standalone/SKILL.md", true)
+
+	histBody := f.revisionDetail(t, "source-a", "skill", "parent", historical.ContentDigest)
+	histReqs, present := detailRelation(t, histBody, "requires")
+	if !present || len(histReqs) != 2 {
+		t.Fatalf("historical revision requires = %v present %v", histBody["requires"], present)
+	}
+	first := histReqs[0].(map[string]any)
+	if first["name"] != "helper-v1" || first["resolved"] == nil {
+		t.Fatalf("first historical prerequisite = %v", first)
+	}
+	if second := histReqs[1].(map[string]any); second["name"] != "missing" || second["resolved"] != nil {
+		t.Fatalf("second historical prerequisite = %v", second)
+	}
+	if _, present := detailRelation(t, histBody, "required_by"); present {
+		t.Fatalf("historical revision carried required_by: %v", histBody["required_by"])
+	}
+
+	latestBody := f.revisionDetail(t, "source-a", "skill", "parent", latest.ContentDigest)
+	latestReqs, present := detailRelation(t, latestBody, "requires")
+	if !present || len(latestReqs) != 1 || latestReqs[0].(map[string]any)["name"] != "helper-v2" {
+		t.Fatalf("latest revision requires = %v present %v", latestBody["requires"], present)
+	}
+	if _, present := detailRelation(t, latestBody, "required_by"); present {
+		t.Fatalf("latest revision carried required_by: %v", latestBody["required_by"])
+	}
+
+	unindexedBody := f.revisionDetail(t, "source-a", "skill", "legacy", unindexed.ContentDigest)
+	if _, present := detailRelation(t, unindexedBody, "requires"); present {
+		t.Fatalf("unindexed revision carried requires: %v", unindexedBody["requires"])
+	}
+
+	emptyBody := f.revisionDetail(t, "source-a", "skill", "standalone", empty.ContentDigest)
+	if list, present := detailRelation(t, emptyBody, "requires"); !present || len(list) != 0 {
+		t.Fatalf("empty revision requires = %v present %v", emptyBody["requires"], present)
+	}
+}
+
 // spec: marketplace-api/search-and-revision-responses-are-unchanged
 func TestOtherResourceResponsesDoNotCarryRelations(t *testing.T) {
 	f := newRequiresFixture(t)
@@ -296,7 +358,6 @@ func TestOtherResourceResponsesDoNotCarryRelations(t *testing.T) {
 	for _, url := range []string{
 		"/api/v1/search?query=parent",
 		"/api/v1/resources/source-a/skill/parent/revisions",
-		"/api/v1/resources/source-a/skill/parent/revisions/" + string(rev.ContentDigest),
 	} {
 		resp := mustGet(t, f.public.URL+url)
 		body := mustRead(t, resp)
@@ -306,5 +367,14 @@ func TestOtherResourceResponsesDoNotCarryRelations(t *testing.T) {
 		if strings.Contains(body, `"requires"`) || strings.Contains(body, `"required_by"`) {
 			t.Fatalf("%s carried relation fields: %s", url, body)
 		}
+	}
+
+	resp := mustGet(t, f.public.URL+"/api/v1/resources/source-a/skill/parent/revisions/"+string(rev.ContentDigest))
+	body := mustRead(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revision status %d: %s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, `"required_by"`) {
+		t.Fatalf("revision detail carried required_by: %s", body)
 	}
 }

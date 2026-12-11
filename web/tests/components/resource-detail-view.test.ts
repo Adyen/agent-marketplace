@@ -941,4 +941,29 @@ describe('ResourceDetailView', () => {
     expect(wrapper.find('[data-testid="requires-section"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="required-by-section"]').exists()).toBe(true)
   })
+
+  // spec: marketplace-web-ui/revision-page-shows-requires-without-required-by
+  it('shows only the requires pane above the tabs when showRequiredBy is false', () => {
+    const wrapper = mount(ResourceDetailView, {
+      props: {
+        resource: {
+          ...resource,
+          requires: [{ kind: 'skill', name: 'lint', resolved: { kind: 'skill', name: 'lint', registry: 'team-tools' } }],
+        },
+        registry: 'team-tools', kind: 'skill', name: 'review', canonicalUrl: 'https://market.example', browserBase: 'https://market.example',
+        showRequiredBy: false,
+      },
+      global: { stubs },
+    })
+
+    const relations = wrapper.get('[data-testid="relations-panes"]')
+    expect(relations.classes()).toContain('marketplace-record__relations--single')
+    expect(relations.find('[data-testid="requires-section"]').exists()).toBe(true)
+    expect(relations.get('[data-testid="requires-count"]').text()).toBe('1')
+    expect(wrapper.find('[data-testid="required-by-section"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Dependents are unknown')
+
+    const html = wrapper.html()
+    expect(html.indexOf('data-testid="requires-section"')).toBeLessThan(html.indexOf('role="tablist"'))
+  })
 })
