@@ -79,7 +79,7 @@ func packageFor(root, rel string) (pkg string, e2e bool) {
 
 func isNonGoMetadata(rel string) bool {
 	switch rel {
-	case ".gitignore", ".gitlab-ci.yml", "LICENSE", ".coderabbit.yaml", ".dockerignore":
+	case ".gitignore", ".gitlab-ci.yml", "LICENSE", ".coderabbit.yaml", ".dockerignore", "renovate.json":
 		return true
 	}
 	if path.Ext(rel) == ".md" && path.Dir(rel) == "." {
