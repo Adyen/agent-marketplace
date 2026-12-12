@@ -42,6 +42,12 @@ Contributors SHALL have a documented native source-validation command and a revi
 - **THEN** acceptance requires a native witness for that behavior alongside the existing required witnesses
 - **AND** a blanket skip, allow-failure result or a passing build alone cannot establish the claim
 
+#### Scenario: Administration secret resolution runs on native Windows
+
+- **WHEN** native Windows tests resolve an OIDC session secret from an environment variable or a bounded regular file
+- **THEN** the expected secret bytes are returned
+- **AND** missing or undersized environment secrets and oversized secret files are rejected
+
 ### Requirement: Source participation grants no distribution approval
 
 Before demonstrated 1:1 behavioral and safety parity with the released product and a separate maintainer-reviewed release decision, the project MUST NOT distribute an official Windows executable or a package containing it, including as a prerelease or downloadable CI build. Local source builds and transient native test executables SHALL remain permissible. Publication MUST use the explicitly approved asset set rather than infer platforms from the test matrix. A prohibited or unexpected payload MUST stop publication before upload.
