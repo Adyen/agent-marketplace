@@ -435,6 +435,24 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     await locate(terminal, /unowned\s+collision/).expect({ not: true });
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
+  const configuredToggleConfig = fs.readFileSync(userConfigPath, "utf8");
+  assert.match(configuredToggleConfig, /^ {6}- herdr-app\.shortcuts\/review-shortcuts$/m,
+    "user config must include the exact review-shortcuts request before the toggle");
+  await step("space on the configured resource opens the user-scope toggle", () => terminal.write(" "), async () => {
+    await locate(terminal, "toggle global").unique().expect();
+    await locate(terminal, "toggle project").expect({ not: true });
+    await locate(terminal, "toggle local").expect({ not: true });
+  });
+  await step("user toggle removes the configured request", () => terminal.write("g"), async () => {
+    await locate(terminal, "Disabled review-shortcuts").unique().expect({ timeout: 30_000 });
+    const updated = fs.readFileSync(userConfigPath, "utf8");
+    assert.doesNotMatch(updated, /herdr-app\.shortcuts\/review-shortcuts/,
+      "user config must drop the exact review-shortcuts request");
+    assert.match(updated, /^ {6}- herdr-app\.mod\/review-reload$/m,
+      "the sibling review-reload include must stay configured");
+    assert.deepEqual(fs.readFileSync(userLockPath), userLock);
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
+  });
   await step("clear aggregate package search", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
     await locate(terminal, "/ review-shortcuts").expect({ not: true });

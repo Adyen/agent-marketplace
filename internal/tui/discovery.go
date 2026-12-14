@@ -674,7 +674,7 @@ func (m *Model) suppressSelectedAdapterDiscovery(rows []row) []row {
 	if len(selected) == 0 {
 		return rows
 	}
-	kept := rows[:0]
+	kept := make([]row, 0, len(rows))
 	for _, r := range rows {
 		if d := r.MarketplaceDiscovery; d != nil {
 			key := d.Endpoint.InstanceID + "\x00" + d.Item.RegistryID + "\x00" + d.Item.Kind + "\x00" + d.Item.Name
