@@ -49,8 +49,17 @@ func renderHelp(m Model) string {
 		b.WriteString("\n\n")
 	}
 
-	b.WriteString(styleDim.Render("Adapters: Marketplace browse and search show adapters and adapter-scoped resources; space toggles an adapter resource into user configuration. Adapter profiles and status rows are managed with `agent-marketplace adapter`."))
-	b.WriteString("\n\n")
+	b.WriteString(styleHelpSection.Render("Adapters:"))
+	b.WriteString("\n")
+	for _, line := range []string{
+		"Browse and search Marketplace adapter resources.",
+		"Space toggles a resource in user configuration.",
+		"Use the CLI to trust or retire an adapter.",
+	} {
+		b.WriteString(styleDim.Render(line))
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 	b.WriteString(styleDim.Render("Press esc or ? to close"))
 
 	return b.String()

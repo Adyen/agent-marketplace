@@ -294,10 +294,6 @@ func (m Model) rowByKey(key string) (row, bool) {
 	return row{}, false
 }
 
-// rowSelectionIdentity names a resource independently of the catalog that
-// loaded it. A reload can switch a Git row from the mutable cache to a locked
-// snapshot, or to a newer locked commit, which changes its catalog key and
-// cache path but not the resource the user selected.
 // adapterResourceSourceKey names the stable registry association of an
 // adapter resource listing: its configured Git/directory source or its
 // Marketplace endpoint plus registry binding.
@@ -315,6 +311,10 @@ func adapterResourceSourceKey(a pipeline.AdapterResourceListing) string {
 	return a.Source
 }
 
+// rowSelectionIdentity names a resource independently of the catalog that
+// loaded it. A reload can switch a Git row from the mutable cache to a locked
+// snapshot, or to a newer locked commit, which changes its catalog key and
+// cache path but not the resource the user selected.
 func rowSelectionIdentity(r row) string {
 	if r.PlaceTarget != nil || r.PlacePackage != nil {
 		return rowKey(r)

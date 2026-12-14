@@ -28,10 +28,9 @@ type MarketplaceLayerMutation struct {
 	strip       []config.MarketplaceResourcePin
 	removesPins bool
 	place       *preparedGuidedPlaceInstall
-	// placeEndpoint and placeRecords carry a selection-only verified Place
-	// input: exact lock records merged via MergePlaceRecordsToV4 without the
-	// guided enable toggle or approval binding that m.place triggers.
-	placeEndpoint   config.MarketplaceEntry
+	// placeRecords carries a selection-only verified Place input: exact lock
+	// records merged via MergePlaceRecordsToV4 without the guided enable
+	// toggle or approval binding that m.place triggers.
 	placeRecords    []lockfile.MarketplaceResourceLock
 	placeRecordsSet bool
 }
@@ -174,7 +173,6 @@ func (m *MarketplaceLayerMutation) IncludeVerifiedPlaceRecords(entry config.Mark
 	}
 	m.endpoint = entry
 	m.endpointS = true
-	m.placeEndpoint = entry
 	m.placeRecords = append(m.placeRecords, records...)
 	m.placeRecordsSet = true
 	return nil
