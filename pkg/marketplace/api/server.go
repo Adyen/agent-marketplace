@@ -1225,7 +1225,7 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 		}
 		matched := false
 		if row.Requires != "" {
-			if errors.Is(rootsErr, store.ErrAmbiguousOccurrence) {
+			if rootsErr != nil {
 				continue
 			}
 			var entries []store.ResourceRequirement

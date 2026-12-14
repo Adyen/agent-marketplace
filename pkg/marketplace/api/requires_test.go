@@ -11,6 +11,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -402,9 +403,47 @@ func TestRevisionDetailRequiredBy(t *testing.T) {
 		}
 		got := relations(list)
 		want := []string{"source-a/skill/parent", "source-b/skill/other-parent"}
-		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		if !slices.Equal(got, want) {
 			t.Fatalf("revision %s required_by = %v, want %v", rev.ContentDigest, got, want)
 		}
+	}
+
+	// A revision whose resource has no current-head occurrence must not list dependents,
+	// because prerequisites only resolve to targets with a current-head occurrence.
+	removed := store.ResourceRevision{
+		Coordinate:    store.ResourceCoordinate{Marketplace: f.mpID, Registry: regA.ID, Kind: "skill", Name: "removed"},
+		ContentDigest: requiresDigest("sremoved-v1"),
+		License:       "MIT",
+		Requires:      "[]",
+	}
+	if err := f.meta.PutResourceRevision(ctx, removed); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.PutResourceOccurrence(ctx, store.ResourceOccurrence{
+		Coordinate: removed.Coordinate, ContentDigest: removed.ContentDigest, Commit: priorCommit,
+		ManifestDigest: priorManifest, SourcePath: ".agents/skills/removed/SKILL.md",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	removedAssessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{
+		Coordinate: removed.Coordinate, ContentDigest: removed.ContentDigest, AnalyzerVersion: "1.0.0",
+		PolicyDigest:             store.PolicyDigest(requiresDigest("premoved-v1")),
+		Decision:                 store.AssessmentDecisionAllow,
+		InspectionManifestDigest: requiresDigest("iremoved-v1"), AssessedAt: time.Now().UTC().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.PutResourceAssessment(ctx, removedAssessment); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.SetCurrentResourceAssessment(ctx, removedAssessment); err != nil {
+		t.Fatal(err)
+	}
+	f.seed(t, regA, "skill", "dangling-parent", `[{"kind":"skill","name":"removed"}]`, ".agents/skills/dangling/SKILL.md", true)
+	removedBody := f.revisionDetail(t, "source-a", "skill", "removed", removed.ContentDigest)
+	if list, present := detailRelation(t, removedBody, "required_by"); !present || len(list) != 0 {
+		t.Fatalf("removed resource revision required_by = %v present %v, want empty array", removedBody["required_by"], present)
 	}
 
 	// A visible unindexed in-scope revision makes dependents unknown on revision-by-digest responses too.
