@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { gunzipSync, gzipSync } from "node:zlib";
 
@@ -161,6 +163,10 @@ export interface MarketplaceStubOptions {
   // Assess the installable skill with one warning finding, so installing it
   // requires consent.
   installFindings?: boolean;
+  // Directory written by place_fixture.go whose index.json maps place package
+  // revision request paths and archive digests to verified payload files, so
+  // refresh-mode place sync reaches the planner without a real Marketplace.
+  placeDataDir?: string;
 }
 
 // servedArchive serves a canonical artifact the way a current Marketplace
@@ -380,6 +386,15 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
   let adapterArchiveCorrupt = false;
   let latestMissing = false;
   let exactMissing = false;
+  let placeIndex: { revisions: Record<string, string>; archives: Record<string, string> } | null | undefined;
+  const placeFile = (name: string | undefined): Buffer | undefined => {
+    if (!name || !options.placeDataDir) return undefined;
+    try {
+      return fs.readFileSync(path.join(options.placeDataDir, path.basename(name)));
+    } catch {
+      return undefined;
+    }
+  };
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (/^\/api\/v1\/(?:registries|resources|archives|artifacts|manifests)\//.test(url.pathname)) {
@@ -573,12 +588,34 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
         return;
       }
     }
+
+    if (request.method === "GET" && options.placeDataDir) {
+      if (placeIndex === undefined) {
+        try {
+          placeIndex = JSON.parse(fs.readFileSync(path.join(options.placeDataDir, "index.json"), "utf8"));
+        } catch {
+          placeIndex = null;
+        }
+      }
+      const placeRevision = placeIndex ? placeFile(placeIndex.revisions[decodeURIComponent(url.pathname)]) : undefined;
+      if (placeRevision) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(placeRevision);
+        return;
+      }
+    }
     const archiveRoute = /^\/api\/v1\/(archives|artifacts)\/sha256\/([0-9a-f]{64})$/.exec(url.pathname);
     const archive = request.method === "GET" && archiveRoute ? servedArchives.get(`sha256:${archiveRoute[2]}`) : undefined;
     if (archiveRoute && archive) {
       response.writeHead(200, { "content-type": artifactMediaType });
       const placeholder = options.mismatchedPlaceholderArchive ? archive.mismatched : archive.placeholder;
       response.end(archiveRoute[1] === "archives" ? placeholder : archive.final);
+      return;
+    }
+    const placeArchive = archiveRoute && placeIndex ? placeFile(placeIndex.archives[archiveRoute[2]]) : undefined;
+    if (placeArchive) {
+      response.writeHead(200, { "content-type": artifactMediaType });
+      response.end(placeArchive);
       return;
     }
     response.writeHead(404, { "content-type": "application/json" });

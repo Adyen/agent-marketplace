@@ -71,6 +71,7 @@ func RuntimeDependencyLifecycle(ctx context.Context, workspace pipeline.Workspac
 	options := pipeline.ResolveOptions{
 		Workspace: ws, ReadOnlyExactLocks: true, ExactLockLease: exactLease,
 		MarketplaceReportArchiveEvidenceDrift: true, KeepRemovedMarketplacePinsFromCache: upgrade,
+		EnablePlaceSync: true,
 	}
 	result = RunTUIExactSync(ctx, options)
 	errs := result.Errors
