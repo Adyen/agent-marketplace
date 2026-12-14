@@ -347,6 +347,70 @@ func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 	}
 }
 
+// spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
+func TestPlaceAdaptersPinnedUnderGrouping(t *testing.T) {
+	for _, combo := range []viewSettings{
+		{GroupBy: axisKind, ThenBy: axisNone},
+		{GroupBy: axisSource, ThenBy: axisNone},
+		{GroupBy: axisKind, ThenBy: axisSource},
+		{GroupBy: axisSource, ThenBy: axisKind},
+	} {
+		t.Run(string(combo.GroupBy)+"/"+string(combo.ThenBy), func(t *testing.T) {
+			m := newViewModel(t, groupingTestRows())
+			m.adapterResources = []pipeline.AdapterResourceListing{
+				{Kind: "herdr-app/mod", Name: "pane-switcher", Source: "ops (git)", Selected: false, Registry: &config.RegistryEntry{URL: "git.example.com/ops.git", V4Kind: config.V4SourceGit}},
+			}
+			m.viewSettings = combo
+			m.recomputeView()
+
+			adapters := -1
+			ordinaryBefore := 0
+			for i, item := range m.flatItems {
+				if item.Kind == flatSection && item.SectionPath == "place:targets" {
+					if item.SectionDepth != 0 {
+						t.Fatalf("Adapters section depth = %d, want 0", item.SectionDepth)
+					}
+					if adapters >= 0 {
+						t.Fatalf("duplicate Adapters sections at %d and %d", adapters, i)
+					}
+					adapters = i
+					continue
+				}
+				ordinary := item.Kind == flatArtifact && item.Row.PlaceTarget == nil &&
+					item.Row.PlacePackage == nil && item.Row.AdapterResource == nil
+				switch {
+				case adapters < 0 && ordinary:
+					ordinaryBefore++
+				case adapters >= 0 && item.Kind == flatSection && item.SectionDepth == 0:
+					t.Fatalf("top-level section %q after Adapters: %+v", item.SectionPath, item)
+				case adapters >= 0 && ordinary:
+					t.Fatalf("ordinary artifact row after Adapters: %+v", item)
+				}
+			}
+			if adapters < 0 {
+				t.Fatalf("no Adapters section under %v: %+v", combo, m.flatItems)
+			}
+			if ordinaryBefore == 0 {
+				t.Fatalf("no ordinary artifact rows before Adapters under %v", combo)
+			}
+			if len(m.flatItems) != adapters+3 {
+				t.Fatalf("flatItems after Adapters = %d, want subgroup + 1 row: %+v",
+					len(m.flatItems)-adapters-1, m.flatItems[adapters+1:])
+			}
+			sub := m.flatItems[adapters+1]
+			if sub.Kind != flatSection || sub.SectionPath != "place:target:herdr-app" ||
+				sub.SectionTitle != "herdr-app" || sub.SectionDepth != 1 || sub.SectionCount != 1 {
+				t.Fatalf("herdr-app subgroup = %+v", sub)
+			}
+			listing := m.flatItems[adapters+2]
+			if listing.Kind != flatArtifact || listing.Depth != 2 || listing.Row.AdapterResource == nil ||
+				listing.Row.AdapterResource.Kind != "herdr-app/mod" || listing.Row.AdapterResource.Name != "pane-switcher" {
+				t.Fatalf("adapter resource row = %+v, want herdr-app/mod pane-switcher at Depth 2", listing)
+			}
+		})
+	}
+}
+
 func selectPlaceRow(t *testing.T, m *Model, name string, target bool) {
 	t.Helper()
 	for i, item := range m.flatItems {
