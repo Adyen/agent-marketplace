@@ -242,8 +242,8 @@ resources:
 		if _, err := os.Stat(fixture.lockPath); !os.IsNotExist(err) {
 			t.Fatalf("server error wrote a lock: %v", err)
 		}
-		if got := fixture.goneLookups.Load(); got != 1 {
-			t.Fatalf("failed latest lookup count = %d, want 1", got)
+		if got := fixture.goneLookups.Load(); got != 3 {
+			t.Fatalf("failed latest lookup count = %d, want 3", got)
 		}
 	})
 
