@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -13,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/cache"
@@ -30,9 +35,12 @@ const maxArtifactBytes = 64 * 1024 * 1024
 const (
 	maxAPIErrorBytes       = 4 * 1024
 	maxAPIErrorOutputBytes = 4 * 1024
+	defaultTimeout         = 10 * time.Second
+	connectTimeout         = 5 * time.Second
+	maxGETAttempts         = 3
+	retryBaseDelay         = 250 * time.Millisecond
+	retryMaxDelay          = 2 * time.Second
 )
-
-const defaultTimeout = 30 * time.Second
 
 type APIError struct {
 	StatusCode       int
@@ -51,6 +59,7 @@ func (e *APIError) Error() string {
 type Client struct {
 	baseURL    *url.URL
 	httpClient *http.Client
+	timeout    time.Duration
 	userAgent  string
 
 	identityMu  sync.RWMutex
@@ -73,15 +82,9 @@ func WithUserAgent(ua string) Option {
 	return func(c *Client) { c.userAgent = ua }
 }
 
-// WithTimeout sets the timeout on the default HTTP client. Ignored if WithHTTPClient is used.
+// WithTimeout sets the per-attempt timeout on the default HTTP client. Ignored if WithHTTPClient is used.
 func WithTimeout(d time.Duration) Option {
-	return func(c *Client) {
-		if c.httpClient == nil {
-			c.httpClient = &http.Client{Timeout: d}
-		} else {
-			c.httpClient.Timeout = d
-		}
-	}
+	return func(c *Client) { c.timeout = d }
 }
 
 // NewClient creates a Marketplace API client for the given base URL. The base
@@ -104,7 +107,7 @@ func NewClient(baseURL string, opts ...Option) (*Client, error) {
 
 	c := &Client{
 		baseURL:     u,
-		httpClient:  &http.Client{Timeout: defaultTimeout},
+		timeout:     defaultTimeout,
 		userAgent:   "agent-marketplace",
 		registryIDs: make(map[string]store.RegistryID),
 		registries:  make(map[string]mpapi.PublicRegistry),
@@ -113,7 +116,14 @@ func NewClient(baseURL string, opts ...Option) (*Client, error) {
 		opt(c)
 	}
 	if c.httpClient == nil {
-		c.httpClient = &http.Client{Timeout: defaultTimeout}
+		transport := http.DefaultTransport
+		if tr, ok := transport.(*http.Transport); ok {
+			clone := tr.Clone()
+			clone.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+			clone.TLSHandshakeTimeout = connectTimeout
+			transport = clone
+		}
+		c.httpClient = &http.Client{Timeout: c.timeout, Transport: transport}
 	}
 	return c, nil
 }
@@ -218,30 +228,13 @@ func (c *Client) getJSONStrict(ctx context.Context, requestURL string, dst any) 
 }
 
 func (c *Client) getJSONMode(ctx context.Context, requestURL string, dst any, strict bool) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	req, err := c.newGETRequest(ctx, requestURL)
 	if err != nil {
-		return fmt.Errorf("marketplace request %s: %w", requestURL, err)
+		return err
 	}
-	if c.userAgent != "" {
-		req.Header.Set("User-Agent", c.userAgent)
-	}
-
-	resp, err := c.do(req)
+	body, _, err := c.getResponse(req, maxArtifactBytes)
 	if err != nil {
-		return fmt.Errorf("marketplace request %s: %w", req.URL.Redacted(), err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	limit := int64(maxArtifactBytes)
-	if resp.StatusCode != http.StatusOK {
-		limit = maxAPIErrorBytes
-	}
-	body, err := readResponseBody(resp, limit)
-	if err != nil {
-		return fmt.Errorf("marketplace read %s: %w", req.URL.Redacted(), err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return apiError(resp.StatusCode, body)
+		return err
 	}
 
 	if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
@@ -621,32 +614,128 @@ func (c *Client) getRawLimited(ctx context.Context, requestURL string, limit int
 }
 
 func (c *Client) getRawResponseLimit(ctx context.Context, requestURL string, limit int64) ([]byte, http.Header, error) {
+	req, err := c.newGETRequest(ctx, requestURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, headers, err := c.getResponse(req, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	return body, headers.Clone(), nil
+}
+
+func (c *Client) newGETRequest(ctx context.Context, requestURL string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("marketplace request %s: %w", requestURL, err)
+		return nil, fmt.Errorf("marketplace request %s: %w", requestURL, err)
 	}
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
+	return req, nil
+}
 
+func (c *Client) getResponse(req *http.Request, limit int64) ([]byte, http.Header, error) {
+	ctx := req.Context()
+	for attempt := 1; ctx.Err() == nil; attempt++ {
+		body, headers, retryReason, err := c.getAttempt(req.Clone(ctx), limit)
+		if err == nil {
+			return body, headers, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if attempt == maxGETAttempts || retryReason == "" {
+			return nil, nil, err
+		}
+
+		delay := retryDelay(headers.Get("Retry-After"), attempt)
+		logURL := *req.URL
+		logURL.User, logURL.RawQuery, logURL.Fragment, logURL.ForceQuery = nil, "", "", false
+		slog.Debug("Retrying Marketplace GET", "url", logURL.Redacted(),
+			"attempt", attempt+1, "delay", delay, "reason", retryReason)
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+	return nil, nil, fmt.Errorf("marketplace request %s: %w", req.URL.Redacted(), ctx.Err())
+}
+
+func (c *Client) getAttempt(req *http.Request, limit int64) ([]byte, http.Header, string, error) {
 	resp, err := c.do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("marketplace request %s: %w", req.URL.Redacted(), err)
+		reason := ""
+		if resp == nil {
+			reason = transientTransportError(err)
+		}
+		return nil, nil, reason, fmt.Errorf("marketplace request %s: %w", req.URL.Redacted(), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	responseLimit := limit
 	if resp.StatusCode != http.StatusOK {
-		responseLimit = maxAPIErrorBytes
+		limit = maxAPIErrorBytes
 	}
-	body, err := readResponseBody(resp, responseLimit)
+	reason := ""
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		reason = strconv.Itoa(resp.StatusCode)
+	}
+	body, err := readResponseBody(resp, limit)
 	if err != nil {
-		return nil, nil, fmt.Errorf("marketplace read %s: %w", req.URL.Redacted(), err)
+		var headers http.Header
+		if reason != "" {
+			headers = resp.Header
+		}
+		if resp.StatusCode == http.StatusOK || reason != "" {
+			reason = transientTransportError(err)
+		}
+		return nil, headers, reason, fmt.Errorf("marketplace read %s: %w", req.URL.Redacted(), err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, apiError(resp.StatusCode, body)
+		return nil, resp.Header, reason, apiError(resp.StatusCode, body)
 	}
-	return body, resp.Header.Clone(), nil
+	return body, resp.Header, "", nil
+}
+
+func transientTransportError(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "incomplete response"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return "connection dropped"
+	case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.ENETDOWN),
+		errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
+		return "temporary network error"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "timeout"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsTemporary {
+		return "temporary DNS error"
+	}
+	return ""
+}
+
+func retryDelay(retryAfter string, attempt int) time.Duration {
+	retryAfter = strings.TrimSpace(retryAfter)
+	if retryAfter != "" && strings.Trim(retryAfter, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(retryAfter, 10, 64)
+		if err != nil || seconds >= uint64(retryMaxDelay/time.Second) {
+			return retryMaxDelay
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if date, err := http.ParseTime(retryAfter); err == nil {
+		return min(retryMaxDelay, max(0, time.Until(date)))
+	}
+	base := retryBaseDelay << (attempt - 1)
+	return min(retryMaxDelay, time.Duration(float64(base)*(0.75+rand.Float64()*0.5)))
 }
 
 func (c *Client) requestURL(segments []string, query url.Values) string {
