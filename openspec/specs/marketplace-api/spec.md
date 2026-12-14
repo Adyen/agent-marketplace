@@ -816,7 +816,7 @@ Public advisory reports MUST NOT expose raw scanner output, snippets, credential
 
 ### Requirement: Resource detail exposes prerequisites
 
-The latest resource detail response and the revision-by-digest response SHALL include `requires` exactly when the requested revision is indexed: an empty array when it declares none, and omitted when it is unindexed. Each entry SHALL carry the declared kind and name and the stored, credential-redacted `registry` and `path` hints. An entry SHALL include `resolved` with the target's registry slug, kind, and name only when all of the following hold. The target registry is the requiring registry when there is no registry hint, or otherwise the registry of the same Marketplace whose slug, or failing that whose ID, equals the hint. The target has a current-head occurrence. When a `path` hint is present, the target's source root equals the normalized hint. The target's own resource detail request would succeed for the same caller. The source root is the single root of the target's registry occurrence that contains the target's source path. When no single root qualifies, the source path is unknown, or the hint is absolute, escaping, or otherwise unsafe, the path hint is unmatched. A hidden target MUST be indistinguishable from a missing one. Revision-by-digest responses MUST NOT include `required_by`, and search and revision-list responses MUST NOT include `requires` or `required_by`.
+The latest resource detail response and the revision-by-digest response SHALL include `requires` exactly when the requested revision is indexed: an empty array when it declares none, and omitted when it is unindexed. Each entry SHALL carry the declared kind and name and the stored, credential-redacted `registry` and `path` hints. An entry SHALL include `resolved` with the target's registry slug, kind, and name only when all of the following hold. The target registry is the requiring registry when there is no registry hint, or otherwise the registry of the same Marketplace whose slug, or failing that whose ID, equals the hint. The target has a current-head occurrence. When a `path` hint is present, the target's source root equals the normalized hint. The target's own resource detail request would succeed for the same caller. The source root is the single root of the target's registry occurrence that contains the target's source path. When no single root qualifies, the source path is unknown, or the hint is absolute, escaping, or otherwise unsafe, the path hint is unmatched. A hidden target MUST be indistinguishable from a missing one. Search and revision-list responses MUST NOT include `requires` or `required_by`.
 
 #### Scenario: Indexed revision lists its prerequisites
 
@@ -862,18 +862,16 @@ The latest resource detail response and the revision-by-digest response SHALL in
 
 - **WHEN** a caller requests a revision by digest whose revision is indexed, including a non-latest revision
 - **THEN** the response MUST include `requires` for that revision in declaration order resolved under the resource-detail resolution rules
-- **AND** MUST omit `required_by`
 - **AND** MUST omit `requires` when the requested revision is unindexed
 
 #### Scenario: Search and revision responses are unchanged
 
 - **WHEN** a caller searches resources or lists revisions
 - **THEN** those responses MUST NOT include `requires` or `required_by`
-- **AND** a revision-by-digest response MUST NOT include `required_by`
 
 ### Requirement: Resource detail exposes dependents within the same Marketplace
 
-The latest resource detail response SHALL include `required_by`: the current-head skills, commands, and subagents of the same Marketplace whose indexed prerequisites include an entry that resolves to this resource under the resource-detail resolution rules, excluding the requested resource itself. Each element SHALL carry the dependent's registry slug, kind, and name, sorted by registry slug, kind, and name, without duplicates. A dependent from another registry SHALL count only when its registry is listed. A dependent SHALL count only when its own resource detail request would succeed for the same caller. The response SHALL omit `required_by` only when an unindexed revision that is visible, in scope, and could match leaves the visible dependent set unknown. Hidden revisions, unlisted revisions from other registries, and revisions of other Marketplaces MUST NOT affect whether `required_by` is present, its contents, or its completeness.
+The latest resource detail response and the revision-by-digest response SHALL include `required_by`: the current-head skills, commands, and subagents of the same Marketplace whose indexed prerequisites include an entry that resolves to this resource under the resource-detail resolution rules, excluding the requested resource itself. Each element SHALL carry the dependent's registry slug, kind, and name, sorted by registry slug, kind, and name, without duplicates. A dependent from another registry SHALL count only when its registry is listed. A dependent SHALL count only when its own resource detail request would succeed for the same caller. The response SHALL omit `required_by` only when an unindexed revision that is visible, in scope, and could match leaves the visible dependent set unknown. Hidden revisions, unlisted revisions from other registries, and revisions of other Marketplaces MUST NOT affect whether `required_by` is present, its contents, or its completeness.
 
 #### Scenario: Same-registry dependent is listed
 
@@ -904,3 +902,9 @@ The latest resource detail response SHALL include `required_by`: the current-hea
 
 - **WHEN** every in-scope visible revision is indexed and none requires the requested resource
 - **THEN** `required_by` MUST be an empty array
+
+#### Scenario: Revision detail lists its current-head dependents
+
+- **WHEN** a caller requests a revision by digest, including a non-latest revision, of a resource with visible in-scope current-head dependents
+- **THEN** the response MUST include `required_by` computed under the resource-detail dependent rules
+- **AND** MUST omit `required_by` when a visible in-scope unindexed revision leaves dependents unknown
