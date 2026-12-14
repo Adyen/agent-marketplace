@@ -700,7 +700,7 @@ func (c *Client) getAttempt(req *http.Request, limit int64) ([]byte, http.Header
 			if resp.ContentLength > limit {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, limit))
 			}
-			return nil, resp.Header, reason, apiError(resp.StatusCode, nil)
+			return nil, resp.Header, reason, fmt.Errorf("%w: read response body: %w", apiError(resp.StatusCode, nil), err)
 		}
 		if resp.StatusCode == http.StatusOK {
 			reason = transientTransportError(err)

@@ -247,6 +247,24 @@ func TestMarketplaceGETRetryStatus(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unreadable final response", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			attempts := 0
+			c := retryTestClient(t, func(_ *http.Request) (*http.Response, error) {
+				attempts++
+				resp := retryTestResponse(http.StatusServiceUnavailable, "unavailable")
+				if attempts == 3 {
+					resp.Body = io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+				}
+				return resp, nil
+			})
+			_, err := c.GetArtifact(t.Context(), "sha256:"+strings.Repeat("a", 64))
+			var apiErr *APIError
+			if attempts != 3 || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusServiceUnavailable || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("attempts = %d, error = %v; want 3 attempts, HTTP 503 and unexpected EOF", attempts, err)
+			}
+		})
+	})
 	t.Run("oversized gateway error body", func(t *testing.T) {
 		text := strings.Repeat("x", 8<<10)
 		synctest.Test(t, func(t *testing.T) {
