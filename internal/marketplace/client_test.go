@@ -249,11 +249,18 @@ func TestMarketplaceGETRetryStatus(t *testing.T) {
 	}
 	t.Run("oversized gateway error body", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
+			text := strings.Repeat("x", 8<<10)
+			body := &retryTestBodyCloser{Reader: strings.NewReader(text)}
 			attempts := 0
 			c := retryTestClient(t, func(_ *http.Request) (*http.Response, error) {
 				attempts++
 				if attempts == 1 {
-					return retryTestResponse(http.StatusBadGateway, strings.Repeat("x", 8<<10)), nil
+					resp := retryTestResponse(http.StatusBadGateway, text)
+					resp.Body = body
+					return resp, nil
+				}
+				if !body.closed || body.Len() != 4<<10 {
+					t.Errorf("before retry: body has %d bytes remaining, closed = %t; want 4096 bytes remaining and closed", body.Len(), body.closed)
 				}
 				return retryTestResponse(http.StatusOK, retryTestBody), nil
 			})

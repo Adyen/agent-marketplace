@@ -698,6 +698,9 @@ func (c *Client) getAttempt(req *http.Request, limit int64) ([]byte, http.Header
 	if err != nil {
 		var headers http.Header
 		if reason != "" {
+			if resp.ContentLength > limit {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, limit))
+			}
 			headers = resp.Header
 		}
 		if resp.StatusCode == http.StatusOK {
