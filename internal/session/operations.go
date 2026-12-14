@@ -12,7 +12,9 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/skill"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // DependencyLifecycleFunc runs a dependency lifecycle step against a
@@ -188,18 +190,34 @@ func DiscoveryInstallOptions(repoRoot string, r Row, s pipeline.Scope) (pipeline
 	if registry == "" {
 		registry = d.Item.RegistrySlug
 	}
+	_, _, scoped := nameutil.SplitPlaceKind(d.Item.Kind)
+	if scoped && d.Item.RegistrySlug != "" {
+		// Scoped resources resolve their registry by slug; the immutable ID is
+		// validated against the lookup result before revision metadata.
+		registry = d.Item.RegistrySlug
+	}
 	locator := d.Endpoint.Alias + ":" + registry + "/" + d.Item.Kind + "/" + d.Item.Name + "@" + d.Item.ContentDigest
 	selector := d.Endpoint.Alias
 	if d.Endpoint.Alias == "" {
 		locator = strings.TrimSuffix(d.Endpoint.URL, "/") + "/r/" + registry + "/" + d.Item.Kind + "/" + d.Item.Name + "/revisions/" + d.Item.ContentDigest
 		selector = d.Endpoint.URL
 	}
-	kind, ok := skill.ParseKind(d.Item.Kind)
-	if !ok {
+	var kind ir.ResourceKind
+	hasKind := true
+	if parsed, ok := skill.ParseKind(d.Item.Kind); ok {
+		kind = parsed
+	} else if scoped {
+		// Scoped adapter resources resolve through the guided place locator;
+		// an ir kind flag would be rejected downstream.
+		hasKind = false
+	} else {
 		return pipeline.InstallOptions{}, fmt.Errorf("unsupported Marketplace resource kind %q", d.Item.Kind)
 	}
 	exact := &marketplace.MarketplaceLocator{Marketplace: selector, Alias: d.Endpoint.Alias, URL: d.Endpoint.URL, Registry: registry, Kind: d.Item.Kind, Name: d.Item.Name, Revision: d.Item.Revision, Digest: d.Item.ContentDigest}
-	return pipeline.InstallOptions{RepoRoot: repoRoot, Args: []string{locator}, Kind: kind, HasKind: true, Scope: s, ScopeSpecified: true, Marketplace: selector, ExactMarketplaceLocator: exact}, nil
+	if scoped {
+		exact.RegistryID = d.Item.RegistryID
+	}
+	return pipeline.InstallOptions{RepoRoot: repoRoot, Args: []string{locator}, Kind: kind, HasKind: hasKind, Scope: s, ScopeSpecified: true, Marketplace: selector, ExactMarketplaceLocator: exact}, nil
 }
 
 var (
@@ -210,16 +228,27 @@ var (
 // DiscoveryInstallResult is the outcome of preparing or committing a
 // Marketplace discovery install.
 type DiscoveryInstallResult struct {
-	Options  pipeline.InstallOptions
-	Prepared *pipeline.PreparedMarketplaceInstall
-	Preview  string
-	Result   *pipeline.InstallResult
-	Err      error
+	Options       pipeline.InstallOptions
+	Prepared      *pipeline.PreparedMarketplaceInstall
+	PlacePrepared *pipeline.PreparedMarketplacePlaceSelection
+	Preview       string
+	Result        *pipeline.InstallResult
+	Err           error
 }
 
 // PrepareDiscoveryInstall verifies and prepares an exact Marketplace
 // install without writing configuration.
 func PrepareDiscoveryInstall(ctx context.Context, options pipeline.InstallOptions) DiscoveryInstallResult {
+	if options.ExactMarketplaceLocator != nil {
+		if _, _, scoped := nameutil.SplitPlaceKind(options.ExactMarketplaceLocator.Kind); scoped {
+			prepared, err := pipeline.PrepareMarketplacePlaceSelection(ctx, options)
+			preview := ""
+			if prepared != nil {
+				preview = prepared.Preview()
+			}
+			return DiscoveryInstallResult{Options: options, PlacePrepared: prepared, Preview: preview, Err: err}
+		}
+	}
 	prepared, err := PrepareDiscoveryMarketplaceInstall(ctx, options)
 	preview := ""
 	if prepared != nil {
@@ -231,5 +260,12 @@ func PrepareDiscoveryInstall(ctx context.Context, options pipeline.InstallOption
 // CommitDiscoveryInstall commits a prepared Marketplace install.
 func CommitDiscoveryInstall(ctx context.Context, options pipeline.InstallOptions, prepared *pipeline.PreparedMarketplaceInstall) DiscoveryInstallResult {
 	result, err := CommitPreparedMarketplaceInstall(ctx, prepared)
+	return DiscoveryInstallResult{Options: options, Result: result, Err: err}
+}
+
+// CommitDiscoveryPlaceInstall commits a prepared scoped adapter resource
+// selection: user config and lock only, never trust, enable, or sync.
+func CommitDiscoveryPlaceInstall(ctx context.Context, options pipeline.InstallOptions, prepared *pipeline.PreparedMarketplacePlaceSelection) DiscoveryInstallResult {
+	result, err := pipeline.CommitPreparedMarketplacePlaceSelection(ctx, prepared)
 	return DiscoveryInstallResult{Options: options, Result: result, Err: err}
 }

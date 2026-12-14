@@ -277,6 +277,11 @@ type AdapterResourceListing struct {
 	Name     string
 	Source   string
 	Selected bool
+	// Registry is the configured direct source that owns the resource; nil for
+	// Marketplace pins, which carry Marketplace and Pin instead.
+	Registry    *config.RegistryEntry
+	Marketplace *config.MarketplaceEntry
+	Pin         *config.MarketplaceResourcePin
 }
 
 // ListAdapterResources lists configured scoped Marketplace pins and direct-source
@@ -291,14 +296,24 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 	}
 	type key struct{ kind, name, source string }
 	listings := make(map[key]AdapterResourceListing)
-	add := func(kind, name, source string, selected bool) {
+	registries := make(map[string]*config.RegistryEntry)
+	add := func(entry *config.RegistryEntry, kind, name, source string, selected bool) {
 		k := key{kind, name, source}
 		if existing, ok := listings[k]; ok {
 			existing.Selected = existing.Selected || selected
 			listings[k] = existing
 			return
 		}
-		listings[k] = AdapterResourceListing{Kind: kind, Name: name, Source: source, Selected: selected}
+		var registry *config.RegistryEntry
+		if entry != nil {
+			key := entry.URL + "\x00" + entry.Ref + "\x00" + entry.Path + "\x00" + string(entry.V4Kind)
+			if registries[key] == nil {
+				copy := *entry
+				registries[key] = &copy
+			}
+			registry = registries[key]
+		}
+		listings[k] = AdapterResourceListing{Kind: kind, Name: name, Source: source, Selected: selected, Registry: registry}
 	}
 	for _, entry := range cfg.Registries {
 		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
@@ -356,7 +371,7 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 						}
 						for _, resourceDir := range resourceDirs {
 							if resourceDir.IsDir() && nameutil.IsPlacePackageName(resourceDir.Name()) {
-								add(kind, resourceDir.Name(), sourceLabel, false)
+								add(&entry, kind, resourceDir.Name(), sourceLabel, false)
 							}
 						}
 					}
@@ -370,7 +385,7 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 			}
 		}
 		for _, request := range configured {
-			add(request.Kind, request.Name, sourceLabel,
+			add(&entry, request.Kind, request.Name, sourceLabel,
 				!resolver.DirectPlaceRequestExcluded(entry, request, cfg.Registries))
 		}
 	}
@@ -378,14 +393,27 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
 			continue
 		}
-		for _, pin := range entry.Resources {
+		for i := range entry.Resources {
+			pin := entry.Resources[i]
 			if _, _, scoped := nameutil.SplitPlaceKind(pin.Kind); !scoped {
 				continue
 			}
 			if cfg.MarketplacePinExcluded(entry, pin) {
 				continue
 			}
-			add(pin.Kind, marketplaceInstalledName(pin), entry.URL, true)
+			entryCopy := entry
+			pinCopy := pin
+			kind, name, source := pin.Kind, marketplaceInstalledName(pin), entry.URL
+			k := key{kind, name, source}
+			if existing, ok := listings[k]; ok {
+				existing.Selected = true
+				listings[k] = existing
+				continue
+			}
+			listings[k] = AdapterResourceListing{
+				Kind: kind, Name: name, Source: source, Selected: true,
+				Marketplace: &entryCopy, Pin: &pinCopy,
+			}
 		}
 	}
 	ordered := make([]AdapterResourceListing, 0, len(listings))

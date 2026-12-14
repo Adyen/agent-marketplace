@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	"gopkg.in/yaml.v3"
 )
 
@@ -181,8 +180,7 @@ func v4EditRemoveLocator(sequence *yaml.Node, locator string) bool {
 	return false
 }
 
-func v4EditSequenceHasWildcard(sequence *yaml.Node, kind ir.ResourceKind, name string) bool {
-	locator := v4ResourceKindName(kind) + "/" + name
+func v4EditSequenceHasWildcard(sequence *yaml.Node, locator string) bool {
 	for _, item := range sequence.Content {
 		if item.Kind == yaml.ScalarNode && item.Value != locator && v4ExclusionMatches(item.Value, locator) {
 			return true

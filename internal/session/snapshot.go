@@ -39,6 +39,7 @@ type Snapshot struct {
 	Stages               <-chan Snapshot
 	Rows                 []Row
 	PlaceView            pipeline.DeployedPlaceView
+	AdapterResources     []pipeline.AdapterResourceListing
 	DriftReport          materialize.DriftReport
 	DriftAssessment      DriftAssessment
 	Catalogs             map[string][]catalog.Entry
@@ -208,6 +209,11 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 		}
 		placeView, placeWarnings := pipeline.InspectDeployedPlaceView(ctx, resolvedResult)
 		base.PlaceView = placeView
+		if adapterResources, err := resolvedResult.ListAdapterResources(ctx); err == nil {
+			base.AdapterResources = adapterResources
+		} else {
+			placeWarnings = append(placeWarnings, err)
+		}
 		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placeWarnings...)
 		base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
 		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)

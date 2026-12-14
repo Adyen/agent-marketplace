@@ -155,3 +155,68 @@ func (t *placeCountingTransport) RoundTrip(*http.Request) (*http.Response, error
 	t.requests.Add(1)
 	return nil, errors.New("unexpected HTTP request")
 }
+
+func TestPrepareScopedInstallValidatesRegistryIdentity(t *testing.T) {
+	var revisionRequests atomic.Int32
+	serve := func(registryID string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch req.URL.Path {
+			case "/.well-known/agent-marketplace.json":
+				_ = json.NewEncoder(w).Encode(mpapi.DefaultWellKnown("mp", "https://market.example"))
+			case "/api/v1/registries/tools":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id": registryID, "slug": "tools", "ref": "main",
+					"origins": []string{"https://git.example/tools.git"},
+					"roots":   []map[string]string{{"path": ".", "source_harness": "factory"}}, "acquisition": "mirror", "listed": true,
+				})
+			default:
+				if strings.Contains(req.URL.Path, "/revisions/") {
+					revisionRequests.Add(1)
+				}
+				http.NotFound(w, req)
+			}
+		}))
+	}
+	ecFor := func(url string) config.EffectiveConfig {
+		return config.EffectiveConfig{Merged: &config.Config{Marketplaces: []config.MarketplaceEntry{{
+			URL: url, InstanceID: "mp", Source: config.UserPersonal,
+		}}}}
+	}
+	locatorFor := func(url string) MarketplaceLocator {
+		return MarketplaceLocator{
+			URL: url, Registry: "tools", RegistryID: "tools-id",
+			Kind: "invented-app/mod", Name: "sample",
+			Revision: "sha256:" + strings.Repeat("b", 64),
+		}
+	}
+	// A slug that resolves to a different immutable ID is refused before any
+	// revision metadata request.
+	mismatched := serve("other-id")
+	defer mismatched.Close()
+	if _, err := NewResolver().PrepareScopedInstall(context.Background(), ecFor(mismatched.URL), "", locatorFor(mismatched.URL), nil); err == nil ||
+		!strings.Contains(err.Error(), `resolved to`) {
+		t.Fatalf("mismatched registry identity result = %v", err)
+	}
+	// The matching ID proceeds past registry validation; this fixture has no
+	// revision endpoint, so failure must name the metadata fetch, not the
+	// registry identity.
+	matched := serve("tools-id")
+	defer matched.Close()
+	_, err := NewResolver().PrepareScopedInstall(context.Background(), ecFor(matched.URL), "", locatorFor(matched.URL), nil)
+	if err == nil || !strings.Contains(err.Error(), "acquire place package metadata") {
+		t.Fatalf("matching registry identity result = %v", err)
+	}
+	// A discovery result whose revision and content digest disagree is refused
+	// before any revision metadata request.
+	digestMismatch := locatorFor(matched.URL)
+	digestMismatch.Digest = "sha256:" + strings.Repeat("c", 64)
+	before := revisionRequests.Load()
+	if _, err := NewResolver().PrepareScopedInstall(context.Background(), ecFor(matched.URL), "", digestMismatch, nil); err == nil ||
+		!strings.Contains(err.Error(), "does not match its pinned revision") {
+		t.Fatalf("digest mismatch result = %v", err)
+	}
+	if got := revisionRequests.Load(); got != before {
+		t.Fatalf("digest mismatch issued %d revision requests, want none", got-before)
+	}
+}

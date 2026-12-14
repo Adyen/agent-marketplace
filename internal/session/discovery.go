@@ -10,6 +10,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/skill"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 const DiscoverySearchDebounce = 250 * time.Millisecond
@@ -27,8 +28,15 @@ func DiscoveryRows(outcomes []marketplace.DiscoveryOutcome) []Row {
 	for _, outcome := range outcomes {
 		for _, item := range outcome.Items {
 			kind, ok := skill.ParseKind(item.Kind)
+			adapterKind := ""
 			if !ok {
-				continue
+				if item.Kind == nameutil.TargetProfileKind {
+					adapterKind = item.Kind
+				} else if _, _, scoped := nameutil.SplitPlaceKind(item.Kind); scoped {
+					adapterKind = item.Kind
+				} else {
+					continue
+				}
 			}
 			tags := make([]string, 0)
 			if value := item.Metadata["tags"]; value != "" {
@@ -50,6 +58,7 @@ func DiscoveryRows(outcomes []marketplace.DiscoveryOutcome) []Row {
 				RegistryURL:          outcome.Endpoint.URL,
 				RegistryName:         MarketplaceRegistryLabel(outcome.Endpoint, item.RegistrySlug),
 				MarketplaceDiscovery: discovery,
+				AdapterKind:          adapterKind,
 			})
 		}
 	}

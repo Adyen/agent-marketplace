@@ -25,10 +25,14 @@ type MarketplaceLocator struct {
 	Alias       string
 	URL         string
 	Registry    string
-	Kind        string
-	Name        string
-	Revision    string
-	Digest      string
+	// RegistryID is the immutable registry identifier expected for Registry
+	// when the locator was resolved from discovery; a resolved registry whose
+	// ID differs is refused.
+	RegistryID string
+	Kind       string
+	Name       string
+	Revision   string
+	Digest     string
 }
 
 // ResourceLocator and Locator are compatibility-friendly names for the same

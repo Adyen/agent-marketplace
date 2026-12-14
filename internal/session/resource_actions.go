@@ -6,6 +6,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // toggleDenial identifies why the guarded row toggle cannot proceed, in the
@@ -43,7 +44,7 @@ func RowToggleEligibility(r Row, busy, configInvalid bool) RowToggleDenial {
 // hints can follow what the row supports regardless of transient states.
 func RowToggleDenialFor(r Row) RowToggleDenial {
 	switch {
-	case r.PlaceTarget != nil || r.PlacePackage != nil:
+	case r.PlaceTarget != nil || r.PlacePackage != nil || r.AdapterKind == nameutil.TargetProfileKind:
 		return RowTogglePlaceManaged
 	case r.IsMalformed:
 		return RowToggleMalformed

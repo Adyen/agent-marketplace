@@ -28,6 +28,12 @@ type MarketplaceLayerMutation struct {
 	strip       []config.MarketplaceResourcePin
 	removesPins bool
 	place       *preparedGuidedPlaceInstall
+	// placeEndpoint and placeRecords carry a selection-only verified Place
+	// input: exact lock records merged via MergePlaceRecordsToV4 without the
+	// guided enable toggle or approval binding that m.place triggers.
+	placeEndpoint   config.MarketplaceEntry
+	placeRecords    []lockfile.MarketplaceResourceLock
+	placeRecordsSet bool
 }
 
 func (m *MarketplaceLayerMutation) EnsureEndpoint(entry config.MarketplaceEntry) error {
@@ -142,6 +148,35 @@ func (m *MarketplaceLayerMutation) removeMarketplacePin(entry config.Marketplace
 	m.endpoint = entry
 	m.endpointS = true
 	m.removesPins = true
+	return nil
+}
+
+// IncludeVerifiedPlaceRecords stages a selection-only write of verified exact
+// Place lock records: the authored include requests go into the layer and the
+// records merge into the lock, without the guided adapter enable toggle or
+// approval binding that IncludeGuidedPlaceInstall applies.
+func (m *MarketplaceLayerMutation) IncludeVerifiedPlaceRecords(entry config.MarketplaceEntry, records []lockfile.MarketplaceResourceLock) error {
+	if m == nil {
+		return errors.New("marketplace layer mutation is nil")
+	}
+	if len(records) == 0 {
+		return errors.New("verified place records are required")
+	}
+	if m.editor == nil {
+		return errors.New("marketplace layer mutation has no open editor")
+	}
+	binding, err := m.editor.EnsureMarketplaceSource(entry.URL)
+	if err != nil {
+		return err
+	}
+	if err := m.editor.IncludeMarketplacePlaceRevisions(binding, records); err != nil {
+		return err
+	}
+	m.endpoint = entry
+	m.endpointS = true
+	m.placeEndpoint = entry
+	m.placeRecords = append(m.placeRecords, records...)
+	m.placeRecordsSet = true
 	return nil
 }
 
@@ -266,6 +301,8 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 	var exact lockfile.Document
 	if m.place != nil {
 		exact, err = marketplacelock.MergePlaceRecordsToV4(candidateV4, lockDoc, mergeEntry, m.place.records)
+	} else if m.placeRecordsSet {
+		exact, err = marketplacelock.MergePlaceRecordsToV4(candidateV4, lockDoc, mergeEntry, m.placeRecords)
 	} else {
 		exact, err = marketplacelock.MergePinsToV4(candidateV4, lockDoc, mergeEntry, m.pins, marketplace.DefaultCache())
 	}

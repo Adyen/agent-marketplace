@@ -97,6 +97,7 @@ type PreparedScopedInstall struct {
 	Records  []lockfile.MarketplaceResourceLock
 	registry store.RegistryID
 	resolver *Resolver
+	client   *Client
 }
 
 // CacheVerifiedProfile stores only the already verified profile evidence. It
@@ -125,6 +126,9 @@ func (r *Resolver) PrepareScopedInstall(ctx context.Context, ec config.Effective
 	targetID, _, scoped := nameutil.SplitPlaceKind(loc.Kind)
 	if !scoped || !nameutil.IsPlacePackageName(loc.Name) || target.IsValid(targetID) {
 		return fail(fmt.Errorf("scoped place locator %q/%q is invalid", loc.Kind, loc.Name))
+	}
+	if loc.Digest != "" && loc.Digest != loc.Revision {
+		return fail(fmt.Errorf("place locator digest does not match its pinned revision"))
 	}
 	explicit := loc.Registry != ""
 	flag := selector
@@ -259,13 +263,37 @@ func (r *Resolver) PrepareScopedInstall(ctx context.Context, ec config.Effective
 		Records:  []lockfile.MarketplaceResourceLock{profileRecord, packageRecord},
 		registry: match.registry.ID,
 		resolver: r,
+		client:   match.client,
 	}, nil
+}
+
+// VerifyResourcePackage downloads and verifies the package archive bytes of
+// the assessed revision against the verified adapter profile, without caching
+// or materializing anything. Callers that do not sync (such as selection-only
+// writes) must run this before admission; a digest, manifest, or binding
+// discrepancy is refused.
+func (p *PreparedScopedInstall) VerifyResourcePackage(ctx context.Context) error {
+	if p == nil || p.client == nil {
+		return fmt.Errorf("place package acquisition is unavailable")
+	}
+	rev, _, err := p.client.AcquirePlacePackage(ctx, p.Resource.Coordinate, p.Resource.ContentDigest, p.Profile.Identity, p.Profile.Bytes)
+	if err != nil {
+		return err
+	}
+	if rev.ContentDigest != p.Resource.ContentDigest || rev.ArchiveDigest != p.Resource.ArchiveDigest ||
+		rev.Assessment.AssessmentDigest != p.Resource.Assessment.AssessmentDigest {
+		return fmt.Errorf("marketplace.place.revision-mismatch: acquired package %s does not match the assessed revision", p.Resource.Coordinate.Name)
+	}
+	return nil
 }
 
 func scopedExplicitMatch(ctx context.Context, client *Client, enriched config.MarketplaceEntry, loc MarketplaceLocator) (scopedInstallMatch, error) {
 	registry, err := client.GetRegistryBySlug(ctx, loc.Registry)
 	if err != nil {
 		return scopedInstallMatch{}, fmt.Errorf("resolve place registry %q: %w", loc.Registry, err)
+	}
+	if loc.RegistryID != "" && string(registry.ID) != loc.RegistryID {
+		return scopedInstallMatch{}, fmt.Errorf("place registry %q resolved to %q, not %q", loc.Registry, registry.ID, loc.RegistryID)
 	}
 	if registry.Acquisition != store.AcquisitionMirror {
 		return scopedInstallMatch{}, fmt.Errorf("place registry %q does not use mirror acquisition", loc.Registry)

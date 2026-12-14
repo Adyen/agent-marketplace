@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -220,9 +222,13 @@ func TestPlaceAdapterSubgroupsFoldAndSearch(t *testing.T) {
 }
 
 // spec: tui-navigation/harness-modal-preserves-adapters-and-adapter-rows-report-accurate-kind-drift-search-and-toggle-guards
+// spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
 func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 	m := Model{
 		width: 80, height: 24,
+		adapterResources: []pipeline.AdapterResourceListing{
+			{Kind: "herdr-app/mod", Name: "toggle-grid", Source: "ops (git)", Selected: false, Registry: &config.RegistryEntry{URL: "git.example.com/ops.git", V4Kind: config.V4SourceGit}},
+		},
 		placeView: pipeline.DeployedPlaceView{
 			Targets: []pipeline.PlaceTargetView{
 				{
@@ -284,6 +290,31 @@ func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 	if next.pane != paneList || cmd == nil {
 		t.Fatalf("Space on Adapters section should stay on paneList with toast, got pane=%v cmd=%v", next.pane, cmd)
 	}
+
+	// An available adapter resource row is eligible: Space opens the toggle
+	// modal restricted to the user scope, and its detail advertises the toggle.
+	selectPlaceRow(t, &m, "toggle-grid", false)
+	resourceRow := m.flatItems[m.cursor].Row
+	if resourceRow.AdapterResource == nil {
+		t.Fatalf("toggle-grid row should carry an adapter resource listing, got %+v", resourceRow)
+	}
+	if got := session.RowToggleDenialFor(resourceRow); got != session.RowToggleEligible {
+		t.Fatalf("adapter resource row should be toggle-eligible, got %v", got)
+	}
+	resourcePreview := ansi.Strip(renderDetail(m))
+	if !strings.Contains(resourcePreview, "space = toggle") || !strings.Contains(resourcePreview, "herdr-app.mod") {
+		t.Fatalf("adapter resource preview should advertise toggle and scoped kind:\n%s", resourcePreview)
+	}
+	nextModel, _ = m.dispatchAction(actionToggle)
+	next = nextModel.(Model)
+	if next.pane != paneToggleModal {
+		t.Fatalf("Space on adapter resource row should open the toggle modal, got pane=%v", next.pane)
+	}
+	actions := toggleModalActions(next.modalSkill, false)
+	if len(actions) != 1 || actions[0].key != "g" {
+		t.Fatalf("adapter resource toggle should offer only the user scope, got %+v", actions)
+	}
+	m.pane = paneList
 
 	// Search text matches "disabled" only for disabled adapters, "adapter", and "drift",
 	// and renderSearchRow counts matched adapter rows.

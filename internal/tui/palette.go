@@ -178,6 +178,11 @@ func (m *Model) recomputePaletteMatches() {
 		if !m.actionEligible(action.id) {
 			continue
 		}
+		if action.id == actionToggle {
+			if r, ok := m.selectedRow(); ok && adapterScopedRow(r) {
+				action.label = "Toggle adapter resource"
+			}
+		}
 		if query == "" {
 			matches = append(matches, paletteMatch{action: action})
 			continue
