@@ -170,6 +170,9 @@ kinds:
 	if err := os.WriteFile(filepath.Join(reviewSource, "adapters", "broken-app.yaml"), brokenProfile, 0o600); err != nil {
 		return err
 	}
+	if err := os.WriteFile(filepath.Join(reviewSource, "adapters", "herdr-app.yaml"), profileBytes, 0o600); err != nil {
+		return err
+	}
 	reviewPackageRoot := filepath.Join(reviewSource, "resources", "herdr-app", "shortcuts", "review-shortcuts")
 	if err := os.MkdirAll(filepath.Join(reviewPackageRoot, "payload"), 0o700); err != nil {
 		return err

@@ -16,6 +16,7 @@ func adapterDiscoveryOutcomes() []marketplace.DiscoveryOutcome {
 			{RegistryID: "reg-1", RegistrySlug: "main", Kind: "adapter", Name: "herdr-app", Revision: "r1", ContentDigest: "sha256:aaa", Availability: mpapi.AvailabilityAvailable},
 			{RegistryID: "reg-1", RegistrySlug: "main", Kind: "herdr-app/mod", Name: "toggle-grid", Revision: "r2", ContentDigest: "sha256:bbb", Availability: mpapi.AvailabilityAvailable},
 			{RegistryID: "reg-1", RegistrySlug: "main", Kind: "skill", Name: "lint", Revision: "r3", ContentDigest: "sha256:ccc", Availability: mpapi.AvailabilityAvailable},
+			{RegistryID: "reg-1", RegistrySlug: "main", Kind: "collection", Name: "bundle", Revision: "r4", ContentDigest: "sha256:ddd", Availability: mpapi.AvailabilityAvailable},
 		},
 	}}
 }
@@ -23,16 +24,20 @@ func adapterDiscoveryOutcomes() []marketplace.DiscoveryOutcome {
 // spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
 func TestDiscoveryRowsIncludeAdapterKinds(t *testing.T) {
 	rows := DiscoveryRows(adapterDiscoveryOutcomes())
-	if len(rows) != 3 {
-		t.Fatalf("expected adapter, scoped resource, and skill rows, got %d: %+v", len(rows), rows)
+	if len(rows) != 4 {
+		t.Fatalf("expected adapter, scoped resource, skill, and collection rows, got %d: %+v", len(rows), rows)
 	}
-	var adapter, resource *Row
+	var adapter, resource, skillRow, collection *Row
 	for i := range rows {
 		switch rows[i].Artifact.Name {
 		case "herdr-app":
 			adapter = &rows[i]
 		case "toggle-grid":
 			resource = &rows[i]
+		case "lint":
+			skillRow = &rows[i]
+		case "bundle":
+			collection = &rows[i]
 		}
 	}
 	if adapter == nil || adapter.KindLabel() != "adapter" {
@@ -40,6 +45,12 @@ func TestDiscoveryRowsIncludeAdapterKinds(t *testing.T) {
 	}
 	if resource == nil || resource.KindLabel() != "herdr-app.mod" {
 		t.Fatalf("scoped resource row missing or mislabeled: %+v", resource)
+	}
+	if skillRow == nil || skillRow.KindLabel() != "skill" {
+		t.Fatalf("skill row missing or mislabeled: %+v", skillRow)
+	}
+	if collection == nil || collection.KindLabel() != "collection" {
+		t.Fatalf("collection row missing or mislabeled: %+v", collection)
 	}
 	if !MarketplaceDiscoveryInstallable(*resource) {
 		t.Fatalf("scoped adapter resource discovery row should be installable")

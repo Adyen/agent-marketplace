@@ -453,6 +453,39 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     assert.deepEqual(fs.readFileSync(userLockPath), userLock);
     assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
   });
+  await step("selecting the adapter profile surfaces the removed resource for the search", async () => {
+    fs.writeFileSync(userConfigPath, reviewConfig([
+      "adapter/herdr-app",
+      "herdr-app.mod/review-reload",
+    ], false));
+    await terminal.write("r");
+  }, async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "/ review-shortcuts").unique().expect();
+    await locate(terminal, "review-shortcuts").expect();
+    await locate(terminal, "available adapter resource").unique().expect();
+    const updated = fs.readFileSync(userConfigPath, "utf8");
+    assert.doesNotMatch(updated, /herdr-app\.shortcuts\/review-shortcuts/,
+      "user config must keep the removed review-shortcuts request absent");
+  });
+  await step("space on the available adapter resource opens the user-scope toggle", () => terminal.write(" "), async () => {
+    await locate(terminal, "toggle global").unique().expect();
+    await locate(terminal, "toggle project").expect({ not: true });
+    await locate(terminal, "toggle local").expect({ not: true });
+  });
+  await step("user toggle re-adds the configured request", () => terminal.write("g"), async () => {
+    await locate(terminal, "Enabled review-shortcuts").unique().expect({ timeout: 30_000 });
+    const updated = fs.readFileSync(userConfigPath, "utf8");
+    const includes = updated.match(/^ {6}- herdr-app\.shortcuts\/review-shortcuts$/gm);
+    assert.equal(includes?.length, 1,
+      "user config must contain exactly one review-shortcuts request");
+    assert.match(updated, /^ {6}- herdr-app\.mod\/review-reload$/m,
+      "the sibling review-reload include must stay configured");
+    assert.match(updated, /^ {6}- adapter\/herdr-app$/m,
+      "the adapter profile selection must stay configured");
+    assert.deepEqual(fs.readFileSync(userLockPath), userLock);
+    assert.deepEqual(fs.readFileSync(reviewKeysPath), reviewKeys);
+  });
   await step("clear aggregate package search", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Adapters").unique().expect();
     await locate(terminal, "/ review-shortcuts").expect({ not: true });
