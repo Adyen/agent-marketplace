@@ -31,8 +31,7 @@ type MarketplaceLayerMutation struct {
 	// placeRecords carries a selection-only verified Place input: exact lock
 	// records merged via MergePlaceRecordsToV4 without the guided enable
 	// toggle or approval binding that m.place triggers.
-	placeRecords    []lockfile.MarketplaceResourceLock
-	placeRecordsSet bool
+	placeRecords []lockfile.MarketplaceResourceLock
 }
 
 func (m *MarketplaceLayerMutation) EnsureEndpoint(entry config.MarketplaceEntry) error {
@@ -174,7 +173,6 @@ func (m *MarketplaceLayerMutation) IncludeVerifiedPlaceRecords(entry config.Mark
 	m.endpoint = entry
 	m.endpointS = true
 	m.placeRecords = append(m.placeRecords, records...)
-	m.placeRecordsSet = true
 	return nil
 }
 
@@ -299,7 +297,7 @@ func mutateV4MarketplaceLayer(ctx context.Context, repoRoot, localConfigDir, con
 	var exact lockfile.Document
 	if m.place != nil {
 		exact, err = marketplacelock.MergePlaceRecordsToV4(candidateV4, lockDoc, mergeEntry, m.place.records)
-	} else if m.placeRecordsSet {
+	} else if len(m.placeRecords) > 0 {
 		exact, err = marketplacelock.MergePlaceRecordsToV4(candidateV4, lockDoc, mergeEntry, m.placeRecords)
 	} else {
 		exact, err = marketplacelock.MergePinsToV4(candidateV4, lockDoc, mergeEntry, m.pins, marketplace.DefaultCache())

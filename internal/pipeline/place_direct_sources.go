@@ -296,7 +296,6 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 	}
 	type key struct{ kind, name, source string }
 	listings := make(map[key]AdapterResourceListing)
-	registries := make(map[string]*config.RegistryEntry)
 	add := func(entry *config.RegistryEntry, kind, name, source string, selected bool) {
 		k := key{kind, name, source}
 		if existing, ok := listings[k]; ok {
@@ -306,12 +305,8 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 		}
 		var registry *config.RegistryEntry
 		if entry != nil {
-			key := entry.URL + "\x00" + entry.Ref + "\x00" + entry.Path + "\x00" + string(entry.V4Kind)
-			if registries[key] == nil {
-				copy := *entry
-				registries[key] = &copy
-			}
-			registry = registries[key]
+			copy := *entry
+			registry = &copy
 		}
 		listings[k] = AdapterResourceListing{Kind: kind, Name: name, Source: source, Selected: selected, Registry: registry}
 	}
