@@ -81,6 +81,18 @@ func (b *retryTestBodyCloser) Close() error {
 
 // spec: marketplace-api/transient-transport-timeout-recovers-on-retry
 func TestMarketplaceGETRetryTransport(t *testing.T) {
+	t.Run("jitter", func(t *testing.T) {
+		const base = 250 * time.Millisecond
+		low := retryDelay("", 1)
+		high := low
+		for range 15 {
+			delay := retryDelay("", 1)
+			low, high = min(low, delay), max(high, delay)
+		}
+		if low < base*3/4 || high > base*5/4 || low == high {
+			t.Errorf("retry delays ranged from %v to %v; want varying delays within %v ±25%%", low, high, base)
+		}
+	})
 	for _, read := range retryTestReads {
 		t.Run(read.name, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -132,6 +144,12 @@ func TestMarketplaceGETRetryTransport(t *testing.T) {
 							tr, ok := c.httpClient.Transport.(*http.Transport)
 							if !ok || tr == http.DefaultTransport || tr.TLSHandshakeTimeout != 5*time.Second {
 								t.Errorf("default transport = %T, want an independent transport with a 5s TLS timeout", c.httpClient.Transport)
+							}
+							if ok && tr.DialContext == nil {
+								t.Error("default transport has no dial function")
+							}
+							if got := newMarketplaceDialer().Timeout; got != 5*time.Second {
+								t.Errorf("default dial timeout = %v, want 5s", got)
 							}
 							c.httpClient.Transport = transport
 						}
