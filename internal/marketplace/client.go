@@ -118,18 +118,26 @@ func NewClient(baseURL string, opts ...Option) (*Client, error) {
 	if c.httpClient == nil {
 		transport := http.DefaultTransport
 		if tr, ok := transport.(*http.Transport); ok {
-			clone := tr.Clone()
-			clone.DialContext = newMarketplaceDialer().DialContext
-			clone.TLSHandshakeTimeout = connectTimeout
-			transport = clone
+			transport = newDefaultTransport(tr)
 		}
 		c.httpClient = &http.Client{Timeout: c.timeout, Transport: transport}
 	}
 	return c, nil
 }
 
-func newMarketplaceDialer() *net.Dialer {
-	return &net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}
+func newDefaultTransport(base *http.Transport) *http.Transport {
+	clone := base.Clone()
+	dial := clone.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	}
+	clone.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+		defer cancel()
+		return dial(dialCtx, network, addr)
+	}
+	clone.TLSHandshakeTimeout = connectTimeout
+	return clone
 }
 
 // SearchRequest is the query for the Marketplace search endpoint.

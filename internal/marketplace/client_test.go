@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"syscall"
@@ -81,6 +82,31 @@ func (b *retryTestBodyCloser) Close() error {
 
 // spec: marketplace-api/transient-transport-timeout-recovers-on-retry
 func TestMarketplaceGETRetryTransport(t *testing.T) {
+	t.Run("default dial deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			base := &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					deadline, ok := ctx.Deadline()
+					if !ok || time.Until(deadline) != 5*time.Second {
+						t.Errorf("dial deadline = %v (set: %t), want 5s from now", deadline, ok)
+					}
+					return nil, io.EOF
+				},
+			}
+			original := http.DefaultTransport
+			http.DefaultTransport = base
+			t.Cleanup(func() { http.DefaultTransport = original })
+
+			c := retryTestClient(t, nil)
+			tr, ok := c.httpClient.Transport.(*http.Transport)
+			if !ok || tr == base || tr.TLSHandshakeTimeout != 5*time.Second {
+				t.Fatalf("default transport = %T, want an independent transport with a 5s TLS timeout", c.httpClient.Transport)
+			}
+			if _, err := tr.DialContext(t.Context(), "tcp", "marketplace.example"); err != io.EOF {
+				t.Errorf("dial error = %v, want EOF from the base transport dialer", err)
+			}
+		})
+	})
 	t.Run("jitter", func(t *testing.T) {
 		const base = 250 * time.Millisecond
 		low := retryDelay("", 1)
@@ -144,12 +170,6 @@ func TestMarketplaceGETRetryTransport(t *testing.T) {
 							tr, ok := c.httpClient.Transport.(*http.Transport)
 							if !ok || tr == http.DefaultTransport || tr.TLSHandshakeTimeout != 5*time.Second {
 								t.Errorf("default transport = %T, want an independent transport with a 5s TLS timeout", c.httpClient.Transport)
-							}
-							if ok && tr.DialContext == nil {
-								t.Error("default transport has no dial function")
-							}
-							if got := newMarketplaceDialer().Timeout; got != 5*time.Second {
-								t.Errorf("default dial timeout = %v, want 5s", got)
 							}
 							c.httpClient.Transport = transport
 						}
