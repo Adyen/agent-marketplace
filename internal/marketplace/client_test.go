@@ -248,8 +248,8 @@ func TestMarketplaceGETRetryStatus(t *testing.T) {
 		})
 	}
 	t.Run("oversized gateway error body", func(t *testing.T) {
+		text := strings.Repeat("x", 8<<10)
 		synctest.Test(t, func(t *testing.T) {
-			text := strings.Repeat("x", 8<<10)
 			body := &retryTestBodyCloser{Reader: strings.NewReader(text)}
 			attempts := 0
 			c := retryTestClient(t, func(_ *http.Request) (*http.Response, error) {
@@ -268,6 +268,20 @@ func TestMarketplaceGETRetryStatus(t *testing.T) {
 			if err != nil || string(got) != retryTestBody || attempts != 2 {
 				t.Fatalf("body = %q, error = %v, attempts = %d; want %q, no error, and 2 attempts", got, err, attempts, retryTestBody)
 			}
+		})
+		t.Run("exhaustion", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				attempts := 0
+				c := retryTestClient(t, func(_ *http.Request) (*http.Response, error) {
+					attempts++
+					return retryTestResponse(http.StatusBadGateway, text), nil
+				})
+				_, err := c.GetArtifact(t.Context(), "sha256:"+strings.Repeat("a", 64))
+				var apiErr *APIError
+				if attempts != 3 || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadGateway {
+					t.Fatalf("attempts = %d, error = %T (%v); want 3 attempts and a 502 APIError", attempts, err, err)
+				}
+			})
 		})
 	})
 }

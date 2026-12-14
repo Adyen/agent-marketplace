@@ -696,17 +696,16 @@ func (c *Client) getAttempt(req *http.Request, limit int64) ([]byte, http.Header
 	}
 	body, err := readResponseBody(resp, limit)
 	if err != nil {
-		var headers http.Header
 		if reason != "" {
 			if resp.ContentLength > limit {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, limit))
 			}
-			headers = resp.Header
+			return nil, resp.Header, reason, apiError(resp.StatusCode, nil)
 		}
 		if resp.StatusCode == http.StatusOK {
 			reason = transientTransportError(err)
 		}
-		return nil, headers, reason, fmt.Errorf("marketplace read %s: %w", req.URL.Redacted(), err)
+		return nil, nil, reason, fmt.Errorf("marketplace read %s: %w", req.URL.Redacted(), err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.Header, reason, apiError(resp.StatusCode, body)
