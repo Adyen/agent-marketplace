@@ -1109,13 +1109,16 @@ test.describe('Marketplace browser discovery', () => {
     await expect(page.getByTestId('requires-note')).toContainText('requires.expand')
   })
 
-  // spec: marketplace-web-ui/revision-page-shows-requires-without-required-by
-  test('shows requires without required-by on a revision-by-digest page', async ({ page }) => {
+  // spec: marketplace-web-ui/revision-page-shows-requires-and-required-by
+  test('shows requires and required-by on a revision-by-digest page', async ({ page }) => {
     await page.goto(`/r/team-tools/skill/secure-review/revisions/${encodeURIComponent(digest)}`)
     const requires = page.getByTestId('requires-section')
     await expect(requires.getByRole('heading', { name: 'Requires', exact: true })).toBeVisible()
     await expect(page.getByTestId('requires-count')).toHaveText('3')
-    await expect(page.getByTestId('required-by-section')).toHaveCount(0)
+    const requiredBy = page.getByTestId('required-by-section')
+    await expect(requiredBy.getByRole('heading', { name: 'Required by', exact: true })).toBeVisible()
+    await expect(page.getByTestId('required-by-count')).toHaveText('2')
+    await expect(requiredBy.getByRole('link', { name: /security-starter/ })).toHaveAttribute('href', '/r/team-tools/collection/security-starter')
     await expect(page.getByTestId('requires-note')).toContainText('Requires 3 resources.')
   })
 

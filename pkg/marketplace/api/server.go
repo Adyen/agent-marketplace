@@ -1361,7 +1361,14 @@ func (s *Server) handleResourceRevision(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "failed to load revision")
 		return
 	}
+	requiredBy, err := s.resourceRequiredBy(r.Context(), rev.Coordinate)
+	if err != nil {
+		slog.Error("revision required_by failed", "coord", logvalue.Safe(coord), "digest", logvalue.Safe(digest), "err", logvalue.Safe(err))
+		writeError(w, http.StatusInternalServerError, "failed to load revision")
+		return
+	}
 	dto.Requires = requires
+	dto.RequiredBy = requiredBy
 	writeJSON(w, http.StatusOK, dto)
 }
 
