@@ -82,7 +82,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     await expectSearchOpen(terminal);
   });
   await step("search the scoped adapter resource", () => terminal.write("toggle-grid"), async () => {
-    await locate(terminal, "toggle-grid").expect({ timeout: 10_000 });
+    await locate(terminal, "/ toggle-grid").unique().expect();
   });
   await step("apply the search", () => terminal.write("\r"), async () => {
     await locate(terminal, "1 match · esc clear").expect();
@@ -99,24 +99,26 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     await locate(terminal, "findings (1):").expect();
   });
   await step("declining consent writes nothing", () => terminal.write("n"), async () => {
-    await locate(terminal, "herdr-app.mod").expect({ timeout: 15_000 });
+    await locate(terminal, "1 security finding").expect({ not: true });
+    await locate(terminal, "herdr-app.mod").expect();
     assertStateUnchanged(journey, baseline);
     assert.doesNotMatch(readOptional(configPath) ?? "", /toggle-grid/);
   });
   await step("space again reopens the toggle", () => terminal.write(" "), async () => {
-    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "toggle global").unique().expect();
   });
   await step("consent reopens", () => terminal.write("g"), async () => {
     await locate(terminal, "1 security finding").expect({ timeout: 30_000 });
   });
   await step("esc cancellation writes nothing", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "herdr-app.mod").expect({ timeout: 15_000 });
+    await locate(terminal, "1 security finding").expect({ not: true });
+    await locate(terminal, "herdr-app.mod").expect();
     assertStateUnchanged(journey, baseline);
   });
   await step("corrupt archive is refused without writes", async () => {
     fixture.setMarketplaceAdapterArchiveCorruption?.(true);
     await terminal.write(" ");
-    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "toggle global").unique().expect();
     await terminal.write("g");
   }, async () => {
     try {
@@ -127,7 +129,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     assertStateUnchanged(journey, baseline);
   });
   await step("space again reopens the toggle", () => terminal.write(" "), async () => {
-    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "toggle global").unique().expect();
   });
   await step("accept the selection", () => terminal.write("g"), async () => {
     await locate(terminal, "1 security finding").expect({ timeout: 30_000 });
@@ -148,17 +150,17 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
   const installedLock = fs.readFileSync(lockPath);
   await step("palette offers the adapter toggle on the eligible row", async () => {
     await terminal.write(":");
-    await locate(terminal, "Command palette").expect({ timeout: 10_000 });
+    await locate(terminal, "Command palette").expect();
     await terminal.write("adapter");
     await locate(terminal, "Toggle adapter resource").expect();
     await terminal.write("\r");
   }, async () => {
-    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "toggle global").unique().expect();
     await terminal.write("\x1b");
     await locate(terminal, "toggle global").expect({ not: true });
   });
   await step("v opens View settings", () => terminal.write("v"), async () => {
-    await locate(terminal, "View settings").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "View settings").unique().expect();
     await locate(terminal, /▸ Group by:\s+\[Status\]/).unique().expect();
   });
   await step("l previews Source grouping", () => terminal.write("l"), async () => {
@@ -187,7 +189,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     await locate(terminal, "herdr-app").expect();
   });
   await step("space toggles the installed adapter resource off", () => terminal.write(" "), async () => {
-    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "toggle global").unique().expect();
   });
   await step("confirm removal", () => terminal.write("g"), async () => {
     // Deselecting lifts discovery suppression; the row returns as available.
@@ -217,7 +219,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     await locate(terminal, "selected adapter resource").expect({ timeout: 30_000 });
   });
   await step("Space opens the user toggle for the organization resource", () => terminal.write(" "), async () => {
-    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "toggle global").unique().expect();
   });
   await step("user exclusion leaves organization policy and lock untouched", () => terminal.write("g"), async () => {
     await locate(terminal, "available via Marketplace").expect({ timeout: 30_000 });
@@ -237,7 +239,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     await expectSearchOpen(terminal);
   });
   await step("search the adapter", () => terminal.write("herdr-app"), async () => {
-    await locate(terminal, "herdr-app").expect({ timeout: 10_000 });
+    await locate(terminal, "/ herdr-app").unique().expect();
   });
   await step("apply the search", () => terminal.write("\r"), async () => {
     await locate(terminal, /herdr-app\.mod|adapter\b/).expect();
@@ -257,7 +259,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
   });
   await step("close help", () => terminal.write("?"), async () => {
     await locate(terminal, "Keyboard Shortcuts").expect({ not: true });
-    await locate(terminal, "~ in sync").unique().expect({ timeout: 10_000 });
+    await locate(terminal, "~ in sync").unique().expect();
   });
   await step("quit", () => terminal.write("q"), async () => {
     await waitForExit(terminal);

@@ -19,7 +19,11 @@ const seedPlaceFixture = (fixture: Fixture): void => {
   if (!marketplaceStub) throw new Error("adapter Marketplace stub is unavailable");
   const repositoryRoot = process.env.AM_TUI_QA_REPO_ROOT;
   if (!repositoryRoot) throw new Error("repository root is unavailable");
-  const goModuleCache = execFileSync("go", ["env", "GOMODCACHE"], { encoding: "utf8" }).trim();
+  const { GOMODCACHE, GOCACHE } = JSON.parse(execFileSync(
+    "go",
+    ["env", "-json", "GOMODCACHE", "GOCACHE"],
+    { encoding: "utf8" },
+  )) as { GOMODCACHE: string; GOCACHE: string };
   const stateRoot = fs.realpathSync(fixture.stateDir);
   const marketplaceCacheRoot = path.join(fixture.cacheDir, "marketplace");
   fs.mkdirSync(marketplaceCacheRoot, { recursive: true });
@@ -36,7 +40,8 @@ const seedPlaceFixture = (fixture: Fixture): void => {
       XDG_CONFIG_HOME: fixture.env.XDG_CONFIG_HOME,
       XDG_STATE_HOME: fixture.env.XDG_STATE_HOME,
       HERDR_APP_HOME: fixture.env.HERDR_APP_HOME,
-      GOMODCACHE: goModuleCache,
+      GOMODCACHE,
+      GOCACHE,
       GOPROXY: "off",
       CGO_ENABLED: "0",
     },
@@ -649,6 +654,7 @@ adapter_pretrusts:
     await locate(terminal, "/ broken-app").unique().expect();
   });
   await step("confirm broken-app is absent before reload", () => terminal.write("\r"), async () => {
+    await locate(terminal, /enter apply/).expect({ not: true });
     await locate(terminal, "Adapter broken-app").expect({ not: true });
   });
   await step("reload reveals the broken-app status row", () => terminal.write("r"), async () => {
