@@ -484,7 +484,7 @@ func toggleAdapterResource(repoRoot string, act toggleAction, mapPath func(strin
 		if rel, relErr := filepath.Rel(repoRoot, candidate); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			localConfigDir = candidate
 		}
-		return pipeline.ToggleMarketplacePlaceResource(context.Background(), repoRoot, localConfigDir, mappedPath, config.UserPersonal, *listing.Marketplace, *listing.Pin, act.enable)
+		return pipeline.RemoveMarketplacePlaceResource(context.Background(), repoRoot, localConfigDir, mappedPath, config.UserPersonal, *listing.Marketplace, *listing.Pin)
 	}
 	if listing.Registry == nil {
 		return fmt.Errorf("adapter resource %q has no writable source", act.skillName)

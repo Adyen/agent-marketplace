@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/Adyen/agent-marketplace/internal/config"
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
@@ -162,22 +161,13 @@ func CommitPreparedMarketplacePlaceSelection(ctx context.Context, prepared *Prep
 	return &InstallResult{Installed: []string{prepared.prepared.Resource.Coordinate.Name}}, nil
 }
 
-// ToggleMarketplacePlaceResource adds or removes a configured scoped adapter
-// resource pin in the given configuration layer. Enabling authors the
-// exact-revision include; disabling removes the user-owned request or writes a
-// user exclusion over an organization selection.
-func ToggleMarketplacePlaceResource(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, entry config.MarketplaceEntry, pin config.MarketplaceResourcePin, enable bool) error {
+// RemoveMarketplacePlaceResource removes the user-owned request or excludes an
+// organization selection from the user layer.
+func RemoveMarketplacePlaceResource(ctx context.Context, repoRoot, localConfigDir, configPath string, source config.Source, entry config.MarketplaceEntry, pin config.MarketplaceResourcePin) error {
 	if _, _, scoped := nameutil.SplitPlaceKind(pin.Kind); !scoped {
 		return fmt.Errorf("pin kind %q is not a scoped adapter resource", pin.Kind)
 	}
 	_, err := MutateMarketplaceLayer(ctx, repoRoot, localConfigDir, configPath, source, func(m *MarketplaceLayerMutation) error {
-		if enable {
-			revision := cmp.Or(pin.Digest, pin.Revision)
-			return m.IncludeVerifiedPlaceRecords(entry, []lockfile.MarketplaceResourceLock{{
-				RegistryID: pin.RegistryID, RegistryName: pin.RegistrySlug,
-				Kind: pin.Kind, Name: pin.Name, Revision: revision,
-			}})
-		}
 		if source == config.UserPersonal && entry.Source == config.Organization {
 			binding, err := m.editor.EnsureMarketplaceSource(entry.URL)
 			if err != nil {
