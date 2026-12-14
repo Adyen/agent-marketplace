@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -392,6 +393,29 @@ func managedRefreshTrigger(operation string) string {
 	}
 }
 
+type managedBuildFailure string
+
+func (e managedBuildFailure) Error() string { return string(e) }
+func (e managedBuildFailure) Unwrap() error { return ErrManagedRefresh }
+
+func managedBuildCategory(err error) string {
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline exceeded"
+	case errors.Is(err, ingest.ErrNoValidResources):
+		return "no valid resources"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	case errors.As(err, &pathErr):
+		return "filesystem error"
+	default:
+		return "internal error"
+	}
+}
+
 func managedFailure(cause error, operation string) store.ManagedRefreshFailure {
 	op := "refresh"
 	if operation != "" && len(operation) <= 64 && !strings.ContainsAny(operation, "/\\ \t\r\n\x00") {
@@ -411,7 +435,12 @@ func managedFailure(cause error, operation string) store.ManagedRefreshFailure {
 	case errors.Is(cause, ErrManagedAcquire):
 		return store.ManagedRefreshFailure{Code: "acquisition/" + op, Cause: "registry acquisition failed"}
 	case errors.Is(cause, ErrManagedRefresh):
-		return store.ManagedRefreshFailure{Code: "artifact_verification/" + op, Cause: "registry revision build or artifact verification failed"}
+		detail := "registry revision build or artifact verification failed"
+		var buildFailure managedBuildFailure
+		if errors.As(cause, &buildFailure) {
+			detail = buildFailure.Error()
+		}
+		return store.ManagedRefreshFailure{Code: "artifact_verification/" + op, Cause: detail}
 	default:
 		return store.ManagedRefreshFailure{Code: "internal/" + op, Cause: "managed refresh failed"}
 	}
@@ -486,10 +515,10 @@ func refreshManaged(ctx context.Context, deps Deps, j store.Job, worker string, 
 	defer func() { _ = result.Release() }()
 	revision, err := ingest.BuildRegistryRevisionWithAdvisory(workCtx, cfg, p.Marketplace, registry, result.Dir, result.Commit, deps.SkillSpector)
 	if err != nil {
-		return managedWorkFailure(workCtx, ErrManagedRefresh)
+		return managedWorkFailure(workCtx, managedBuildFailure("registry revision build failed: "+managedBuildCategory(err)))
 	}
 	if err := ingest.ReuseStoredArchives(workCtx, deps.MetadataStore, deps.BlobStore, &revision); err != nil {
-		return managedWorkFailure(workCtx, ErrManagedRefresh)
+		return managedWorkFailure(workCtx, managedBuildFailure("stored archive reuse failed: "+managedBuildCategory(err)))
 	}
 	if _, _, err := managedPreflight(workCtx, deps, j, worker, p); err != nil {
 		if workCtx.Err() != nil {
