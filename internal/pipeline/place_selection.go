@@ -173,6 +173,7 @@ func RemoveMarketplacePlaceResource(ctx context.Context, repoRoot, localConfigDi
 			if err != nil {
 				return err
 			}
+			m.endpoint = entry
 			return m.editor.ExcludeMarketplaceLocator(binding, pin.RegistrySlug+"/"+nameutil.FormatPlaceKindDisplay(pin.Kind)+"/"+pin.Name)
 		}
 		binding, found, err := m.editor.LookupMarketplaceSource(entry.URL)
@@ -221,7 +222,7 @@ func ToggleDirectPlaceResource(target config.LayerTarget, entry config.RegistryE
 		operation := config.SelectionExclude
 		if enable {
 			operation = config.SelectionInclude
-		} else {
+		} else if entry.Source != config.Organization {
 			// Deselecting a selection authored in this layer removes the
 			// include; only an inherited (organization) selection needs a
 			// user exclusion.

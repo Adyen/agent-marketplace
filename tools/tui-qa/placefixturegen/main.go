@@ -18,6 +18,7 @@ import (
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/inspection"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"gopkg.in/yaml.v3"
 )
 
 const profileYAML = `apiVersion: agent-marketplace.io/adapter/v1
@@ -45,6 +46,22 @@ func fail(err error) {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--targets" {
+		data, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			fail(err)
+		}
+		var cfg struct {
+			Targets []string `yaml:"targets"`
+		}
+		if err := yaml.Unmarshal(data, &cfg); err != nil {
+			fail(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(cfg.Targets); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if len(os.Args) != 5 {
 		fmt.Fprintln(os.Stderr, "expected marketplace URL, instance ID, registry ID, registry slug")
 		os.Exit(1)

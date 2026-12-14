@@ -130,7 +130,7 @@ func placeRowSearchText(r row) string {
 		if resource.Selected {
 			state = "selected"
 		}
-		return strings.Join([]string{"adapter-resource", nameutil.FormatPlaceKindDisplay(resource.Kind), resource.Name, resource.Source, state}, " ")
+		return strings.Join([]string{"adapter-resource", resource.Kind, nameutil.FormatPlaceKindDisplay(resource.Kind), resource.Name, resource.Source, state}, " ")
 	}
 	if r.PlacePackage == nil {
 		return ""
@@ -189,7 +189,8 @@ func placeListRowText(r row) string {
 		if resource.Selected {
 			state = "selected"
 		}
-		return nameutil.FormatPlaceKindDisplay(resource.Kind) + " " + resource.Name + " · " + state + " · " + resource.Source
+		_, kind, _ := nameutil.SplitPlaceKind(resource.Kind)
+		return kind + " " + resource.Name + " · " + state + " · " + resource.Source
 	}
 	return ""
 }

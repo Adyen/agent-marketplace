@@ -108,4 +108,32 @@ func TestToggleDirectPlaceResourceSelectsAndDeselects(t *testing.T) {
 	if err := ToggleDirectPlaceResource(orgTarget, dirEntry, "invented-dir/mod", "dir-mod", true); err == nil {
 		t.Fatal("organization layer accepted a direct adapter selection")
 	}
+
+	orgEntry := dirEntry
+	orgEntry.Source = config.Organization
+	userConfig := "apiVersion: agent-marketplace/v4\n" +
+		"sources:\n  local: {directory: " + dirRoot + ", source_harness: factory}\n" +
+		"resources:\n  local:\n    include:\n      - invented-dir.mod/dir-mod\n"
+	if err := os.WriteFile(userConfigPath, []byte(userConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ToggleDirectPlaceResource(target, orgEntry, "invented-dir/mod", "dir-mod", false); err != nil {
+		t.Fatalf("exclude organization-selected direct resource: %v", err)
+	}
+	updated, err := config.LoadRootConfigFromPath(userConfigPath)
+	if err != nil {
+		t.Fatalf("load user config after organization exclusion: %v", err)
+	}
+	var excluded, included bool
+	for _, entry := range updated.Registries {
+		for _, decision := range entry.V4Decisions {
+			excluded = excluded || decision.Action == config.V4SelectionExclude &&
+				decision.Exclusion == "invented-dir.mod/dir-mod"
+			included = included || decision.Action == config.V4SelectionExplicit &&
+				decision.Locator == "invented-dir.mod/dir-mod"
+		}
+	}
+	if !excluded || included {
+		t.Fatalf("user decisions after deselecting inherited resource = %#v, want only the exact exclusion", updated.Registries)
+	}
 }

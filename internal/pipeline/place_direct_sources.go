@@ -294,21 +294,31 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 	if cfg == nil {
 		return nil, nil
 	}
-	type key struct{ kind, name, source string }
+	type key struct {
+		kind, name, source string
+		ref, path          string
+		directKind         config.V4SourceKind
+	}
 	listings := make(map[key]AdapterResourceListing)
-	add := func(entry *config.RegistryEntry, kind, name, source string, selected bool) {
-		k := key{kind, name, source}
+	add := func(entry config.RegistryEntry, kind, name, source string, selected bool) {
+		sourceURL := entry.URL
+		sourcePath := entry.Path
+		if entry.V4Kind == config.V4SourceGit {
+			sourceURL = config.NormalizeGitURL(sourceURL)
+			sourcePath = config.NormalizeRegistryPath(sourcePath)
+		}
+		k := key{
+			kind: kind, name: name, source: sourceURL, ref: entry.Ref, path: sourcePath, directKind: entry.V4Kind,
+		}
 		if existing, ok := listings[k]; ok {
+			if selected && entry.Source == config.Organization {
+				existing.Registry = &entry
+			}
 			existing.Selected = existing.Selected || selected
 			listings[k] = existing
 			return
 		}
-		var registry *config.RegistryEntry
-		if entry != nil {
-			copy := *entry
-			registry = &copy
-		}
-		listings[k] = AdapterResourceListing{Kind: kind, Name: name, Source: source, Selected: selected, Registry: registry}
+		listings[k] = AdapterResourceListing{Kind: kind, Name: name, Source: source, Selected: selected, Registry: &entry}
 	}
 	for _, entry := range cfg.Registries {
 		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
@@ -366,7 +376,7 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 						}
 						for _, resourceDir := range resourceDirs {
 							if resourceDir.IsDir() && nameutil.IsPlacePackageName(resourceDir.Name()) {
-								add(&entry, kind, resourceDir.Name(), sourceLabel, false)
+								add(entry, kind, resourceDir.Name(), sourceLabel, false)
 							}
 						}
 					}
@@ -380,7 +390,7 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 			}
 		}
 		for _, request := range configured {
-			add(&entry, request.Kind, request.Name, sourceLabel,
+			add(entry, request.Kind, request.Name, sourceLabel,
 				!resolver.DirectPlaceRequestExcluded(entry, request, cfg.Registries))
 		}
 	}
@@ -399,7 +409,7 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 			entryCopy := entry
 			pinCopy := pin
 			kind, name, source := pin.Kind, marketplaceInstalledName(pin), entry.URL
-			k := key{kind, name, source}
+			k := key{kind: kind, name: name, source: source}
 			if existing, ok := listings[k]; ok {
 				existing.Selected = true
 				listings[k] = existing
@@ -422,7 +432,22 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 		if ordered[i].Name != ordered[j].Name {
 			return ordered[i].Name < ordered[j].Name
 		}
-		return ordered[i].Source < ordered[j].Source
+		if ordered[i].Source != ordered[j].Source {
+			return ordered[i].Source < ordered[j].Source
+		}
+		left, right := ordered[i].Registry, ordered[j].Registry
+		if left != nil && right != nil {
+			if left.Ref != right.Ref {
+				return left.Ref < right.Ref
+			}
+			if left.Path != right.Path {
+				return left.Path < right.Path
+			}
+			if left.V4Kind != right.V4Kind {
+				return left.V4Kind < right.V4Kind
+			}
+		}
+		return false
 	})
 	return ordered, nil
 }

@@ -10,23 +10,33 @@ import { defineFixture, expectSearchOpen, locate, step, waitForExit } from "./he
 // spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
 const journey = defineFixture("marketplace-adapters", ["tui"], 80, 24, { marketplaceDiscovery: "adapters" });
 let adapterDoc: any;
-before(async () => {
-  await journey.setup();
-  const fixture = journey.current();
+let organizationConfigPath: string;
+let organizationLockPath: string;
+
+const runPlaceFixture = (...args: string[]): string => {
   const repositoryRoot = process.env.AM_TUI_QA_REPO_ROOT;
   if (!repositoryRoot) throw new Error("repository root is unavailable");
   const goModuleCache = execFileSync("go", ["env", "GOMODCACHE"], { encoding: "utf8" }).trim();
-  if (!fixture.marketplaceURL || !fixture.setMarketplaceAdapterFixture) throw new Error("adapter Marketplace stub is unavailable");
-  const fixtureJSON = execFileSync("go", [
-    "run", "./tools/tui-qa/placefixturegen", fixture.marketplaceURL, "tui-qa-marketplace", "tui-qa-registry", "tools",
-  ], {
+  return execFileSync("go", ["run", "./tools/tui-qa/placefixturegen", ...args], {
     cwd: repositoryRoot,
     env: { ...process.env, GOMODCACHE: goModuleCache, GOPROXY: "off", CGO_ENABLED: "0" },
     encoding: "utf8",
     timeout: 90_000,
   });
+};
+
+before(async () => {
+  await journey.setup();
+  const fixture = journey.current();
+  if (!fixture.marketplaceURL || !fixture.setMarketplaceAdapterFixture) throw new Error("adapter Marketplace stub is unavailable");
+  const fixtureJSON = runPlaceFixture(fixture.marketplaceURL, "tui-qa-marketplace", "tui-qa-registry", "tools");
   adapterDoc = JSON.parse(fixtureJSON);
   fixture.setMarketplaceAdapterFixture(adapterDoc);
+  organizationConfigPath = path.join(fixture.root, "etc", "agent-marketplace", "config.yaml");
+  fs.mkdirSync(path.dirname(organizationConfigPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(organizationConfigPath, "apiVersion: agent-marketplace/v4\n");
+  fixture.env.AGENT_MARKETPLACE_V3_ORG_CONFIG = organizationConfigPath;
+  organizationLockPath = path.join(path.dirname(fs.realpathSync(organizationConfigPath)), "lock.yaml");
 });
 after(journey.cleanup);
 
@@ -46,10 +56,9 @@ const assertStateUnchanged = (j: typeof journey, before: { config?: string; lock
 // approval receipt under the sandbox state root; selection writes neither.
 const assertNoAdapterTrustOrEnable = (j: typeof journey): void => {
   const fixture = j.current();
-  const config = readOptional(userConfigPath(j)) ?? "";
-  const targets = /^[ \t]*targets:[ \t]*(.*)$/m.exec(config)?.[1] ?? "";
-  assert.doesNotMatch(targets, /herdr-app/, "selection must not enable the adapter target");
-  const stateRoot = path.join(fixture.root, "xdg", "state");
+  const targets: string[] | null = JSON.parse(runPlaceFixture("--targets", userConfigPath(j)));
+  assert.ok(!targets?.includes("herdr-app"), "selection must not enable the adapter target");
+  const stateRoot = fixture.stateDir;
   const receipts = fs.existsSync(stateRoot)
     ? fs.readdirSync(stateRoot).filter((name) => name.startsWith("target-approval-"))
     : [];
@@ -67,6 +76,7 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
   const configPath = userConfigPath(journey);
   const lockPath = userLockPath(journey);
   const baseline = stateFiles(journey);
+  assert.ok(baseline.config, "fixture user config must be present");
 
   await step("open search", () => terminal.write("/"), async () => {
     await expectSearchOpen(terminal);
@@ -134,6 +144,8 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     assert.match(lock, new RegExp(`registry_name: ${adapterDoc.registry_slug}`), "lock must record the registry slug");
     assertNoAdapterTrustOrEnable(journey);
   });
+  const installedConfig = fs.readFileSync(configPath);
+  const installedLock = fs.readFileSync(lockPath);
   await step("palette offers the adapter toggle on the eligible row", async () => {
     await terminal.write(":");
     await locate(terminal, "Command palette").expect({ timeout: 10_000 });
@@ -147,16 +159,29 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
   });
   await step("v opens View settings", () => terminal.write("v"), async () => {
     await locate(terminal, "View settings").unique().expect({ timeout: 10_000 });
+    await locate(terminal, /▸ Group by:\s+\[Status\]/).unique().expect();
   });
-  await step("group by Kind keeps the Adapters section pinned", () => terminal.write("ll"), async () => {
-    await locate(terminal, "Adapters").expect({ timeout: 10_000 });
+  await step("l previews Source grouping", () => terminal.write("l"), async () => {
+    await locate(terminal, /▸ Group by:.*\[Source\]/).unique().expect();
+  });
+  await step("second l previews Kind grouping", () => terminal.write("l"), async () => {
+    await locate(terminal, /▸ Group by:.*\[Kind\]/).unique().expect();
+  });
+  await step("enter accepts Kind grouping", () => terminal.write("\r"), async () => {
+    await locate(terminal, "View settings").expect({ not: true });
+    await locate(terminal, "Adapters").expect();
     await locate(terminal, "herdr-app").expect();
   });
-  await step("then by Source applied keeps the Adapters section pinned", async () => {
-    await terminal.write("j");
-    await terminal.write("l");
-    await terminal.write("\r");
-  }, async () => {
+  await step("v reopens View settings with Kind", () => terminal.write("v"), async () => {
+    await locate(terminal, /▸ Group by:.*\[Kind\]/).unique().expect();
+  });
+  await step("j focuses Then by at None", () => terminal.write("j"), async () => {
+    await locate(terminal, /▸ Then by:.*\[None\]/).unique().expect();
+  });
+  await step("l previews Source as Then by", () => terminal.write("l"), async () => {
+    await locate(terminal, /▸ Then by:.*\[Source\]/).unique().expect();
+  });
+  await step("enter accepts Source as Then by", () => terminal.write("\r"), async () => {
     await locate(terminal, "View settings").expect({ not: true });
     await locate(terminal, "Adapters").expect();
     await locate(terminal, "herdr-app").expect();
@@ -172,6 +197,38 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
     const lock = readOptional(lockPath) ?? "";
     assert.doesNotMatch(lock, /kind: herdr-app\/mod/, "removal must drop the scoped resource lock record");
     assert.doesNotMatch(lock, /name: toggle-grid/, "removal must drop the resource lock name");
+  });
+  const installedLockText = installedLock.toString("utf8");
+  assert.match(installedLockText, /^scope: user$/m);
+  const organizationLock = installedLockText.replace(/^scope: user$/m, "scope: organization");
+  assert.notEqual(organizationLock, installedLockText);
+  fs.writeFileSync(organizationConfigPath, installedConfig);
+  fs.writeFileSync(organizationLockPath, organizationLock);
+  const organizationConfigBefore = fs.readFileSync(organizationConfigPath);
+  const organizationLockBefore = fs.readFileSync(organizationLockPath);
+  fs.writeFileSync(configPath, baseline.config);
+  if (baseline.lock === undefined) fs.rmSync(lockPath, { force: true });
+  else fs.writeFileSync(lockPath, baseline.lock);
+  await step("reload inherited adapter selection under the active search", async () => {
+    await locate(terminal, "Reloaded").expect({ not: true });
+    await terminal.write("r");
+  }, async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "selected adapter resource").expect({ timeout: 30_000 });
+  });
+  await step("Space opens the user toggle for the organization resource", () => terminal.write(" "), async () => {
+    await locate(terminal, "toggle global").unique().expect({ timeout: 10_000 });
+  });
+  await step("user exclusion leaves organization policy and lock untouched", () => terminal.write("g"), async () => {
+    await locate(terminal, "available via Marketplace").expect({ timeout: 30_000 });
+    const userConfig = readOptional(configPath) ?? "";
+    assert.match(userConfig, /exclude:[\s\S]*tools\/herdr-app\.mod\/toggle-grid/);
+    assert.doesNotMatch(userConfig, /include:\s*\n(?:\s+[^\n]*\n)*\s+-\s*tools\/herdr-app\.mod\/toggle-grid/);
+    const userLock = readOptional(lockPath) ?? "";
+    assert.doesNotMatch(userLock, /kind:\s*herdr-app\/mod/);
+    assert.doesNotMatch(userLock, /name:\s*toggle-grid/);
+    assert.deepEqual(fs.readFileSync(organizationConfigPath), organizationConfigBefore);
+    assert.deepEqual(fs.readFileSync(organizationLockPath), organizationLockBefore);
   });
   await step("clear the search", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "1 match · esc clear").expect({ not: true });
@@ -193,8 +250,10 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
   await step("open help", () => terminal.write("?"), async () => {
     await locate(terminal, "Keyboard Shortcuts").expect();
   });
-  await step("scroll to the adapters help section", () => terminal.write("\x04\x04\x04\x04\x04\x04"), async () => {
+  await step("G reaches the adapters help section", () => terminal.write("G"), async () => {
     await locate(terminal, "Adapters:").expect();
+    await locate(terminal, "Browse and search Marketplace adapter resources.").expect();
+    await locate(terminal, "Use the CLI to trust or retire an adapter.").expect();
   });
   await step("close help", () => terminal.write("?"), async () => {
     await locate(terminal, "Keyboard Shortcuts").expect({ not: true });

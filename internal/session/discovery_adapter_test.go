@@ -55,6 +55,18 @@ func TestDiscoveryRowsIncludeAdapterKinds(t *testing.T) {
 	if !MarketplaceDiscoveryInstallable(*resource) {
 		t.Fatalf("scoped adapter resource discovery row should be installable")
 	}
+	for _, row := range []*Row{adapter, resource, skillRow} {
+		row.EnsureSearchable()
+	}
+	if adapter.HasWordWithPrefix("skill") {
+		t.Fatal("adapter profile search index contains the ordinary skill prefix")
+	}
+	if resource.HasWordWithPrefix("skill") {
+		t.Fatal("scoped adapter resource search index contains the ordinary skill prefix")
+	}
+	if !skillRow.HasWordWithPrefix("skill") {
+		t.Fatal("ordinary Marketplace skill search index lost the skill prefix")
+	}
 }
 
 // spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui

@@ -210,11 +210,11 @@ func (r *Row) EnsureSearchable() {
 	b.WriteByte(' ')
 	b.WriteString(r.Artifact.RegistryURL)
 	b.WriteByte(' ')
-	b.WriteString(r.Artifact.Kind.String())
-	b.WriteByte(' ')
-	b.WriteString(skill.KindLabel(r.Artifact.Kind))
-	if r.AdapterKind != "" {
+	if r.AdapterKind == "" {
+		b.WriteString(r.Artifact.Kind.String())
 		b.WriteByte(' ')
+		b.WriteString(skill.KindLabel(r.Artifact.Kind))
+	} else {
 		b.WriteString(r.AdapterKind)
 		b.WriteByte(' ')
 		b.WriteString(nameutil.FormatPlaceKindDisplay(r.AdapterKind))

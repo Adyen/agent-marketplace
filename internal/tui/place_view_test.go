@@ -474,6 +474,23 @@ func TestPlaceAdapterChildRowsTrimScopedKind(t *testing.T) {
 	if got := renderPlaceDetail(r); strings.Contains(got, "mod pane-switcher") {
 		t.Fatalf("detail labels changed: %q", got)
 	}
+
+	resource := pipeline.AdapterResourceListing{
+		Kind: "herdr-app/mod", Name: "pane-switcher", Source: "ops (git)",
+	}
+	resourceRow := row{AdapterResource: &resource}
+	if got := placeListRowText(resourceRow); !strings.HasPrefix(got, "mod pane-switcher") || strings.Contains(got, "herdr-app/mod") {
+		t.Fatalf("adapter resource child row kept the scoped adapter prefix: %q", got)
+	}
+	search := placeRowSearchText(resourceRow)
+	for _, want := range []string{"herdr-app/mod", "herdr-app.mod"} {
+		if !strings.Contains(search, want) {
+			t.Fatalf("adapter resource search text is missing %q: %q", want, search)
+		}
+	}
+	if got := renderPlaceDetail(resourceRow); !strings.Contains(got, "kind: herdr-app.mod") {
+		t.Fatalf("adapter resource detail lost its display kind: %q", got)
+	}
 }
 
 // spec: tui-navigation/full-width-adapter-detail-drift-triggered-sync-and-trust-remediation-in-tui

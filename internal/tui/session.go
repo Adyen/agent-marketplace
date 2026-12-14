@@ -281,6 +281,7 @@ func snapshotCoreFromMsg(m snapshotLoadedMsg) session.Snapshot {
 		Stage:                m.stage,
 		Rows:                 m.rows,
 		PlaceView:            m.placeView,
+		AdapterResources:     m.adapterResources,
 		DriftReport:          m.driftReport,
 		DriftAssessment:      m.driftAssessment,
 		Catalogs:             m.catalogs,

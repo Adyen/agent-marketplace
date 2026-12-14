@@ -192,7 +192,7 @@ func formatFlatItem(it flatItem, width int, compact bool) string {
 	case flatArtifact:
 		indent := strings.Repeat("  ", it.Depth)
 		r := it.Row
-		if r.PlaceTarget != nil || r.PlacePackage != nil {
+		if r.PlaceTarget != nil || r.PlacePackage != nil || r.AdapterResource != nil {
 			return fmt.Sprintf("%s%s %s", indent, placeRowGlyph(r), sanitizeTerminalData(placeListRowText(r), terminalSingleLine))
 		}
 		g := statusSymbol(r)
@@ -229,7 +229,7 @@ func stylizeFlatItem(it flatItem, width int, compact bool) string {
 	case flatArtifact:
 		indent := strings.Repeat("  ", it.Depth)
 		r := it.Row
-		if r.PlaceTarget != nil || r.PlacePackage != nil {
+		if r.PlaceTarget != nil || r.PlacePackage != nil || r.AdapterResource != nil {
 			glyph := glyphStyle(placeRowGlyph(r)).Render(placeRowGlyph(r))
 			return fmt.Sprintf("%s%s %s", indent, glyph, sanitizeTerminalData(placeListRowText(r), terminalSingleLine))
 		}
