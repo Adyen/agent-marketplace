@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -117,18 +118,21 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
     /kind: adapter\n\s+name: pending-app\n[\s\S]*?revision_digest: (sha256:[0-9a-f]{64})/,
   )?.[1];
   assert.ok(pendingAppDigest, "fixture lock must pin the pending-app adapter identity digest");
-  fs.writeFileSync(organizationConfigPath, `apiVersion: agent-marketplace/v4
+  const writeOrganizationPretrust = (adapter: string, digest: string, root: string) => {
+    fs.writeFileSync(organizationConfigPath, `apiVersion: agent-marketplace/v4
 adapter_pretrusts:
   - os: ${JSON.stringify(process.platform === "darwin" ? "macos" : "linux")}
-    adapter_id: pending-app
-    adapter_digest: ${JSON.stringify(pendingAppDigest)}
-    canonical_root: ${JSON.stringify(path.join(fixture.env.HOME!, "pending-app"))}
+    adapter_id: ${JSON.stringify(adapter)}
+    adapter_digest: ${JSON.stringify(digest)}
+    canonical_root: ${JSON.stringify(fs.realpathSync(root))}
     canonical_state_root: ${JSON.stringify(fs.realpathSync(fixture.stateDir))}
     executable: no-execution
 `);
+  };
+  writeOrganizationPretrust("pending-app", pendingAppDigest, path.join(fixture.env.HOME!, "pending-app"));
   await step("reload with exact organization pretrust for pending-app", () => terminal.write("r"), async () => {
     await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
-    await locate(terminal, /~ \d+ out of sync/).unique().expect();
+    await locate(terminal, "~ drift unavailable").unique().expect();
   });
   await step("organization-preapproved adapter advises no trust command", () => terminal.write("e"), async () => {
     let sawArchiveControl = false;
@@ -482,6 +486,7 @@ adapter_pretrusts:
   fs.writeFileSync(userLockPath, lockWithoutQueueBoard);
   await step("reload with drifted owned file and no collision selection", () => terminal.write("r"), async () => {
     await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "~ drift unavailable").unique().expect();
   });
   await step("s refuses the drifted owned pane-switcher file", () => terminal.write("s"), async () => {
     await awaitSyncRefusal("mods/pane-switcher/main.js: owned file drifted");
@@ -497,10 +502,6 @@ adapter_pretrusts:
     await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
   });
   const reviewSource = path.join(fixture.root, "review-source");
-  const reviewKeysPath = path.join(fixture.env.HERDR_APP_HOME!, "keys.json");
-  const reviewKeys = fs.readFileSync(reviewKeysPath);
-  const reviewReloadMarkerPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "review-reload", "main.js");
-  const reviewReloadMarker = fs.readFileSync(reviewReloadMarkerPath);
   const reviewConfig = (locators: string[], addBrokenTarget: boolean) => {
     let updated = restoredUserConfig;
     if (addBrokenTarget) {
@@ -518,6 +519,10 @@ adapter_pretrusts:
     );
     return updated;
   };
+  const reviewKeysPath = path.join(fixture.env.HERDR_APP_HOME!, "keys.json");
+  const reviewKeys = fs.readFileSync(reviewKeysPath);
+  const reviewReloadMarkerPath = path.join(fixture.env.HERDR_APP_HOME!, "mods", "review-reload", "main.js");
+  const reviewReloadMarker = fs.readFileSync(reviewReloadMarkerPath);
   fs.writeFileSync(userConfigPath, reviewConfig([
     "herdr-app.mod/review-reload",
     "herdr-app.shortcuts/review-shortcuts",
@@ -583,21 +588,22 @@ adapter_pretrusts:
     "herdr-app.shortcuts/review-shortcuts",
   ], true));
   await step("reload with an unavailable direct package", () => terminal.write("r"), async () => {
-    await locate(terminal, "Adapter broken-app").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "Adapter broken-app").unique().expect();
   });
   await step("open target inspection warnings", () => terminal.write("e"), async () => {
     await locate(terminal, /Warnings \(\d+\)/).unique().expect();
   });
-  await step("scroll to the affected target's inspection warning", async () => {
-    terminal.write("\x1b[6~");
-    terminal.write("\x1b[6~");
-  }, async () => {
-    await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target broken-app:/).unique().expect();
-    await locate(terminal, /target\.place\.package-inspection-unavailable:\s*target herdr-app:/).expect({ not: true });
+  await step("check target-specific inspection warnings across the overlay", () => {}, async () => {
+    let sawBrokenAppWarning = false;
+    await scanWarningFrames((frame) => {
+      sawBrokenAppWarning ||= /target\.place\.package-inspection-unavailable:\s*target broken-app:/.test(frame);
+      assert.doesNotMatch(frame, /target\.place\.package-inspection-unavailable:\s*target herdr-app:/);
+    });
+    assert.equal(sawBrokenAppWarning, true,
+      "the missing direct package must produce an inspection warning for broken-app");
   });
-  await step("close the target warning", () => terminal.write("\x1b"), async () => {
-    await locate(terminal, "Adapters").unique().expect();
-  });
+  await step("close the target warning", closeDiagnostics, () => {});
   await step("open queue-board collision search", () => terminal.write("/"), async () => {
     await locate(terminal, /\/ {20,}/).unique().expect();
   });
@@ -664,12 +670,12 @@ adapter_pretrusts:
   // Seed a clean selected sibling and one unowned destination, then run a real
   // sync: the clean resource must place and appear while the colliding bytes
   // stay refused and untouched.
-  const collisionPackage = (name: string) => {
-    const packageRoot = path.join(reviewSource, "resources", "herdr-app", "mod", name);
+  const collisionPackage = (name: string, adapter = "herdr-app") => {
+    const packageRoot = path.join(reviewSource, "resources", adapter, "mod", name);
     fs.mkdirSync(path.join(packageRoot, "payload"), { recursive: true });
     fs.writeFileSync(
       path.join(packageRoot, "agent-marketplace.yaml"),
-      `{adapter_id: herdr-app, kind: herdr-app/mod, name: ${name}, files: [{source_path: main.js, destination_path: mods/${name}/main.js}]}\n`,
+      `{adapter_id: ${adapter}, kind: ${adapter}/mod, name: ${name}, files: [{source_path: main.js, destination_path: mods/${name}/main.js}]}\n`,
     );
     fs.writeFileSync(path.join(packageRoot, "payload", "main.js"), `export const ${name.replace(/-/g, "")} = true\n`);
   };
@@ -698,7 +704,7 @@ adapter_pretrusts:
   }
   // Minimal fixture-only selection: no hosted pins and no intentionally
   // missing resources remain configured for the real sync.
-  fs.writeFileSync(userConfigPath, `apiVersion: agent-marketplace/v4
+  const collisionConfig = `apiVersion: agent-marketplace/v4
 targets: [factory, herdr-app]
 sources:
   review: {directory: ${JSON.stringify(reviewSource)}}
@@ -707,7 +713,8 @@ resources:
     include:
       - herdr-app.mod/collision-sibling
       - herdr-app.mod/collision-blocked
-`);
+`;
+  fs.writeFileSync(userConfigPath, collisionConfig);
   const collisionSync = await runAM(fixture, ["sync"], 60_000);
   assert.equal(collisionSync.status, 0, collisionSync.stderr || collisionSync.stdout);
   assert.match(`${collisionSync.stdout}\n${collisionSync.stderr}`, /collision-blocked|unowned path is occupied/,
@@ -759,9 +766,32 @@ resources:
   await step("clear refused resource search", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "/ collision-blocked").expect({ not: true });
   });
+  collisionPackage("org-blocked", "broken-app");
+  const orgBlockedRoot = path.join(fixture.env.HOME!, "broken-app");
+  const orgBlockedPath = path.join(orgBlockedRoot, "mods", "org-blocked", "main.js");
+  fs.mkdirSync(path.dirname(orgBlockedPath), { recursive: true });
+  fs.writeFileSync(orgBlockedPath, blockedBytes);
+  const profilePath = path.join(reviewSource, "adapters", "broken-app.yaml");
+  const profile = `${fs.readFileSync(profilePath, "utf8")}\n# Use a new revision without a local receipt.\n`;
+  fs.writeFileSync(profilePath, profile);
+  const digest = `sha256:${createHash("sha256").update(profile).digest("hex")}`;
+  writeOrganizationPretrust("broken-app", digest, orgBlockedRoot);
+  const brokenAppConfig = collisionConfig.replace(
+    "targets: [factory, herdr-app]",
+    "targets: [factory, herdr-app, broken-app]",
+  ).trimEnd() + "\n      - adapter/broken-app\n      - broken-app.mod/org-blocked\n";
+  fs.writeFileSync(userConfigPath, brokenAppConfig);
+  await step("reload with an organization-preapproved planner refusal", () => terminal.write("r"), async () => {
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "~ 2 out of sync").unique().expect();
+    const screen = (await terminal.text()).replace(/\s+/g, " ");
+    assert.match(screen, /Adapter broken-app · enabled · pending-trust/,
+      "the receipt-only target view must not treat organization preapproval as a local receipt");
+  });
   await step("quit directly with broken-only drift", () => terminal.write("q"), async () => {
     assert.equal((await waitForExit(terminal)).exitCode, 0);
     assert.deepEqual(fs.readFileSync(collisionPath), unmanaged);
     assert.deepEqual(fs.readFileSync(blockedPath), blockedBytes);
+    assert.deepEqual(fs.readFileSync(orgBlockedPath), blockedBytes);
   });
 });

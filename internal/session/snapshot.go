@@ -344,6 +344,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			}
 		}
 		if placeErr != nil {
+			driftState = DriftFailed
 			// A refused adapter check is not evidence of being in sync: keep
 			// the error visible, keep the partial results the check already
 			// collected for healthy adapter groups, and let s still reach
@@ -354,9 +355,6 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
 		base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
 		driftReport = mergePlaceDrift(driftReport, placeCheck, base.PlaceView)
-		if placeErr != nil && driftReport.InSync() {
-			driftState = DriftFailed
-		}
 	}
 	base.Rows = ApplyDriftItems(inventoryRows, driftReport)
 	attachDetailSources(base.Rows, detailSources)

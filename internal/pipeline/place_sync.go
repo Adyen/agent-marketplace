@@ -127,14 +127,13 @@ func (w *PlaceUnmetRequirementWarning) Resource() string {
 	return w.ResourceKind + "/" + w.ResourceName
 }
 
-// PlaceCheckResult separates executable changes from aggregate refusals.
-// Drift includes both for callers that need an out-of-sync verdict.
+// PlaceCheckResult reports executable changes separately from overall drift.
+// Drift includes refusals that sync cannot resolve.
 type PlaceCheckResult struct {
 	Pending           []targetprofile.Identity
 	Skipped           []error
 	Drift             []string
 	Actionable        []string
-	AggregateRefused  []string
 	AggregateWarnings []error
 }
 
@@ -584,9 +583,6 @@ func CheckDeployedPlace(ctx context.Context, resolved ResolveResult) (result Pla
 		refused := len(prepared.profileAggregates.Refused) != 0
 		if actionable {
 			result.Actionable = append(result.Actionable, group.identity.TargetID)
-		}
-		if refused {
-			result.AggregateRefused = append(result.AggregateRefused, group.identity.TargetID)
 		}
 		if actionable || refused || len(prepared.placeRefusals) != 0 {
 			result.Drift = append(result.Drift, group.identity.TargetID)

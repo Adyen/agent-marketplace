@@ -61,18 +61,13 @@ func TestMergePlaceDriftCountsAdaptersOnce(t *testing.T) {
 		wantCount  int
 	}{
 		{
-			name: "refusal-only",
-			check: pipeline.PlaceCheckResult{
-				Drift: []string{"refused-app"}, AggregateRefused: []string{"refused-app"},
-			},
+			name:     "planner refusal without view evidence",
+			check:    pipeline.PlaceCheckResult{Drift: []string{"refused-app"}},
 			wantMiss: "skill/review", wantBroken: "place:refused-app", wantCount: 1,
 		},
 		{
-			name: "mixed actionable and refusal",
-			check: pipeline.PlaceCheckResult{
-				Drift: []string{"mixed-app"}, Actionable: []string{"mixed-app"},
-				AggregateRefused: []string{"mixed-app"},
-			},
+			name:     "actionable drift without view evidence",
+			check:    pipeline.PlaceCheckResult{Drift: []string{"mixed-app"}, Actionable: []string{"mixed-app"}},
 			wantMiss: "skill/review,place:mixed-app", wantCount: 2,
 		},
 	} {

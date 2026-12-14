@@ -10,12 +10,12 @@ import (
 // mergePlaceDrift folds the deployed-adapter check and the read-only adapter
 // view into the materialization drift report. A trusted adapter whose place
 // plan still has changes counts once as a syncable missing item. Owned-file
-// drift, known unowned collisions, and aggregate-only refusals count as
-// broken; mixed aggregate refusals keep actionable work syncable, while
-// existing file/collision evidence retains the broken verdict. Pending trust
-// alone is a warning, not drift. Adapter drift names carry a "place:" scheme
-// no harness resource key ("<kind>/<name>") can produce, so they can never
-// alias an ordinary materialization row in the TUI drift report.
+// drift, known unowned collisions, and refusal-only plans count as broken;
+// actionable changes remain syncable unless existing file/collision evidence
+// retains the broken verdict. Pending trust alone is a warning, not drift.
+// Adapter drift names carry a "place:" scheme no harness resource key
+// ("<kind>/<name>") can produce, so they can never alias an ordinary
+// materialization row in the TUI drift report.
 func mergePlaceDrift(report materialize.DriftReport, check pipeline.PlaceCheckResult, view pipeline.DeployedPlaceView) materialize.DriftReport {
 	broken := make(map[string]bool)
 	markBroken := func(targetID string) {
@@ -38,7 +38,7 @@ func mergePlaceDrift(report materialize.DriftReport, check pipeline.PlaceCheckRe
 			report.Missing = append(report.Missing, materialize.DriftItem{Name: "place:" + targetID, Reason: materialize.DriftMissing})
 		}
 	}
-	for _, targetID := range check.AggregateRefused {
+	for _, targetID := range check.Drift {
 		if !slices.Contains(check.Actionable, targetID) {
 			markBroken(targetID)
 		}
