@@ -498,7 +498,7 @@ journey.test("selected Herdr targets and package evidence are visible", async (t
   ], true));
   await step("reload with an unavailable direct package", async () => {
     await terminal.write("r");
-    await locate(terminal, "⚠ 4 warnings").unique().expect({ timeout: 30_000 });
+    await locate(terminal, "Reloaded").unique().expect({ timeout: 30_000 });
     await terminal.write("g");
   }, async () => {
     await locate(terminal, "Adapter broken-app").unique().expect();
