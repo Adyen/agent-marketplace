@@ -209,6 +209,22 @@ func TestMarketplaceGETRetryStatus(t *testing.T) {
 			}
 		})
 	}
+	t.Run("oversized gateway error body", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			attempts := 0
+			c := retryTestClient(t, func(_ *http.Request) (*http.Response, error) {
+				attempts++
+				if attempts == 1 {
+					return retryTestResponse(http.StatusBadGateway, strings.Repeat("x", 8<<10)), nil
+				}
+				return retryTestResponse(http.StatusOK, retryTestBody), nil
+			})
+			got, _, err := c.getRawResponseLimit(t.Context(), retryTestURL, 128)
+			if err != nil || string(got) != retryTestBody || attempts != 2 {
+				t.Fatalf("body = %q, error = %v, attempts = %d; want %q, no error, and 2 attempts", got, err, attempts, retryTestBody)
+			}
+		})
+	})
 }
 
 // spec: marketplace-api/caller-context-cancellation-or-deadline-stops-retries-immediately

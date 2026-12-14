@@ -688,7 +688,7 @@ func (c *Client) getAttempt(req *http.Request, limit int64) ([]byte, http.Header
 		if reason != "" {
 			headers = resp.Header
 		}
-		if resp.StatusCode == http.StatusOK || reason != "" {
+		if resp.StatusCode == http.StatusOK {
 			reason = transientTransportError(err)
 		}
 		return nil, headers, reason, fmt.Errorf("marketplace read %s: %w", req.URL.Redacted(), err)

@@ -17,3 +17,7 @@ Read-only Marketplace `GET` requests in `internal/marketplace/client.go` current
 - Affected specs: `marketplace-api`
 - Affected code: `internal/marketplace/client.go`, `internal/marketplace/client_test.go`
 - Non-goals: TUI error categorization/recovery copy (`NG1`), Git registry retries or server-side handlers (`NG2`), organization lockfile semantics or offline collection fallback (`NG3`), new user-facing config keys or CLI flags (`NG4`).
+
+## Release note
+
+Marketplace reads now retry up to twice after brief network failures, rate limits, or temporary gateway errors. Each attempt has a default timeout of 10 seconds.
