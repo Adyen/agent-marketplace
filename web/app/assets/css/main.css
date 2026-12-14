@@ -201,7 +201,7 @@ button:disabled,
 }
 
 @media (min-width: 768px) {
-  .marketplace-record__relations:not(.marketplace-record__relations--single) {
+  .marketplace-record__relations {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

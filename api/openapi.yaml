@@ -1714,11 +1714,12 @@ components:
           items:
             $ref: "#/components/schemas/ResourceRelation"
           description: >-
-            Optional; populated only by the latest resource detail response.
-            The visible, in-scope current-head resources of this Marketplace
-            whose indexed prerequisites resolve to this resource, sorted by
-            registry slug, kind, and name. Absent when a visible in-scope
-            unindexed revision leaves the dependent set unknown.
+            Optional; populated by the latest resource detail and
+            revision-by-digest responses. The visible, in-scope current-head
+            resources of this Marketplace whose indexed prerequisites resolve to
+            this resource, sorted by registry slug, kind, and name. Absent when
+            a visible in-scope unindexed revision leaves the dependent set
+            unknown.
 
     ResourceRelation:
       type: object

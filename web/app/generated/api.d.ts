@@ -1168,7 +1168,7 @@ export interface components {
             description?: string;
             license?: string;
             occurrence: components["schemas"]["ResourceOccurrence"];
-            /** @description Optional; populated only by the latest resource detail response. The visible, in-scope current-head resources of this Marketplace whose indexed prerequisites resolve to this resource, sorted by registry slug, kind, and name. Absent when a visible in-scope unindexed revision leaves the dependent set unknown. */
+            /** @description Optional; populated by the latest resource detail and revision-by-digest responses. The visible, in-scope current-head resources of this Marketplace whose indexed prerequisites resolve to this resource, sorted by registry slug, kind, and name. Absent when a visible in-scope unindexed revision leaves the dependent set unknown. */
             required_by?: components["schemas"]["ResourceRelation"][];
             /** @description Optional; populated by the latest resource detail and revision-by-digest responses. The prerequisites this revision declared at publication, in declaration order. Registry and path hints are credential-redacted before storage and are echoed redacted. An absent field means the revision predates prerequisite indexing; an empty array means it was indexed and declares none. */
             requires?: components["schemas"]["ResourceRequirement"][];
