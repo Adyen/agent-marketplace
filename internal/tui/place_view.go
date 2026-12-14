@@ -153,7 +153,8 @@ func placeListRowText(r row) string {
 		return "Adapter " + target.TargetID + " · " + enabled + " · " + target.ApprovalStatus
 	}
 	if pkg := r.PlacePackage; pkg != nil {
-		return pkg.Kind + " " + pkg.Name + " · " + placePackageListStatus(pkg, r.PlaceCollisions)
+		kind := strings.TrimPrefix(pkg.Kind, pkg.TargetID+"/")
+		return kind + " " + pkg.Name + " · " + placePackageListStatus(pkg, r.PlaceCollisions)
 	}
 	return ""
 }
@@ -217,7 +218,7 @@ func renderPlaceDetail(r row) string {
 func fitPlaceDetail(content string, width int) string {
 	var lines []string
 	for _, line := range strings.Split(content, "\n") {
-		lines = append(lines, strings.Split(ansi.Hardwrap(line, max(1, width), false), "\n")...)
+		lines = append(lines, strings.Split(ansi.Wrap(line, max(1, width), ""), "\n")...)
 	}
 	return strings.Join(lines, "\n")
 }

@@ -227,6 +227,9 @@ kinds:
 	})
 	var installed []ownership.PlacePackage
 	cache := marketplace.NewCache(cacheRoot)
+	stubDir := filepath.Join(fixtureRoot, "marketplace-stub-place")
+	stubRevisions := map[string]string{}
+	stubArchives := map[string]string{}
 	for i, pkg := range packages {
 		files := []targetprofile.PackageFile{{
 			SourcePath: "payload/" + filepath.Base(pkg.destination), DestinationPath: pkg.destination,
@@ -307,6 +310,36 @@ kinds:
 		if err := os.WriteFile(archivePath, placeholder, 0o600); err != nil {
 			return err
 		}
+		// Serve the same verified revision and placeholder archive from the
+		// Marketplace stub so refresh-mode place sync reaches the planner
+		// without a real Marketplace.
+		revisionJSON, err := json.Marshal(revision)
+		if err != nil {
+			return err
+		}
+		var revisionDoc map[string]json.RawMessage
+		if err := json.Unmarshal(revisionJSON, &revisionDoc); err != nil {
+			return err
+		}
+		revisionDoc["current_availability"] = json.RawMessage(`{"availability":"available"}`)
+		revisionDoc["requires"] = json.RawMessage(revision.Requires)
+		revisionPayload, err := json.Marshal(revisionDoc)
+		if err != nil {
+			return err
+		}
+		revisionFile := fmt.Sprintf("rev-%d.json", i)
+		if err := os.MkdirAll(stubDir, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(stubDir, revisionFile), revisionPayload, 0o600); err != nil {
+			return err
+		}
+		archiveFile := fmt.Sprintf("arch-%d.bin", i)
+		if err := os.WriteFile(filepath.Join(stubDir, archiveFile), placeholder, 0o600); err != nil {
+			return err
+		}
+		stubRevisions["/api/v1/resources/"+registryID+"/"+pkg.kind+"/"+pkg.name+"/revisions/"+lock.Revision] = revisionFile
+		stubArchives[strings.TrimPrefix(string(archiveDigest), "sha256:")] = archiveFile
 		if i == 3 {
 			collisionPath := filepath.Join(targetRoot, filepath.FromSlash(pkg.destination))
 			if err := os.MkdirAll(filepath.Dir(collisionPath), 0o700); err != nil {
@@ -340,6 +373,16 @@ kinds:
 		if err := writePlaceFile(targetRoot, pkg.destination, []byte(pkg.body)); err != nil {
 			return err
 		}
+	}
+	stubIndex, err := json.Marshal(map[string]map[string]string{"revisions": stubRevisions, "archives": stubArchives})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stubDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stubDir, "index.json"), stubIndex, 0o600); err != nil {
+		return err
 	}
 	doc, err := lockfile.Normalize(lockfile.Document{
 		APIVersion: lockfile.APIVersionV2, Scope: lockfile.ScopeUser,

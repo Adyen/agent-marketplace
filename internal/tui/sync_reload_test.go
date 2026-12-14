@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"errors"
+	"strings"
+	"testing"
+
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
-	"strings"
-	"testing"
 )
 
 // healthyAuthoritativeSnapshot is the accepted final-stage reload that ends
@@ -120,5 +122,28 @@ func TestSyncQuitWithRemainingDriftStaysOpenWithDiagnostics(t *testing.T) {
 	}
 	if strings.Contains(history, "Sync complete:") {
 		t.Fatalf("activity log labeled a sync with remaining drift complete:\n%s", history)
+	}
+}
+
+func TestSyncQuitWithFailedReloadAndBrokenDriftReturnsUnverified(t *testing.T) {
+	m := beginSyncOperation(t)
+	m.quitAfterSync = true
+
+	next, _ := m.Update(syncDoneMsg{})
+	m = next.(Model)
+	reload := m.requests.Active(requestSnapshot)
+	if reload == 0 {
+		t.Fatal("pipeline completion did not schedule an authoritative reload")
+	}
+
+	msg := healthyAuthoritativeSnapshot(reload)
+	msg.driftAssessment = driftFailed
+	msg.driftReport.Broken = []materialize.DriftItem{{Name: "place:herdr-app", Reason: materialize.DriftBroken}}
+	next, cmd := m.Update(msg)
+	if !cmdProducesQuitMsg(cmd) {
+		t.Fatal("sync+quit did not exit after the failed authoritative reload")
+	}
+	if err := next.(Model).syncQuitErr; !errors.Is(err, errResourceStateUnverified) {
+		t.Fatalf("sync+quit error = %v, want resource state unverified", err)
 	}
 }
