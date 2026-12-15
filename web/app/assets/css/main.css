@@ -135,7 +135,7 @@ button:disabled,
   padding: 1rem 1.25rem 1.125rem;
 }
 
-.marketplace-record__relation-pane:first-child {
+.marketplace-record__relation-pane:not(:last-child) {
   border-bottom: var(--am-marketplace-rule);
 }
 
@@ -205,7 +205,7 @@ button:disabled,
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .marketplace-record__relation-pane:first-child {
+  .marketplace-record__relation-pane:not(:last-child) {
     border-bottom: 0;
     border-right: var(--am-marketplace-rule);
   }

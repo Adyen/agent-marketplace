@@ -11,6 +11,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,17 +287,183 @@ func TestResourceDetailRequiredBy(t *testing.T) {
 	}
 }
 
+func (f requiresFixture) revisionDetail(t *testing.T, slug, kind, name string, digest store.RevisionDigest) map[string]any {
+	t.Helper()
+	resp := mustGet(t, f.public.URL+"/api/v1/resources/"+slug+"/"+kind+"/"+name+"/revisions/"+string(digest))
+	body := mustRead(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revision detail %s/%s/%s@%s status %d: %s", slug, kind, name, digest, resp.StatusCode, body)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatalf("revision detail body: %v", err)
+	}
+	return decoded
+}
+
+// spec: marketplace-api/revision-detail-lists-its-indexed-prerequisites
+func TestRevisionDetailRequires(t *testing.T) {
+	f := newRequiresFixture(t)
+	reg := f.addRegistry(t, "src-a", "source-a", true, ".agents")
+	f.seed(t, reg, "skill", "helper-v1", "[]", ".agents/skills/helper-v1/SKILL.md", true)
+	f.seed(t, reg, "skill", "helper-v2", "[]", ".agents/skills/helper-v2/SKILL.md", true)
+
+	historical := f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"helper-v1"},{"kind":"skill","name":"missing"}]`, ".agents/skills/parent/SKILL.md", true)
+	latest := f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"helper-v2"}]`, ".agents/skills/parent/SKILL.md", true)
+	unindexed := f.seed(t, reg, "skill", "legacy", "", ".agents/skills/legacy/SKILL.md", true)
+	empty := f.seed(t, reg, "skill", "standalone", "[]", ".agents/skills/standalone/SKILL.md", true)
+
+	histBody := f.revisionDetail(t, "source-a", "skill", "parent", historical.ContentDigest)
+	histReqs, present := detailRelation(t, histBody, "requires")
+	if !present || len(histReqs) != 2 {
+		t.Fatalf("historical revision requires = %v present %v", histBody["requires"], present)
+	}
+	first := histReqs[0].(map[string]any)
+	if first["name"] != "helper-v1" || first["resolved"] == nil {
+		t.Fatalf("first historical prerequisite = %v", first)
+	}
+	if second := histReqs[1].(map[string]any); second["name"] != "missing" || second["resolved"] != nil {
+		t.Fatalf("second historical prerequisite = %v", second)
+	}
+
+	latestBody := f.revisionDetail(t, "source-a", "skill", "parent", latest.ContentDigest)
+	latestReqs, present := detailRelation(t, latestBody, "requires")
+	if !present || len(latestReqs) != 1 || latestReqs[0].(map[string]any)["name"] != "helper-v2" {
+		t.Fatalf("latest revision requires = %v present %v", latestBody["requires"], present)
+	}
+
+	unindexedBody := f.revisionDetail(t, "source-a", "skill", "legacy", unindexed.ContentDigest)
+	if _, present := detailRelation(t, unindexedBody, "requires"); present {
+		t.Fatalf("unindexed revision carried requires: %v", unindexedBody["requires"])
+	}
+
+	emptyBody := f.revisionDetail(t, "source-a", "skill", "standalone", empty.ContentDigest)
+	if list, present := detailRelation(t, emptyBody, "requires"); !present || len(list) != 0 {
+		t.Fatalf("empty revision requires = %v present %v", emptyBody["requires"], present)
+	}
+}
+
+// spec: marketplace-api/revision-detail-lists-its-current-head-dependents
+func TestRevisionDetailRequiredBy(t *testing.T) {
+	f := newRequiresFixture(t)
+	ctx := context.Background()
+	regA := f.addRegistry(t, "src-a", "source-a", true, ".agents")
+	regB := f.addRegistry(t, "src-b", "source-b", true, ".agents")
+
+	latest := f.seed(t, regA, "skill", "target", "[]", ".agents/skills/target/SKILL.md", true)
+	f.seed(t, regA, "skill", "parent", `[{"kind":"skill","name":"target"}]`, ".agents/skills/parent/SKILL.md", true)
+	f.seed(t, regB, "skill", "other-parent", `[{"kind":"skill","name":"target","registry":"source-a"}]`, ".agents/skills/other/SKILL.md", true)
+
+	// Seed a historical revision in a prior registry occurrence without moving the current head.
+	historical := store.ResourceRevision{
+		Coordinate:    store.ResourceCoordinate{Marketplace: f.mpID, Registry: regA.ID, Kind: "skill", Name: "target"},
+		ContentDigest: requiresDigest("starget-v1"),
+		License:       "MIT",
+		Requires:      "[]",
+	}
+	if err := f.meta.PutResourceRevision(ctx, historical); err != nil {
+		t.Fatal(err)
+	}
+	priorCommit := fmt.Sprintf("%x", sha256.Sum256([]byte("prior-commit-"+string(regA.ID))))[:40]
+	priorManifest := requiresStableDigest("prior-manifest-" + string(regA.ID))
+	if err := f.meta.PutRegistryOccurrence(ctx, store.RegistryOccurrence{
+		RegistryID: regA.ID, Ref: regA.Ref, Roots: regA.Roots, Commit: priorCommit,
+		RegistryRevisionManifestDigest: priorManifest, Acquisition: regA.Acquisition,
+		OccurredAt: time.Now().UTC().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.PutResourceOccurrence(ctx, store.ResourceOccurrence{
+		Coordinate: historical.Coordinate, ContentDigest: historical.ContentDigest, Commit: priorCommit,
+		ManifestDigest: priorManifest, SourcePath: ".agents/skills/target/SKILL.md",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	histAssessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{
+		Coordinate: historical.Coordinate, ContentDigest: historical.ContentDigest, AnalyzerVersion: "1.0.0",
+		PolicyDigest:             store.PolicyDigest(requiresDigest("ptarget-v1")),
+		Decision:                 store.AssessmentDecisionAllow,
+		InspectionManifestDigest: requiresDigest("itarget-v1"), AssessedAt: time.Now().UTC().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.PutResourceAssessment(ctx, histAssessment); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.SetCurrentResourceAssessment(ctx, histAssessment); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rev := range []store.ResourceRevision{historical, latest} {
+		body := f.revisionDetail(t, "source-a", "skill", "target", rev.ContentDigest)
+		list, present := detailRelation(t, body, "required_by")
+		if !present {
+			t.Fatalf("revision %s omitted required_by: %v", rev.ContentDigest, body)
+		}
+		got := relations(list)
+		want := []string{"source-a/skill/parent", "source-b/skill/other-parent"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("revision %s required_by = %v, want %v", rev.ContentDigest, got, want)
+		}
+	}
+
+	// A revision whose resource has no current-head occurrence must not list dependents,
+	// because prerequisites only resolve to targets with a current-head occurrence.
+	removed := store.ResourceRevision{
+		Coordinate:    store.ResourceCoordinate{Marketplace: f.mpID, Registry: regA.ID, Kind: "skill", Name: "removed"},
+		ContentDigest: requiresDigest("sremoved-v1"),
+		License:       "MIT",
+		Requires:      "[]",
+	}
+	if err := f.meta.PutResourceRevision(ctx, removed); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.PutResourceOccurrence(ctx, store.ResourceOccurrence{
+		Coordinate: removed.Coordinate, ContentDigest: removed.ContentDigest, Commit: priorCommit,
+		ManifestDigest: priorManifest, SourcePath: ".agents/skills/removed/SKILL.md",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	removedAssessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{
+		Coordinate: removed.Coordinate, ContentDigest: removed.ContentDigest, AnalyzerVersion: "1.0.0",
+		PolicyDigest:             store.PolicyDigest(requiresDigest("premoved-v1")),
+		Decision:                 store.AssessmentDecisionAllow,
+		InspectionManifestDigest: requiresDigest("iremoved-v1"), AssessedAt: time.Now().UTC().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.PutResourceAssessment(ctx, removedAssessment); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.meta.SetCurrentResourceAssessment(ctx, removedAssessment); err != nil {
+		t.Fatal(err)
+	}
+	f.seed(t, regA, "skill", "dangling-parent", `[{"kind":"skill","name":"removed"}]`, ".agents/skills/dangling/SKILL.md", true)
+	removedBody := f.revisionDetail(t, "source-a", "skill", "removed", removed.ContentDigest)
+	if list, present := detailRelation(t, removedBody, "required_by"); !present || len(list) != 0 {
+		t.Fatalf("removed resource revision required_by = %v present %v, want empty array", removedBody["required_by"], present)
+	}
+
+	// A visible unindexed in-scope revision makes dependents unknown on revision-by-digest responses too.
+	f.seed(t, regA, "skill", "visible-unindexed", "", ".agents/skills/vu/SKILL.md", true)
+	histBody := f.revisionDetail(t, "source-a", "skill", "target", historical.ContentDigest)
+	if _, present := detailRelation(t, histBody, "required_by"); present {
+		t.Fatalf("revision required_by present despite visible unindexed revision: %v", histBody["required_by"])
+	}
+}
+
 // spec: marketplace-api/search-and-revision-responses-are-unchanged
 func TestOtherResourceResponsesDoNotCarryRelations(t *testing.T) {
 	f := newRequiresFixture(t)
 	reg := f.addRegistry(t, "src-a", "source-a", true, ".agents")
 	f.seed(t, reg, "skill", "helper", "[]", ".agents/skills/helper/SKILL.md", true)
-	rev := f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"helper"}]`, ".agents/skills/parent/SKILL.md", true)
+	f.seed(t, reg, "skill", "parent", `[{"kind":"skill","name":"helper"}]`, ".agents/skills/parent/SKILL.md", true)
 
 	for _, url := range []string{
 		"/api/v1/search?query=parent",
 		"/api/v1/resources/source-a/skill/parent/revisions",
-		"/api/v1/resources/source-a/skill/parent/revisions/" + string(rev.ContentDigest),
 	} {
 		resp := mustGet(t, f.public.URL+url)
 		body := mustRead(t, resp)
