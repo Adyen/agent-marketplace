@@ -944,14 +944,13 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	rootInfo, err := native.Lstat(".")
-	if err != nil {
-		return nil, fmt.Errorf("harnesscompile.Materialize: inspect outDir: %w", err)
-	}
-	if rootSnapshot.exists && !os.SameFile(rootSnapshot.info, rootInfo) {
+	// The captured root descriptor's identity, compared with the snapshot taken
+	// from the path: both are handle-derived, so they agree on Windows.
+	rootID := root.Identity()
+	if rootSnapshot.exists && !rootID.SameObject(rootSnapshot.id) {
 		return nil, fmt.Errorf("%w: harnesscompile.Materialize: outDir replaced since it was checked", fsboundary.ErrGenerationConflict)
 	}
-	rootSnapshot = materializeRootSnapshot{exists: true, info: rootInfo}
+	rootSnapshot = materializeRootSnapshot{exists: true, id: rootID}
 	slog.Debug("SDK root admitted", "out_dir", outDir, "phase", "sdk-root-admitted")
 	if rootErr := revalidateMaterializeRoot(outDir, rootSnapshot); rootErr != nil {
 		return nil, errors.Join(fsboundary.ErrGenerationConflict, rootErr)
@@ -962,36 +961,32 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 		return nil, fmt.Errorf("harnesscompile.Materialize: create staging dir: %w", err)
 	}
 	stagingDir := filepath.Join(outDir, stageName)
-	created, err := native.Lstat(stageName)
+	createdID, err := root.LeafIdentity(stageName)
 	if err != nil {
 		return nil, err
 	}
-	if !created.IsDir() {
+	if !createdID.Mode.IsDir() {
 		return nil, fsboundary.ErrUnsafeFile
 	}
 	stagedFiles := make(map[string]fsboundary.Identity, len(artifacts))
 	cleanupStage := func() error {
-		current, inspectErr := native.Lstat(stageName)
+		currentID, inspectErr := root.LeafIdentity(stageName)
 		if errors.Is(inspectErr, fs.ErrNotExist) {
 			return nil
 		}
 		if inspectErr != nil {
 			return errors.Join(fsboundary.ErrGenerationConflict, inspectErr)
 		}
-		if !os.SameFile(created, current) {
+		if !currentID.SameObject(createdID) {
 			return fsboundary.ErrGenerationConflict
 		}
 		for rel, observed := range stagedFiles {
-			info, leafErr := native.Lstat(filepath.Join(stageName, filepath.FromSlash(rel)))
+			identity, leafErr := root.LstatPath(filepath.Join(stageName, filepath.FromSlash(rel)))
 			if errors.Is(leafErr, fs.ErrNotExist) {
 				continue
 			}
 			if leafErr != nil {
 				return leafErr
-			}
-			identity, idErr := fsboundary.FileInfoIdentity(info)
-			if idErr != nil {
-				return idErr
 			}
 			if !identity.SameState(observed) {
 				return fsboundary.ErrGenerationConflict
@@ -1013,10 +1008,6 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	createdID, err := fsboundary.FileInfoIdentity(created)
-	if err != nil {
-		return nil, err
-	}
 	if !staged.Identity().SameObject(createdID) {
 		return nil, fsboundary.ErrGenerationConflict
 	}
@@ -1024,7 +1015,11 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 	if err != nil {
 		return nil, err
 	}
+	stagedNativeClosed := false
 	defer func() {
+		if stagedNativeClosed {
+			return
+		}
 		if closeErr := stagedNative.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
@@ -1056,13 +1051,20 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 		if writeErr == nil && existingMode {
 			writeErr = file.Chmod(mode)
 		}
-		info, statErr := file.Stat()
+		identity, statErr := fsboundary.FileIdentity(file)
 		if statErr == nil {
-			stagedFiles[a.Path], statErr = fsboundary.FileInfoIdentity(info)
+			stagedFiles[a.Path] = identity
 		}
 		if writeErr = errors.Join(writeErr, statErr, file.Close()); writeErr != nil {
 			return nil, fmt.Errorf("harnesscompile.Materialize: write %s: %w", a.Path, writeErr)
 		}
+	}
+
+	// Windows os.Root does not share delete access. Release that handle
+	// before cleanup, while retaining the boundary directory handle.
+	stagedNativeClosed = true
+	if closeErr := stagedNative.Close(); closeErr != nil {
+		return nil, closeErr
 	}
 
 	slog.Debug("SDK artifacts staged", "out_dir", outDir, "staged", stagingDir, "phase", "sdk-staged")
@@ -1071,21 +1073,17 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 		if rootErr := revalidateMaterializeRoot(outDir, rootSnapshot); rootErr != nil {
 			return nil, errors.Join(fsboundary.ErrGenerationConflict, rootErr)
 		}
-		currentStage, stageErr := native.Lstat(stageName)
+		currentStageID, stageErr := root.LeafIdentity(stageName)
 		if stageErr != nil {
 			return nil, errors.Join(fsboundary.ErrGenerationConflict, stageErr)
 		}
-		if !os.SameFile(created, currentStage) {
+		if !currentStageID.SameObject(createdID) {
 			return nil, fsboundary.ErrGenerationConflict
 		}
 		src := filepath.Join(stageName, filepath.FromSlash(a.Path))
-		stagedInfo, stagedErr := native.Lstat(src)
+		stagedID, stagedErr := root.LstatPath(src)
 		if stagedErr != nil {
 			return nil, errors.Join(fsboundary.ErrGenerationConflict, stagedErr)
-		}
-		stagedID, stagedErr := fsboundary.FileInfoIdentity(stagedInfo)
-		if stagedErr != nil {
-			return nil, stagedErr
 		}
 		if !stagedID.SameState(stagedFiles[a.Path]) {
 			return nil, fsboundary.ErrGenerationConflict
@@ -1101,7 +1099,7 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 		if closeErr := parent.Close(); closeErr != nil {
 			return nil, closeErr
 		}
-		currentFile, inspectErr := native.Lstat(filepath.FromSlash(a.Path))
+		currentID, inspectErr := root.LstatPath(filepath.FromSlash(a.Path))
 		original := originalFiles[a.Path]
 		if original == nil {
 			if inspectErr == nil {
@@ -1115,11 +1113,7 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 			if inspectErr != nil {
 				return nil, errors.Join(fsboundary.ErrGenerationConflict, inspectErr)
 			}
-			identity, identityErr := fsboundary.FileInfoIdentity(currentFile)
-			if identityErr != nil {
-				return nil, identityErr
-			}
-			if !identity.SameState(*original) {
+			if !currentID.SameState(*original) {
 				return nil, fsboundary.ErrGenerationConflict
 			}
 		}
@@ -1400,24 +1394,13 @@ func readMaterializeFile(path string) (data []byte, identity *fsboundary.Identit
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	native, err := root.NativeRoot()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() {
-		if closeErr := native.Close(); closeErr != nil {
-			err = errors.Join(err, closeErr)
-		}
-	}()
 	name := filepath.Base(absolute)
-	info, err := native.Lstat(name)
+	// The pre-open identity comes from a handle too: a FileInfo from Lstat has
+	// no Windows file ID and would never compare equal to the opened handle.
+	original, err := root.LeafIdentity(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
-	if err != nil {
-		return nil, nil, err
-	}
-	original, err := fsboundary.FileInfoIdentity(info)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1437,13 +1420,9 @@ func readMaterializeFile(path string) (data []byte, identity *fsboundary.Identit
 	if err != nil {
 		return nil, nil, err
 	}
-	after, err := native.Lstat(name)
+	named, err := root.LeafIdentity(name)
 	if err != nil {
 		return nil, nil, errors.Join(fsboundary.ErrGenerationConflict, err)
-	}
-	named, err := fsboundary.FileInfoIdentity(after)
-	if err != nil {
-		return nil, nil, err
 	}
 	if !read.SameState(original) || !named.SameState(original) {
 		return nil, nil, fsboundary.ErrGenerationConflict
@@ -1453,25 +1432,25 @@ func readMaterializeFile(path string) (data []byte, identity *fsboundary.Identit
 
 type materializeRootSnapshot struct {
 	exists bool
-	info   fs.FileInfo
+	id     fsboundary.Identity
 }
 
 func snapshotMaterializeRoot(path string) (materializeRootSnapshot, error) {
-	info, err := os.Lstat(path)
+	id, err := fsboundary.LstatIdentity(path)
 	if os.IsNotExist(err) {
 		return materializeRootSnapshot{}, nil
 	}
 	if err != nil {
 		return materializeRootSnapshot{}, err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !id.Mode.IsDir() || id.Mode&os.ModeSymlink != 0 {
 		return materializeRootSnapshot{}, fmt.Errorf("output root is not a real directory")
 	}
-	return materializeRootSnapshot{exists: true, info: info}, nil
+	return materializeRootSnapshot{exists: true, id: id}, nil
 }
 
 func revalidateMaterializeRoot(path string, snapshot materializeRootSnapshot) error {
-	info, err := os.Lstat(path)
+	id, err := fsboundary.LstatIdentity(path)
 	if os.IsNotExist(err) {
 		if !snapshot.exists {
 			return nil
@@ -1481,10 +1460,10 @@ func revalidateMaterializeRoot(path string, snapshot materializeRootSnapshot) er
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !id.Mode.IsDir() || id.Mode&os.ModeSymlink != 0 {
 		return errors.New("output root is no longer a real directory")
 	}
-	if !snapshot.exists || !os.SameFile(snapshot.info, info) {
+	if !snapshot.exists || !id.SameObject(snapshot.id) {
 		return errors.New("output root identity changed")
 	}
 	return nil
@@ -1628,7 +1607,14 @@ func findStaleFiles(outDir string, artifactPaths map[string]struct{}) (stale []S
 		}
 		return nil
 	}
-	if err := walk(root, ".", snapshot.info, nil); err != nil {
+	if !root.Identity().SameObject(snapshot.id) {
+		return nil, fsboundary.ErrGenerationConflict
+	}
+	rootInfo, err := root.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := walk(root, ".", rootInfo, nil); err != nil {
 		return nil, err
 	}
 	sort.Slice(stale, func(i, j int) bool { return stale[i].Path < stale[j].Path })
