@@ -89,7 +89,7 @@ import (
 	"time"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
-	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
+	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 )
 
 const (
@@ -205,16 +205,12 @@ func Rotate(cfg Config) (err error) {
 			continue
 		}
 		targetDir := filepath.Join(dir, entry.Name())
-		observed, _, readErr := readBackupSourceMetadata(root, entry.Name())
+		observed, identity, _, readErr := readBackupSourceMetadata(root, entry.Name())
 		if readErr != nil {
 			return fmt.Errorf("backup: rotate %s: %w", targetDir, readErr)
 		}
 		if observed == nil || !observed.IsDir() {
 			return fmt.Errorf("backup: rotate %s: %w", targetDir, fsboundary.ErrGenerationConflict)
-		}
-		identity, identityErr := fsboundary.FileInfoIdentity(observed)
-		if identityErr != nil {
-			return fmt.Errorf("backup: rotate %s: %w", targetDir, identityErr)
 		}
 		slog.Debug("Backup retention target directory selected", "path", targetDir, "phase", "backup-retention-target")
 		if rotateErr := func() (err error) {
@@ -425,16 +421,12 @@ func ListBackups() (result map[hcc.Target][]string, err error) {
 			continue
 		}
 		targetDir := filepath.Join(dir, entry.Name())
-		observed, _, readErr := readBackupSourceMetadata(root, entry.Name())
+		observed, identity, _, readErr := readBackupSourceMetadata(root, entry.Name())
 		if readErr != nil {
 			return nil, fmt.Errorf("backup: list %s: %w", targetDir, readErr)
 		}
 		if observed == nil || !observed.IsDir() {
 			return nil, fmt.Errorf("backup: list %s: %w", targetDir, fsboundary.ErrGenerationConflict)
-		}
-		identity, identityErr := fsboundary.FileInfoIdentity(observed)
-		if identityErr != nil {
-			return nil, fmt.Errorf("backup: list %s: %w", targetDir, identityErr)
 		}
 		slog.Debug("Backup listing target directory admitted", "path", targetDir, "phase", "backup-listing-target")
 		timestamps, listErr := func() (timestamps []string, err error) {
@@ -520,7 +512,7 @@ func existingPaths(root string, relPaths []string) (out []string, err error) {
 		}
 	}()
 	for _, p := range relPaths {
-		info, _, readErr := readBackupSourceMetadata(source, p)
+		info, _, _, readErr := readBackupSourceMetadata(source, p)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -570,7 +562,7 @@ func writeArchivePayload(writer io.Writer, source *fsboundary.Dir, relPaths []st
 		}
 	}()
 	for _, rel := range relPaths {
-		info, link, err := readBackupSourceMetadata(source, rel)
+		info, identity, link, err := readBackupSourceMetadata(source, rel)
 		if err != nil {
 			return err
 		}
@@ -580,11 +572,11 @@ func writeArchivePayload(writer io.Writer, source *fsboundary.Dir, relPaths []st
 
 		if info.IsDir() {
 			slog.Debug("Backup source directory admitted for traversal", "path", filepath.Join(source.Path(), filepath.Clean(rel)), "phase", "backup-source-directory")
-			if err := archiveDir(tw, source, rel, filepath.Clean(rel), info); err != nil {
+			if err := archiveDir(tw, source, rel, filepath.Clean(rel), info, identity); err != nil {
 				return err
 			}
 		} else {
-			if err := writeTarEntry(tw, source, rel, rel, info, link); err != nil {
+			if err := writeTarEntry(tw, source, rel, rel, info, identity, link); err != nil {
 				return err
 			}
 		}
@@ -597,18 +589,26 @@ func writeArchivePayload(writer io.Writer, source *fsboundary.Dir, relPaths []st
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			info, err := os.Lstat(files[key])
+			observed, err := fsboundary.LstatIdentity(files[key])
 			if err != nil {
 				return err
 			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("backup: mapped file is not regular")
+			if !observed.Mode.IsRegular() {
+				return fmt.Errorf("backup: mapped file %s is not regular: %w", key, fsboundary.ErrUnsafeFile)
 			}
 			parent, err := fsboundary.OpenDir(filepath.Dir(files[key]))
 			if err != nil {
 				return err
 			}
-			writeErr := writeTarEntry(tw, parent, filepath.Base(files[key]), key, info, "")
+			name := filepath.Base(files[key])
+			info, identity, _, writeErr := readBackupSourceMetadata(parent, name)
+			if writeErr == nil {
+				if info == nil || !observed.SameState(identity) {
+					writeErr = fsboundary.ErrGenerationConflict
+				} else {
+					writeErr = writeTarEntry(tw, parent, name, key, info, identity, "")
+				}
+			}
 			closeErr := parent.Close()
 			switch {
 			case writeErr != nil && closeErr != nil:
@@ -670,11 +670,7 @@ func backupArchiveKey(path string) (string, int) {
 	return prefix, seq
 }
 
-func archiveDir(tw *tar.Writer, source *fsboundary.Dir, rel, archiveRel string, expected fs.FileInfo) (err error) {
-	identity, err := fsboundary.FileInfoIdentity(expected)
-	if err != nil {
-		return err
-	}
+func archiveDir(tw *tar.Writer, source *fsboundary.Dir, rel, archiveRel string, expected fs.FileInfo, identity fsboundary.Identity) (err error) {
 	directory, err := source.OpenPath(filepath.Clean(rel))
 	if err != nil {
 		return errors.Join(fsboundary.ErrGenerationConflict, err)
@@ -713,7 +709,7 @@ func archiveDir(tw *tar.Writer, source *fsboundary.Dir, rel, archiveRel string, 
 	// fs.FS paths must be clean and unrooted; a caller-supplied "./dir" was
 	// admitted after cleaning by the metadata read, so walk the same name.
 	if archiveRel != "." {
-		if err := writeTarEntry(tw, directory, ".", archiveRel, expected, ""); err != nil {
+		if err := writeTarEntry(tw, directory, ".", archiveRel, expected, identity, ""); err != nil {
 			return err
 		}
 	}
@@ -723,7 +719,7 @@ func archiveDir(tw *tar.Writer, source *fsboundary.Dir, rel, archiveRel string, 
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		info, link, readErr := readBackupSourceMetadata(directory, name)
+		info, childID, link, readErr := readBackupSourceMetadata(directory, name)
 		if readErr != nil {
 			return readErr
 		}
@@ -733,24 +729,24 @@ func archiveDir(tw *tar.Writer, source *fsboundary.Dir, rel, archiveRel string, 
 		childArchive := filepath.Join(archiveRel, name)
 		if info.IsDir() {
 			slog.Debug("Backup nested source directory admitted for descent", "path", filepath.Join(directory.Path(), name), "phase", "backup-source-directory-descend")
-			if err := archiveDir(tw, directory, name, childArchive, info); err != nil {
+			if err := archiveDir(tw, directory, name, childArchive, info, childID); err != nil {
 				return err
 			}
-		} else if err := writeTarEntry(tw, directory, name, childArchive, info, link); err != nil {
+		} else if err := writeTarEntry(tw, directory, name, childArchive, info, childID, link); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func writeTarEntry(tw *tar.Writer, source *fsboundary.Dir, sourceRel, rel string, info fs.FileInfo, link string) error {
+func writeTarEntry(tw *tar.Writer, source *fsboundary.Dir, sourceRel, rel string, info fs.FileInfo, identity fsboundary.Identity, link string) error {
 	isSymlink := info.Mode()&fs.ModeSymlink != 0
 
 	hdr, err := tar.FileInfoHeader(info, link)
 	if err != nil {
 		return err
 	}
-	hdr.Name = rel
+	hdr.Name = filepath.ToSlash(rel)
 
 	if err := tw.WriteHeader(hdr); err != nil {
 		return err
@@ -760,7 +756,7 @@ func writeTarEntry(tw *tar.Writer, source *fsboundary.Dir, sourceRel, rel string
 		return nil
 	}
 
-	return writeCapturedBackupSource(tw, source, sourceRel, info)
+	return writeCapturedBackupSource(tw, source, sourceRel, identity)
 }
 
 func extractArchivePayload(reader io.Reader, dstDir string, root *fsboundary.Dir, mapped ...map[string]string) (err error) {

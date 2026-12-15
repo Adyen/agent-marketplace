@@ -47,6 +47,15 @@ func (d *Dir) LeafIdentity(name string) (Identity, error) {
 	return d.leafIdentity(name)
 }
 
+// LeafMetadata returns metadata and identity for the same direct directory
+// entry, without following a link at name.
+func (d *Dir) LeafMetadata(name string) (os.FileInfo, Identity, error) {
+	if err := validLeafName(name); err != nil {
+		return nil, Identity{}, err
+	}
+	return d.leafMetadata(name)
+}
+
 func StatIdentity(path string) (Identity, error) { return pathIdentity(path, true) }
 
 func LstatIdentity(path string) (Identity, error) { return pathIdentity(path, false) }
