@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
@@ -252,6 +253,9 @@ func rowKey(r row) string {
 	if d := r.MarketplaceDiscovery; d != nil {
 		return "marketplace-discovery\x00" + d.Endpoint.InstanceID + "\x00" + d.Item.RegistryID + "\x00" + d.Item.Kind + "\x00" + d.Item.Name + "\x00" + d.Item.Revision + "\x00" + d.Item.ContentDigest
 	}
+	if a := r.AdapterResource; a != nil {
+		return "adapter-resource\x00" + a.Kind + "\x00" + a.Name + "\x00" + adapterResourceSourceKey(*a)
+	}
 	malformed := "0"
 	if r.IsMalformed {
 		malformed = "1"
@@ -290,6 +294,23 @@ func (m Model) rowByKey(key string) (row, bool) {
 	return row{}, false
 }
 
+// adapterResourceSourceKey names the stable registry association of an
+// adapter resource listing: its configured Git/directory source or its
+// Marketplace endpoint plus registry binding.
+func adapterResourceSourceKey(a pipeline.AdapterResourceListing) string {
+	if a.Registry != nil {
+		return registryIdentityKey(a.Registry.URL, a.Registry.Ref, a.Registry.Path)
+	}
+	if a.Marketplace != nil {
+		registry := ""
+		if a.Pin != nil {
+			registry = a.Pin.RegistryID + "/" + a.Pin.RegistrySlug
+		}
+		return a.Marketplace.URL + "\x00" + registry
+	}
+	return a.Source
+}
+
 // rowSelectionIdentity names a resource independently of the catalog that
 // loaded it. A reload can switch a Git row from the mutable cache to a locked
 // snapshot, or to a newer locked commit, which changes its catalog key and
@@ -299,6 +320,9 @@ func rowSelectionIdentity(r row) string {
 		return rowKey(r)
 	}
 	if r.MarketplaceDiscovery != nil {
+		return rowKey(r)
+	}
+	if r.AdapterResource != nil {
 		return rowKey(r)
 	}
 	malformed := "0"

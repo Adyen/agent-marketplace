@@ -40,12 +40,13 @@ type discoveryDebounceMsg struct {
 }
 
 type discoveryInstallMsg struct {
-	operation operationID
-	options   pipeline.InstallOptions
-	prepared  *pipeline.PreparedMarketplaceInstall
-	preview   string
-	result    *pipeline.InstallResult
-	err       error
+	operation     operationID
+	options       pipeline.InstallOptions
+	prepared      *pipeline.PreparedMarketplaceInstall
+	placePrepared *pipeline.PreparedMarketplacePlaceSelection
+	preview       string
+	result        *pipeline.InstallResult
+	err           error
 }
 
 func pipelineScope(s scope) pipeline.Scope {
@@ -62,7 +63,14 @@ func pipelineScope(s scope) pipeline.Scope {
 func prepareDiscoveryInstall(ctx context.Context, operation operationID, options pipeline.InstallOptions) tea.Cmd {
 	return func() tea.Msg {
 		result := session.PrepareDiscoveryInstall(ctx, options)
-		return discoveryInstallMsg{operation: operation, options: result.Options, prepared: result.Prepared, preview: result.Preview, err: result.Err}
+		return discoveryInstallMsg{operation: operation, options: result.Options, prepared: result.Prepared, placePrepared: result.PlacePrepared, preview: result.Preview, err: result.Err}
+	}
+}
+
+func commitDiscoveryPlaceInstall(ctx context.Context, operation operationID, options pipeline.InstallOptions, prepared *pipeline.PreparedMarketplacePlaceSelection) tea.Cmd {
+	return func() tea.Msg {
+		result := session.CommitDiscoveryPlaceInstall(ctx, options, prepared)
+		return discoveryInstallMsg{operation: operation, options: result.Options, result: result.Result, err: result.Err}
 	}
 }
 
@@ -146,7 +154,11 @@ func (m *Model) resizeMarketplaceConsentViewport(reset bool) {
 
 func (m *Model) setMarketplaceConsentPreview(preview string) {
 	m.marketplaceInstallPreview = sanitizeTerminalData(preview, terminalMarkdownBody)
-	m.marketplaceConsentFindingCount = m.marketplacePreparedInstall.RiskFindingCount()
+	if m.marketplacePlacePrepared != nil {
+		m.marketplaceConsentFindingCount = m.marketplacePlacePrepared.RiskFindingCount()
+	} else {
+		m.marketplaceConsentFindingCount = m.marketplacePreparedInstall.RiskFindingCount()
+	}
 	m.resizeMarketplaceConsentViewport(true)
 }
 
@@ -156,6 +168,7 @@ func (m *Model) clearMarketplaceConsent() {
 	m.marketplaceInstallOperation = 0
 	m.marketplaceInstallIsSource = false
 	m.marketplacePreparedInstall = nil
+	m.marketplacePlacePrepared = nil
 	m.marketplaceInstallPreview = ""
 	m.marketplaceConsentFindingCount = 0
 	m.marketplaceConsentViewport.SetContent("")
@@ -181,6 +194,9 @@ func (m Model) handleMarketplaceConsentKey(msg tea.KeyPressMsg) (tea.Model, tea.
 	switch msg.String() {
 	case "y", "Y":
 		m.pane = paneList
+		if m.marketplacePlacePrepared != nil {
+			return m, commitDiscoveryPlaceInstall(m.observedContext(ctxOrBackground(m.ctx)), m.marketplaceInstallOperation, m.marketplaceInstallOptions, m.marketplacePlacePrepared)
+		}
 		return m, commitDiscoveryInstall(m.observedContext(ctxOrBackground(m.ctx)), m.marketplaceInstallOperation, m.marketplaceInstallOptions, m.marketplacePreparedInstall)
 	case "n", "N", "esc":
 		m.pane = paneList
@@ -618,23 +634,57 @@ func marketplaceRowCoordinate(r row) string {
 }
 
 func (m *Model) displayDiscoveryRows() []row {
+	var rows []row
 	if m.filter == "" {
-		return m.browseDiscoveryRows
+		rows = m.browseDiscoveryRows
+	} else {
+		rows = slices.Clone(m.discoveryRows)
+		seen := make(map[string]struct{}, len(rows)+len(m.browseDiscoveryRows))
+		for _, r := range rows {
+			seen[marketplaceRowCoordinate(r)] = struct{}{}
+		}
+		for _, r := range m.browseDiscoveryRows {
+			coordinate := marketplaceRowCoordinate(r)
+			if _, ok := seen[coordinate]; ok {
+				continue
+			}
+			seen[coordinate] = struct{}{}
+			rows = append(rows, r)
+		}
 	}
-	rows := slices.Clone(m.discoveryRows)
-	seen := make(map[string]struct{}, len(rows)+len(m.browseDiscoveryRows))
-	for _, r := range rows {
-		seen[marketplaceRowCoordinate(r)] = struct{}{}
+	return m.suppressSelectedAdapterDiscovery(rows)
+}
+
+// suppressSelectedAdapterDiscovery drops Marketplace discovery rows whose
+// immutable endpoint/registry/kind/name coordinate is already selected as an
+// adapter resource, so an installed resource does not reappear as available.
+// Deselecting restores the row on the next snapshot refresh.
+func (m *Model) suppressSelectedAdapterDiscovery(rows []row) []row {
+	if len(m.adapterResources) == 0 || len(rows) == 0 {
+		return rows
 	}
-	for _, r := range m.browseDiscoveryRows {
-		coordinate := marketplaceRowCoordinate(r)
-		if _, ok := seen[coordinate]; ok {
+	selected := make(map[string]struct{})
+	for i := range m.adapterResources {
+		listing := m.adapterResources[i]
+		if !listing.Selected || listing.Marketplace == nil || listing.Pin == nil {
 			continue
 		}
-		seen[coordinate] = struct{}{}
-		rows = append(rows, r)
+		selected[listing.Marketplace.InstanceID+"\x00"+listing.Pin.RegistryID+"\x00"+listing.Pin.Kind+"\x00"+listing.Pin.Name] = struct{}{}
 	}
-	return rows
+	if len(selected) == 0 {
+		return rows
+	}
+	kept := make([]row, 0, len(rows))
+	for _, r := range rows {
+		if d := r.MarketplaceDiscovery; d != nil {
+			key := d.Endpoint.InstanceID + "\x00" + d.Item.RegistryID + "\x00" + d.Item.Kind + "\x00" + d.Item.Name
+			if _, ok := selected[key]; ok {
+				continue
+			}
+		}
+		kept = append(kept, r)
+	}
+	return kept
 }
 
 func (m *Model) rebuildDiscoveryErrors() {

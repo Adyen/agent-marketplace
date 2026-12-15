@@ -109,6 +109,7 @@ type Model struct {
 	// Cached config state for toggle/sync
 	mergedCfg        *config.Config
 	placeView        pipeline.DeployedPlaceView
+	adapterResources []pipeline.AdapterResourceListing
 	resolved         []resolver.ResolvedArtifact
 	impliedPreview   []resolver.ResolvedArtifact
 	localExcludes    []string
@@ -169,6 +170,7 @@ type Model struct {
 	mutationPendingWarnings        []error
 	mutationPendingReport          *materialize.Report
 	marketplacePreparedInstall     *pipeline.PreparedMarketplaceInstall
+	marketplacePlacePrepared       *pipeline.PreparedMarketplacePlaceSelection
 	marketplaceInstallOperation    operationID
 	marketplaceInstallIsSource     bool
 	marketplaceInstallReload       requestGeneration

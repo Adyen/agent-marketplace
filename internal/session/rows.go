@@ -15,6 +15,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // DriftAssessment reports whether the authoritative materialization
@@ -84,6 +85,12 @@ type Row struct {
 	MarketplaceRegistrySlug   string
 	MarketplaceCollectionOnly bool
 	MarketplaceDiscovery      *MarketplaceDiscovery
+
+	// AdapterKind is the wire kind of an adapter ("adapter") or adapter-scoped
+	// resource ("<adapter-id>/<local-kind>") row. AdapterResource is the
+	// configured/available adapter-resource listing backing a toggleable row.
+	AdapterKind     string
+	AdapterResource *pipeline.AdapterResourceListing
 
 	PendingVerification bool
 
@@ -203,9 +210,15 @@ func (r *Row) EnsureSearchable() {
 	b.WriteByte(' ')
 	b.WriteString(r.Artifact.RegistryURL)
 	b.WriteByte(' ')
-	b.WriteString(r.Artifact.Kind.String())
-	b.WriteByte(' ')
-	b.WriteString(skill.KindLabel(r.Artifact.Kind))
+	if r.AdapterKind == "" {
+		b.WriteString(r.Artifact.Kind.String())
+		b.WriteByte(' ')
+		b.WriteString(skill.KindLabel(r.Artifact.Kind))
+	} else {
+		b.WriteString(r.AdapterKind)
+		b.WriteByte(' ')
+		b.WriteString(nameutil.FormatPlaceKindDisplay(r.AdapterKind))
+	}
 	b.WriteByte(' ')
 	b.WriteString(SourceLabel(*r))
 	b.WriteByte(' ')
@@ -255,6 +268,12 @@ func (r *Row) HasWordWithPrefix(term string) bool {
 // KindLabel is the row's kind label; a malformed row reports the kind its
 // failed load was for.
 func (r Row) KindLabel() string {
+	if r.AdapterKind == nameutil.TargetProfileKind {
+		return "adapter"
+	}
+	if r.AdapterKind != "" {
+		return nameutil.FormatPlaceKindDisplay(r.AdapterKind)
+	}
 	if r.PlaceTarget != nil {
 		return "adapter"
 	}
@@ -332,6 +351,12 @@ func (r Row) Status() rowStatus {
 			return rowStatus{"[ ]", "○", label}
 		}
 		return rowStatus{"[x]", "●", label}
+	}
+	if r.AdapterResource != nil {
+		if r.AdapterResource.Selected {
+			return rowStatus{"[x]", "●", "selected adapter resource"}
+		}
+		return rowStatus{"[ ]", "○", "available adapter resource"}
 	}
 	if r.IsMalformed {
 		return rowStatus{"[!]", "✗", "malformed: " + r.MalformedMsg}

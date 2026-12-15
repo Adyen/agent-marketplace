@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/pipeline"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	"net/http"
 	"net/http/httptest"
@@ -134,4 +136,50 @@ func TestSupersededKindDiscoveryCannotReplaceSearchOrBrowseInventory(t *testing.
 func tuiDiscoverySearchItem(registryID, kind, name, description string) mpapi.ResourceListItem {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	return mpapi.ResourceListItem{RegistryID: registryID, RegistrySlug: registryID, Kind: kind, Name: name, Revision: digest, ContentDigest: digest, Description: description, Availability: mpapi.AvailabilityAvailable}
+}
+
+// spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
+func TestDisplayDiscoveryRowsPreservesBrowseInventory(t *testing.T) {
+	endpoint := config.MarketplaceEntry{URL: "https://market.example", InstanceID: "market", Alias: "market"}
+	items := []mpapi.ResourceListItem{
+		tuiDiscoverySearchItem("registry", "adapter", "herdr-app", "adapter profile"),
+		tuiDiscoverySearchItem("registry", "herdr-app/mod", "pane-switcher", "scoped resource"),
+		tuiDiscoverySearchItem("registry", "skill", "doc-writer", "a skill"),
+	}
+	browse := session.DiscoveryRows([]marketplace.DiscoveryOutcome{{Endpoint: endpoint, Items: items}})
+	if len(browse) != 3 {
+		t.Fatalf("browse rows = %d, want 3", len(browse))
+	}
+	m := Model{browseDiscoveryRows: browse}
+	m.adapterResources = []pipeline.AdapterResourceListing{{
+		Kind: "herdr-app/mod", Name: "pane-switcher", Source: "market", Selected: true,
+		Marketplace: &endpoint,
+		Pin:         &config.MarketplaceResourcePin{RegistryID: "registry", Kind: "herdr-app/mod", Name: "pane-switcher"},
+	}}
+
+	rowKeys := func(rows []row) []string {
+		keys := make([]string, 0, len(rows))
+		for _, r := range rows {
+			keys = append(keys, rowKey(r))
+		}
+		return keys
+	}
+	savedKeys := rowKeys(m.browseDiscoveryRows)
+
+	first := rowKeys(m.displayDiscoveryRows())
+	second := rowKeys(m.displayDiscoveryRows())
+	if !slices.Equal(first, second) {
+		t.Fatalf("repeated display diverged: first %v, second %v", first, second)
+	}
+	if len(first) != 2 || first[0] != savedKeys[0] || first[1] != savedKeys[2] {
+		t.Fatalf("displayed rows = %v, want adapter and skill of %v", first, savedKeys)
+	}
+	if got := rowKeys(m.browseDiscoveryRows); !slices.Equal(got, savedKeys) {
+		t.Fatalf("browse inventory mutated: got %v, want %v", got, savedKeys)
+	}
+
+	m.adapterResources = nil
+	if got := rowKeys(m.displayDiscoveryRows()); !slices.Equal(got, savedKeys) {
+		t.Fatalf("cleared selection did not restore browse inventory: got %v, want %v", got, savedKeys)
+	}
 }

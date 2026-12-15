@@ -26,6 +26,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/telemetry"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 )
@@ -378,6 +379,7 @@ func (m *Model) applySnapshotData(msg snapshotLoadedMsg) {
 	m.authoritativeRows = msg.rows
 	m.provisionalRows = nil
 	m.placeView = msg.placeView
+	m.adapterResources = msg.adapterResources
 	m.driftReport = msg.driftReport
 	m.mergedCfg = msg.mergedCfg
 	m.resolved = msg.resolved
@@ -695,6 +697,20 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.acceptsOperation(msg.operation) {
 			return m, nil
 		}
+		if msg.err == nil && msg.placePrepared != nil && msg.result == nil {
+			m.marketplaceInstallOptions = msg.options
+			m.marketplaceInstallOperation = msg.operation
+			m.marketplacePlacePrepared = msg.placePrepared
+			if msg.placePrepared.RiskFindingCount() == 0 {
+				return m, commitDiscoveryPlaceInstall(m.observedContext(ctxOrBackground(m.ctx)), msg.operation, msg.options, msg.placePrepared)
+			}
+			m.setMarketplaceConsentPreview(msg.preview)
+			m.pane = paneMarketplaceConsent
+			if m.progress != nil {
+				m.operationPhase = operationPhaseConsent
+			}
+			return m, nil
+		}
 		if msg.err == nil && msg.prepared != nil && msg.result == nil {
 			m.marketplaceInstallOptions = msg.options
 			m.marketplaceInstallOperation = msg.operation
@@ -714,6 +730,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.marketplaceInstallOptions = msg.options
 			m.marketplaceInstallOperation = msg.operation
 			m.marketplacePreparedInstall = consent.Prepared
+			m.marketplacePlacePrepared = msg.placePrepared
 			m.setMarketplaceConsentPreview(consent.Preview)
 			m.pane = paneMarketplaceConsent
 			if m.progress != nil {
@@ -722,6 +739,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.marketplacePreparedInstall = nil
+		m.marketplacePlacePrepared = nil
 		m.marketplaceInstallPreview = ""
 		if msg.result != nil {
 			m.mutationPendingReport = msg.result.Report
@@ -1794,7 +1812,7 @@ func (m Model) applyRowSpaceEligibility(r row) (tea.Model, tea.Cmd) {
 		}
 		return m, toast("collection-selected resources must be toggled through their collection")
 	case togglePlaceManaged:
-		if r.PlaceTarget != nil {
+		if r.PlaceTarget != nil || r.AdapterKind == nameutil.TargetProfileKind {
 			return m, toast("manage adapters with agent-marketplace adapter")
 		}
 		return m, toast("manage adapter resources in config")

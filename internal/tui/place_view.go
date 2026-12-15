@@ -8,6 +8,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -54,6 +55,21 @@ func (m Model) placeRows() []row {
 			})
 		}
 	}
+	for i := range m.adapterResources {
+		listing := m.adapterResources[i]
+		targetID, _, ok := nameutil.SplitPlaceKind(listing.Kind)
+		if !ok || targetID == "" {
+			continue
+		}
+		rows = append(rows, row{
+			Artifact:        resolver.ResolvedArtifact{Entry: catalog.Entry{Name: listing.Name}},
+			AdapterKind:     listing.Kind,
+			AdapterResource: &listing,
+			IsAvailable:     !listing.Selected,
+			EnabledGlobal:   listing.Selected,
+			RegistryName:    listing.Source,
+		})
+	}
 	return rows
 }
 
@@ -68,6 +84,10 @@ func placeRowTargetID(r row) string {
 	}
 	if r.PlacePackage != nil {
 		return r.PlacePackage.TargetID
+	}
+	if r.AdapterResource != nil {
+		targetID, _, _ := nameutil.SplitPlaceKind(r.AdapterResource.Kind)
+		return targetID
 	}
 	return ""
 }
@@ -103,6 +123,14 @@ func placeRowSearchText(r row) string {
 			state = "enabled"
 		}
 		return strings.Join([]string{"adapter", target.TargetID, target.ApprovalStatus, state}, " ")
+	}
+	if r.AdapterResource != nil {
+		resource := r.AdapterResource
+		state := "available"
+		if resource.Selected {
+			state = "selected"
+		}
+		return strings.Join([]string{"adapter-resource", resource.Kind, nameutil.FormatPlaceKindDisplay(resource.Kind), resource.Name, resource.Source, state}, " ")
 	}
 	if r.PlacePackage == nil {
 		return ""
@@ -156,6 +184,14 @@ func placeListRowText(r row) string {
 		kind := strings.TrimPrefix(pkg.Kind, pkg.TargetID+"/")
 		return kind + " " + pkg.Name + " · " + placePackageListStatus(pkg, r.PlaceCollisions)
 	}
+	if resource := r.AdapterResource; resource != nil {
+		state := "available"
+		if resource.Selected {
+			state = "selected"
+		}
+		_, kind, _ := nameutil.SplitPlaceKind(resource.Kind)
+		return kind + " " + resource.Name + " · " + state + " · " + resource.Source
+	}
 	return ""
 }
 
@@ -165,6 +201,12 @@ func placeRowGlyph(r row) string {
 			return "●"
 		}
 		return "!"
+	}
+	if r.AdapterResource != nil {
+		if r.AdapterResource.Selected {
+			return "●"
+		}
+		return "○"
 	}
 	if r.PlacePackage == nil {
 		return " "
@@ -182,6 +224,21 @@ func placeRowGlyph(r row) string {
 }
 
 func renderPlaceDetail(r row) string {
+	if resource := r.AdapterResource; resource != nil {
+		state := "available"
+		if resource.Selected {
+			state = "selected"
+		}
+		return strings.Join([]string{
+			"Adapter resource",
+			"kind: " + sanitizeTerminalData(nameutil.FormatPlaceKindDisplay(resource.Kind), terminalSingleLine),
+			"name: " + sanitizeTerminalData(resource.Name, terminalSingleLine),
+			"source: " + sanitizeTerminalData(resource.Source, terminalSingleLine),
+			"state: " + state,
+			"",
+			"space = toggle",
+		}, "\n")
+	}
 	var evidence config.PlacePackageEvidence
 	if target := r.PlaceTarget; target != nil {
 		evidence = config.PlacePackageEvidence{

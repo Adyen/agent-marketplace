@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/materialize"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -222,9 +224,13 @@ func TestPlaceAdapterSubgroupsFoldAndSearch(t *testing.T) {
 }
 
 // spec: tui-navigation/harness-modal-preserves-adapters-and-adapter-rows-report-accurate-kind-drift-search-and-toggle-guards
+// spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
 func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 	m := Model{
 		width: 80, height: 24,
+		adapterResources: []pipeline.AdapterResourceListing{
+			{Kind: "herdr-app/mod", Name: "toggle-grid", Source: "ops (git)", Selected: false, Registry: &config.RegistryEntry{URL: "git.example.com/ops.git", V4Kind: config.V4SourceGit}},
+		},
 		placeView: pipeline.DeployedPlaceView{
 			Targets: []pipeline.PlaceTargetView{
 				{
@@ -287,6 +293,31 @@ func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 		t.Fatalf("Space on Adapters section should stay on paneList with toast, got pane=%v cmd=%v", next.pane, cmd)
 	}
 
+	// An available adapter resource row is eligible: Space opens the toggle
+	// modal restricted to the user scope, and its detail advertises the toggle.
+	selectPlaceRow(t, &m, "toggle-grid", false)
+	resourceRow := m.flatItems[m.cursor].Row
+	if resourceRow.AdapterResource == nil {
+		t.Fatalf("toggle-grid row should carry an adapter resource listing, got %+v", resourceRow)
+	}
+	if got := session.RowToggleDenialFor(resourceRow); got != session.RowToggleEligible {
+		t.Fatalf("adapter resource row should be toggle-eligible, got %v", got)
+	}
+	resourcePreview := ansi.Strip(renderDetail(m))
+	if !strings.Contains(resourcePreview, "space = toggle") || !strings.Contains(resourcePreview, "herdr-app.mod") {
+		t.Fatalf("adapter resource preview should advertise toggle and scoped kind:\n%s", resourcePreview)
+	}
+	nextModel, _ = m.dispatchAction(actionToggle)
+	next = nextModel.(Model)
+	if next.pane != paneToggleModal {
+		t.Fatalf("Space on adapter resource row should open the toggle modal, got pane=%v", next.pane)
+	}
+	actions := toggleModalActions(next.modalSkill, false)
+	if len(actions) != 1 || actions[0].key != "g" {
+		t.Fatalf("adapter resource toggle should offer only the user scope, got %+v", actions)
+	}
+	m.pane = paneList
+
 	// Search text matches "disabled" only for disabled adapters, "adapter", and "drift",
 	// and renderSearchRow counts matched adapter rows.
 	m.filter = "disabled"
@@ -315,6 +346,70 @@ func TestPlaceAdapterUXKindDriftSearchToggleAndWrap(t *testing.T) {
 	lines := strings.Split(wrapped, "\n")
 	if len(lines) < 2 || !strings.HasPrefix(lines[1], "    ") {
 		t.Fatalf("wrapped continuation line should preserve 4-space indent:\n%q", wrapped)
+	}
+}
+
+// spec: tui-navigation/browse-search-and-toggle-a-marketplace-adapter-resource-from-the-tui
+func TestPlaceAdaptersPinnedUnderGrouping(t *testing.T) {
+	for _, combo := range []viewSettings{
+		{GroupBy: axisKind, ThenBy: axisNone},
+		{GroupBy: axisSource, ThenBy: axisNone},
+		{GroupBy: axisKind, ThenBy: axisSource},
+		{GroupBy: axisSource, ThenBy: axisKind},
+	} {
+		t.Run(string(combo.GroupBy)+"/"+string(combo.ThenBy), func(t *testing.T) {
+			m := newViewModel(t, groupingTestRows())
+			m.adapterResources = []pipeline.AdapterResourceListing{
+				{Kind: "herdr-app/mod", Name: "pane-switcher", Source: "ops (git)", Selected: false, Registry: &config.RegistryEntry{URL: "git.example.com/ops.git", V4Kind: config.V4SourceGit}},
+			}
+			m.viewSettings = combo
+			m.recomputeView()
+
+			adapters := -1
+			ordinaryBefore := 0
+			for i, item := range m.flatItems {
+				if item.Kind == flatSection && item.SectionPath == "place:targets" {
+					if item.SectionDepth != 0 {
+						t.Fatalf("Adapters section depth = %d, want 0", item.SectionDepth)
+					}
+					if adapters >= 0 {
+						t.Fatalf("duplicate Adapters sections at %d and %d", adapters, i)
+					}
+					adapters = i
+					continue
+				}
+				ordinary := item.Kind == flatArtifact && item.Row.PlaceTarget == nil &&
+					item.Row.PlacePackage == nil && item.Row.AdapterResource == nil
+				switch {
+				case adapters < 0 && ordinary:
+					ordinaryBefore++
+				case adapters >= 0 && item.Kind == flatSection && item.SectionDepth == 0:
+					t.Fatalf("top-level section %q after Adapters: %+v", item.SectionPath, item)
+				case adapters >= 0 && ordinary:
+					t.Fatalf("ordinary artifact row after Adapters: %+v", item)
+				}
+			}
+			if adapters < 0 {
+				t.Fatalf("no Adapters section under %v: %+v", combo, m.flatItems)
+			}
+			if ordinaryBefore == 0 {
+				t.Fatalf("no ordinary artifact rows before Adapters under %v", combo)
+			}
+			if len(m.flatItems) != adapters+3 {
+				t.Fatalf("flatItems after Adapters = %d, want subgroup + 1 row: %+v",
+					len(m.flatItems)-adapters-1, m.flatItems[adapters+1:])
+			}
+			sub := m.flatItems[adapters+1]
+			if sub.Kind != flatSection || sub.SectionPath != "place:target:herdr-app" ||
+				sub.SectionTitle != "herdr-app" || sub.SectionDepth != 1 || sub.SectionCount != 1 {
+				t.Fatalf("herdr-app subgroup = %+v", sub)
+			}
+			listing := m.flatItems[adapters+2]
+			if listing.Kind != flatArtifact || listing.Depth != 2 || listing.Row.AdapterResource == nil ||
+				listing.Row.AdapterResource.Kind != "herdr-app/mod" || listing.Row.AdapterResource.Name != "pane-switcher" {
+				t.Fatalf("adapter resource row = %+v, want herdr-app/mod pane-switcher at Depth 2", listing)
+			}
+		})
 	}
 }
 
@@ -378,6 +473,23 @@ func TestPlaceAdapterChildRowsTrimScopedKind(t *testing.T) {
 	}
 	if got := renderPlaceDetail(r); strings.Contains(got, "mod pane-switcher") {
 		t.Fatalf("detail labels changed: %q", got)
+	}
+
+	resource := pipeline.AdapterResourceListing{
+		Kind: "herdr-app/mod", Name: "pane-switcher", Source: "ops (git)",
+	}
+	resourceRow := row{AdapterResource: &resource}
+	if got := placeListRowText(resourceRow); !strings.HasPrefix(got, "mod pane-switcher") || strings.Contains(got, "herdr-app/mod") {
+		t.Fatalf("adapter resource child row kept the scoped adapter prefix: %q", got)
+	}
+	search := placeRowSearchText(resourceRow)
+	for _, want := range []string{"herdr-app/mod", "herdr-app.mod"} {
+		if !strings.Contains(search, want) {
+			t.Fatalf("adapter resource search text is missing %q: %q", want, search)
+		}
+	}
+	if got := renderPlaceDetail(resourceRow); !strings.Contains(got, "kind: herdr-app.mod") {
+		t.Fatalf("adapter resource detail lost its display kind: %q", got)
 	}
 }
 
