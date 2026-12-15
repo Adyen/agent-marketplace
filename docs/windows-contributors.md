@@ -25,6 +25,7 @@ The declared native slices are:
 
 | Package | Required coverage |
 | --- | --- |
+| `pkg/marketplace/config` | OIDC session secret resolution from environment variables and bounded regular files, including invalid-input refusal. |
 | `pkg/harness-compilation/jsonc` | Shared-configuration JSON parsing, byte preservation and diagnostic paths. |
 | `internal/fsboundary` | NTFS containment and successful publication, junction and hard-link refusal, unchanged outside bytes, special filenames and streams, generation conflicts, source metadata, and rollback of only attempt-created empty directories. |
 | `internal/harness/internal/destinationpath` | Check and creation refuse a machine-scope root alias through the same capture path the harness uses, without touching its target. |

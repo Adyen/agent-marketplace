@@ -11,8 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
 // Administration authentication modes. Exactly one mode is selected for an
@@ -327,7 +328,7 @@ func (a Administration) ResolveSessionSecret() ([]byte, error) {
 }
 
 func readSessionSecretFile(path string) ([]byte, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := fsboundary.OpenNonblocking(path)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +340,7 @@ func readSessionSecretFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxAdminSessionSecretFile {
 		return nil, errors.New("session secret file is not a bounded regular file")
 	}
-	if err := syscall.SetNonblock(int(file.Fd()), false); err != nil {
+	if err := fsboundary.RestoreBlocking(file); err != nil {
 		return nil, err
 	}
 	value, err := io.ReadAll(io.LimitReader(file, maxAdminSessionSecretFile+1))
