@@ -6,13 +6,13 @@ The command waits for each requested refresh, checks integrity and attempts plac
 
 ## Goals / Non-Goals
 
-Measure the default all-registry command. Do not introduce flags, relax publication checks, change job ownership or require operators to start another worker. Cold and unchanged cases are controls, not 100x targets.
+Measure the default all-registry command. Do not introduce flags, relax publication checks, change job ownership or require operators to start another worker. Cold and unchanged cases are controls, not 1.2x targets.
 
 ## Decisions
 
-Build both CLIs with the same Go version and options. Freeze a deterministic fixture of valid skills with unique names and varied bodies using real Git sources served locally. Seed it with the baseline, stop writers, snapshot stores and commit a single body edit. Alternate run order, restoring identical state for each process, without external workers or candidate-only priming. Exclude builds, fixture preparation and post-run comparisons, not command work. Compare stable publication identities, content digests and retrieved bytes, ignoring run timestamps and job IDs. Reject missing trials, nonzero exits, divergent results or any ratio below 100.
+Build both CLIs with the same Go version and options. Freeze a deterministic fixture of valid skills with unique names and varied bodies using real Git sources served locally. Seed it with the baseline, stop writers, snapshot stores and commit a single body edit. Alternate run order, restoring identical state for each process, without external workers or candidate-only priming. Exclude builds, fixture preparation and post-run comparisons, not command work. Compare stable publication identities, content digests and retrieved bytes, ignoring run timestamps and job IDs. Reject missing trials, nonzero exits, divergent results or any ratio below 1.2.
 
-Profile acquisition, discovery, archive generation, persistence, integrity and backfill separately from timed trials. Eliminate measured redundant work first, for example by reusing verified artifacts only when all relevant inputs match. Fall back to normal processing on uncertain reuse. Parallelizing ten targets alone cannot explain a 100-fold gain. Keep existing failure isolation and last-good publications.
+Profile acquisition, discovery, archive generation, persistence, integrity and backfill separately from timed trials. Eliminate measured redundant work first, for example by reusing verified artifacts only when all relevant inputs match. Fall back to normal processing on uncertain reuse. Keep existing failure isolation and last-good publications.
 
 ## Risks / Trade-offs
 

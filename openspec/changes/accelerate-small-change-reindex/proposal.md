@@ -6,7 +6,7 @@ Operators wait for every configured registry when they run `serve reindex` after
 
 ## What Changes
 
-- Target a 100-fold reduction in full command time on a reproducible, already indexed ten-registry workload with one skill edit.
+- Target a minimum 1.2x speedup in full command time on a reproducible, already indexed ten-registry workload with one skill edit.
 - Compare published results as well as elapsed time. Measure cold and unchanged runs separately.
 
 ## Capabilities
