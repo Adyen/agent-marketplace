@@ -835,7 +835,9 @@ Public advisory reports MUST NOT expose raw scanner output, snippets, credential
 
 ### Requirement: Resource detail exposes prerequisites
 
-The latest resource detail response SHALL include `requires` exactly when the revision is indexed: an empty array when it declares none, and omitted when it is unindexed. Each entry SHALL carry the declared kind and name and the stored, credential-redacted `registry` and `path` hints. An entry SHALL include `resolved` with the target's registry slug, kind, and name only when all of the following hold. The target registry is the requiring registry when there is no registry hint, or otherwise the registry of the same Marketplace whose slug, or failing that whose ID, equals the hint. The target has a current-head occurrence. When a `path` hint is present, the target's source root equals the normalized hint. The target's own resource detail request would succeed for the same caller. The source root is the single root of the target's registry occurrence that contains the target's source path. When no single root qualifies, the source path is unknown, or the hint is absolute, escaping, or otherwise unsafe, the path hint is unmatched. A hidden target MUST be indistinguishable from a missing one. In addition, an opted-in exact revision request for an available or operator-exposed, non-revoked Place package SHALL return only that revision's stored prerequisite kind and name declarations when indexed. Exact Place declarations MUST NOT be resolved against current heads or include registry, path, `resolved`, or `required_by` fields. An absent or `null` indexed value SHALL remain omitted. Search, revision-list, and ordinary revision-by-digest responses MUST NOT gain these fields.
+The latest resource detail response and the ordinary revision-by-digest response SHALL include `requires` exactly when the requested revision is indexed: an empty array when it declares none, and omitted when it is unindexed. Each entry SHALL carry the declared kind and name and the stored, credential-redacted `registry` and `path` hints. An entry SHALL include `resolved` with the target's registry slug, kind, and name only when all of the following hold. The target registry is the requiring registry when there is no registry hint, or otherwise the registry of the same Marketplace whose slug, or failing that whose ID, equals the hint. The target has a current-head occurrence. When a `path` hint is present, the target's source root equals the normalized hint. The target's own resource detail request would succeed for the same caller. The source root is the single root of the target's registry occurrence that contains the target's source path. When no single root qualifies, the source path is unknown, or the hint is absolute, escaping, or otherwise unsafe, the path hint is unmatched. A hidden target MUST be indistinguishable from a missing one. Search and revision-list responses MUST NOT include `requires` or `required_by`.
+
+In addition, an opted-in exact revision request for an available or operator-exposed, non-revoked Place package SHALL return only that revision's stored prerequisite kind and name declarations when indexed. Exact Place declarations MUST NOT be resolved against current heads or include registry, path, `resolved`, or `required_by` fields. An absent or `null` indexed value SHALL remain omitted.
 
 #### Scenario: Indexed revision lists its prerequisites
 
@@ -898,9 +900,15 @@ The latest resource detail response SHALL include `requires` exactly when the re
 - **WHEN** an exact Place revision is revoked or not available to the caller
 - **THEN** the response MUST NOT expose its `requires`
 
+#### Scenario: Revision detail lists its indexed prerequisites
+
+- **WHEN** a caller requests an ordinary resource revision by digest whose revision is indexed, including a non-latest revision
+- **THEN** the response MUST include `requires` for that revision in declaration order resolved under the resource-detail resolution rules
+- **AND** MUST omit `requires` when the requested revision is unindexed
+
 #### Scenario: Search and revision responses are unchanged
 
-- **WHEN** a caller searches resources, lists revisions, or requests an ordinary resource revision by digest, rather than an opted-in exact Place package revision
+- **WHEN** a caller searches resources or lists revisions
 - **THEN** those responses MUST NOT include `requires` or `required_by`
 
 #### Scenario: Invalid exact Place declarations are refused
@@ -910,7 +918,7 @@ The latest resource detail response SHALL include `requires` exactly when the re
 
 ### Requirement: Resource detail exposes dependents within the same Marketplace
 
-The latest resource detail response SHALL include `required_by`: the current-head skills, commands, and subagents of the same Marketplace whose indexed prerequisites include an entry that resolves to this resource under the resource-detail resolution rules, excluding the requested resource itself. Each element SHALL carry the dependent's registry slug, kind, and name, sorted by registry slug, kind, and name, without duplicates. A dependent from another registry SHALL count only when its registry is listed. A dependent SHALL count only when its own resource detail request would succeed for the same caller. The response SHALL omit `required_by` only when an unindexed revision that is visible, in scope, and could match leaves the visible dependent set unknown. Hidden revisions, unlisted revisions from other registries, and revisions of other Marketplaces MUST NOT affect whether `required_by` is present, its contents, or its completeness.
+The latest resource detail response and the ordinary revision-by-digest response SHALL include `required_by`: the current-head skills, commands, and subagents of the same Marketplace whose indexed prerequisites include an entry that resolves to this resource under the resource-detail resolution rules, excluding the requested resource itself. Each element SHALL carry the dependent's registry slug, kind, and name, sorted by registry slug, kind, and name, without duplicates. A dependent from another registry SHALL count only when its registry is listed. A dependent SHALL count only when its own resource detail request would succeed for the same caller. The response SHALL omit `required_by` only when an unindexed revision that is visible, in scope, and could match leaves the visible dependent set unknown. Hidden revisions, unlisted revisions from other registries, and revisions of other Marketplaces MUST NOT affect whether `required_by` is present, its contents, or its completeness.
 
 #### Scenario: Same-registry dependent is listed
 
@@ -941,6 +949,35 @@ The latest resource detail response SHALL include `required_by`: the current-hea
 
 - **WHEN** every in-scope visible revision is indexed and none requires the requested resource
 - **THEN** `required_by` MUST be an empty array
+
+#### Scenario: Revision detail lists its current-head dependents
+
+- **WHEN** a caller requests an ordinary resource revision by digest, including a non-latest revision, of a resource with visible in-scope current-head dependents
+- **THEN** the response MUST include `required_by` computed under the resource-detail dependent rules
+- **AND** MUST omit `required_by` when a visible in-scope unindexed revision leaves dependents unknown
+
+### Requirement: Bounded retry and backoff for Marketplace HTTP GET requests
+
+The Marketplace HTTP client SHALL retry transient transport errors and HTTP `429`, `502`, `503`, or `504` responses on read-only `GET` requests up to 3 total attempts with jittered exponential backoff (250 ms base, 2 s cap), using a 10-second default per-attempt timeout with 5-second dial and TLS handshake timeouts while honoring caller `WithTimeout`, `WithHTTPClient`, and context cancellation.
+
+#### Scenario: Transient transport timeout recovers on retry
+- **WHEN** a Marketplace `GET` request (such as `/.well-known/agent-marketplace.json` or an artifact download) fails on the first attempt with a per-attempt timeout or connection reset while the caller context is still active
+- **THEN** the client waits a bounded jittered backoff delay and retries the request on a fresh attempt
+- **AND** returns the `200 OK` response when a subsequent attempt within the 3-attempt bound succeeds
+
+#### Scenario: Transient gateway and rate-limit statuses retry and cap Retry-After
+- **WHEN** a Marketplace `GET` request receives HTTP `429`, `502`, `503`, or `504`
+- **THEN** the client drains and closes the failed response body, waits a bounded backoff delay (honoring a valid `Retry-After` header up to the 2-second cap), and retries up to 3 total attempts
+- **AND** returns the final `APIError` if all 3 attempts fail
+
+#### Scenario: Caller context cancellation or deadline stops retries immediately
+- **WHEN** the caller context is canceled or its deadline expires during a failed attempt or while waiting in backoff
+- **THEN** the client stops immediately without sleeping or starting another attempt
+- **AND** returns the wrapped context error
+
+#### Scenario: Non-retryable HTTP status and policy errors do not retry
+- **WHEN** a Marketplace `GET` request receives HTTP `400`, `401`, `403`, `404`, `410`, `422`, or `500`, or fails same-origin redirect validation or response decode/size validation
+- **THEN** the client returns the error after the single attempt without retrying
 
 ### Requirement: Place package wire identity
 

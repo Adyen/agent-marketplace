@@ -264,7 +264,7 @@ const server = createServer((request, response) => {
         { path: 'support/tool.bin', content_digest: `sha256:${'2'.repeat(64)}`, media_type: 'application/octet-stream', size: 4, inspection_class: 'metadata' },
       ] })
     }
-    const revision = resource(item, requestedRevision, requestedRevision === previousDigest && item.name === 'secure-review' ? { reason: 'superseded policy' } : undefined, parts[6] === undefined && item.name === 'secure-review')
+    const revision = resource(item, requestedRevision, requestedRevision === previousDigest && item.name === 'secure-review' ? { reason: 'superseded policy' } : undefined, item.name === 'secure-review')
     if (parts[6] === undefined && item.name === longRelationsItem.name) {
       revision.requires = Array.from({ length: 257 }, (_, index) => {
         const name = `required-${String(index).padStart(3, '0')}`

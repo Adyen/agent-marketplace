@@ -203,7 +203,7 @@ func (w *availabilityResponseWriter) Write(data []byte) (int, error) {
 
 // resourceRevisionDTO is the resource detail wire shape. Requires and
 // RequiredBy stay nil on every endpoint except latest resource detail and
-// opted-in Place revision detail.
+// revision-by-digest detail.
 type resourceRevisionDTO struct {
 	store.AssessedResourceRevision
 	CurrentAvailability availabilityDecision   `json:"current_availability"`

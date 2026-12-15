@@ -1185,20 +1185,11 @@ func (s *Server) handleResourceDetail(w http.ResponseWriter, r *http.Request, re
 	}
 	dto := s.availabilityResourceDTO(r.Context(), rev, s.resourceSourceResolver(r.Context()))
 	allowPlace := placeRequested(r)
-	requires, err := s.resourceRequires(r.Context(), rev, allowPlace)
-	if err != nil {
-		slog.Error("resource requires failed", "coord", coord, "err", err)
+	if err := s.populateResourceRelations(r.Context(), &dto, allowPlace); err != nil {
+		slog.Error("resource relations failed", "coord", logvalue.Safe(coord), "err", logvalue.Safe(err))
 		writeError(w, http.StatusInternalServerError, "failed to load resource")
 		return
 	}
-	requiredBy, err := s.resourceRequiredBy(r.Context(), rev.Coordinate, allowPlace)
-	if err != nil {
-		slog.Error("resource required_by failed", "coord", coord, "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to load resource")
-		return
-	}
-	dto.Requires = requires
-	dto.RequiredBy = requiredBy
 	if _, _, scoped := nameutil.SplitPlaceKind(kind); allowPlace && scoped {
 		dto.PublishedEvidence, err = s.publishedPlaceEvidence(r.Context(), rev)
 		if err != nil {
@@ -1208,6 +1199,19 @@ func (s *Server) handleResourceDetail(w http.ResponseWriter, r *http.Request, re
 		}
 	}
 	writeJSON(w, http.StatusOK, dto)
+}
+
+func (s *Server) populateResourceRelations(ctx context.Context, dto *resourceRevisionDTO, allowPlace bool) error {
+	requires, err := s.resourceRequires(ctx, dto.AssessedResourceRevision, allowPlace)
+	if err != nil {
+		return fmt.Errorf("requires: %w", err)
+	}
+	requiredBy, err := s.resourceRequiredBy(ctx, dto.Coordinate, allowPlace)
+	if err != nil {
+		return fmt.Errorf("required_by: %w", err)
+	}
+	dto.Requires, dto.RequiredBy = requires, requiredBy
+	return nil
 }
 
 // resourceVisible reports whether coord's own resource detail request would
@@ -1316,7 +1320,7 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 		}
 		matched := false
 		if row.Requires != "" {
-			if errors.Is(rootsErr, store.ErrAmbiguousOccurrence) {
+			if rootsErr != nil {
 				continue
 			}
 			var entries []store.ResourceRequirement
@@ -1442,7 +1446,13 @@ func (s *Server) handleResourceRevision(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	dto := s.availabilityResourceDTO(r.Context(), rev, s.resourceSourceResolver(r.Context()))
-	if targetID, _, scoped := nameutil.SplitPlaceKind(kind); scoped && placeRequested(r) &&
+	if targetID, _, scoped := nameutil.SplitPlaceKind(kind); !scoped {
+		if err := s.populateResourceRelations(r.Context(), &dto, placeRequested(r)); err != nil {
+			slog.Error("revision relations failed", "coord", logvalue.Safe(coord), "digest", logvalue.Safe(digest), "err", logvalue.Safe(err))
+			writeError(w, http.StatusInternalServerError, "failed to load revision")
+			return
+		}
+	} else if placeRequested(r) &&
 		dto.Revocation == nil &&
 		(dto.CurrentAvailability.Availability == AvailabilityAvailable ||
 			dto.CurrentAvailability.Availability == AvailabilityOperatorExposed) {

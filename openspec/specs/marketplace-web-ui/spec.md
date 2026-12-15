@@ -363,37 +363,6 @@ The resource detail Security tab MUST show the Marketplace policy outcome separa
 - **WHEN** a reader opens the Security tab of a non-skill resource with only built-in findings
 - **THEN** the tab MUST show its Marketplace analysis without claiming that SkillSpector analyzed it
 
-### Requirement: Resource prerequisite presentation
-
-When the latest resource detail response includes `requires`, the resource page SHALL show `Requires` and `Required by` in dedicated split panes in the top section above the detail tabs so relationships remain visible without scrolling past content or switching tabs. Each pane SHALL show its count when known and bound long lists with internal scrolling while keeping pagination controls reachable. Each `Requires` entry SHALL show its kind and name and exactly one badge: `resolved` when the entry includes `resolved`, linking to that resource's latest page; `external` when `resolved` is absent and a `registry` hint is present; and `unresolved` otherwise. An empty `requires` array SHALL state that the resource declares no requirements. Registry-authored hint text SHALL render as plain text and MUST NOT produce markup or links. When `required_by` is present, the page SHALL show a `Required by` list linking each dependent to its latest resource page, and an empty array SHALL show "none". When `requires` is present and `required_by` is absent, the page SHALL state that dependents are unknown because some revisions are not yet indexed. When `requires` is absent, neither section SHALL be shown and the top section SHALL keep only the identity and installation panes.
-
-#### Scenario: Requires entries carry one badge each
-
-- **WHEN** the latest resource detail response has prerequisites that are resolved, unresolved with a registry hint, and unresolved without a hint
-- **THEN** the Requires list MUST show them in response order with the `resolved`, `external`, and `unresolved` badges respectively
-- **AND** only the resolved entry MUST link to a resource page
-
-#### Scenario: Hint text renders as plain text
-
-- **WHEN** a prerequisite's registry or path hint contains markup
-- **THEN** the page MUST render it as literal text without creating elements or links
-
-#### Scenario: Required by shows dependents, none, or unknown
-
-- **WHEN** the response has a non-empty `required_by`, an empty `required_by`, or `requires` without `required_by`
-- **THEN** the page MUST link each dependent, show "none", or state that dependents are unknown, respectively
-
-#### Scenario: Absent prerequisite data shows no sections
-
-- **WHEN** the response has no `requires`, including on a revision-by-digest page
-- **THEN** neither the Requires nor the Required by section MUST be shown
-
-#### Scenario: Requires and required by appear in top split panes above tabs
-
-- **WHEN** a user views a latest resource detail page that includes prerequisite data and switches detail tabs
-- **THEN** the `Requires` and `Required by` panes MUST appear in the top split-pane section above the tab list with their item counts
-- **AND** both panes MUST remain visible after switching away from the Content tab
-
 ### Requirement: Conditional prerequisite install note
 
 When a resource is installable and declares at least one prerequisite, the installation panel SHALL add the note "Requires N resource(s). agent-marketplace selects them automatically when `requires.expand` is enabled." with the correct singular or plural noun. The copied install command SHALL remain unchanged. No note SHALL be shown when the resource declares no prerequisites or installation is unavailable.
@@ -431,3 +400,39 @@ The latest resource page MUST NOT reject a valid prerequisite or dependent list 
 - **THEN** the page MUST render the first page of each list and state each displayed range and total
 - **AND** the user MUST be able to page either list independently and reach its last entry
 - **AND** the installation note, when shown, MUST count all prerequisite entries
+
+### Requirement: Resource and revision prerequisite presentation
+
+When a latest resource or revision-by-digest response includes `requires`, the page SHALL show `Requires` and `Required by` in top split panes above the detail tabs with known counts and bounded scrollable lists. `Requires` entries SHALL show kind, name, plain-text hints, and one badge (`resolved` linking to the resource, `external`, or `unresolved`). `Required by` SHALL list linked dependents, "none" when empty, or unknown when absent. When `requires` is absent, neither pane SHALL appear.
+
+#### Scenario: Requires entries carry one badge each
+
+- **WHEN** the latest resource detail response has prerequisites that are resolved, unresolved with a registry hint, and unresolved without a hint
+- **THEN** the Requires list MUST show them in response order with the `resolved`, `external`, and `unresolved` badges respectively
+- **AND** only the resolved entry MUST link to a resource page
+
+#### Scenario: Hint text renders as plain text
+
+- **WHEN** a prerequisite's registry or path hint contains markup
+- **THEN** the page MUST render it as literal text without creating elements or links
+
+#### Scenario: Required by shows dependents, none, or unknown
+
+- **WHEN** the latest resource detail response has a non-empty `required_by`, an empty `required_by`, or `requires` without `required_by`
+- **THEN** the page MUST link each dependent, show "none", or state that dependents are unknown, respectively
+
+#### Scenario: Absent prerequisite data shows no sections
+
+- **WHEN** the response has no `requires`
+- **THEN** neither the Requires nor the Required by section MUST be shown
+
+#### Scenario: Revision page shows Requires and Required by
+
+- **WHEN** a user views a revision-by-digest page whose response includes `requires` and `required_by`
+- **THEN** the `Requires` and `Required by` panes MUST appear in the top split-pane section above the detail tabs with their item counts
+
+#### Scenario: Requires and required by appear in top split panes above tabs
+
+- **WHEN** a user views a latest resource detail page that includes prerequisite data and switches detail tabs
+- **THEN** the `Requires` and `Required by` panes MUST appear in the top split-pane section above the tab list with their item counts
+- **AND** both panes MUST remain visible after switching away from the Content tab

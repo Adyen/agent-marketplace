@@ -941,4 +941,5 @@ describe('ResourceDetailView', () => {
     expect(wrapper.find('[data-testid="requires-section"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="required-by-section"]').exists()).toBe(true)
   })
+
 })
