@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### SDK Materialize refuses backslash artifact paths
+
+`Materialize` refuses an artifact path that contains a backslash and writes nothing from that call. Artifact paths are slash-separated. Callers that previously passed a backslash path must convert it to `/` separators before materializing.
+
 ### Windsurf MCP output reserves every connection field
 
 Windsurf MCP compilation now uses the shared MCP entry builder, like Claude, Cursor, Factory and Gemini. Every modeled connection field (`command`, `args`, `env`, `url`, `transport`, `headers` and the OAuth fields) and `description` is reserved, including case variants, whether or not the typed field is set. An extension field such as `url`, `Headers` or `Command` therefore no longer becomes an active Windsurf server setting; it is omitted with `compile.canonical-field-overrides-extra`. An extension `disabled` field keeps its existing handling.
