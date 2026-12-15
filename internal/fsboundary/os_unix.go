@@ -200,6 +200,20 @@ func openNoFollow(path string, flag int, perm os.FileMode, nonblock bool) (*os.F
 	return os.NewFile(uintptr(fd), path), nil
 }
 
+func (d *Dir) leafMetadata(name string) (info os.FileInfo, id Identity, err error) {
+	root, err := d.NativeRoot()
+	if err != nil {
+		return nil, id, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	info, err = root.Lstat(name)
+	if err != nil {
+		return nil, id, err
+	}
+	id, err = FileInfoIdentity(info)
+	return info, id, err
+}
+
 // leafIdentity is Lstat of name below the captured directory, by descriptor.
 func (d *Dir) leafIdentity(name string) (Identity, error) {
 	var st unix.Stat_t
