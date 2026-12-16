@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proposed mockup · connection explorer</title>
+<style>
+:root{--fg:#1d2433;--muted:#5b6475;--line:#d6dbe3;--soft:#f5f7fa;--bg:#fff;--code:#f3f5f8;
+--existing:#3d4a5c;--new:#0a7c5a;--gated:#b45309;--retired:#9aa3b2;--sel:#1f5fd1;}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg)}
+.mockup-banner{background:#fff7ed;border-bottom:1px solid #fed7aa;color:#9a3412;padding:6px 24px;font:600 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;text-transform:uppercase}
+header{padding:14px 24px 10px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:13.5px;margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:10px;font-size:13px}
+.legend span{display:inline-flex;align-items:center;gap:6px;margin-right:12px;color:var(--muted)}
+.legend i{display:inline-block;width:24px;height:0;border-top:2.5px solid}
+.flows,.stepper{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.stepper[hidden]{display:none}
+.flows button,.stepper button{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--fg)}
+.flows button:hover,.stepper button:hover{border-color:var(--sel)}
+.flows button[aria-pressed=true]{border-color:var(--sel);color:var(--sel);background:#eef3fd;font-weight:600}
+.layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(420px,1fr);flex:1;min-height:0}
+.embedded .mockup-banner{padding:4px 16px}
+.embedded header{padding:8px 16px}
+.embedded header h1,.embedded #intro{display:none}
+.embedded .bar{margin-top:0}
+.embedded .layout{grid-template-columns:minmax(0,1.8fr) minmax(380px,1fr)}
+.map{overflow:auto;padding:12px 16px;border-right:1px solid var(--line)}
+svg{width:100%;height:auto;display:block;font-family:inherit}
+.grp{fill:none;stroke:#c3cad6;stroke-dasharray:5 5}
+.grp-new{fill:#f1faf6;stroke:#7cc3a8;stroke-dasharray:5 5}
+.grp-label{font-size:13.5px;font-weight:700;letter-spacing:.06em;fill:var(--muted)}
+.node{cursor:pointer}
+.node rect{fill:#fff;stroke:#9aa5b5;stroke-width:1.4;rx:8}
+.node.new rect{fill:#e7f6ef;stroke:var(--new);stroke-width:1.8}
+.node text.t{font-size:17px;font-weight:650;fill:var(--fg)}
+.node text.s{font-size:13.5px;fill:var(--muted)}
+.node:hover rect,.node:focus-visible rect{stroke:var(--sel)}
+.node.sel rect{stroke:var(--sel);stroke-width:2.6}
+.edge path.v{fill:none;stroke-width:2.4}
+.edge path.hit{fill:none;stroke:transparent;stroke-width:16;cursor:pointer}
+.edge.existing path.v{stroke:var(--existing)}
+.edge.new path.v{stroke:var(--existing);stroke-dasharray:9 5}
+.edge.new.newapi path.v{stroke:var(--new);stroke-width:2.8}
+.edge.gated path.v{stroke:var(--gated);stroke-dasharray:3 4}
+.edge.retired path.v{stroke:var(--retired);stroke-dasharray:8 6}
+.edge circle{stroke:#fff;stroke-width:2;cursor:pointer}
+.edge.existing circle,.edge.new circle{fill:var(--existing)}
+.edge.newapi circle{fill:var(--new)}
+.edge.gated circle{fill:var(--gated)}
+.edge.retired circle{fill:var(--retired)}
+.edge text{font-size:14px;font-weight:700;fill:#fff;pointer-events:none}
+.edge:hover path.v,.edge:focus-visible path.v,.edge.sel path.v{stroke:var(--sel);stroke-width:3.6;marker-end:url(#ah-sel)}
+.edge:hover circle,.edge:focus-visible circle,.edge.sel circle{fill:var(--sel)}
+.dim{opacity:.22}
+.edge text.order{font-size:13px;font-weight:700;fill:var(--sel);paint-order:stroke;stroke:#fff;stroke-width:4px}
+.panel{overflow:auto;padding:16px 22px 40px}
+.panel h2{font-size:18px;margin:2px 0 4px}
+.kicker{font:600 11.5px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.meta{display:grid;grid-template-columns:104px 1fr;gap:4px 12px;font-size:13.5px;margin:10px 0 12px}
+.meta dt{color:var(--muted)} .meta dd{margin:0}
+.flag{font:600 11.5px ui-monospace,Menlo,monospace;padding:1px 6px;border:1px solid;border-radius:4px}
+.flag.existing,.flag.new{color:var(--existing)}
+.flag.newapi{color:var(--new)}
+.flag.gated{color:var(--gated)}
+.flag.retired{color:var(--retired)}
+code,pre{font:12.8px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+code{background:var(--code);padding:1px 4px;border-radius:3px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-top:14px}
+.tabs button{font:inherit;font-size:13.5px;border:0;background:none;padding:7px 12px;cursor:pointer;border-bottom:2px solid transparent;color:var(--muted)}
+.tabs button[aria-selected=true]{color:var(--fg);border-color:var(--sel);font-weight:600}
+pre{background:var(--code);padding:12px 14px;border-radius:0 0 6px 6px;overflow:auto;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.notes{font-size:13.5px;padding-left:18px} .notes li{margin:3px 0}
+.src a{font-size:13px;word-break:break-all;color:#0b5cad}
+.basis{font-size:12.5px;color:var(--muted);margin-top:4px}
+.step{background:#eef3fd;border-left:3px solid var(--sel);padding:8px 12px;margin:0 0 14px;font-size:14px}
+.stepper{font-size:13px;color:var(--muted)}
+.list{padding-left:18px} .list a{cursor:pointer;color:#0b5cad;text-decoration:underline}
+.empty{color:var(--muted)}
+.json-k{color:#7a3e9d}.json-s{color:#0a6b4f}.json-n{color:#b45309}.json-c{color:#8a94a6;font-style:italic}
+@media (max-width:960px){.layout{grid-template-columns:1fr}.map{border-right:0;border-bottom:1px solid var(--line)}}
+body{font-family: Avenir Next, Helvetica Neue, sans-serif}header{background:linear-gradient(120deg,#f2faf6,#fff)}.map{background:radial-gradient(#dce6ec 0.8px,transparent 1px) 0 0/18px 18px} @media(max-width:960px){body{height:auto}.layout{overflow:visible}.panel{overflow:visible}}</style>
+</head>
+<body>
+<div class="mockup-banner">PROPOSED MOCKUP — NOT IMPLEMENTATION EVIDENCE</div>
+<header>
+  <h1 id="title"></h1>
+  <p class="sub" id="intro"></p>
+  <div class="bar">
+    <div class="legend" title="Color shows API status; dashed/dotted shows new, gated, or retired calls">
+      <span><i style="border-color:var(--existing)"></i>existing API · existing call</span>
+      <span><i style="border-color:var(--existing);border-top-style:dashed"></i>existing API · new call</span>
+      <span><i style="border-color:var(--new);border-top-style:dashed"></i>proposed API · new call</span>
+      <span><i style="border-color:var(--gated);border-top-style:dotted"></i>gated / conditional</span>
+      <span><i style="border-color:var(--retired);border-top-style:dashed"></i>retired after change</span>
+    </div>
+    <div class="flows" id="flows"></div>
+    <div class="stepper" id="stepper" hidden>
+      <button id="prev" type="button">← Prev</button>
+      <span id="stepn"></span>
+      <button id="next" type="button">Next →</button>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="map"><svg id="svg" role="img"></svg></div>
+  <div class="panel" id="panel"></div>
+</div>
+<script>
+const D = {"title": "Native sources / One adapter, two directions", "intro": "MOCKUP   |   Current loader: 32aced0b. Proposed rules and diagnostics are illustrative. Select a path to inspect its inputs and results.", "help": "Select a node or walk a path.", "viewBox": "0 0 880 540", "nodes": [{"id": "tree", "x": 30, "y": 74, "w": 206, "h": 82, "name": "Native checkout", "lines": [["Native checkout", "t"], ["Git or directory", "s"]], "owner": "Agent Marketplace", "role": "Unchanged plugin collection, native mods directory or standalone mod. Read only.", "status": ""}, {"id": "rules", "x": 337, "y": 74, "w": 206, "h": 82, "name": "Ingestion rules", "lines": [["Ingestion rules", "t"], ["Selected adapter only", "s"]], "owner": "Agent Marketplace", "role": "Resolve the exact profile and compile constrained rules. No source-provided code runs.", "status": "new"}, {"id": "plan", "x": 337, "y": 233, "w": 206, "h": 82, "name": "Package plan", "lines": [["Package plan", "t"], ["Files, keys, helpers", "s"]], "owner": "Agent Marketplace", "role": "Derive package boundaries and destination mappings without writing to the source.", "status": "new"}, {"id": "validate", "x": 644, "y": 233, "w": 206, "h": 82, "name": "Validate package", "lines": [["Validate package", "t"], ["Existing import checks", "s"]], "owner": "Agent Marketplace", "role": "Check containment, limits, destinations, requirements and digests before publication.", "status": ""}, {"id": "output", "x": 644, "y": 400, "w": 206, "h": 82, "name": "Catalog / install", "lines": [["Catalog / install", "t"], ["Hosted and direct", "s"]], "owner": "Agent Marketplace", "role": "Existing assessment, trust, locks, ownership and consent still apply.", "status": ""}, {"id": "curated", "x": 30, "y": 400, "w": 206, "h": 82, "name": "Curated loader", "lines": [["Curated loader", "t"], ["resources/<id>/...", "s"]], "owner": "Agent Marketplace", "role": "Current exact loader remains available without native discovery.", "status": ""}, {"id": "stop", "x": 644, "y": 74, "w": 206, "h": 82, "name": "Refuse", "lines": [["Refuse", "t"], ["No partial publish", "s"]], "owner": "Agent Marketplace", "role": "Identify conflicting sources or unsupported mappings. Keep previous publication and installed bytes.", "status": ""}], "edges": [{"n": 1, "from": "tree", "to": "rules", "path": [[236, 115], [337, 115]], "badge": [286, 115], "name": "Select a native root", "status": "new", "api": "proposed", "call": "source_adapter: herdr-app", "transport": "Local, read-only source", "purpose": "The registry selects the adapter. The adapter owns the format rules.", "request": {"path": ".", "source_adapter": "herdr-app"}, "response": "plugins/*/*/mods/*/mod.json\nmods/*/mod.json\nmod.json", "tabLabels": ["Input", "Result"], "basis": "Proposed behavior; source link shows the current boundary.", "sources": [{"label": "internal/targetprofile/profile.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/internal/targetprofile/profile.go"}], "orderAt": [265, 91]}, {"n": 2, "from": "rules", "to": "plan", "path": [[440, 156], [440, 233]], "badge": [440, 194], "name": "Discover each mod once", "status": "new", "api": "proposed", "call": "Match native declarations", "transport": "Local, read-only source", "purpose": "Split helpers and attach shortcuts to their owner. No inferred code rewrites.", "request": "plugins/team/demo/mods/demo/mod.json\nplugins/team/demo/keys.json", "response": {"kind": "herdr-app/mod", "name": "demo", "into": "mods/demo/", "fragment": "keys"}, "tabLabels": ["Input", "Result"], "basis": "Proposed behavior; source link shows the current boundary.", "sources": [{"label": "internal/targetprofile/import.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/internal/targetprofile/import.go"}]}, {"n": 3, "from": "plan", "to": "validate", "path": [[543, 274], [644, 274]], "badge": [593, 274], "name": "Reuse import validation", "status": "new", "api": "", "call": "Validate mappings", "transport": "Local, read-only source", "purpose": "No generated files committed upstream. Apply the same limits as curated packages.", "request": {"source": "mods/demo/main.js", "destination": "mods/demo/main.js"}, "response": "Validated package + source path + profile and content digests", "tabLabels": ["Input", "Result"], "basis": "Proposed behavior; source link shows the current boundary.", "sources": [{"label": "internal/targetprofile/import.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/internal/targetprofile/import.go"}], "orderAt": [572, 250]}, {"n": 4, "from": "validate", "to": "output", "path": [[747, 315], [747, 400]], "badge": [747, 358], "name": "Keep existing delivery gates", "status": "existing", "api": "", "call": "Assess or resolve", "transport": "Local, read-only source", "purpose": "Ingestion is not installation approval. A changed adapter digest never silently inherits trust.", "request": "Validated package", "response": "herdr-app.mod/demo\nHosted: assessed artifact\nDirect: pinned Git or local source", "tabLabels": ["Input", "Result"], "basis": "Existing behavior at 32aced0b.", "sources": [{"label": "pkg/marketplace/ingest/place_ingest.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/pkg/marketplace/ingest/place_ingest.go"}]}, {"n": 5, "from": "tree", "to": "curated", "path": [[133, 156], [133, 400]], "badge": [133, 274], "name": "Current native input", "status": "existing", "api": "", "call": "LoadPackage", "transport": "Local, read-only source", "purpose": "The existing loader looks under resources, not native mod directories.", "request": "plugins/team/demo/mods/demo/mod.json", "response": "No curated resource found.", "tabLabels": ["Input", "Result"], "basis": "Existing behavior at 32aced0b.", "sources": [{"label": "internal/targetprofile/package.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/internal/targetprofile/package.go"}]}, {"n": 6, "from": "curated", "to": "output", "path": [[236, 441], [644, 441]], "badge": [440, 441], "name": "Existing packages still work", "status": "existing", "api": "", "call": "LoadPackage", "transport": "Local, read-only source", "purpose": "No conversion required for curated sources.", "request": "resources/herdr-app/mod/demo/agent-marketplace.yaml", "response": "Existing curated package", "tabLabels": ["Input", "Result"], "basis": "Existing behavior at 32aced0b.", "sources": [{"label": "internal/targetprofile/package.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/internal/targetprofile/package.go"}]}, {"n": 7, "from": "validate", "to": "stop", "path": [[747, 233], [747, 156]], "badge": [747, 194], "name": "Reject ambiguous ownership", "status": "gated", "api": "", "call": "Validate coordinates", "transport": "Local, read-only source", "purpose": "Never choose a winner based on directory order.", "request": ["plugins/a/x/mods/demo", "plugins/b/y/mods/demo"], "response": "Duplicate herdr-app.mod/demo. Report both paths; preserve last good publication.", "tabLabels": ["Input", "Result"], "basis": "Proposed behavior; source link shows the current boundary.", "sources": [{"label": "internal/targetprofile/package.go", "url": "https://github.com/Adyen/agent-marketplace/blob/32aced0b78d041f407ec8cc7012e189f6103b5a3/internal/targetprofile/package.go"}]}], "groups": [{"x": 12, "y": 12, "w": 242, "h": 516, "cls": "grp", "label": "SOURCE"}, {"x": 319, "y": 12, "w": 242, "h": 516, "cls": "grp-new", "label": "ADAPTER"}, {"x": 626, "y": 12, "w": 242, "h": 516, "cls": "grp", "label": "RESULT"}], "flows": {"A": {"title": "Native collection", "short": "Native collection", "steps": [{"edge": 1, "title": "Select a native root", "text": "The registry selects the adapter. The adapter owns the format rules.", "tab": "response"}, {"edge": 2, "title": "Discover each mod once", "text": "Split helpers and attach shortcuts to their owner. No inferred code rewrites.", "tab": "response"}, {"edge": 3, "title": "Reuse import validation", "text": "No generated files committed upstream. Apply the same limits as curated packages.", "tab": "response"}, {"edge": 4, "title": "Keep existing delivery gates", "text": "Ingestion is not installation approval. A changed adapter digest never silently inherits trust.", "tab": "response", "response": "Acceptance target: 25 mods, no nested skills, no generated upstream tree."}]}, "B": {"title": "Before", "short": "Before", "steps": [{"edge": 5, "title": "Current native input", "text": "The existing loader looks under resources, not native mod directories.", "tab": "response"}]}, "C": {"title": "Standalone", "short": "Standalone", "steps": [{"edge": 1, "title": "Select a native root", "text": "The registry selects the adapter. The adapter owns the format rules.", "tab": "response", "request": "mod.json + main.js", "response": "Single mod at the selected root"}, {"edge": 2, "title": "Discover each mod once", "text": "Split helpers and attach shortcuts to their owner. No inferred code rewrites.", "tab": "response", "request": "mod.json + main.js", "response": "herdr-app.mod/demo from an explicit name or stable directory identity"}, {"edge": 3, "title": "Reuse import validation", "text": "No generated files committed upstream. Apply the same limits as curated packages.", "tab": "response"}, {"edge": 4, "title": "Keep existing delivery gates", "text": "Ingestion is not installation approval. A changed adapter digest never silently inherits trust.", "tab": "response"}]}, "D": {"title": "Collision", "short": "Collision", "steps": [{"edge": 1, "title": "Select a native root", "text": "The registry selects the adapter. The adapter owns the format rules.", "tab": "response"}, {"edge": 2, "title": "Discover each mod once", "text": "Split helpers and attach shortcuts to their owner. No inferred code rewrites.", "tab": "response"}, {"edge": 3, "title": "Reuse import validation", "text": "No generated files committed upstream. Apply the same limits as curated packages.", "tab": "response"}, {"edge": 7, "title": "Reject ambiguous ownership", "text": "Never choose a winner based on directory order.", "tab": "response"}]}, "E": {"title": "Curated", "short": "Curated", "steps": [{"edge": 6, "title": "Existing packages still work", "text": "No conversion required for curated sources.", "tab": "response"}]}}};
+if (window.self !== window.top) document.body.classList.add('embedded');
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('svg'), panel = document.getElementById('panel');
+document.title = D.title;
+document.getElementById('title').textContent = D.title;
+document.getElementById('intro').textContent = D.intro;
+svg.setAttribute('viewBox', D.viewBox);
+svg.setAttribute('aria-label', D.title);
+const el = (t, a = {}, p = svg) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
+const defs = el('defs');
+const rootStyle = getComputedStyle(document.documentElement);
+const markerVar = { existing: 'existing', new: 'existing', newapi: 'new', gated: 'gated', retired: 'retired', sel: 'sel' };
+Object.entries(markerVar).forEach(([s, v]) => {
+  const m = el('marker', { id: 'ah-' + s, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+  el('path', { d: 'M0,0 L10,5 L0,10 z', fill: rootStyle.getPropertyValue('--' + v).trim() || '#333' }, m);
+});
+D.groups.forEach(g => {
+  el('rect', { x: g.x, y: g.y, width: g.w, height: g.h, rx: 10, class: g.cls });
+  const t = el('text', { x: g.x + 14, y: g.y + 20, class: 'grp-label' });
+  t.textContent = g.label;
+});
+const nodeEls = {}, edgeEls = {};
+D.nodes.forEach(n => {
+  const g = el('g', { class: 'node ' + (n.status || ''), tabindex: 0, 'data-id': n.id });
+  el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: 8 }, g);
+  const LH = 22, top = n.y + (n.h - n.lines.length * LH) / 2 + 16;
+  n.lines.forEach(([s, c], i) => { const t = el('text', { x: n.x + 14, y: top + i * LH, class: c }, g); t.textContent = s; });
+  const open = () => showNode(n.id);
+  g.addEventListener('click', open);
+  g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  nodeEls[n.id] = g;
+});
+const kind = e => e.api === 'proposed' ? 'newapi' : e.status;
+D.edges.forEach(e => {
+  const g = el('g', { class: 'edge ' + e.status + (kind(e) === 'newapi' ? ' newapi' : ''), tabindex: 0, 'data-n': e.n });
+  const d = 'M' + e.path.map(p => p.join(',')).join(' L');
+  el('path', { d, class: 'v', 'marker-end': 'url(#ah-' + kind(e) + ')' }, g);
+  el('path', { d, class: 'hit' }, g);
+  el('circle', { cx: e.badge[0], cy: e.badge[1], r: 14 }, g);
+  const t = el('text', { x: e.badge[0], y: e.badge[1] + 5, 'text-anchor': 'middle' }, g); t.textContent = e.n;
+  const oxy = e.orderAt || [e.badge[0] + 17, e.badge[1] - 13];
+  el('text', { x: oxy[0], y: oxy[1], class: 'order' }, g);
+  const open = () => { exitFlow(); showEdge(e.n); };
+  g.addEventListener('click', open);
+  g.addEventListener('keydown', k => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); open(); } });
+  edgeEls[e.n] = g;
+});
+const E = Object.fromEntries(D.edges.map(e => [e.n, e])), N = Object.fromEntries(D.nodes.map(n => [n.id, n]));
+function statusLabel(e) {
+  if (e.status === 'new') return e.api === 'proposed' ? 'new call · proposed API' : 'new call · existing API';
+  return { existing: 'existing call', gated: 'gated / conditional', retired: 'retired after change' }[e.status] || e.status;
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function hl(v) {
+  if (v == null) return '<span class="empty">—</span>';
+  const s = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+  return esc(s).replace(/(&quot;(?:[^&\\]|\\.|&(?!quot;))*&quot;)(\s*:)?|\b(-?\d+(?:\.\d+)?|true|false|null)\b|(\/\/[^\n]*)/g,
+    (m, str, colon, num, cm) => cm ? `<span class="json-c">${cm}</span>` : str ? (colon ? `<span class="json-k">${str}</span>${colon}` : `<span class="json-s">${str}</span>`) : `<span class="json-n">${num}</span>`);
+}
+function mark(sel) {
+  Object.values(edgeEls).forEach(g => g.classList.remove('sel'));
+  Object.values(nodeEls).forEach(g => g.classList.remove('sel'));
+  if (sel.edge && edgeEls[sel.edge]) edgeEls[sel.edge].classList.add('sel');
+  if (sel.node && nodeEls[sel.node]) nodeEls[sel.node].classList.add('sel');
+}
+let tab = 'request';
+function showEdge(n, step) {
+  const e = E[n]; mark({ edge: n });
+  if (step && step.tab) tab = step.tab;
+  const req = step && step.request !== undefined ? step.request : e.request;
+  const res = step && step.response !== undefined ? step.response : e.response;
+  const labels = e.tabLabels || ['Request', 'Response'];
+  panel.innerHTML = `${step ? `<div class="step"><b>${esc(step.title)}</b><br>${esc(step.text)}</div>` : ''}
+    <div class="kicker">Connection ${e.n} · ${esc(N[e.from].name)} → ${esc(N[e.to].name)}</div>
+    <h2>${esc(e.name)}</h2>
+    <dl class="meta"><dt>Status</dt><dd><span class="flag ${kind(e)}">${esc(statusLabel(e))}</span></dd>
+    <dt>Call</dt><dd><code>${esc(e.call)}</code></dd><dt>Transport</dt><dd>${esc(e.transport)}</dd><dt>Purpose</dt><dd>${esc(e.purpose)}</dd></dl>
+    <div class="tabs" role="tablist"><button role="tab" type="button" data-t="request">${esc(labels[0])}</button><button role="tab" type="button" data-t="response">${esc(labels[1])}</button></div>
+    <pre id="payload"></pre><div class="basis">${esc(e.basis || '')}</div>
+    ${e.notes && e.notes.length ? `<h3 style="font-size:14px;margin:16px 0 4px">Notes</h3><ul class="notes">${e.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${e.sources && e.sources.length ? `<h3 style="font-size:14px;margin:14px 0 4px">Source</h3><div class="src">${e.sources.map(s => `<div><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a></div>`).join('')}</div>` : ''}`;
+  const pre = panel.querySelector('#payload');
+  const set = t => { tab = t; panel.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x.dataset.t === t)); pre.innerHTML = hl(t === 'request' ? req : res); };
+  panel.querySelectorAll('.tabs button').forEach(x => { x.onclick = () => set(x.dataset.t); });
+  set(tab);
+}
+function showNode(id) {
+  exitFlow(); const n = N[id]; mark({ node: id });
+  const out = D.edges.filter(e => e.from === id), inc = D.edges.filter(e => e.to === id);
+  const li = es => es.length ? es.map(e => `<li><a data-n="${e.n}">${e.n} · ${esc(e.name)}</a> <span class="flag ${kind(e)}">${esc(statusLabel(e))}</span></li>`).join('') : '<li class="empty">none</li>';
+  panel.innerHTML = `<div class="kicker">${n.status === 'new' ? 'New component' : 'Existing component'} · owner ${esc(n.owner)}</div>
+    <h2>${esc(n.name)}</h2><p>${esc(n.role)}</p>
+    <h3 style="font-size:14px;margin:14px 0 4px">Calls out</h3><ul class="list">${li(out)}</ul>
+    <h3 style="font-size:14px;margin:14px 0 4px">Called by</h3><ul class="list">${li(inc)}</ul>`;
+  panel.querySelectorAll('a[data-n]').forEach(a => { a.onclick = () => showEdge(+a.dataset.n); });
+}
+const fbar = document.getElementById('flows'), stepper = document.getElementById('stepper');
+let flow = null, si = 0;
+const lab = document.createElement('span'); lab.textContent = 'Walk a flow:'; lab.style.color = 'var(--muted)'; fbar.appendChild(lab);
+const fbtns = {};
+Object.entries(D.flows).forEach(([k, f]) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = `${k} · ${f.short}`;
+  b.setAttribute('aria-pressed', 'false');
+  b.onclick = () => (flow === k ? exitFlow() : enterFlow(k));
+  fbar.appendChild(b); fbtns[k] = b;
+});
+function exitFlow() {
+  flow = null; stepper.hidden = true;
+  Object.values(fbtns).forEach(b => b.setAttribute('aria-pressed', 'false'));
+  Object.values(edgeEls).forEach(g => { g.classList.remove('dim'); g.querySelector('.order').textContent = ''; });
+  Object.values(nodeEls).forEach(g => g.classList.remove('dim'));
+}
+function enterFlow(k) {
+  exitFlow(); flow = k; si = 0; fbtns[k].setAttribute('aria-pressed', 'true'); stepper.hidden = false;
+  const f = D.flows[k], used = new Set(f.steps.map(s => s.edge)), nodes = new Set();
+  f.steps.forEach(s => { nodes.add(E[s.edge].from); nodes.add(E[s.edge].to); });
+  Object.entries(edgeEls).forEach(([n, g]) => { if (!used.has(+n)) g.classList.add('dim'); });
+  Object.entries(nodeEls).forEach(([id, g]) => { if (!nodes.has(id)) g.classList.add('dim'); });
+  const ord = {}; f.steps.forEach((s, i) => { (ord[s.edge] = ord[s.edge] || []).push('step ' + (i + 1)); });
+  Object.entries(ord).forEach(([n, a]) => { edgeEls[n].querySelector('.order').textContent = a.join(', '); });
+  go(0);
+}
+function go(i) {
+  const f = D.flows[flow]; si = Math.max(0, Math.min(f.steps.length - 1, i)); const s = f.steps[si];
+  document.getElementById('stepn').textContent = `${f.title}: step ${si + 1} of ${f.steps.length}`;
+  showEdge(s.edge, { title: `Step ${si + 1}. ${s.title}`, text: s.text, request: s.request, response: s.response, tab: s.tab });
+}
+document.getElementById('prev').onclick = () => go(si - 1);
+document.getElementById('next').onclick = () => go(si + 1);
+document.addEventListener('keydown', e => {
+  if (!flow) return;
+  if (e.key === 'ArrowRight') go(si + 1);
+  if (e.key === 'ArrowLeft') go(si - 1);
+  if (e.key === 'Escape') exitFlow();
+});
+panel.innerHTML = `<div class="kicker">How to use</div><h2>Pick a connection</h2><p>${esc(D.help)}</p>`;
+enterFlow('A');</script>
+</body>
+</html>
