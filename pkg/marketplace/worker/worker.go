@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	"github.com/Adyen/agent-marketplace/internal/redact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
@@ -658,7 +659,7 @@ func workerLoop(ctx context.Context, deps Deps, workerIndex int) {
 		}
 
 		if err := processRefreshJob(ctx, deps, j, workerID); err != nil {
-			slog.Error("process refresh job failed", "worker", workerID, "job", j.ID, "err", err)
+			slog.Error("process refresh job failed", "worker", workerID, "job", j.ID, "err", logvalue.Safe(err))
 		}
 	}
 }

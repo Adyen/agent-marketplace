@@ -6,6 +6,13 @@ import (
 	"testing"
 )
 
+func TestGitProfileIdentityRejectsMalformedOriginWithoutEchoingIt(t *testing.T) {
+	_, err := GitProfileIdentity("herdr-app", "https://example.org/private-repo/%zz", "main", "adapter.yaml", nil)
+	if err == nil || !strings.Contains(err.Error(), identityInvalidCode) || strings.Contains(err.Error(), "private-repo") {
+		t.Fatalf("want identity refusal without the origin, got %v", err)
+	}
+}
+
 func TestTargetProfileIdentity(t *testing.T) {
 	tests := []struct {
 		name string

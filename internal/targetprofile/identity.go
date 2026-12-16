@@ -39,7 +39,8 @@ type Source struct {
 func GitProfileIdentity(targetID, origin, ref, profilePath string, data []byte) (Identity, error) {
 	canonicalOrigin, err := gitidentity.CanonicalV1(origin)
 	if err != nil {
-		return Identity{}, fmt.Errorf("%s: invalid registry origin: %w", identityInvalidCode, err)
+		// URL parse errors can contain the entire untrusted origin.
+		return Identity{}, fmt.Errorf("%s: invalid registry origin", identityInvalidCode)
 	}
 	digest := sha256.Sum256(data)
 	identity := Identity{

@@ -52,11 +52,16 @@ const assertStateUnchanged = (j: typeof journey, before: { config?: string; lock
   assert.equal(after.config, before.config, "user config changed");
   assert.equal(after.lock, before.lock, "user lock changed");
 };
+const readSelection = (file: string): {
+  targets: string[] | null;
+  resources: Record<string, { include: (string | Record<string, unknown>)[] | null; exclude: string[] | null }> | null;
+} => JSON.parse(runPlaceFixture("--config", file));
+
 // Adapter enablement would appear as a `targets:` entry and trust as a local
 // approval receipt under the sandbox state root; selection writes neither.
 const assertNoAdapterTrustOrEnable = (j: typeof journey): void => {
   const fixture = j.current();
-  const targets: string[] | null = JSON.parse(runPlaceFixture("--targets", userConfigPath(j)));
+  const { targets } = readSelection(userConfigPath(j));
   assert.ok(!targets?.includes("herdr-app"), "selection must not enable the adapter target");
   const stateRoot = fixture.stateDir;
   const receipts = fs.existsSync(stateRoot)
@@ -223,9 +228,11 @@ journey.test("searches, consents, installs, and removes a Marketplace adapter re
   });
   await step("user exclusion leaves organization policy and lock untouched", () => terminal.write("g"), async () => {
     await locate(terminal, "available via Marketplace").expect({ timeout: 30_000 });
-    const userConfig = readOptional(configPath) ?? "";
-    assert.match(userConfig, /exclude:[\s\S]*tools\/herdr-app\.mod\/toggle-grid/);
-    assert.doesNotMatch(userConfig, /include:\s*\n(?:\s+[^\n]*\n)*\s+-\s*tools\/herdr-app\.mod\/toggle-grid/);
+    const selections = Object.values(readSelection(configPath).resources ?? {});
+    const coordinate = "tools/herdr-app.mod/toggle-grid";
+    assert.ok(selections.some(({ exclude }) => exclude?.includes(coordinate)));
+    const included = selections.flatMap(({ include }) => include ?? []);
+    assert.ok(!included.some(entry => typeof entry === "string" ? entry === coordinate : Object.hasOwn(entry, coordinate)));
     const userLock = readOptional(lockPath) ?? "";
     assert.doesNotMatch(userLock, /kind:\s*herdr-app\/mod/);
     assert.doesNotMatch(userLock, /name:\s*toggle-grid/);

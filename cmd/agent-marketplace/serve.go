@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 	mpconfig "github.com/Adyen/agent-marketplace/pkg/marketplace/config"
@@ -285,7 +286,7 @@ registry is provided, all configured registries are reindexed.`,
 			for _, target := range targets {
 				slog.Info("reindexing registry", "registry", target)
 				if err := worker.Reindex(ctx, deps, cfg, target); err != nil {
-					slog.Error("reindex failed", "registry", target, "error", err)
+					slog.Error("reindex failed", "registry", logvalue.Safe(target), "error", logvalue.Safe(err))
 					reindexErrs = append(reindexErrs, fmt.Errorf("reindex registry %q: %w", target, err))
 				}
 			}

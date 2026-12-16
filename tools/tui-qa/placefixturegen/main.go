@@ -46,18 +46,22 @@ func fail(err error) {
 }
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--targets" {
+	if len(os.Args) == 3 && os.Args[1] == "--config" {
 		data, err := os.ReadFile(os.Args[2])
 		if err != nil {
 			fail(err)
 		}
 		var cfg struct {
-			Targets []string `yaml:"targets"`
+			Targets   []string `yaml:"targets" json:"targets"`
+			Resources map[string]struct {
+				Include []any    `yaml:"include" json:"include"`
+				Exclude []string `yaml:"exclude" json:"exclude"`
+			} `yaml:"resources" json:"resources"`
 		}
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			fail(err)
 		}
-		if err := json.NewEncoder(os.Stdout).Encode(cfg.Targets); err != nil {
+		if err := json.NewEncoder(os.Stdout).Encode(cfg); err != nil {
 			fail(err)
 		}
 		return
