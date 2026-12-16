@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Rules compile for Devin CLI and Claude Code
+
+Devin and Claude dropped every rule with a warning. Both now emit `rules/<name>.md`, and their native layouts declare `rules` as a component with the rule resource path.
+
+Devin emits `trigger` frontmatter at project scope: `always_on` when `AlwaysApply` is set, otherwise `glob` with the `globs` list, otherwise `model_decision` when the rule has a description, otherwise `manual`. A description is emitted whenever present. At user scope (`ScopeUser`) Devin still emits nothing and reports `rule.devin.unsupported`, whose meaning narrows to that case: Devin reads user rules from `~/.devin/rules`, outside the `~/.config/devin` user root.
+
+Claude emits the globs as a `paths` list unless `AlwaysApply` is set, and the body alone otherwise. A description has no Claude representation and is omitted with the new warning `rule.claude.metadata-dropped`. `rule.claude.no-primitive` and `diag.CodeRuleClaudeNoPrimitive` are removed.
 ### Windsurf MCP output reserves every connection field
 
 Windsurf MCP compilation now uses the shared MCP entry builder, like Claude, Cursor, Factory and Gemini. Every modeled connection field (`command`, `args`, `env`, `url`, `transport`, `headers` and the OAuth fields) and `description` is reserved, including case variants, whether or not the typed field is set. An extension field such as `url`, `Headers` or `Command` therefore no longer becomes an active Windsurf server setting; it is omitted with `compile.canonical-field-overrides-extra`. An extension `disabled` field keeps its existing handling.

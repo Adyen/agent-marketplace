@@ -17,7 +17,8 @@ func init() {
 }
 
 // claudeCompiler is a near-identity passthrough translator for Claude Code.
-// All 5 resource types pass through with minimal transformation.
+// Skills, commands, subagents, hooks and MCP servers pass through with minimal
+// transformation; rules are rewritten to Claude Code's rule frontmatter.
 type claudeCompiler struct{}
 
 func (c *claudeCompiler) Target() mapping.Target {
@@ -47,18 +48,38 @@ func (c *claudeCompiler) TranslateWithOptions(r ir.Resource, opts compile.Option
 	}
 }
 
-// translateRule drops the rule with a diagnostic: Claude Code has no rules
-// directory primitive (project guidance lives in a single CLAUDE.md file).
+// translateRule compiles a rule to rules/<name>.md. Claude Code loads a rule
+// without frontmatter in every session and scopes one to matching files
+// through `paths`, so globs are the only rule metadata it can carry. A rule
+// that always applies is emitted without `paths` even when it has globs.
 func (c *claudeCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	return nil, []diag.Diagnostic{{
-		Code:     diag.CodeRuleClaudeNoPrimitive,
-		Severity: diag.SeverityWarning,
-		Target:   string(mapping.TargetClaude),
-		Resource: r.Name(),
-		Message:  "Claude Code has no rules directory primitive; rule was dropped",
-		Hint:     "Claude reads project guidance from CLAUDE.md; reference the rule content there instead",
-		Source:   compile.DiagSource(r.Source),
-	}}, nil
+	var diags []diag.Diagnostic
+	if r.Description != "" {
+		diags = append(diags, diag.Diagnostic{
+			Code:     diag.CodeRuleClaudeMetadataDropped,
+			Severity: diag.SeverityWarning,
+			Target:   string(mapping.TargetClaude),
+			Resource: r.Name(),
+			Message:  "Claude Code rules have no description field; the rule description was dropped",
+			Hint:     "Claude Code loads a rule in every session unless globs scope it to matching files; it cannot apply a rule by description",
+			Source:   compile.DiagSource(r.Source),
+		})
+	}
+
+	content := r.Body
+	if len(r.Globs) > 0 && !r.AlwaysApply {
+		fm := compile.Frontmatter{}
+		fm.Set("paths", r.Globs)
+		frontmatter, err := fm.Render()
+		if err != nil {
+			return nil, nil, fmt.Errorf("claude: render rule frontmatter: %w", err)
+		}
+		content = frontmatter + r.Body
+	}
+	return []artifact.Artifact{{
+		Path:  fmt.Sprintf("rules/%s.md", r.Name()),
+		Bytes: []byte(content),
+	}}, diags, nil
 }
 
 func (c *claudeCompiler) translateSkill(s *ir.Skill, opts compile.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {

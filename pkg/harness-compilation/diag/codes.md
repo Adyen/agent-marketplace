@@ -84,9 +84,9 @@ comparison in non-test code.
 | `ingest.gemini.hook-event-partial-mapping` | Gemini hook event has no exact Claude equivalent; original event preserved | Use BeforeTool, AfterTool, or PreCompress for lossless cross-harness mapping |
 | `ingest.windsurf.hook-event-unmappable` | Windsurf hook event has no Claude equivalent; original event preserved | Use a mappable Windsurf event or preserve the native event through the Windsurf sidecar |
 | `mcp.interpolation-unsupported` | One MCP value uses an interpolation style the target cannot represent; that value was omitted and the entry was still emitted | Replace the interpolated value with a literal value, or use an interpolation style the target documents |
-| `rule.claude.no-primitive` | Claude Code has no rules directory primitive; rule dropped | Claude reads project guidance from CLAUDE.md; reference the rule content there instead |
+| `rule.claude.metadata-dropped` | Claude Code rules have no description field; the rule description was dropped | Claude Code loads a rule in every session unless globs scope it to matching files; it cannot apply a rule by description |
 | `rule.gemini.no-primitive` | Gemini CLI has no rules directory primitive; rule dropped | Gemini reads project guidance from GEMINI.md; reference the rule content there instead |
-| `rule.devin.unsupported` | Rules are out of scope for the Devin target; no rule artifact was emitted | This is a scope decision, not a Devin limitation: on 3000.3.27 a rule placed at `.devin/rules/<name>.md` is discovered even though `devin rules paths` does not advertise it. Compile the rule to a target with a supported rules primitive (factory, cursor, windsurf), or place it under `.devin/rules` by hand |
+| `rule.devin.unsupported` | Devin reads user rules from ~/.devin/rules, outside the user root this target writes; no rule artifact was emitted | Select the rule at repository scope, where it installs to `.devin/rules/<name>.md`, or place it under `~/.devin/rules` by hand |
 | `rule.codex.unsupported` | Rules are out of scope for the Codex target; no rule or AGENTS.md content was emitted | Use a supported resource kind or manage AGENTS.md separately |
 | `compile.claude.native-control-omitted` | A Claude-native execution control (subagent `permissionMode`, `mcpServers` or `hooks`; skill or command `hooks`) from a non-Claude source was omitted | Author the control in the Claude layout if the resource needs it on Claude |
 | `compile.codex.field-dropped` | A benign IR field has no documented Codex equivalent and was omitted | Remove the field or choose a target that represents it |
@@ -194,48 +194,21 @@ identities, and report repository trust review without changing Codex trust
 state. Check-only drift uses `materialize.codex.trust-review-pending`; only an
 actual repo hooks/MCP mutation uses `materialize.codex.trust-review`.
 
-### `rule.devin.unsupported` is a scope decision, not a capability limit
+### `rule.devin.unsupported` covers user scope only
 
-`rule.claude.no-primitive` and `rule.gemini.no-primitive` say what their names
-say: those harnesses have no rules directory at all, so a rule can only be
-dropped. `rule.devin.unsupported` shares their severity and their outcome but
-**not** their reason, and the difference is deliberate.
+A project-scope rule compiles to `rules/<name>.md`, which installs as
+`.devin/rules/<name>.md`. Devin documents that directory, and `devin rules
+list` reports each file with the activation its `trigger` frontmatter names.
 
-The claim this code used to carry — "Devin has no rules directory primitive" —
-is false on Devin 3000.3.27. The D12 runtime probe
-(`internal/devinprobe.TestProbeRulesDiscoveryUnderDevinRoots`, reproduced
-independently of the suite) observed both halves of the situation:
+Devin reads user rules from `~/.devin/rules`. This target's user root is
+`~/.config/devin`, and a rule written to `~/.config/devin/rules` is not
+discovered (checked on Devin 3000.17.16). A user-scope rule is therefore
+dropped with this warning instead of being written where nothing reads it.
 
-- `devin rules paths` advertises only `.windsurf/rules/*.md (always-on)` and
-  `.cursor/rules/*.md (conditional)`. It does **not** mention `.devin/rules`.
-- A file written to `.devin/rules/<name>.md` **is** discovered: `devin rules
-  list` reports it as `<name> [Devin] manual`.
-
-Emitting nothing is still correct, for two reasons that no runtime observation
-can falsify. First, rules are not marketplace-selectable at all
-(`internal/config.AllKinds` has no rule kind) and "marketplace-selectable rules"
-is an explicit non-goal of the promoted Devin plan; that non-goal is about the
-selection model, not about Devin. Second, `.devin/rules` is undocumented and
-unadvertised, and this target's standing rule is to refuse dependence on
-undocumented Devin behaviour — the same reason `mcp.devin.transport-unsupported`
-skips an undocumented transport instead of accepting Devin's silent default, and
-the same reason `ingest.devin.tool-unreversible` refuses an unenforced tool
-restriction.
-
-Severity is a **warning**, matching the Claude and Gemini siblings, because the
-outcome is the same class of loss: one rule is dropped, nothing unsafe is
-written, no aggregate entry is at risk, and every other resource compiles. It
-does *not* belong to the Devin error family below, every member of which marks
-output that would be actively wrong if emitted (a hook that runs something else,
-a server contacted without authorization, a restriction advertised through a
-field Devin does not have, a silent transport fallback, a shadowed built-in).
-"A broadened privilege" used to be the first item in that list; since bead
-`agent-marketplace-pu6b` it is not, because the two Devin `allowed-tools` codes
-broaden the emitted restriction and are warnings (see their section below).
-Failing a whole `sync` or `convert` over a scope decision would also overstate
-the situation, given that a user can place the same file by hand and Devin will
-read it. If Devin ever starts advertising a `.devin` rules path, the probe fails
-loudly and this decision must be revisited as rule support.
+Severity is a **warning**, matching `rule.gemini.no-primitive`: one rule is
+dropped, nothing unsafe is written, and every other resource compiles. It does
+*not* belong to the Devin error family below, every member of which marks
+output that would be actively wrong if emitted.
 
 ### `skill.devin.tool-unknown` / `subagent.devin.tool-unknown` omit the key instead of suppressing the resource
 

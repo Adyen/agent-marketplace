@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,9 +45,7 @@ func assertCompatibilityRules(t *testing.T, e *Env, f compatibilityFixture, bina
 		t.Fatal(err)
 	}
 	unsupported := map[string]string{
-		"claude":   "rule.claude.no-primitive",
 		"gemini":   "rule.gemini.no-primitive",
-		"devin":    "rule.devin.unsupported",
 		"codex":    "rule.codex.unsupported",
 		"opencode": "rule.opencode.unsupported",
 	}
@@ -80,12 +79,17 @@ func assertCompatibilityRules(t *testing.T, e *Env, f compatibilityFixture, bina
 	}
 	path := map[string]string{
 		"factory":  "rules/" + f.name("rule") + ".md",
+		"claude":   "rules/" + f.name("rule") + ".md",
+		"devin":    "rules/" + f.name("rule") + ".md",
 		"cursor":   "rules/" + f.name("rule") + ".mdc",
 		"windsurf": ".windsurf/rules/" + f.name("rule") + ".mdc",
 	}[row.Harness]
 	if len(result.Artifacts) != 1 || result.Artifacts[0].Path != path {
 		t.Fatalf("wrong rule compiler output: %+v", result.Artifacts)
 	}
-	captureCompatibilityFile(t, e, row, filepath.Join(output, filepath.FromSlash(path)), f.name("rule-body"))
+	emitted := captureCompatibilityFile(t, e, row, filepath.Join(output, filepath.FromSlash(path)), f.name("rule-body"))
+	if row.Harness == "devin" && !strings.HasPrefix(emitted, "---\ntrigger: manual\n---\n") {
+		t.Fatalf("Devin rule without metadata must be manual: %q", emitted)
+	}
 	row.Reason = "scope-neutral compiler and harness-compilation convert path/body verified from a rule-only Factory source; not installed through Marketplace, not natively inspected"
 }

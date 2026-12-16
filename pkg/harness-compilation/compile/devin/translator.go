@@ -20,17 +20,17 @@ const (
 	subagentsDir   = "agents"
 	skillFile      = "SKILL.md"
 	subagentSuffix = ".md"
+	rulesDir       = "rules"
+	ruleSuffix     = ".md"
 	projectHooks   = "hooks.v1.json"
 	userConfig     = "config.json"
 	mcpConfig      = "mcp_config.json"
 )
 
-// Compiler is the Devin target compiler. It covers every marketplace-selectable
-// resource kind: skills and converted commands (work package D4), flat custom
-// subagents (D5), command/prompt hook fragments (D6), and stdio/HTTP MCP server
-// fragments (D7). Rules are out of scope for this target and are dropped with a
-// warning; see translateRule for why that is a scope decision rather than a
-// capability limit.
+// Compiler is the Devin target compiler. It covers skills and converted
+// commands (work package D4), flat custom subagents (D5), command/prompt hook
+// fragments (D6), stdio/HTTP MCP server fragments (D7), and project-scope
+// rules.
 type Compiler struct{}
 
 func init() {
@@ -74,7 +74,7 @@ func (Compiler) translateWithOptions(r ir.Resource, opts compile.Options) ([]art
 	case *ir.McpServer:
 		return translateMcpServer(resource, opts)
 	case *ir.Rule:
-		return translateRule(resource, name)
+		return translateRule(resource, name, opts)
 	}
 
 	// D7 removed the transient `compile.devin.resource-pending` scaffold along
@@ -85,44 +85,53 @@ func (Compiler) translateWithOptions(r ir.Resource, opts compile.Options) ([]art
 	return nil, nil, fmt.Errorf("devin: unsupported resource kind %v (%s)", kind, name)
 }
 
-// translateRule drops the rule with a warning.
+// translateRule compiles a rule to rules/<name>.md, the one-rule-per-file
+// layout Devin reads from `.devin/rules`. Activation is declared in `trigger`
+// frontmatter and follows the precedence Devin applies to Cursor rules:
+// alwaysApply, then globs, then a description the agent decides on. A rule
+// with none of them is `manual`, because that is how Devin treats a file
+// without frontmatter and installing a rule must not make it always-on.
 //
-// This target emits nothing for a rule because rules are out of scope for it,
-// NOT because Devin cannot read one. The D12 runtime probe
-// (internal/devinprobe.TestProbeRulesDiscoveryUnderDevinRoots) established on
-// Devin 3000.3.27 that `devin rules paths` advertises only `.windsurf/rules`
-// and `.cursor/rules`, yet a file written to `.devin/rules/<name>.md` IS
-// discovered and listed by `devin rules list`. The earlier rationale — "Devin
-// has no rules directory primitive" — is therefore false and no longer stated.
-//
-// Two consequences follow, and both are deliberate:
-//
-//   - The scope decision stands. Rules are not marketplace-selectable at all
-//     (`internal/config.AllKinds` has no rule kind) and "marketplace-selectable
-//     rules" is an explicit non-goal of the promoted plan — a non-goal about
-//     the selection model, which no runtime observation can falsify. Emitting
-//     into `.devin/rules` would additionally mean materializing into a path
-//     Devin does not advertise, which is exactly the undocumented behaviour
-//     this target refuses to depend on elsewhere (see the documented-transport
-//     and closed-tool-vocabulary rules).
-//   - The severity is a WARNING, matching `rule.claude.no-primitive` and
-//     `rule.gemini.no-primitive`. Every Devin ERROR code in this package marks
-//     output that would be actively wrong if emitted — a broadened privilege,
-//     an unenforced restriction, a silent transport fallback, a shadowed
-//     built-in. Dropping a rule is none of those: nothing unsafe happens, no
-//     aggregate entry is at risk, and the loss is identical in kind to the one
-//     Claude and Gemini report as a warning. Failing the whole sync over a
-//     scope decision would also overstate the situation, since a user can
-//     place the same file by hand and Devin will read it.
-func translateRule(rule *ir.Rule, name string) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	slog.Warn("devin compile rule out of scope", "target", mapping.TargetDevin, "resource", name)
-	return nil, []diag.Diagnostic{{
-		Code:     diag.CodeRuleDevinUnsupported,
-		Severity: diag.SeverityWarning,
-		Target:   string(mapping.TargetDevin),
-		Resource: name,
-		Message:  "Rules are out of scope for the Devin target; no rule artifact was emitted",
-		Hint:     "This is a scope decision, not a Devin limitation: on 3000.3.27 a rule placed at .devin/rules/<name>.md is discovered even though `devin rules paths` does not advertise it. Compile the rule to a target with a supported rules primitive (factory, cursor, windsurf), or place it under .devin/rules by hand",
-		Source:   compile.DiagSource(rule.Source),
-	}}, nil
+// Devin reads user rules from `~/.devin/rules`, not from the `~/.config/devin`
+// root this target writes at user scope, so a user-scope rule would never be
+// discovered. It is dropped with a warning instead of being written unread.
+func translateRule(rule *ir.Rule, name string, opts compile.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {
+	if opts.Scope() == compile.ScopeUser {
+		slog.Warn("devin compile rule skipped", "target", mapping.TargetDevin, "resource", name, "scope", compile.ScopeUser, "reason", "user_rules_outside_target_root")
+		return nil, []diag.Diagnostic{{
+			Code:     diag.CodeRuleDevinUnsupported,
+			Severity: diag.SeverityWarning,
+			Target:   string(mapping.TargetDevin),
+			Resource: name,
+			Message:  "Devin reads user rules from ~/.devin/rules, outside the user root this target writes; no rule artifact was emitted",
+			Hint:     "Select the rule at repository scope, where it installs to .devin/rules/<name>.md, or place it under ~/.devin/rules by hand",
+			Source:   compile.DiagSource(rule.Source),
+		}}, nil
+	}
+
+	fm := compile.Frontmatter{}
+	switch {
+	case rule.AlwaysApply:
+		fm.Set("trigger", "always_on")
+	case len(rule.Globs) > 0:
+		fm.Set("trigger", "glob")
+	case rule.Description != "":
+		fm.Set("trigger", "model_decision")
+	default:
+		fm.Set("trigger", "manual")
+	}
+	if rule.Description != "" {
+		fm.Set("description", rule.Description)
+	}
+	if !rule.AlwaysApply && len(rule.Globs) > 0 {
+		fm.Set("globs", rule.Globs)
+	}
+	frontmatter, err := fm.Render()
+	if err != nil {
+		return nil, nil, fmt.Errorf("devin: render rule frontmatter: %w", err)
+	}
+	return []artifact.Artifact{{
+		Path:  rulesDir + "/" + name + ruleSuffix,
+		Bytes: []byte(frontmatter + rule.Body),
+	}}, nil, nil
 }

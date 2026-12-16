@@ -55,9 +55,11 @@ The offline probe makes no claim about MCP transport.
 - Subagents: `run_subagent` uses custom profiles, and the inspected CLI
   reference exposes no standalone profile-definition inventory. Starting an
   agent is not a metadata-only check.
-- Rules: `devin rules list/show` exists, but this compiler does not emit Devin
-  rules by design. The suite tests the explicit omission diagnostic, because a
-  negative-only rule check would not prove support.
+- Rules: `devin rules list/show` exists and reports files under
+  `.devin/rules`. The suite converts a rule-only source and checks the compiled
+  `rules/<name>.md` path, its `trigger: manual` frontmatter and body; it does
+  not install the rule through the Marketplace fixture or run the native
+  listing.
 - Collections: virtual Marketplace selections, not native resources.
 
 The ACP interface was also considered. It documents credential acquisition

@@ -175,6 +175,28 @@ Windsurf has no subagents. Sync skips them for this harness and prints `subagent
 
 The Windsurf repository root is the repository itself. Repository hooks therefore use `.devin/hooks.json`, while Devin CLI repository hooks use the separate `.devin/hooks.v1.json`. The machine root is already `~/.codeium/windsurf`, so machine paths have no such prefix, and machine commands go to `global_workflows` because that is where Windsurf looks for machine-wide workflows.
 
+## Rules
+
+A rule is a Markdown file under `rules/` in a source. Rules are installed when the source is selected with `all: true`.
+
+| Harness | Repository path | Machine path |
+|---|---|---|
+| Claude Code | `.claude/rules/<name>.md` | `~/.claude/rules/<name>.md` |
+| Devin CLI | `.devin/rules/<name>.md` | not installed (`rule.devin.unsupported`) |
+| Factory Droid | `.factory/rules/<name>.md` | `~/.factory/rules/<name>.md` |
+
+Activation metadata comes from the frontmatter of a `.mdc` rule file (`description`, `globs`, `alwaysApply`). A `.md` rule file has no metadata.
+
+| Rule metadata | Devin CLI `trigger` | Claude Code |
+|---|---|---|
+| `alwaysApply: true` | `always_on` | loaded in every session |
+| `globs` | `glob`, with the globs | loaded for files matching `paths` |
+| `description` only | `model_decision` | loaded in every session; the description is dropped with `rule.claude.metadata-dropped` |
+| none | `manual` | loaded in every session |
+
+Factory Droid rules are plain Markdown without metadata. Devin CLI reads user rules from `~/.devin/rules`, outside its machine root, so a rule selected by the user or organization configuration is not installed for Devin CLI.
+
+`.claude/rules` and `.devin/rules` must be real directories. If either is a symbolic link, sync stops for that harness with `materialize.destination.error`.
 ## Sync output and legacy hooks
 
 The hook rows above are the files `sync` materializes for each target.
@@ -183,7 +205,7 @@ During a mutating sync, sync moves only entries marked `_managed_by: agent-marke
 
 ## Symlinks and regular files
 
-In the default `symlink` mode, skills, commands, and subagents are symlinks into the compiled cache at `~/.cache/agent-marketplace/compiled/<harness>/`. Factory commands are the exception and are always copied. In `file` mode, sync writes regular files and folders for every harness. See [How to write regular files instead of symlinks](../how-to/write-regular-files-instead-of-symlinks.md).
+In the default `symlink` mode, skills, commands, subagents, and rules are symlinks into the compiled cache at `~/.cache/agent-marketplace/compiled/<harness>/`. Factory commands are the exception and are always copied. In `file` mode, sync writes regular files and folders for every harness. See [How to write regular files instead of symlinks](../how-to/write-regular-files-instead-of-symlinks.md).
 
 Shared files, such as `hooks.json`, `.mcp.json`, `settings.json`, `.codex/config.toml`, and `.devin/mcp_config.json`, hold entries from several sources as well as entries you wrote yourself. They are always regular files in both modes. Sync edits them in place, adds and removes only the entries it installed, and keeps your own entries, comments, file modes, and unrelated settings.
 

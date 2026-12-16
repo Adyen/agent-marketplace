@@ -38,7 +38,7 @@ The primary consumer is [`agent-marketplace`](https://github.com/Adyen/agent-mar
 - Claude → IR → Claude round-trip must be byte-stable.
 - Stable public API: `Compile`, `CompileBundle`, `Materialize`, per-resource `Load*` functions.
 - A versioned diagnostic-code catalog (`diag/codes.md`) that consumer UIs can key off.
-- Day-1 resource coverage: **Skills, Commands, Subagents, Hooks, MCP servers** (~95% of real plugins). **Rules** (coding conventions) are also supported: Factory `.factory/rules/*.md` (plain markdown), Cursor/Windsurf `.mdc` (frontmatter with globs/alwaysApply, shared via `compile/mdc`), no-primitive diagnostics for Claude/Gemini, and explicit scope diagnostics for Devin/Codex.
+- Day-1 resource coverage: **Skills, Commands, Subagents, Hooks, MCP servers** (~95% of real plugins). **Rules** (coding conventions) are also supported: Factory `.factory/rules/*.md` (plain markdown), Cursor/Windsurf `.mdc` (frontmatter with globs/alwaysApply, shared via `compile/mdc`), Claude `.claude/rules/*.md` (optional `paths` frontmatter), Devin `.devin/rules/*.md` (`trigger` frontmatter, project scope only), a no-primitive diagnostic for Gemini, and an explicit scope diagnostic for Codex.
 - Per-resource compile is canonical; bundle compile is a thin wrapper and merges fragment artifacts (e.g. multiple MCP entries → one `mcp.json`).
 
 #### Non-goals

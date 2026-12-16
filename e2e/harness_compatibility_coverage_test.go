@@ -58,8 +58,10 @@ func compatibilityNativeGap(harness, kind string) string {
 	}
 	if kind == "rule" {
 		switch harness {
-		case "claude", "gemini", "devin", "codex", "opencode":
+		case "gemini", "codex", "opencode":
 			return "the compiler explicitly suppresses this target's rule output; omission and diagnostic are tested"
+		case "devin":
+			return "devin rules list reports rule files, but the rule check converts a rule-only source outside the installed fixture, so there is no installed rule to list"
 		default:
 			return "no credential-free CLI inventory of native rule files is exposed; model compliance is not a listing check"
 		}
