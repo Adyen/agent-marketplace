@@ -2,9 +2,11 @@
 name: agent-marketplace
 description: >
   Browse, search, install, load, update, remove, and inspect AI agent skills,
-  MCP servers, plugins, commands, subagents, hooks, and collections via
-  agent-marketplace. Trigger when someone wants to discover or add agent tools
-  or skills, check installed resources or sync drift, configure
+  MCP servers, plugins, commands, subagents, hooks, collections, and desktop
+  adapter resources (such as Herdr App mods, layouts, themes, icons, or
+  shortcuts) via agent-marketplace. Trigger when someone wants to discover or
+  add agent tools or adapter resources, trust, enable, verify, or retire
+  adapters, check installed resources or sync drift, configure
   `.agents/config.yaml` and target harnesses, or repair locks and shared
   harness config ownership.
 metadata:
@@ -14,6 +16,8 @@ metadata:
     - mcp
     - plugins
     - setup
+    - adapters
+    - herdr-app
 ---
 
 # agent-marketplace
@@ -208,7 +212,9 @@ prose) followed by a `hint:` line naming the concrete next action.
 
 - **Target harnesses**: repo/local selections use the first non-empty
   `harnesses:` in repo → user → org; user/org selections use user → org → repo
-  (never combined; per-group `harnesses:` narrows only).
+  (never combined; per-group `harnesses:` narrows only). `targets:` is an alias
+  of `harnesses:` (declaring both is refused; `targets: []` is valid only in
+  the user file to select no machine targets).
 - **Strict v4**: every existing root requires exact `apiVersion: agent-marketplace/v4`
   (included fragments may omit it). Unknown fields, YAML aliases/merge keys, and
   duplicate keys fail closed (`v4.*`). Relative `directory:` paths resolve from
@@ -255,6 +261,7 @@ fetch raw Markdown; check `https://agent-marketplace.io/llms.txt` for all pages)
 | Per-harness paths and `.gitignore` | [Harnesses & output paths](https://agent-marketplace.io/docs/reference/harnesses-and-output-paths) |
 | Hosted Marketplaces and locators | [Browse](https://agent-marketplace.io/docs/how-to/browse-marketplace-resources), [Install](https://agent-marketplace.io/docs/how-to/install-from-a-marketplace), [Locators](https://agent-marketplace.io/docs/reference/marketplace-resource-locators) |
 | Plugins, delivery, and support matrix | [Install plugins](https://agent-marketplace.io/docs/how-to/install-plugins), [Plugin support](https://agent-marketplace.io/docs/reference/plugin-support) |
+| Adapters and desktop app resources | [Adapters reference](references/adapters.md) (and use the `adapter-resource-authoring` skill to author, validate, or pack adapter resources) |
 | Bundles, collections, prerequisites | [Bundles](https://agent-marketplace.io/docs/how-to/install-resource-bundles), [Collections](https://agent-marketplace.io/docs/reference/collections), [Prerequisites](https://agent-marketplace.io/docs/reference/resource-prerequisites) |
 | Drift, diagnostics, revocations, rollbacks | [Drift](https://agent-marketplace.io/docs/how-to/troubleshoot-sync-drift), [Diagnostics](https://agent-marketplace.io/docs/reference/diagnostics), [Revoked](https://agent-marketplace.io/docs/how-to/respond-to-a-revoked-resource), [Updates](https://agent-marketplace.io/docs/how-to/review-and-roll-back-updates) |
 | Shared-file ownership and repair | [Repair ownership](https://agent-marketplace.io/docs/how-to/repair-owned-shared-configuration), [Ownership model](https://agent-marketplace.io/docs/explanation/shared-configuration-ownership) |

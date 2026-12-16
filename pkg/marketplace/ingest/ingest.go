@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/collection"
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/redact"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
@@ -37,6 +39,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/inspection"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/licensepolicy"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"github.com/google/licensecheck"
 )
@@ -151,7 +154,15 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		supportFiles      map[string]string
 		inspectionBody    []byte
 		inspectionSupport analyze.FileSet
+		placeRequires     string
 		projection        inspection.Manifest
+	}
+	processedKindName := func(p processed) (string, string) {
+		kind, name := api.FromIR(p.entry.Kind), p.entry.Name
+		if p.result.Artifact.Manifest.HostPackageIdentity != nil || p.result.Kind == nameutil.TargetProfileKind {
+			kind, name = p.result.Kind, p.result.Name
+		}
+		return kind, name
 	}
 
 	var processedResults []processed
@@ -175,6 +186,16 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		})
 	}
 
+	hasPlaceAssessments := len(cfg.TargetProfileAssessmentsFor(string(registry.ID))) > 0
+	if !hasPlaceAssessments {
+		for _, selection := range cfg.HostPackageAssessmentProfiles {
+			if selection.RegistryID == string(registry.ID) {
+				hasPlaceAssessments = true
+				break
+			}
+		}
+	}
+	var deferredRootErr error
 	for _, root := range registry.Roots {
 		rootDir := filepath.Join(dir, filepath.Clean(root.Path))
 		rel, err := filepath.Rel(dir, rootDir)
@@ -190,6 +211,12 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 
 		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin, reportInvalidCollection)
 		if err != nil {
+			if hasPlaceAssessments && !fsboundary.IsSourceRefusal(err) {
+				if deferredRootErr == nil {
+					deferredRootErr = fmt.Errorf("load catalog at %q: %w", root.Path, err)
+				}
+				continue
+			}
 			return rev, fmt.Errorf("load catalog at %q: %w", root.Path, err)
 		}
 		for i, d := range diagnostics {
@@ -533,13 +560,135 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		}
 	}
 
+	appendPlaceResult := func(result artifact.BuildResult, sourcePath string, inspectionBody []byte, identity *targetprofile.Identity, requires string) error {
+		kind, name := result.Kind, result.Name
+		coordinate := store.ResourceCoordinate{Marketplace: mpID, Registry: registry.ID, Kind: kind, Name: name}
+		var projection inspection.Projection
+		var err error
+		if identity == nil {
+			projection, err = inspection.Build(
+				coordinate, result.ContentDigest, inspectionBody, nil,
+				limits.FileCount, limits.FileBytes, limits.RepositoryBytes,
+			)
+		} else {
+			projection, err = inspection.BuildTargetProfile(
+				coordinate, *identity, inspectionBody,
+				limits.FileCount, limits.FileBytes, limits.RepositoryBytes,
+			)
+		}
+		if err != nil {
+			return fmt.Errorf("inspection projection for %s %q: %w", kind, name, err)
+		}
+		key := kind + "/" + name
+		inspectionDigests[key] = projection.Manifest.ManifestDigest
+		inspectionBlobs = appendUpload(inspectionBlobs, store.ArchiveDigest(projection.Manifest.ManifestDigest), projection.Payload)
+		for digest, data := range projection.Bodies {
+			inspectionBlobs = appendUpload(inspectionBlobs, store.ArchiveDigest(digest), data)
+		}
+		processedResults = append(processedResults, processed{
+			sourcePath: sourcePath, result: result, inspectionBody: inspectionBody, placeRequires: requires,
+		})
+		return nil
+	}
+	profilePins := make(map[string]targetprofile.Identity)
+	appendAssessedPlace := func(place placeCheckoutResult) error {
+		identity := place.profileIdentity
+		if previous, ok := profilePins[identity.TargetID]; ok && previous != identity {
+			return fmt.Errorf("marketplace.profile.selection-ambiguous: registry %q target %q has multiple profile identities",
+				registry.ID, identity.TargetID)
+		}
+		if err := appendPlaceResult(place.result, place.sourcePath, place.inspectionBody, nil, place.requires); err != nil {
+			return err
+		}
+		if _, exists := profilePins[identity.TargetID]; exists {
+			return nil
+		}
+		profilePins[identity.TargetID] = identity
+		source, err := targetprofile.ParseSourceID(identity.SourceID)
+		if err != nil {
+			return fmt.Errorf("registry %q target %q profile identity: %w", registry.ID, identity.TargetID, err)
+		}
+		profileResult := applyPolicyToResult(artifact.BuildResult{
+			Kind: nameutil.TargetProfileKind, Name: identity.TargetID,
+			ContentDigest: identity.RevisionDigest, License: registry.License,
+		}, registry.ID, limits, license, registry.Acquisition)
+		return appendPlaceResult(profileResult, source.Root, place.profileBytes, &identity, "")
+	}
+
+	bindings := cfg.TargetProfileAssessmentsFor(string(registry.ID))
+	targetIDs := slices.Sorted(maps.Keys(bindings))
+	for _, targetID := range targetIDs {
+		if err := requirePlaceMirror(registry); err != nil {
+			return rev, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+		}
+		if _, err := validateTargetProfileAssessmentReference(registry, targetID, bindings[targetID]); err != nil {
+			return rev, err
+		}
+	}
+	resolvedProfiles := make(map[string]resolvedTargetProfileAssessment, len(targetIDs))
+	var placeCheckout *fsboundary.Dir
+	if len(targetIDs) > 0 {
+		placeCheckout, err = fsboundary.OpenDir(dir)
+		if err != nil {
+			return rev, fmt.Errorf("open registry checkout for target profile assessments: %w", err)
+		}
+		defer func() { _ = placeCheckout.Close() }()
+		for _, targetID := range targetIDs {
+			resolved, err := resolveTargetProfileAssessment(placeCheckout, registry, targetID, bindings[targetID])
+			if err != nil {
+				return rev, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+			}
+			resolvedProfiles[targetID] = resolved
+		}
+	}
+
+	explicitCoordinates := make(map[[2]string]struct{})
+	for _, selection := range cfg.HostPackageAssessmentProfiles {
+		if selection.RegistryID != string(registry.ID) {
+			continue
+		}
+		explicitCoordinates[[2]string{selection.Kind, selection.Name}] = struct{}{}
+		targetID, _, _ := nameutil.SplitPlaceKind(selection.Kind)
+		place, err := buildPlaceCheckoutResult(ctx, cfg, registry, dir, selection, policy, limits, license)
+		if err != nil {
+			return rev, fmt.Errorf("registry %q target %q package %s/%s: %w", registry.ID, targetID, selection.Kind, selection.Name, err)
+		}
+		if err := appendAssessedPlace(place); err != nil {
+			return rev, err
+		}
+	}
+
+	for _, targetID := range targetIDs {
+		selections, err := discoverTargetPlacePackages(placeCheckout, string(registry.ID), targetID)
+		if err != nil {
+			return rev, fmt.Errorf("registry %q target %q: %w", registry.ID, targetID, err)
+		}
+		profile := resolvedProfiles[targetID]
+		for _, selection := range selections {
+			if _, overridden := explicitCoordinates[[2]string{selection.Kind, selection.Name}]; overridden {
+				continue
+			}
+			place, err := buildPlaceResult(ctx, registry, placeCheckout, selection, profile.identity, profile.raw, policy, limits, license)
+			if err != nil {
+				return rev, fmt.Errorf("registry %q target %q package %s/%s: %w",
+					registry.ID, targetID, selection.Kind, selection.Name, err)
+			}
+			if err := appendAssessedPlace(place); err != nil {
+				return rev, err
+			}
+		}
+	}
+	if deferredRootErr != nil && len(profilePins) == 0 {
+		return rev, deferredRootErr
+	}
+
 	var manifest artifact.RegistryRevisionManifest
 	manifest.SchemaVersion = artifact.RegistryRevisionSchemaV1
 	manifest.Generator = artifact.RegistryRevisionGeneratorV1
 	manifest.Resources = make([]artifact.RevisionResource, 0, len(processedResults))
 
 	for _, p := range processedResults {
-		kind := api.FromIR(p.entry.Kind)
+		kind, name := processedKindName(p)
 		contentDigest := p.result.ContentDigest
 		archiveDigest := p.result.ArchiveDigest
 		if kind == "collection" {
@@ -550,7 +699,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		}
 		manifest.Resources = append(manifest.Resources, artifact.RevisionResource{
 			Kind:          kind,
-			Name:          p.entry.Name,
+			Name:          name,
 			ContentDigest: contentDigest,
 			ArchiveDigest: archiveDigest,
 			SupportFiles:  p.supportFiles,
@@ -580,12 +729,12 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	var collectionManifests []store.BlobUpload
 	var collections []store.CollectionRevision
 	for _, p := range processedResults {
-		kind := api.FromIR(p.entry.Kind)
+		kind, name := processedKindName(p)
 		coord := store.ResourceCoordinate{
 			Marketplace: mpID,
 			Registry:    registry.ID,
 			Kind:        kind,
-			Name:        p.entry.Name,
+			Name:        name,
 		}
 
 		contentDigest := p.result.ContentDigest
@@ -594,13 +743,23 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			contentDigest = p.result.ManifestDigest
 			archiveDigest = ""
 		}
+		requires := p.placeRequires
+		if requires == "" {
+			requires = revisionRequires(p.entry)
+		}
 		rev := store.ResourceRevision{
 			Coordinate:    coord,
 			ContentDigest: store.RevisionDigest(contentDigest),
 			ArchiveDigest: store.ArchiveDigest(archiveDigest),
 			License:       p.result.License,
 			Description:   p.result.Description,
-			Requires:      revisionRequires(p.entry),
+			Requires:      requires,
+		}
+		var findings []store.Finding
+		if p.result.Artifact.Manifest.HostPackageIdentity != nil {
+			findings = placeStoreFindings(p.result.Findings)
+		} else {
+			findings = toStoreFindings(p.result.Findings, inspection.PrimaryPath(kind), p.inspectionBody, p.inspectionSupport)
 		}
 		assessment, err := store.FinalizeResourceAssessment(store.ResourceAssessment{
 			Coordinate:               coord,
@@ -608,12 +767,13 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			AnalyzerVersion:          analyze.AnalyzerVersionV1,
 			PolicyDigest:             policyDigest,
 			Decision:                 assessmentDecision(p.result),
-			Findings:                 toStoreFindings(p.result.Findings, inspection.PrimaryPath(kind), p.inspectionBody, p.inspectionSupport),
-			InspectionManifestDigest: store.RevisionDigest(inspectionDigests[kind+"/"+p.entry.Name]),
+			Findings:                 findings,
+			InspectionManifestDigest: store.RevisionDigest(inspectionDigests[kind+"/"+name]),
 			AssessedAt:               time.Now().UTC(),
+			HostPackageIdentity:      p.result.Artifact.Manifest.HostPackageIdentity,
 		})
 		if err != nil {
-			return Revision{}, fmt.Errorf("finalize assessment for %s %q: %w", kind, p.entry.Name, err)
+			return Revision{}, fmt.Errorf("finalize assessment for %s %q: %w", kind, name, err)
 		}
 		resources = append(resources, rev)
 		resourceOccurrences = append(resourceOccurrences, store.ResourceOccurrence{
@@ -627,20 +787,20 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 
 		if kind == "collection" {
 			if p.result.ManifestDigest == "" || len(p.result.ManifestPayload) == 0 {
-				return Revision{}, fmt.Errorf("collection %q has no standalone manifest", p.entry.Name)
+				return Revision{}, fmt.Errorf("collection %q has no standalone manifest", name)
 			}
 			collection, payload, err := hccartifact.DecodeCollectionManifest(bytes.NewReader(p.result.ManifestPayload))
 			if err != nil {
-				return Revision{}, fmt.Errorf("decode collection %q manifest: %w", p.entry.Name, err)
+				return Revision{}, fmt.Errorf("decode collection %q manifest: %w", name, err)
 			}
 			if err := hccartifact.VerifyCollectionManifest(collection, payload); err != nil {
-				return Revision{}, fmt.Errorf("verify collection %q manifest: %w", p.entry.Name, err)
+				return Revision{}, fmt.Errorf("verify collection %q manifest: %w", name, err)
 			}
 			if _, err := hccartifact.ValidateAndExpandCollectionManifestGraph(collection, publishedCollectionManifests); err != nil {
-				return Revision{}, fmt.Errorf("collection %q manifest graph: %w", p.entry.Name, err)
+				return Revision{}, fmt.Errorf("collection %q manifest graph: %w", name, err)
 			}
 			if collection.ContentDigest != p.result.ManifestDigest {
-				return Revision{}, fmt.Errorf("collection %q manifest digest changed during ingest", p.entry.Name)
+				return Revision{}, fmt.Errorf("collection %q manifest digest changed during ingest", name)
 			}
 			collectionManifests = appendUpload(collectionManifests, store.ArchiveDigest(p.result.ManifestDigest), p.result.ManifestPayload)
 			members := make([]store.ResourceCoordinate, 0, len(collection.Members))

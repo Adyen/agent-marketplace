@@ -114,37 +114,94 @@ func SetHarnessesInConfig(configPath string, harnesses []string) error {
 	if err != nil {
 		return fmt.Errorf("update config %q: %w", configPath, err)
 	}
-	sequence, err := ensureTopLevelSequence(root, "harnesses")
+	targetsNode, harnessesNode := findMappingValue(root, "targets"), findMappingValue(root, "harnesses")
+	if targetsNode != nil && harnessesNode != nil {
+		return v4err("v4.targets-alias", "targets", targetsNode.Line, "targets and harnesses cannot both be declared")
+	}
+	key := targetListKey(targetsNode != nil)
+	if len(harnesses) == 0 {
+		if key == "targets" && !isGlobalConfigPath(configPath) {
+			return v4err("v4.harness", "targets", targetsNode.Line, "empty targets lists are valid only in the user root")
+		}
+		if key != "targets" || !isGlobalConfigPath(configPath) {
+			return fmt.Errorf("empty target selection requires targets:; upgrade every reader of this file, rename the key to targets:, and retry")
+		}
+	}
+	sequence, err := ensureTopLevelSequence(root, key)
 	if err != nil {
 		return fmt.Errorf("update config %q: %w", configPath, err)
 	}
-	existing := make(map[string]bool, len(sequence.Content))
-	for _, item := range sequence.Content {
-		if item.Kind == yaml.ScalarNode && item.Tag == "!!str" {
-			existing[strings.TrimSpace(item.Value)] = true
-		}
-	}
-
-	// Normalize, dedupe, and reject unknown or non-compiler targets before any
-	// file is written, so a typo cannot land in the target harness set.
-	canonical, strictErr := canonicalCompilerHarnesses("harnesses", harnesses)
-	if strictErr != nil {
-		normalized := normalizedUniqueValues(harnesses)
-		if len(normalized) == 0 {
-			return strictErr
-		}
-		for _, harness := range normalized {
-			if !IsSupportedHarness(harness) && !existing[harness] {
-				return strictErr
+	var canonical []string
+	if len(harnesses) > 0 {
+		existing := make(map[string]bool, len(sequence.Content))
+		for _, item := range sequence.Content {
+			if item.Kind == yaml.ScalarNode && item.Tag == "!!str" {
+				existing[strings.TrimSpace(item.Value)] = true
 			}
 		}
-		canonical = normalized
+
+		// Normalize, dedupe, and reject unknown or non-compiler targets before any
+		// file is written, so a typo cannot land in the target harness set.
+		var strictErr error
+		canonical, strictErr = canonicalCompilerHarnesses(key, harnesses)
+		if strictErr != nil {
+			normalized := normalizedUniqueValues(harnesses)
+			if len(normalized) == 0 {
+				return strictErr
+			}
+			for _, harness := range normalized {
+				if !IsSupportedHarness(harness) && !existing[harness] {
+					return strictErr
+				}
+			}
+			canonical = normalized
+		}
 	}
 
 	setSequenceValues(sequence, canonical)
 	if err := writeConfigDocument(configPath, mode, doc); err != nil {
 		return err
 	}
-	slog.Debug("harnesses updated in config", "config_path", configPath, "harnesses", len(harnesses))
+	slog.Debug("target list updated in config", "config_path", configPath, "targets", len(harnesses))
 	return nil
+}
+
+// SetHarnessesPreservingAdapters updates the compiler harnesses in configPath
+// while retaining any non-harness adapter IDs already listed in its targets or
+// harnesses sequence.
+func SetHarnessesPreservingAdapters(configPath string, harnesses []string) error {
+	if isLocalConfigPath(configPath) {
+		return fmt.Errorf("harnesses cannot be set in repository personal config %q", configPath)
+	}
+	merged := append([]string(nil), harnesses...)
+	if doc, _, err := readOrInitConfig(configPath); err == nil {
+		if root, err := ensureDocumentMapping(doc); err == nil {
+			targetsNode, harnessesNode := findMappingValue(root, "targets"), findMappingValue(root, "harnesses")
+			var seq *yaml.Node
+			switch {
+			case targetsNode != nil && harnessesNode == nil && targetsNode.Kind == yaml.SequenceNode:
+				seq = targetsNode
+			case harnessesNode != nil && targetsNode == nil && harnessesNode.Kind == yaml.SequenceNode:
+				seq = harnessesNode
+			}
+			if seq != nil {
+				seen := make(map[string]bool, len(merged))
+				for _, h := range merged {
+					seen[strings.TrimSpace(h)] = true
+				}
+				for _, item := range seq.Content {
+					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+						continue
+					}
+					v := strings.TrimSpace(item.Value)
+					if v == "" || IsSupportedHarness(v) || seen[v] {
+						continue
+					}
+					seen[v] = true
+					merged = append(merged, v)
+				}
+			}
+		}
+	}
+	return SetHarnessesInConfig(configPath, merged)
 }

@@ -41,7 +41,7 @@ export interface FixtureOptions {
   // anything, and lets a search find its installable skill. "findings"
   // assesses that skill with a warning so installing it requires consent.
   // "mixed-denial" adds a blocked endpoint alongside the allowed stub.
-  marketplaceDiscovery?: "plain" | "findings" | "mixed-denial" | "startup-browse";
+  marketplaceDiscovery?: "plain" | "findings" | "mixed-denial" | "startup-browse" | "adapters";
   // Adds an unconfigured local Git registry for install-from-source journeys.
   adHocSource?: boolean;
   sshPromptSource?: boolean;
@@ -100,6 +100,12 @@ export interface Fixture {
   marketplaceDelayedAcquisitionCount?: () => number;
   removeMarketplaceLatest?: () => void;
   removeMarketplaceExactRevision?: () => void;
+  // Injects the verified adapter profile/package fixture (from
+  // tools/tui-qa/placefixturegen) into the Marketplace stub.
+  setMarketplaceAdapterFixture?: (doc: unknown) => void;
+  // Toggles stub archive corruption for the adapter package, so the public
+  // install path must refuse bytes that do not hash to the advertised digest.
+  setMarketplaceAdapterArchiveCorruption?: (corrupt: boolean) => void;
   // Commits a file change to the Git registry and pushes it, moving the ref
   // past the commit the repository lock pins. Null content removes the path.
   pushRegistryChange(relativePath: string, content: string | null): void;
@@ -154,7 +160,8 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
         searchableInstall: Boolean(options.marketplaceDiscovery),
         searchableCollection: Boolean(options.marketplaceCollectionInspection),
         installFindings: options.marketplaceDiscovery === "findings",
-        startupBrowse: options.marketplaceDiscovery === "startup-browse"
+        startupBrowse: options.marketplaceDiscovery === "startup-browse",
+        adapterItems: options.marketplaceDiscovery === "adapters"
       });
     }
     if (options.organization && stub) {
@@ -398,6 +405,8 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
       marketplaceDelayedAcquisitionCount,
       removeMarketplaceLatest: stub?.removeLatest,
       removeMarketplaceExactRevision: stub?.removeExactRevision,
+      setMarketplaceAdapterFixture: stub ? (doc: any) => stub!.setAdapterFixture(doc) : undefined,
+      setMarketplaceAdapterArchiveCorruption: stub ? (corrupt: boolean) => stub!.setAdapterArchiveCorruption(corrupt) : undefined,
       pushRegistryChange: (relativePath, content) => {
         if (options.directorySource) throw new Error("directory sources have no Git registry to advance");
         const workingRegistry = options.adHocSource ? adHocSource : source;

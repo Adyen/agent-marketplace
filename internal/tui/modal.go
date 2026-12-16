@@ -17,6 +17,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/skill"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 // scope identifies which configuration file the toggle modal is acting on.
@@ -44,6 +45,7 @@ type toggleAction struct {
 	registryPath            string // Git source subdirectory used when binding the layer selection
 	registryKind            config.V4SourceKind
 	sourceHarness           string
+	adapter                 *pipeline.AdapterResourceListing
 	isMarketplace           bool
 	allowMarketplaceExclude bool
 	marketplaceSelection    marketplaceSelection
@@ -86,7 +88,25 @@ func toggleScopeForKey(r row, key string) (scope, bool, string) {
 	return resolveToggleScope(r, s)
 }
 
+// adapterScopedRow reports whether the row is a toggleable adapter-scoped
+// resource (configured listing or Marketplace discovery). Adapter resources
+// are always written to user configuration; adapter profile and status rows
+// never reach the modal because their row guard denies Space first.
+func adapterScopedRow(r row) bool {
+	if r.AdapterResource != nil {
+		return true
+	}
+	_, _, scoped := nameutil.SplitPlaceKind(r.AdapterKind)
+	return scoped
+}
+
 func resolveToggleScope(r row, s scope) (scope, bool, string) {
+	if adapterScopedRow(r) {
+		if s != scopeGlobal {
+			return 0, false, "adapter resources are selected in user configuration"
+		}
+		return scopeGlobal, true, ""
+	}
 	if !r.Artifact.IsMarketplace &&
 		r.Artifact.PluginPackage == nil &&
 		strings.TrimSpace(r.RegistryURL) == "" &&
@@ -236,6 +256,7 @@ func scopedToggleAction(r row, s scope) toggleAction {
 		registryPath:            r.RegistryPath,
 		registryKind:            r.Artifact.V4Kind,
 		sourceHarness:           r.Artifact.SourceHarness,
+		adapter:                 r.AdapterResource,
 		isMarketplace:           r.Artifact.IsMarketplace,
 		allowMarketplaceExclude: r.CanOverrideMarketplace(),
 	}
@@ -375,6 +396,15 @@ func runScopedToggleAt(repoRoot string, act toggleAction, mapper pipeline.Config
 			}
 			return mapper(path)
 		}
+		if act.adapter != nil {
+			err := toggleAdapterResource(repoRoot, act, mapPath)
+			if err != nil {
+				slog.Error("TUI adapter resource toggle failed", "kind", act.adapter.Kind, "name", act.skillName, "enable", act.enable, "error", err)
+			} else {
+				slog.Info("TUI adapter resource toggle completed", "kind", act.adapter.Kind, "name", act.skillName, "enable", act.enable)
+			}
+			return configWrittenMsg{skillName: act.skillName, enabled: act.enable, selectNext: act.disablesResource(), err: err}
+		}
 		if act.isMarketplace {
 			localConfigDir := repoRoot
 			candidate := config.FindLocalConfigDir()
@@ -432,6 +462,40 @@ func runScopedToggleAt(repoRoot string, act toggleAction, mapper pipeline.Config
 			err:        err,
 		}
 	}
+}
+
+// toggleAdapterResource writes an adapter-scoped resource selection change to
+// user configuration. Marketplace-backed listings use the verified pin
+// primitives; direct-source listings author include/exclude entries through
+// the generic layer mutation.
+func toggleAdapterResource(repoRoot string, act toggleAction, mapPath func(string) (string, error)) error {
+	listing := act.adapter
+	configPath, err := config.GlobalConfigPath()
+	if err != nil {
+		return err
+	}
+	mappedPath, err := mapPath(configPath)
+	if err != nil {
+		return err
+	}
+	if listing.Marketplace != nil && listing.Pin != nil {
+		localConfigDir := repoRoot
+		candidate := config.FindLocalConfigDir()
+		if rel, relErr := filepath.Rel(repoRoot, candidate); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			localConfigDir = candidate
+		}
+		return pipeline.RemoveMarketplacePlaceResource(context.Background(), repoRoot, localConfigDir, mappedPath, config.UserPersonal, *listing.Marketplace, *listing.Pin)
+	}
+	if listing.Registry == nil {
+		return fmt.Errorf("adapter resource %q has no writable source", act.skillName)
+	}
+	if act.enable {
+		if err := config.ValidateGlobalRegistryWrite(*listing.Registry); err != nil {
+			return err
+		}
+	}
+	target := config.LayerTarget{Source: config.UserPersonal, StagedPath: mappedPath, DeclaringPath: configPath}
+	return pipeline.ToggleDirectPlaceResource(target, *listing.Registry, listing.Kind, listing.Name, act.enable)
 }
 
 // applyToggleAction applies one resolved selection change inside an open
@@ -560,6 +624,17 @@ func runDependencyScopedToggle(ctx context.Context, workspace pipeline.Workspace
 			synced, err := runMarketplaceScopedToggle(ctx, ws.RepoRoot(), ws.LocalConfigDir(), act, nil)
 			ignoreLocalConfigAfterWrite(ws, local, err)
 			return configWrittenMsg{skillName: act.skillName, enabled: act.enable, selectNext: act.disablesResource(), err: err, report: synced.Report, warnings: synced.Warnings}
+		}
+		// Adapter-scoped resources toggle through their own staged config and
+		// Marketplace lock write; nesting that inside the dependency
+		// transaction's mapped config staging double-writes the layer and its
+		// generation check refuses the change.
+		if act.adapter != nil {
+			msg := runScopedToggle(writeRoot, act)()
+			if written, ok := msg.(configWrittenMsg); ok {
+				ignoreLocalConfigAfterWrite(ws, local, written.err)
+			}
+			return msg
 		}
 		err = mutate(ctx, ws, func(mapper pipeline.ConfigPathMapper) error {
 			msg, ok := runScopedToggleAt(writeRoot, act, mapper)().(configWrittenMsg)

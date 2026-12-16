@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { isResourceKind } from '~/lib/api'
 import { safeCanonicalUrl } from '~/lib/presentation'
-import { resourceAsyncDataKey, resourceInspectionAsyncDataKey, resourceInspectionContentAsyncDataKey, revisionAsyncDataKey, routeParam } from '~/lib/routes'
+import { resourceAsyncDataKey, resourceInspectionAsyncDataKey, resourceInspectionContentAsyncDataKey, resourceKindRouteParam, revisionAsyncDataKey, routeParam } from '~/lib/routes'
 import { isSha256Digest } from '~/lib/validation'
 import type { InspectionFile } from '~/types/marketplace'
 
@@ -11,12 +10,10 @@ const api = useMarketplaceApi()
 const runtimeConfig = useRuntimeConfig()
 
 const registry = routeParam(route.params.registry, 'registry')
-const kindValue = routeParam(route.params.kind, 'resource kind')
+const kind = resourceKindRouteParam(route.params.kind, useRequestURL().pathname, runtimeConfig.app.baseURL)
 const name = routeParam(route.params.name, 'resource name')
 const revision = routeParam(route.params.revision, 'revision')
-if (!isResourceKind(kindValue)) throw createError({ statusCode: 404, statusMessage: 'Resource kind not found' })
 if (!isSha256Digest(revision)) throw createError({ statusCode: 404, statusMessage: 'Resource revision not found' })
-const kind = kindValue
 
 const { data: metadata } = await useAsyncData('marketplace-metadata', () => api.getWellKnown())
 const { data: registryRecord } = await useAsyncData(`marketplace-registry:${registry}`, () => api.getRegistry(registry))

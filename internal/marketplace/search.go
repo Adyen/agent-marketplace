@@ -313,7 +313,7 @@ func resolveMarketplaceEndpointsWithAuthoredRegistrations(ec config.EffectiveCon
 	// still fetches the well-known document before issuing the search request.
 	if requestedURL != "" {
 		return []searchEndpoint{{
-			MarketplaceEntry: config.MarketplaceEntry{URL: requestedURL, Alias: requestedURL},
+			MarketplaceEntry: config.MarketplaceEntry{URL: requestedURL},
 		}}, nil
 	}
 

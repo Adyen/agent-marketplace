@@ -538,7 +538,7 @@ JOIN resource_revisions rr
 JOIN registries r ON r.id = o.registry_id
 WHERE o.marketplace_id = $1
   AND (o.registry_id = $2 OR r.listed = $3)
-  AND o.kind IN ('skill', 'command', 'subagent')
+  AND (o.kind IN ('skill', 'command', 'subagent') OR o.kind LIKE '%/%')
 ORDER BY r.slug, o.kind, o.name`, marketplace, registry, true)
 	if err != nil {
 		return nil, err

@@ -102,6 +102,14 @@ The recognized manifest and directory contract a plugin is written in, such as `
 
 An immutable, complete plugin tree published atomically under the state root for a plugin instance. See [Plugins and package formats](./explanation/plugins-and-package-formats.md).
 
+## Adapter
+
+A strict YAML specification (`agent-marketplace.io/adapter/v1`) that defines one non-harness application's allowed target roots, resource kinds, shared aggregate files, shipped built-in names, and optional host commands. See [Adapters](./explanation/adapters.md) and the [adapters reference](./reference/adapters.md).
+
+## Adapter resource
+
+An application extension (such as a Herdr App mod, layout, theme, or shortcut fragment) delivered through an [adapter](#adapter) rather than harness compilation. See [Adapters](./explanation/adapters.md).
+
 ## Plugin
 
 A self-contained package of plugin members distributed and installed as one unit under a package format. See [Plugins and package formats](./explanation/plugins-and-package-formats.md).

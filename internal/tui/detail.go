@@ -271,6 +271,14 @@ func renderDetail(m Model) string {
 		}
 	}
 	fields = append(fields, [2]string{"Status:", safe(r.StatusText())})
+	if pkg := r.PlacePackage; pkg != nil && !compact {
+		if len(pkg.Drift) > 0 {
+			fields = append(fields, [2]string{"Drift:", safe(strings.Join(pkg.Drift, ", "))})
+		}
+		if len(pkg.UnmetRequires) > 0 {
+			fields = append(fields, [2]string{"Requires:", safe(strings.Join(pkg.UnmetRequires, ", "))})
+		}
+	}
 	if discovery := r.MarketplaceDiscovery; discovery != nil && !compact {
 		fields = append(fields,
 			[2]string{"Marketplace:", safe(marketplaceEndpointDisplay(discovery.Endpoint))},

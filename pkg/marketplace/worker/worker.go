@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	"github.com/Adyen/agent-marketplace/internal/redact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
@@ -93,6 +94,11 @@ func refreshConfigured(ctx context.Context, deps Deps, registry store.Registry, 
 		FileCount:       deps.Config.Policy.Limits.FileCount,
 		FileBytes:       deps.Config.Policy.Limits.FileBytes,
 	}
+	exactPaths, err := ingest.PlaceCheckoutPaths(deps.Config, merged)
+	if err != nil {
+		return recordRefreshFailure(ctx, deps.MetadataStore, merged.ID, err)
+	}
+	limits.ExactPaths = exactPaths
 	roots := make([]string, len(merged.Roots))
 	for i := range merged.Roots {
 		roots[i] = merged.Roots[i].Path
@@ -653,7 +659,7 @@ func workerLoop(ctx context.Context, deps Deps, workerIndex int) {
 		}
 
 		if err := processRefreshJob(ctx, deps, j, workerID); err != nil {
-			slog.Error("process refresh job failed", "worker", workerID, "job", j.ID, "err", err)
+			slog.Error("process refresh job failed", "worker", workerID, "job", j.ID, "err", logvalue.Safe(err))
 		}
 	}
 }

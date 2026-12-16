@@ -22,7 +22,7 @@ team:shared-agents/skill/review
 https://marketplace.example.com/r/<registry>/<kind>/<name>
 ```
 
-This is the address of the resource page in the Marketplace browser. You can copy it from the page and pass it to `install`.
+For built-in kinds, copy the resource page URL from the Marketplace browser and pass it to `install`.
 
 Example:
 
@@ -31,6 +31,10 @@ https://marketplace.example.com/r/shared-agents/skill/review
 ```
 
 The URL may use `http` or `https`, and the endpoint may have a path prefix before `/r/` (for example `https://example.com/marketplace/r/shared-agents/skill/review`). The CLI takes everything before `/r/` as the endpoint URL. The URL must not contain user information, a query, a fragment, encoded slashes or backslashes (`%2F`, `%5C`), or `.` and `..` segments.
+
+Adapter resource locators use `<adapter-id>.<local-kind>` for the kind, such as `herdr-app.mod`. This applies to compact and URL-form locators. For example, `team:shared-agents/herdr-app.mod/pane-switcher` and `https://marketplace.example.com/r/shared-agents/herdr-app.mod/pane-switcher`. Marketplace HTTP routes still encode the structured kind slash as `%2F`; that encoding is not used in human-entered locators. The CLI parses URL-form locators locally and does not fetch the URL.
+
+`install` also accepts a short selector for a scoped adapter resource, `<adapter-id>.<local-kind>/<name>` (for example `herdr-app.mod/pane-switcher`), with no alias or registry. The selector resolves across the configured Marketplaces and is user-scope only; when it matches resources on more than one Marketplace, `install` refuses and asks for a full `registry/kind/name` locator.
 
 ## Exact revision
 
@@ -56,7 +60,7 @@ The two suffixes are not interchangeable. `/revisions` belongs only to the URL f
 |---|---|
 | `alias` | Alias of a registered Marketplace endpoint. Cannot contain `@` or `:`, and cannot be `all` (reserved for `search --marketplace all`). |
 | `registry` | Registry slug or ID, as used in Marketplace routes. |
-| `kind` | `skill`, `command`, `subagent`, `hook`, `mcpserver`, or `collection`. MCP servers use `mcpserver` here, not `mcp`; see [Kind spelling](#kind-spelling). |
+| `kind` | `skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, or an adapter resource kind `<adapter-id>.<local-kind>`. MCP servers use `mcpserver` here, not `mcp`; see [Kind spelling](#kind-spelling). |
 | `name` | Resource name within the registry. |
 | `revision` | Content digest of the exact revision. |
 
@@ -64,7 +68,7 @@ Every component must be non-empty and must not have leading or trailing whitespa
 
 ## Kind spelling
 
-Marketplace locators and HTTP routes use the protocol's kind names. One of them differs from the CLI `--kind` flag:
+Built-in locator kinds use the protocol's kind names. One differs from the CLI `--kind` flag:
 
 | CLI `--kind` | Locator / API `{kind}` |
 |---|---|

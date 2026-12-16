@@ -917,6 +917,9 @@ func AppendUnavailableSelectionRows(rows []Row, cfg *config.Config, localCfg *co
 		var failedRepresentative *config.RegistryEntry
 		for i := range cfg.Registries {
 			entry := &cfg.Registries[i]
+			if entry.V4PlaceOnly {
+				continue
+			}
 			if _, loaded := catalogs[entry.CatalogKey]; loaded {
 				continue
 			}

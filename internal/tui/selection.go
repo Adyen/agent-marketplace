@@ -55,6 +55,9 @@ func (m Model) previewSelectionRegion() (x0, y0, w, h int, ok bool) {
 		}
 		return listWidth + 1, layout.listTop(), rightWidth - 1, layout.mainHeight, true
 	case paneDetail:
+		if m.placeDetailActive() {
+			return 0, 0, m.width, max(1, m.height-1), true
+		}
 		listWidth, rightWidth := paneWidths(m.width)
 		return listWidth, 0, rightWidth - 1, max(1, m.height-1), true
 	case paneErrors:

@@ -123,21 +123,22 @@ func (d Duration) Duration() time.Duration { return time.Duration(d) }
 
 // Config is the top-level Marketplace operator configuration.
 type Config struct {
-	Admin               Administration      `yaml:"admin"`
-	Management          Management          `yaml:"management"`
-	APIVersion          string              `yaml:"apiVersion"`
-	Instance            Instance            `yaml:"instance"`
-	Listen              string              `yaml:"listen"`
-	OperationsListen    string              `yaml:"operations_listen"`
-	Storage             Storage             `yaml:"storage"`
-	AcquisitionDefault  string              `yaml:"acquisition_default"`
-	Refresh             Refresh             `yaml:"refresh"`
-	RefreshConcurrency  int                 `yaml:"refresh_concurrency,omitempty"`
-	Policy              Policy              `yaml:"policy"`
-	Registries          []Registry          `yaml:"registries"`
-	Revocations         Revocations         `yaml:"revocations"`
-	CatalogProjection   CatalogProjection   `yaml:"catalog_projection"`
-	InstallationMetrics InstallationMetrics `yaml:"installation_metrics"`
+	Admin                         Administration                 `yaml:"admin"`
+	Management                    Management                     `yaml:"management"`
+	APIVersion                    string                         `yaml:"apiVersion"`
+	Instance                      Instance                       `yaml:"instance"`
+	Listen                        string                         `yaml:"listen"`
+	OperationsListen              string                         `yaml:"operations_listen"`
+	Storage                       Storage                        `yaml:"storage"`
+	AcquisitionDefault            string                         `yaml:"acquisition_default"`
+	Refresh                       Refresh                        `yaml:"refresh"`
+	RefreshConcurrency            int                            `yaml:"refresh_concurrency,omitempty"`
+	Policy                        Policy                         `yaml:"policy"`
+	Registries                    []Registry                     `yaml:"registries"`
+	Revocations                   Revocations                    `yaml:"revocations"`
+	CatalogProjection             CatalogProjection              `yaml:"catalog_projection"`
+	InstallationMetrics           InstallationMetrics            `yaml:"installation_metrics"`
+	HostPackageAssessmentProfiles []HostPackageAssessmentProfile `yaml:"host_resource_assessment_adapters,omitempty"`
 }
 
 type InstallationMetrics struct {
@@ -448,18 +449,19 @@ type Limits struct {
 
 // Registry is an approved registry repository.
 type Registry struct {
-	ID              string         `yaml:"id"`
-	Slug            string         `yaml:"slug"`
-	Aliases         []string       `yaml:"aliases"`
-	Origin          string         `yaml:"origin"`
-	Ref             string         `yaml:"ref"`
-	CAFile          string         `yaml:"ca_file,omitempty"`
-	Acquisition     string         `yaml:"acquisition"`
-	Publisher       Publisher      `yaml:"publisher"`
-	License         string         `yaml:"license"`
-	Roots           []RegistryRoot `yaml:"roots"`
-	Credentials     Credentials    `yaml:"credentials"`
-	PolicyOverrides map[string]any `yaml:"policy_overrides"`
+	ID                       string            `yaml:"id"`
+	Slug                     string            `yaml:"slug"`
+	Aliases                  []string          `yaml:"aliases"`
+	Origin                   string            `yaml:"origin"`
+	Ref                      string            `yaml:"ref"`
+	CAFile                   string            `yaml:"ca_file,omitempty"`
+	Acquisition              string            `yaml:"acquisition"`
+	Publisher                Publisher         `yaml:"publisher"`
+	License                  string            `yaml:"license"`
+	Roots                    []RegistryRoot    `yaml:"roots"`
+	TargetProfileAssessments map[string]string `yaml:"adapter_assessments,omitempty"`
+	Credentials              Credentials       `yaml:"credentials"`
+	PolicyOverrides          map[string]any    `yaml:"policy_overrides"`
 }
 
 // Publisher records publisher metadata for a registry.
@@ -637,6 +639,7 @@ func (cfg Config) validateWithoutAdministration() error {
 	}
 	errs = append(errs, cfg.Revocations.ValidateForMarketplace(cfg.Instance.ID)...)
 	errs = append(errs, cfg.InstallationMetrics.Validate()...)
+	errs = append(errs, validateHostPackageAssessmentProfiles(cfg.HostPackageAssessmentProfiles)...)
 	return errors.Join(errs...)
 }
 
@@ -929,6 +932,7 @@ func validateRegistry(idx int, src Registry, policy Policy) []error {
 	if src.License != "" && len(policy.LicenseAllowlist) > 0 && !slices.Contains(policy.LicenseAllowlist, src.License) {
 		errs = append(errs, fmt.Errorf("registries[%d].license %q is not in policy.license_allowlist", idx, src.License))
 	}
+	errs = append(errs, validateTargetProfileAssessments(src)...)
 	if value, exists := src.PolicyOverrides["rejected_resources"]; exists {
 		mode, ok := value.(string)
 		if !ok || !slices.Contains(validRejectedResources, mode) {

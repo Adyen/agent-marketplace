@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/ownership"
@@ -331,14 +332,29 @@ func nativeHookProofUnavailableDiagnostic(key outputKey, rel string) diag.Diagno
 }
 
 func recoverNativeDependencyTxn(ctx context.Context) error {
+	return recoverMaterializeDependencyTxn(ctx)
+}
+
+func recoverMaterializeDependencyTxn(ctx context.Context) error {
 	stateDir, err := dependencytxn.StateDir()
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(stateDir); err == nil {
-		return dependencytxn.Recover(ctx, stateDir)
-	} else if !os.IsNotExist(err) {
+	info, err := os.Stat(stateDir)
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	if err := dependencytxn.CheckPending(stateDir); err != nil {
+		if !errors.Is(err, dependencytxn.ErrRecoveryRequired) {
+			return err
+		}
+		return dependencytxn.Recover(ctx, stateDir, ownership.PlaceSafetyBackupOption())
 	}
 	return nil
 }

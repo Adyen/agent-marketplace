@@ -140,6 +140,8 @@ func newRootCmd() *cobra.Command {
 		newGCCmd(),
 		newUpdateCmd(),
 		newStatusCmd(),
+		newAdapterCmd(),
+		newResourceCmd(),
 		newTUICmd(),
 		newBackupCmd(),
 		newDeinitCmd(),
@@ -178,8 +180,11 @@ func prepareCommandDependencies(cmd *cobra.Command, rootTUI bool) error {
 		return lifecycle.PrepareDependencyTransactions(cmd.Context(), false)
 	}
 	switch cmd.Name() {
-	case "tui", "gc", "install", "remove", "init":
+	case "tui", "install", "remove", "init":
 		return lifecycle.PrepareDependencyTransactions(cmd.Context(), false)
+	case "gc":
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		return lifecycle.PrepareDependencyTransactions(cmd.Context(), dryRun)
 	case "update":
 		// A dry run previews without replay: it must refuse pending
 		// dependency work, not recover it the way an applying update does.

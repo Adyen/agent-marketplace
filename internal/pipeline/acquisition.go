@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 
@@ -60,6 +61,25 @@ var deployedLockOrder = []config.Source{config.Organization, config.UserPersonal
 
 func ReadDeployedLocks(ctx context.Context, intent config.Intent) (config.Evidence, error) {
 	return readDeployedLocks(ctx, intent, nil, false)
+}
+
+// ValidateProspectivePlaceLocks binds a staged machine lock against deployed
+// machine intent before that lock can be published.
+func ValidateProspectivePlaceLocks(ctx context.Context, intent config.Intent, lockOverlays map[string][]byte) ([]dependencytxn.ReadAssertion, error) {
+	intent.Layers[config.RepoCommitted] = config.LayerIntent{}
+	intent.Layers[config.RepoPersonal] = config.LayerIntent{}
+	evidence, err := readDeployedLocks(ctx, intent, lockOverlays, false)
+	if err != nil {
+		return nil, err
+	}
+	effective := config.BindDeployedPlace(intent, evidence)
+	if len(effective.Errors) > 0 {
+		return nil, errors.Join(effective.Errors...)
+	}
+	evidence.Reads = slices.DeleteFunc(slices.Clone(evidence.Reads), func(read config.ConfigRead) bool {
+		return read.Overlay
+	})
+	return deployedPolicyReadAssertions(intent, evidence)
 }
 
 func readDeployedLocks(ctx context.Context, intent config.Intent, overlays map[string][]byte, relockOrganization bool) (config.Evidence, error) {
@@ -270,17 +290,19 @@ func FormatSourceEntries(decls []config.SourceDecl) []config.RegistryEntry {
 
 func registryEntryForDecl(decl config.SourceDecl) config.RegistryEntry {
 	return config.RegistryEntry{
-		URL:           decl.URL,
-		Ref:           decl.Ref,
-		Path:          decl.Path,
-		SourceHarness: decl.SourceHarness,
-		V4Kind:        decl.Kind,
-		Format:        decl.Format,
-		Required:      decl.Required,
-		Default:       decl.All,
-		V4All:         decl.All,
-		V4Decisions:   append([]config.V4SelectionDecision(nil), decl.Decisions...),
-		Collections:   config.KindSelector{Include: append([]string(nil), decl.CollectionsInclude...)},
+		URL:             decl.URL,
+		Ref:             decl.Ref,
+		Path:            decl.Path,
+		SourceHarness:   decl.SourceHarness,
+		V4Kind:          decl.Kind,
+		Format:          decl.Format,
+		Required:        decl.Required,
+		Default:         decl.All,
+		V4All:           decl.All,
+		V4Decisions:     append([]config.V4SelectionDecision(nil), decl.Decisions...),
+		V4PlaceRequests: append([]config.V4ResourceRequest(nil), decl.PlaceRequests...),
+		V4PlaceOnly:     decl.PlaceOnly,
+		Collections:     config.KindSelector{Include: append([]string(nil), decl.CollectionsInclude...)},
 	}
 }
 

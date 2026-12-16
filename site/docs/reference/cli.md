@@ -101,6 +101,8 @@ agent-marketplace list [flags]
 
 The table columns are `REGISTRY`, `KIND`, `NAME`, `TAGS (metadata)`, `STATUS`, and a final relationship column. For configured registries it is `VIA`, showing collection provenance and, for selected resources with recorded requirement provenance, `requires <kind>:<name>` provenance; a resource with both shows both. That provenance covers any selected resource another selected resource requires, whether it was selected directly, through a collection, or transitively; only the transitively selected ones are also reported as implied in `install` summaries. With `--from` it is `REQUIRES`, listing the resource's declared prerequisites as `<kind>:<name>` pairs in declaration order; resources with no valid declarations leave the cell empty, and browse still writes no configuration, locks, or output. Resources from configured registries have status `available`, `enabled`, or `required (org)`. A resource that failed validation has status `malformed: <reason>`. Valid ad hoc resources have status `available`, and ones that fail validation show `malformed: <reason>`.
 
+Configured and available adapter resources appear in the same table, one row per resource with the adapter's scoped kind (such as `herdr-app.mod`), its configured source in the `REGISTRY` column, and status `enabled` when selected or `available` otherwise.
+
 When configured output is out of sync, the command appends a summary like this:
 
 ```text
@@ -151,7 +153,7 @@ agent-marketplace search [query] [flags]
 | `--limit` | non-negative integer | no | server default `100` | Maximum results after combining endpoint responses. |
 | `--offset` | non-negative integer | no | `0` | Result offset after combining endpoint responses. |
 
-Table output has `MARKETPLACE`, `SOURCE`, `KIND`, `NAME`, and `DESCRIPTION` columns. Results are ordered by relevance, but the scores are not printed. When you search several endpoints, each failed endpoint prints `warning: <marketplace>: <error>` and appears under `errors` in JSON. The command fails only when no endpoint returned results and at least one endpoint reported an error. When you select a single endpoint with `--marketplace` and it fails, the command returns that error.
+Table output has `MARKETPLACE`, `SOURCE`, `KIND`, `NAME`, and `DESCRIPTION` columns. Endpoints that advertise adapter support also return adapters (kind `adapter`) and their scoped resources by default; scoped kinds print in the dot form `<adapter-id>.<local-kind>` (for example `example-app.mod`). Results are ordered by relevance, but the scores are not printed. When you search several endpoints, each failed endpoint prints `warning: <marketplace>: <error>` and appears under `errors` in JSON. The command fails only when no endpoint returned results and at least one endpoint reported an error. When you select a single endpoint with `--marketplace` and it fails, the command returns that error.
 
 ## `install`
 
@@ -179,12 +181,15 @@ agent-marketplace install --from https://github.com/example/resources.git fronte
 
 The shared `--scope`, `--kind`, `--ref`, and `--path` options apply to every name. A repeated name is installed once, in the order you first gave it. If a requested name is missing, malformed, ambiguous, or not allowed in the target scope, the command fails before writing configuration, acquisition lock, or materialization changes. Marketplace endpoint registration and locators remain single-resource operations and cannot be combined with other names.
 
-Marketplace [locators](../glossary.md#locator) have one of these forms:
+Marketplace [locators](../glossary.md#locator) have one of these forms, and scoped adapter resources additionally accept a short selector:
 
 ```text
 alias:registry/kind/name[@sha256:<64 lowercase hex>]
 https://host/r/registry/kind/name[/revisions/sha256:<64 lowercase hex>]
+<adapter-id>.<local-kind>/<name>
 ```
+
+The short selector (for example `example-app.mod/sample`) selects a scoped adapter resource in user scope only; `--scope repo` or `--scope local`, `--as`, and `--kind` are refused for it. When the same scoped resource is offered by several configured Marketplaces, the command refuses and asks for a full `registry/kind/name` locator — an alias locator or URL, optionally carrying an exact `sha256:` revision. For an admitted and available adapter, install verifies the resource, prompts for interactive trust when the adapter is not yet trusted for the current root, writes exact config and lock entries, enables only that adapter, and syncs; no coding-agent harness is required. `--yes` and piped input never grant adapter trust; without a terminal the install proceeds only for an already enabled adapter whose exact current binding is trusted, and declining trust leaves trust, configuration, locks, and installed files unchanged.
 
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
@@ -220,6 +225,8 @@ Registering a Marketplace endpoint checks the endpoint's well-known identity and
 A Marketplace install resolves and verifies the exact artifact before it changes any config. The default output summarizes the source, security findings, capabilities, and up to ten collection members. `--verbose` shows all members, the digest, license, provenance, and acquisition mode. Rejected and revoked resources cannot be installed.
 
 When the verified artifact has security findings and standard input is a terminal, the command prints the preview and asks `Install despite these risks? [y/N]:`. Accepting installs the exact prepared revision. Without a terminal, pass `--accept-risk` or `--yes` to accept the findings for that one invocation. Capabilities are shown, but on their own they never require consent.
+
+Guided adapter-resource installs do not show the package-risk prompt. If an eligible resource has findings that require acceptance, rerun with `--accept-risk`. This accepts package risk only. If the adapter still needs trust, confirm it separately in a terminal.
 
 A successful Marketplace install prints a short confirmation:
 
@@ -344,7 +351,17 @@ With `--check`, an in-sync result prints no verdict and returns exit status 0. D
 
 A hard configuration, registry-load, or resolution error stops `--check` before it predicts output changes. It reports the refusal without treating an unloadable registry's installed hooks as deselected or counting them as drift. Warning-only checks still report genuine pending changes.
 
-If an earlier write was interrupted and left a dependency transaction pending, `sync --locked`, `sync --offline`, `sync --check`, `lock --check`, `list`, and `status` fail with `dependency.recovery-required` before reading configuration or registries. They leave config, locks, recovery records, and permissions unchanged. A plain `sync` or `lock` (without those flags) attempts recovery before continuing. The failed command can be retried after recovery succeeds; blocked recovery leaves it incomplete. A missing transaction-state directory needs no recovery, and these commands do not create it.
+For enabled adapters, `--check` reads exact locked snapshots for Git sources and the current contained bytes for local-directory sources. Missing trust is a warning; a trusted adapter with pending changes reports `target.place.out-of-sync` and exits nonzero. The check does not write trust receipts, publish resources, or run host commands.
+
+Mutating `sync` runs each declared initial-load check after all trusted adapter resources have committed successfully. Checks run locally from the approved target root, including during cached or offline sync; offline mode prohibits CLI fetching, not local checks. A failed check leaves installed files in place, reports a warning, and is retried by a later sync until it passes. A recorded pass is skipped for the same package generation. Read-only commands, including `sync --check`, never run host checks.
+
+For an enabled, locally approved Git-backed target, `sync` also deselects installed packages omitted from the complete deployed pin set when the deployed config and lock reads can be fenced and no Marketplace exclusions are active. It prunes only unchanged files with proven ownership and parent identity, and only unchanged proven-owned entries in profile-declared aggregate files; edited or unmanaged aggregate entries and unkeyed lists stay byte-for-byte. Edited files under a proven parent are preserved and ceded from ownership; missing files under a proven parent are ceded. If parent identity cannot be proven, sync refuses the deselection without changing ownership or files. Ceded paths are reported with `target.place.ceded`. If the target is disabled or unapproved, or the selected view is filtered, overlaid, transient, excluded, or otherwise unavailable, sync remains upsert-only. `sync --check` reports the pending deselection as drift without changing files or ownership. Place deselection never edits config or lock pins.
+
+For an enabled, locally approved target, mutating `sync` delivers hosted Marketplace packages of `deliver: register` kinds through the profile's declared host commands instead of writing files. Before each `inventory`, `register`, or `unregister` call, sync re-verifies the approved host executable's canonical path and SHA-256 digest and passes literal argv elements with no shell. Install and upgrade transitions journal the exact previous and desired generation paths before invoking the host command and commit durable ownership only after live inventory reports the exact desired `(id, path)` pair. An unregister transition commits removal only after live inventory confirms the registration ID is absent. A path under the package-generation store never proves ownership by itself, and an unowned same-ID registration is preserved untouched. An unexpected live path stops the transition and keeps the journal pending as `target.register.unexpected-inventory-path`. It is not retried or rolled back. Deselecting a register package unregisters only when the target stays enabled and approved and live inventory exactly matches the recorded owned path; disabling the target, removing the profile, or losing approval never unregisters. `sync --check` reports register drift from recorded ownership and planned selections without running host commands. Both `sync` and `sync --check` refuse an approved register package selected directly from Git or a local directory.
+
+On a fresh machine without an Agent Marketplace state directory, `sync` can still install configured harness resources. It reports untrusted adapters as `pending-trust`. A symlinked or group/world-writable state directory still fails closed. If an unowned file blocks an adapter resource, `sync` skips that resource as a whole, leaves the file untouched, and places clean siblings. It does not treat other ownership or integrity errors as skippable collisions.
+
+If an earlier write or register transition was interrupted and left a dependency transaction pending, `sync --locked`, `sync --offline`, `sync --check`, `lock --check`, `gc --dry-run`, `list`, and `status` fail with `dependency.recovery-required` before reading configuration or registries. They leave config, locks, recovery records, and permissions unchanged. A plain `sync` or `lock` (without those flags) attempts recovery before continuing. The failed command can be retried after recovery succeeds; blocked recovery leaves it incomplete. A missing transaction-state directory needs no recovery, and these commands do not create it.
 
 ## `update`
 
@@ -400,7 +417,14 @@ Reports the effective configuration, selected resources, target harnesses, outpu
 agent-marketplace status
 ```
 
+| Flag | Type | Required | Default | Effect |
+|---|---|---|---|---|
+| `--verbose` | boolean | no | `false` | Adds per-row adapter evidence (canonical root, installation ID, revisions, host-version status, and named file drift) to adapter rows. |
+| `--json` | boolean | no | `false` | Emits the adapter resource evidence as `adapter_resources` JSON records instead of the human report. |
+
 The report prints these sections in this order. Sections other than `TARGET HARNESS SET`, `SYNCED RESOURCES`, and `DRIFT` appear only when they have content.
+
+The optional `ADAPTER RESOURCES` section covers enabled adapters selected from built-in, Git, local-directory, or hosted Marketplace adapters, and installations at each adapter's current root. Git content uses deployed lock evidence; local-directory content is read live. Recorded verification is historical evidence for the installed generation and is shown separately from current file drift; status never runs the host executable or probes its version.
 
 | Section | Contents |
 |---|---|
@@ -409,13 +433,14 @@ The report prints these sections in this order. Sections other than `TARGET HARN
 | `EXACT REGISTRY LOCKS` | Source layer, canonical Git origin, declared ref, exact commit, and whether the cached snapshot is `available` or `missing`. |
 | `SYNCED RESOURCES` | Resource kind, name, harness, source, collection and prerequisite origin (`VIA`, including `requires <kind>:<name>` for selected resources with recorded requirement provenance, whether selected directly, through a collection, or transitively), target path, registry, ref, and cache state. |
 | `MARKETPLACE PINS` | Endpoint identity, registry, resource coordinate, installed name, exact revision and digest, acquisition mode, source layer, revocation and current state, cache state, and update availability. |
+| `ADAPTER RESOURCES` | Current-root installed adapter resources, installation ID, recorded verification (`passed`, `failed`, pending, or unknown) with named check scope, recorded host-version status, pending `manual_setup`, unmet declared `requires`, runtime-evidence state, and independently checked owned-file drift. |
 | `HARNESS TARGETS` | Target capabilities and resolved repository and machine roots. |
 | `LOCAL REGISTRIES` | Registry entries declared in repository-personal configuration. |
 | `ORPHANED FILES` | Generated files that a sync would remove. |
 | `NAME COLLISIONS` | Registry overlap and resource-name collision diagnostics. |
 | `UNMET REQUIREMENTS` | Advisory [resource prerequisites](./resource-prerequisites.md) with a typed `REASON` (`not-found`, `excluded`, or `source-not-configured`) and install hints. |
 | `WARNINGS` | Configuration, resolution, and materialization warnings, with a remediation hint where one exists. |
-| `DRIFT` | `In sync`, the number of files to write and remove, `Unknown (exact registry view incomplete)`, or `Unknown (Marketplace cache evidence missing; run 'agent-marketplace sync')` when a selected Marketplace pin lacks verified local cache evidence. |
+| `DRIFT` | `In sync`, the number of files to write and remove, `Unknown (exact registry view incomplete)`, or `Unknown (Marketplace cache evidence missing; run 'agent-marketplace sync')` when a selected Marketplace pin lacks verified local cache evidence. Adapter file drift adds `N adapter file(s) drifted` to the summary or its `Unknown` form, so a drifted adapter file never reports `In sync`. |
 | `ERRORS` | Configuration, catalog, materialization, or drift-inspection failures. |
 
 Fatal resolution and error-severity materialization diagnostics return exit status 1 after the report is printed; warning-severity diagnostics do not affect the exit status.
@@ -612,6 +637,133 @@ agent-marketplace deinit [flags]
 The output reports `Removed <n> managed artifact(s)` (or `Would remove ...` with `--dry-run`), or `No managed artifacts to remove`, followed by each removed cache and purged file.
 
 Unreadable configuration does not stop the teardown. The command prints a warning, assumes the default materialization mode, and notes that output created in another mode may remain.
+
+## `adapter`
+
+Manage local trust receipts and lifecycle for desktop app adapters.
+
+`adapter list` and `adapter show` read local configuration, deployed locks, cached adapter bytes, and trust receipts only. They never fetch registries, resolve resources, write state or locks, or run host commands.
+
+### `adapter list`
+
+Lists built-in and configured adapters from shipped definitions, already-deployed Git lock and hosted Marketplace cache evidence, and live local-directory adapter declarations, so configured local-directory and Git adapters appear alongside the built-ins:
+
+```text
+agent-marketplace adapter list [--json]
+```
+
+The table shows adapter ID, source, revision digest, selected resource count, and local status. A configured adapter is marked enabled when it appears in the effective target selection; trust status (`trusted`, `pending-trust`, `not-selected`, `adapter-unavailable`) is reported alongside it. Built-ins remain visible alongside a configured adapter with the same ID. `--json` emits summary records including `selected_count` without full adapter definitions.
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--json` | boolean | no | `false` | Emit indented JSON adapter summaries instead of the human-readable table. |
+
+### `adapter show`
+
+Displays one built-in or configured adapter definition:
+
+```text
+agent-marketplace adapter show <adapter-id> [--json]
+```
+
+A bare ID prefers its configured adapter and otherwise selects a built-in; use `builtin:<adapter-id>` to select a shipped definition explicitly. The output includes identity, status, platforms, user-root defaults and override, `allowed_bases`, supported kinds, aggregates, checks, and shipped names. Unknown IDs fail with `target.profile.not-found`. `--json` emits the validated authored definition with stable field names.
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--json` | boolean | no | `false` | Emit the adapter definition as indented JSON instead of human-readable YAML-style detail. |
+
+### `adapter trust`
+
+```text
+agent-marketplace adapter trust <adapter-id> [--enable] [--json]
+```
+
+Reads the selected adapter from its source: built-in adapter bytes, the exact Git commit in the deployed v2 acquisition lock, live contained bytes from a local directory, or cached hosted Marketplace evidence. It displays a human-readable permission summary on standard error — target directory, `May write:` paths, `May run:` exact host commands (or `none`), and `Selected:` resource counts — and requires typing `yes` in a terminal. It writes one owner-private local trust receipt and prints `Next:` commands. Trusting does not install resources, execute host commands, or fetch adapter data. Pass `--enable` to also enable the adapter in user config after trusting. `--yes` is rejected; `--json` writes the indented result to standard output and keeps the confirmation prompt on standard error.
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--enable` | boolean | no | `false` | Also enable the adapter in user config after trusting. |
+| `--json` | boolean | no | `false` | Print the trust result as 2-space-indented JSON on standard output. |
+
+The trust binding includes the future installation ID for that trusted target root. It identifies the root and state location, not an installed resource. For a `deliver: register` adapter, the binding also binds the declared `inventory`, `register`, and `unregister` command argv to the trusted canonical executable path and SHA-256 digest.
+
+### `adapter enable`
+
+```text
+agent-marketplace adapter enable <adapter-id>
+```
+
+Adds a selected, admitted adapter to the existing v4 user config. This is a config-only change; it does not trust the adapter, install resources, or run sync. It uses deployed Git lock evidence, live local adapter bytes, or cached hosted Marketplace evidence without fetching a source. An existing user config is required.
+
+### `adapter disable`
+
+```text
+agent-marketplace adapter disable <adapter-id>
+```
+
+Removes an adapter from the user target list without changing its source selection, trust receipt, or installed files. Removing the last target from a `harnesses:` list, or from an inherited list without an authored `targets:` key, is refused with guidance to upgrade readers and rename the key. To represent no targets explicitly, use a `targets:` list; `targets: []` disables inheritance. The command requires an existing v4 user config and does not sync or remove resources. Disabling never invokes a register adapter's `unregister` command or drops durable register ownership records.
+
+### `adapter retire`
+
+```text
+agent-marketplace adapter retire <adapter-id-or-installation-id>
+```
+
+Retires an installation recorded in the current XDG state root. You may pass either the 64-hex installation ID or an `<adapter-id>` when that adapter has a single active installation; when several installations match, the refusal lists the candidate installation IDs. The command shows what it will remove on standard error and requires typing `yes` in a terminal; `--yes` is rejected. Target selection, trust receipts, and deployed locks are left intact. A still-enabled adapter can be installed again by a later sync.
+
+For a place-only installation, the adapter need not still be selected and the root override may have changed. The preview lists the recorded root, removable files, and ceded files. Retirement removes only unchanged files whose recorded parent identity is still proven and refuses if a recorded parent cannot be proven. It prunes unchanged, proven-owned aggregate entries, clears ceded tombstones, and preserves edited and unmanaged files and entries. Files, aggregate entries, and ownership are updated transactionally. Caches and directories are left intact.
+
+For a register-mode installation, the recorded adapter must still be selected and trusted for the recorded root and state store. The preview lists each registration ID and its recorded path. After confirmation, the command re-verifies the executable digest and requires live inventory to match the recorded path before running `unregister`. It commits removal only after inventory confirms the ID is absent.
+
+## `resource`
+
+Validate, pack, and verify adapter resources.
+
+### `resource validate`
+
+Validate either a local `resource-import/v1` manifest or a curated resource directory against its adapter:
+
+```text
+agent-marketplace resource validate --adapter <file|builtin:<adapter-id>> (--source <directory> --import <file> | --resource <curated-directory>) [--destination <directory>] [--json]
+```
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--adapter` | string | yes | none | Path to the local adapter file, or `builtin:<adapter-id>` for a built-in adapter such as `builtin:herdr-app`. |
+| `--source` | string | import mode | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
+| `--import` | string | import mode | none | Path to the `agent-marketplace.io/resource-import/v1` manifest. |
+| `--resource` | string | curated mode | none | Curated resource directory containing `agent-marketplace.yaml` and `payload/`; mutually exclusive with `--source` and `--import`. |
+| `--destination` | string | no | not requested | Existing local directory to check for conflicts and predicted ownership changes, even outside the adapter's allowed bases. |
+| `--json` | boolean | no | false | Emit the versioned report as 2-space-indented JSON instead of the default human-readable summary. |
+
+Use exactly one input form: `--source` with `--import`, or `--resource`. By default, the command prints a human-readable summary of status, adapter, resource, mappings, fragments, exclusions, requirements, manual setup, destination checks, and diagnostics. `--json` emits a 2-space-indented report with `schema_version: 1` and the existing fields. Both modes exit nonzero on refusal and include stable diagnostics. It validates mappings and aggregate fragments against the adapter; fragment JSON entries must fit the adapter's declared aggregate container allowlist. A kind that declares aggregates and no `into:` directories may ship fragments alone. Curated mode reads the resource's `agent-marketplace.yaml` and `payload/` directly and reports its mappings, fragments, requirements, and manual setup. With `--destination`, it applies the place collision rules — including unmanaged same-key aggregate entries — and reports predicted claims without writing files or ownership state. This local-only command does not load consumer configuration or acquisition locks, contact registries, request trust, probe a host, or run resource code.
+
+### `resource pack`
+
+```text
+agent-marketplace resource pack --adapter <file|builtin:<adapter-id>> --source <directory> --import <file> --out <registry-directory>
+```
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--adapter` | string | yes | none | Path to the local adapter file, or `builtin:<adapter-id>` for a built-in adapter such as `builtin:herdr-app`. |
+| `--source` | string | yes | none | Directory containing mapped payload, aggregate fragment, and excluded source files. |
+| `--import` | string | yes | none | Path to the `agent-marketplace.io/resource-import/v1` manifest. |
+| `--out` | string | yes | none | Registry root directory where `resources/<adapter>/<kind>/<name>/` will be written. |
+
+The command validates inputs before writing `resources/<adapter>/<kind>/<name>/agent-marketplace.yaml` and byte-identical `payload/` files. It preserves declared display files, metadata, and supported modes. An invalid import or an existing resource directory, even an empty one, causes the command to refuse without changing `--out`. If the final directory sync or the write to standard output fails after publication, the resource may already exist at the destination. The command does not execute resource code or installers.
+
+### `resource verify`
+
+```text
+agent-marketplace resource verify <adapter-id>.<local-kind>/<name> [--installation <id>]
+```
+
+| Flag | Type | Required | Default | Description |
+|---|---|:---:|---|---|
+| `--installation` | string | no | active installation | Explicit 64-hex installation ID; inferred from the sole recorded installation for `<adapter-id>` when omitted. |
+
+Runs only the named trusted check for an already-installed resource. It records the exact resource and adapter revisions, generation, and check result without installing, activating, repairing, or synchronizing resources. When `--installation` is omitted, the command infers the active installation for `<adapter-id>` from the current configuration and XDG state root; when several installations match, the refusal lists the candidate installation IDs. An explicit `--installation` must still match the current trusted root. When the adapter declares a trusted `version_probe`, the command probes the host version before the check and records that status; without a declared probe it records the host-version status as `unknown`.
 
 ## `telemetry`
 

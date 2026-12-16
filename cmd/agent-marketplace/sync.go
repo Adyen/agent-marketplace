@@ -181,6 +181,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 		MarketplaceRevocationPolicy:           marketplacePolicy,
 		MarketplaceLockEvidenceStrict:         locked,
 		MarketplaceReportArchiveEvidenceDrift: !locked && !offline,
+		EnablePlaceSync:                       true,
 	}
 	syncResult := pipeline.Sync(ctx, resolveOpts)
 	syncResult.Warnings = append(lockWarnings, syncResult.Warnings...)
@@ -265,6 +266,21 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	if err := writeSyncSummary(out, style, totalWritten, totalRemoved, malformedCount, len(errs)); err != nil {
 		return err
 	}
+	placeTargets := make([]string, 0, len(syncResult.PlaceSync.Committed))
+	for target, result := range syncResult.PlaceSync.Committed {
+		if len(result.Changed) > 0 {
+			placeTargets = append(placeTargets, target)
+		}
+	}
+	sort.Strings(placeTargets)
+	for _, target := range placeTargets {
+		if _, err := fmt.Fprintf(
+			out, "Adapter delivery: %s: %d changed path(s)\n",
+			target, len(syncResult.PlaceSync.Committed[target].Changed),
+		); err != nil {
+			return err
+		}
+	}
 	for _, choice := range syncResult.PluginDeliveries {
 		if _, err := fmt.Fprintf(out, "Plugin delivery: plugin/%s on %s: %s\n", choice.Plugin, choice.Target, choice.Delivery); err != nil {
 			return err
@@ -318,7 +334,7 @@ func runSyncWithLocks(ctx context.Context, out io.Writer, noBackup bool, strict 
 	}
 
 	// Print actionable hint when no skills are selected but registries are configured
-	if resolvedCount == 0 && mergedCfg != nil && len(mergedCfg.Registries) > 0 {
+	if resolvedCount == 0 && len(syncResult.PlaceSync.Committed) == 0 && len(syncResult.PlaceSync.Pending) == 0 && mergedCfg != nil && len(mergedCfg.Registries) > 0 {
 		if _, err := fmt.Fprintln(out); err != nil {
 			return err
 		}
@@ -532,6 +548,7 @@ func runSyncCheck(ctx context.Context, out io.Writer, strict bool, offline ...bo
 		Workspace: ws, CatalogMode: pkgcatalog.LoadModeRefresh, Offline: isOffline,
 		CatalogOption: []pkgcatalog.LoadOption{exactOption}, ExactLockLease: exactLease,
 		ConfigLoadMode: configLoadMode, MarketplaceLockEvidenceStrict: true,
+		EnablePlaceSync:                     true,
 		KeepRemovedMarketplacePinsFromCache: true,
 	}
 	resolveOpts.RequireTargetSet = true
@@ -546,6 +563,11 @@ func runSyncCheck(ctx context.Context, out io.Writer, strict bool, offline ...bo
 	resolvedResult := inspection.ResolveResult
 	report := inspection.Report
 	matErr := inspection.MaterializeErr
+	var placeCheck pipeline.PlaceCheckResult
+	var placeCheckErr error
+	if len(resolvedResult.Errors) == 0 {
+		placeCheck, placeCheckErr = pipeline.CheckDeployedPlace(ctx, resolvedResult)
+	}
 
 	// Surface every warning the run produced, not just the ineffective-subdir
 	// ones. --check used to recompute the ancestor-materialized exclude warnings
@@ -566,6 +588,7 @@ func runSyncCheck(ctx context.Context, out io.Writer, strict bool, offline ...bo
 		}
 	}
 	allWarnings := slices.Concat(lockWarnings, inspectionWarnings)
+	allWarnings = append(allWarnings, placeCheck.Skipped...)
 	for _, warning := range dedupIssues(allWarnings) {
 		if _, err := fmt.Fprintf(out, "warning: %v\n", warning); err != nil {
 			return err
@@ -585,6 +608,14 @@ func runSyncCheck(ctx context.Context, out io.Writer, strict bool, offline ...bo
 		return err
 	}
 	checkErrs := slices.Clone(resolvedResult.Errors)
+	if placeCheckErr != nil {
+		checkErrs = append(checkErrs, placeCheckErr)
+	}
+	for _, targetID := range placeCheck.Drift {
+		checkErrs = append(checkErrs, fmt.Errorf(
+			"target.place.out-of-sync: target %s has pending place changes", targetID,
+		))
+	}
 	if matErr != nil {
 		checkErrs = append(checkErrs, matErr)
 	}

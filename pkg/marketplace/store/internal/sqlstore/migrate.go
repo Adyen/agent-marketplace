@@ -134,6 +134,7 @@ func buildMigrations(postgres bool) []string {
 		r.Replace(migrationRegistryObservationTmpl),
 		`ALTER TABLE resource_assessments ADD COLUMN advisory_reports TEXT NOT NULL DEFAULT '[]';`,
 		`ALTER TABLE resource_revisions ADD COLUMN requires TEXT;`,
+		`ALTER TABLE resource_assessments ADD COLUMN host_package_identity TEXT;`,
 	}
 }
 

@@ -401,6 +401,33 @@ func TestMarketplaceRowsShareRegistryLabel(t *testing.T) {
 	}
 }
 
+func TestUserOnlyResourceRowPresentationLimitsScopedActions(t *testing.T) {
+	api := &API{userOnly: true}
+	endpoint := config.MarketplaceEntry{URL: "https://market.example", InstanceID: "market-one"}
+	row := session.Row{
+		Artifact: resolver.ResolvedArtifact{
+			Entry:         catalog.Entry{Kind: ir.KindSkill, Name: "toggle-grid"},
+			IsMarketplace: true,
+		},
+		IsAvailable: true,
+		MarketplaceDiscovery: &session.MarketplaceDiscovery{
+			Endpoint: endpoint,
+			Item: mpapi.ResourceListItem{
+				RegistryID: "registry-one", RegistrySlug: "tools", Kind: "skill", Name: "toggle-grid",
+				Revision: "revision-one", ContentDigest: "sha256:one", Availability: mpapi.AvailabilityAvailable,
+			},
+		},
+	}
+	if got := api.resourceRowPresentation(row).ResourceAction; got != session.UserMarketplaceActionInstall {
+		t.Fatalf("ordinary Marketplace skill action = %q, want %q", got, session.UserMarketplaceActionInstall)
+	}
+	row.AdapterKind = "herdr-app/mod"
+	row.MarketplaceDiscovery.Item.Kind = row.AdapterKind
+	if got := api.resourceRowPresentation(row).ResourceAction; got != session.UserMarketplaceActionNone {
+		t.Fatalf("scoped Marketplace resource action = %q, want %q", got, session.UserMarketplaceActionNone)
+	}
+}
+
 // spec: gui-local-api/marketplace-source-association-distinguishes-equal-labels
 func TestMarketplaceEndpointAssociationProjection(t *testing.T) {
 	api := &API{token: "association-test-token"}

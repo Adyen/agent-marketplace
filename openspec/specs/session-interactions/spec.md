@@ -30,7 +30,7 @@ Harness editing and initial configuration SHALL support selecting multiple suppo
 #### Scenario: Empty selection
 
 - **WHEN** a user attempts to save an empty Harness target selection
-- **THEN** the form SHALL refuse the save without modifying configuration bytes
+- **THEN** the form SHALL refuse the save without modifying configuration bytes, except in the user scope, where the config-mutation rules for removing the last target apply (save `targets: []` when the user root already spells `targets:`; otherwise refuse with the upgrade-and-rename guidance)
 
 #### Scenario: Newly introduced unsupported Harness target is refused
 

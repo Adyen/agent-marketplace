@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
@@ -465,7 +466,7 @@ func recordManagedFailure(ctx context.Context, deps Deps, j store.Job, worker st
 	if err != nil {
 		return finishManaged(ctx, deps, j, worker, err)
 	}
-	slog.WarnContext(ctx, "managed refresh attempt failed", "job", j.ID, "registry", p.RegistryID, "outcome", outcome, "failure_code", failure.Code, "cause", failure.Cause)
+	slog.WarnContext(ctx, "managed refresh attempt failed", "job", j.ID, "registry", p.RegistryID, "outcome", outcome, "failure_code", logvalue.Safe(failure.Code), "cause", logvalue.Safe(failure.Cause))
 	return cause
 }
 
@@ -504,6 +505,11 @@ func refreshManaged(ctx context.Context, deps Deps, j store.Job, worker string, 
 		}
 	}()
 	limits := acquire.Limits{RepositoryBytes: cfg.Policy.Limits.RepositoryBytes, FileCount: cfg.Policy.Limits.FileCount, FileBytes: cfg.Policy.Limits.FileBytes}
+	exactPaths, err := ingest.PlaceCheckoutPaths(cfg, registry)
+	if err != nil {
+		return managedWorkFailure(workCtx, ErrManagedAcquire)
+	}
+	limits.ExactPaths = exactPaths
 	roots := make([]string, len(r.Roots))
 	for i := range r.Roots {
 		roots[i] = r.Roots[i].Path

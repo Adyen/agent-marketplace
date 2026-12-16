@@ -238,3 +238,41 @@ The TUI SHALL list a collection's members and included sub-collections in the de
 - **WHEN** a user inspects a discovery-only Marketplace collection whose manifest fetch succeeds or fails digest verification
 - **THEN** a verified manifest MUST display its members read-only without writing config, lock, or harness files
 - **AND** a failed or digest-mismatched manifest MUST report an actionable inspection error without showing unverified members
+
+### Requirement: Adapters subgroup resources per adapter
+
+Under the top-level `Adapters` section, the TUI resource list SHALL render one foldable subgroup header per adapter displaying the adapter ID and matching row count, with that adapter's status row and resource rows nested beneath it. Folding one adapter subgroup SHALL hide only that adapter's rows while leaving sibling adapters unchanged, folding `Adapters` SHALL hide all adapter subgroups, and search filtering SHALL show only adapters with matching rows while restoring pre-search fold state when the filter clears.
+
+#### Scenario: Adapters subgroup resources per adapter with independent folding and search
+
+- **WHEN** the TUI displays resources across multiple adapters, the user folds one adapter subgroup, searches for a resource belonging to that adapter, and clears the search
+- **THEN** each adapter MUST appear as its own foldable subgroup nested under `Adapters` with its row count
+- **AND** folding one adapter subgroup MUST hide only its rows while keeping sibling adapter subgroups expanded
+- **AND** searching MUST show only adapters with matching rows and clearing the search MUST restore the pre-search fold state
+
+### Requirement: Adapter rows preserve safety, accuracy, and searchability in the TUI
+
+The TUI SHALL preserve configured adapter IDs when saving target harnesses from the harness modal, prevent unsupported `Space` toggling on adapter profile and status rows and `Adapters` section headers, allow eligible individual adapter resources to toggle subject to the verification and consent rules for adapter resources, display accurate adapter/resource kinds and owned-file drift in the list and preview pane, include matched adapter rows in the search match count with accurate enabled/disabled/adapter/drift search text, and preserve leading indentation on wrapped list continuation lines.
+
+#### Scenario: Harness modal preserves adapters and adapter rows report accurate kind, drift, search, and toggle guards
+
+- **WHEN** a user views adapters and drifted adapter resources in the TUI, searches for adapter status or drift terms, presses `Space` on an adapter profile or status row or an `Adapters` section header, and saves a harness change in the Harness modal (`H`)
+- **THEN** the preview pane SHALL show the adapter or resource kind (`adapter` or `<adapter>/<kind>`) and advertise `space = toggle` only on eligible individual adapter resources, drifted resources SHALL display warning status and match `drift` queries, the search bar SHALL include matched adapter rows in its match count, `Space` on the guarded rows and section headers SHALL toast without opening a toggle modal, wrapped list rows SHALL preserve indentation, and saving the Harness modal SHALL keep existing adapter IDs in config
+
+### Requirement: TUI Marketplace discovery and interactive toggle for adapter resources
+
+The TUI SHALL surface Marketplace `adapter` and `<adapter>/<kind>` resources in startup browse and search results, allow interactive `Space` install and removal of adapter resources in user config with full Marketplace verification and security-finding consent, expose adapter actions in the command palette and help, and keep `Adapters` pinned under View Settings grouping changes. Interactive `adapter trust` and `adapter retire` SHALL remain CLI-only.
+
+#### Scenario: Browse, search, and toggle a Marketplace adapter resource from the TUI
+
+- **WHEN** a user opens the TUI against a Marketplace serving `adapter` and `<adapter>/<kind>` resources, searches for an adapter resource, toggles it with `Space`, and opens the command palette (`:`) and help (`?`)
+- **THEN** the adapter and resource SHALL appear in `Available` and search results, `Space` SHALL update user config and lock after any required finding consent without auto-trusting an untrusted adapter, palette and help SHALL list adapter actions, and View Settings grouping changes SHALL keep `Adapters` pinned
+
+### Requirement: Full-width adapter detail, drift-aware TUI sync, and actionable trust remediation
+
+The TUI SHALL render adapter and adapter-resource full detail (`Enter`) across the full width with word wrapping and a visible `esc/q back` hint at 80×24, SHALL reflect adapter drift and pending adapter changes in the footer status and `s` sync action without auto-trusting adapters, SHALL display `agent-marketplace adapter trust <id> --enable` remediation in Warnings (`e`) for untrusted adapters, and SHALL avoid repeating the adapter ID prefix on child rows under an adapter subgroup.
+
+#### Scenario: Full-width adapter detail, drift-triggered sync, and trust remediation in TUI
+
+- **WHEN** a user opens full detail (`Enter`) on an adapter resource at 80×24, views an untrusted adapter's warning (`e`), and views a drifted or pending adapter resource in the list before pressing `s`
+- **THEN** full detail SHALL render full-width with word wrapping and visible `esc/q back`, Warnings (`e`) SHALL direct the user to `agent-marketplace adapter trust <id> --enable`, child rows SHALL omit the redundant adapter ID prefix, and the footer SHALL show out-of-sync state so `s` triggers adapter sync without auto-trusting untrusted adapters

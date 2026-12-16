@@ -117,6 +117,14 @@ var wordRunes = regexp.MustCompile(`\S+`)
 // input characters; a word that still exceeds the width (e.g. a name longer
 // than the whole pane) falls back to a hard wrap to keep the output bounded.
 func wrapFlatItemLine(line string, width int) string {
+	leadingSpaces := 0
+	for leadingSpaces < len(line) && line[leadingSpaces] == ' ' {
+		leadingSpaces++
+	}
+	contIndent := ""
+	if leadingSpaces > 0 && leadingSpaces < width-1 {
+		contIndent = strings.Repeat(" ", leadingSpaces)
+	}
 	var lines []string
 	var cur strings.Builder
 	curWidth := 0
@@ -142,6 +150,10 @@ func wrapFlatItemLine(line string, width int) string {
 		}
 		if sepWidth := ansi.StringWidth(sep); cur.Len() > 0 && curWidth+sepWidth+wordWidth > width {
 			flush()
+			if contIndent != "" && len(contIndent)+wordWidth <= width {
+				cur.WriteString(contIndent)
+				curWidth = len(contIndent)
+			}
 		} else {
 			cur.WriteString(sep)
 			curWidth += sepWidth
@@ -180,6 +192,9 @@ func formatFlatItem(it flatItem, width int, compact bool) string {
 	case flatArtifact:
 		indent := strings.Repeat("  ", it.Depth)
 		r := it.Row
+		if r.PlaceTarget != nil || r.PlacePackage != nil || r.AdapterResource != nil {
+			return fmt.Sprintf("%s%s %s", indent, placeRowGlyph(r), sanitizeTerminalData(placeListRowText(r), terminalSingleLine))
+		}
 		g := statusSymbol(r)
 		badge := scopeBadgeColumn(r)
 		name := resourceLabel(r)
@@ -214,6 +229,10 @@ func stylizeFlatItem(it flatItem, width int, compact bool) string {
 	case flatArtifact:
 		indent := strings.Repeat("  ", it.Depth)
 		r := it.Row
+		if r.PlaceTarget != nil || r.PlacePackage != nil || r.AdapterResource != nil {
+			glyph := glyphStyle(placeRowGlyph(r)).Render(placeRowGlyph(r))
+			return fmt.Sprintf("%s%s %s", indent, glyph, sanitizeTerminalData(placeListRowText(r), terminalSingleLine))
+		}
 		g := statusSymbol(r)
 		name := resourceLabel(r)
 		if it.PluginParent || it.CollectionParent {

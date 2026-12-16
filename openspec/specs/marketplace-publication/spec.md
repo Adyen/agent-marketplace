@@ -159,6 +159,35 @@ Publication SHALL record, for every skill, command, and subagent revision, the p
 - **WHEN** a published prerequisite has a credential-bearing registry or path hint
 - **THEN** the stored hint MUST be credential-redacted
 
+### Requirement: Place publication uses an explicit assessed profile
+
+A scoped package SHALL select an exact profile identity explicitly.
+Ingestion MUST recompute the payload and mapping digests and profile
+binding from admitted input, not trust sidecar digest claims or accept
+Marketplace assessment authority from Git or directory sources.
+Publication MUST verify agreement between the revision, assessment and
+artifact manifest before changing visible metadata.
+
+#### Scenario: Unbound or inconsistent place publication preserves the prior publication
+
+- **WHEN** a scoped package publication lacks an explicit profile selection,
+  the exact selected profile is unavailable, or the assessment, revision
+  and verified artifact disagree
+- **THEN** the server MUST refuse publication and leave the prior visible
+  publication unchanged
+
+### Requirement: Profile inspection addresses are immutable for one profile digest
+
+At an existing resource coordinate and profile byte-digest inspection address, a SourceID-only change that would produce a different inspection manifest MUST refuse atomically. A fresh client using the old lock MUST continue to retrieve the original manifest. Reassessment with the same manifest and publication at a new profile byte digest remain permitted.
+
+#### Scenario: SourceID-only change preserves the original inspection manifest
+
+- **GIVEN** a profile has been published at a resource coordinate and profile byte-digest inspection address, and a client has locked its original manifest
+- **WHEN** a publication changes only the SourceID at that same address and would produce a different inspection manifest
+- **THEN** publication MUST refuse atomically without changing the visible registry head, assessment, or inspection manifest
+- **AND** a fresh client using the old lock MUST retrieve the original manifest and profile bytes
+- **AND** reassessment with the same manifest and publication at a new profile byte digest MUST remain permitted
+
 ### Requirement: Invalid resource imports do not block publication
 
 Marketplace registry ingest SHALL report and omit resources with isolated authoring errors it recognizes rather than aborting the registry revision. Mirror collections with malformed manifests, invalid member declarations, unresolved or unsupported references, or cyclic dependencies SHALL be omitted along with collections that depend on them. Each omitted collection SHALL produce a structured warning and a non-fatal catalog diagnostic identifying the collection by name or source path and a safe reason. Independent valid resources and collections SHALL still publish. If no resources remain after these omissions, ingest MUST refuse the revision and preserve the prior publication. Registry-level discovery and source-boundary failures, cancellation, and internal integrity failures remain fatal.

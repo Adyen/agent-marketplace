@@ -11,8 +11,11 @@ import (
 	"sort"
 
 	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 	telemetryconfig "github.com/Adyen/agent-marketplace/internal/telemetry/config"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type Intent struct {
@@ -36,6 +39,7 @@ type LayerIntent struct {
 
 type Settings struct {
 	Harnesses           []string
+	HasTargets          bool
 	AllowedRegistries   *[]string
 	AllowedMarketplaces *[]string
 	Backup              *BackupConfig
@@ -55,6 +59,8 @@ type SourceDecl struct {
 	Ref           string
 	Path          string
 	SourceHarness string
+	PlaceRequests []V4ResourceRequest
+	PlaceOnly     bool
 	// Format opts a git or directory source into plugin package
 	// interpretation; empty keeps loose ingestion.
 	Format string
@@ -134,10 +140,19 @@ func (l LayerIntent) Err() error {
 	return errors.Join(l.errors...)
 }
 
+// PlacePreapprovals returns the valid organization layer's exact target grants.
+func (l LayerIntent) PlacePreapprovals() []PlacePreapproval {
+	if l.Source != Organization || l.v4 == nil || l.Err() != nil {
+		return nil
+	}
+	return clonePlacePreapprovals(l.v4.PlacePreapprovals)
+}
+
 func (l LayerIntent) Settings() Settings {
 	if l.v4 != nil {
 		settings := Settings{
 			Harnesses:       cloneV4StringList(l.v4.Harnesses),
+			HasTargets:      l.v4.Targets,
 			Backup:          l.v4.Backup,
 			Logging:         l.v4.Logging,
 			UpdateCheck:     l.v4.UpdateCheck,
@@ -159,9 +174,12 @@ func (l LayerIntent) Settings() Settings {
 }
 
 func (s Settings) config() *Config {
+	harnesses, placeTargets := splitPlaceTargets(s.Harnesses)
 	return &Config{
 		APIVersion:          APIVersionV4,
-		Harnesses:           s.Harnesses,
+		Harnesses:           harnesses,
+		PlaceTargets:        placeTargets,
+		HasTargets:          s.HasTargets || len(placeTargets) > 0,
 		AllowedRegistries:   s.AllowedRegistries,
 		AllowedMarketplaces: s.AllowedMarketplaces,
 		Backup:              s.Backup,
@@ -170,6 +188,21 @@ func (s Settings) config() *Config {
 		Materialization:     s.Materialization,
 		Requires:            s.Requires,
 	}
+}
+
+func splitPlaceTargets(harnesses []string) (compiled, placeTargets []string) {
+	if harnesses == nil {
+		return nil, nil
+	}
+	compiled = make([]string, 0, len(harnesses))
+	for _, harness := range harnesses {
+		if target.IsValid(harness) {
+			compiled = append(compiled, harness)
+		} else if nameutil.IsTargetIdentifier(harness) {
+			placeTargets = append(placeTargets, harness)
+		}
+	}
+	return compiled, placeTargets
 }
 
 func (l LayerIntent) DescribeSources() []SourceDescription {
@@ -217,6 +250,9 @@ func (l LayerIntent) Sources() []SourceDecl {
 				decl.URL = src.CanonicalURL
 			}
 			if group, ok := l.v4.Groups[name]; ok {
+				decl.PlaceRequests = v4PlaceRequests(group)
+				decl.PlaceOnly = len(decl.PlaceRequests) > 0 &&
+					len(effectiveV4Requests(group)) == len(decl.PlaceRequests) && !group.HasAll && !group.HasTags
 				decl.Decisions = cloneV4Decisions(group.Decisions)
 				if group.HasAll && group.All != nil && *group.All {
 					decl.All = true
@@ -340,6 +376,24 @@ func (l LayerIntent) bindWithMarketplaceSelectionSkips(doc *lockfile.Document, s
 	return withoutMarketplaceSelections(l.v4, l.Source, skipped).toLegacyConfig(kind, doc, v4AuthoredBinding)
 }
 
+func (l LayerIntent) hasMarketplacePlaceRequests() bool {
+	return l.v4.hasMarketplacePlaceRequests() || l.rootTree.hasMarketplacePlaceRequests()
+}
+
+func (l LayerIntent) bindAllowAbsentMarketplaceLock(doc *lockfile.Document) (*Config, error) {
+	if l.v4 == nil {
+		return nil, nil
+	}
+	kind := layerForIntentSource(l.Source)
+	if l.rootTree != nil {
+		if _, err := l.rootTree.toLegacyConfig(kind, doc, v4AllowAbsentMarketplaceLockBinding); err != nil {
+			return nil, err
+		}
+		return l.v4.toLegacyConfig(kind, doc, v4AllowAbsentMarketplaceLockBinding)
+	}
+	return l.v4.toLegacyConfig(kind, doc, v4AllowAbsentMarketplaceLockBinding)
+}
+
 func (l LayerIntent) deployedLock(overlays map[string][]byte) (*lockfile.Document, error) {
 	if !l.NeedsMarketplaceLock() {
 		return nil, nil
@@ -353,24 +407,29 @@ func (l LayerIntent) deployedLock(overlays map[string][]byte) (*lockfile.Documen
 }
 
 func (i Intent) TargetHarnesses() ([]string, Source) {
-	if harnesses := i.Layers[RepoCommitted].Settings().Harnesses; len(harnesses) > 0 {
-		return append([]string(nil), harnesses...), RepoCommitted
+	repo := i.Layers[RepoCommitted].Settings().config()
+	if len(repo.Harnesses) > 0 {
+		return append([]string(nil), repo.Harnesses...), RepoCommitted
 	}
-	if harnesses := i.Layers[UserPersonal].Settings().Harnesses; len(harnesses) > 0 {
-		return append([]string(nil), harnesses...), UserPersonal
+	user := i.Layers[UserPersonal].Settings().config()
+	if user.HasTargets || len(user.Harnesses) > 0 {
+		return append([]string{}, user.Harnesses...), UserPersonal
 	}
-	if harnesses := i.Layers[Organization].Settings().Harnesses; len(harnesses) > 0 {
-		return append([]string(nil), harnesses...), i.Layers[Organization].Source
+	organization := i.Layers[Organization].Settings().config()
+	if len(organization.Harnesses) > 0 || len(organization.PlaceTargets) > 0 {
+		return append([]string{}, organization.Harnesses...), i.Layers[Organization].Source
 	}
 	return nil, SourceUnset
 }
 
 func (i Intent) MachineTargetHarnesses() ([]string, Source) {
-	if harnesses := i.Layers[UserPersonal].Settings().Harnesses; len(harnesses) > 0 {
-		return append([]string(nil), harnesses...), UserPersonal
+	user := i.Layers[UserPersonal].Settings().config()
+	if user.HasTargets || len(user.Harnesses) > 0 || len(user.PlaceTargets) > 0 {
+		return append([]string{}, user.Harnesses...), UserPersonal
 	}
-	if harnesses := i.Layers[Organization].Settings().Harnesses; len(harnesses) > 0 {
-		return append([]string(nil), harnesses...), i.Layers[Organization].Source
+	organization := i.Layers[Organization].Settings().config()
+	if len(organization.Harnesses) > 0 || len(organization.PlaceTargets) > 0 {
+		return append([]string{}, organization.Harnesses...), i.Layers[Organization].Source
 	}
 	return i.TargetHarnesses()
 }
@@ -642,6 +701,7 @@ func ReadIntent(ctx context.Context, opts LoadEffectiveOptions) Intent {
 		intent.Layers[RepoPersonal] = loadLayerIntent(RepoPersonal, localPath, localLayer, opts.FileOverlays)
 	}
 
+	validateEnabledPlaceIntent(&intent)
 	for _, source := range intentLayerOrder {
 		intent.Errors = append(intent.Errors, intent.Layers[source].errors...)
 		intent.Warnings = append(intent.Warnings, intent.Layers[source].warnings...)
@@ -649,13 +709,101 @@ func ReadIntent(ctx context.Context, opts LoadEffectiveOptions) Intent {
 	return intent
 }
 
-func bindLayerResult(li LayerIntent, ev Evidence, source Source, skipped []MarketplaceSelectionToSkip) LayerResult {
+func validateEnabledPlaceIntent(intent *Intent) {
+	if intent == nil {
+		return
+	}
+	knownProfiles := make(map[string]struct{})
+	directProfiles := make(map[string]struct{})
+	admittedProfiles := make(map[string]struct{})
+	allowed := intent.AllowedMarketplaces()
+	machineLayers := []Source{Organization, UserPersonal}
+	for _, source := range machineLayers {
+		layer := &intent.Layers[source]
+		if layer.Source != source || !layer.Present() || layer.Err() != nil {
+			continue
+		}
+		for _, marketplace := range layer.MarketplaceSources() {
+			var profileIDs []string
+			for _, request := range marketplace.Requests {
+				if request.Kind != nameutil.TargetProfileKind {
+					continue
+				}
+				knownProfiles[request.Name] = struct{}{}
+				profileIDs = append(profileIDs, request.Name)
+			}
+			if len(profileIDs) == 0 ||
+				ValidateMarketplaceURLs([]MarketplaceEntry{{URL: marketplace.URL, Source: source}}, allowed) != nil {
+				continue
+			}
+			for _, targetID := range profileIDs {
+				admittedProfiles[targetID] = struct{}{}
+			}
+		}
+		for _, declaration := range layer.Sources() {
+			if declaration.Kind == V4SourceMarketplace {
+				continue
+			}
+			for _, request := range declaration.PlaceRequests {
+				if request.Kind == nameutil.TargetProfileKind {
+					directProfiles[request.Name] = struct{}{}
+					admittedProfiles[request.Name] = struct{}{}
+					continue
+				}
+				targetID, _, scoped := nameutil.SplitPlaceKind(request.Kind)
+				if scoped {
+					directProfiles[targetID] = struct{}{}
+					if _, _, err := targetprofile.BuiltinProfile(targetID); err == nil {
+						admittedProfiles[targetID] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	for _, source := range machineLayers {
+		layer := &intent.Layers[source]
+		if layer.Source != source || !layer.Present() || layer.Err() != nil || layer.v4 == nil {
+			continue
+		}
+		for index, targetID := range layer.v4.Harnesses {
+			if target.IsValid(targetID) {
+				continue
+			}
+			if _, admitted := admittedProfiles[targetID]; admitted {
+				continue
+			}
+			code := "v4.harness"
+			reason := "has no declared machine-scope Marketplace target-profile request"
+			if _, known := knownProfiles[targetID]; known {
+				code = "marketplace.profile.selection-invalid"
+				reason = "has no Marketplace target-profile request admitted by allowed_marketplaces"
+			} else if _, direct := directProfiles[targetID]; direct {
+				code = "marketplace.profile.selection-invalid"
+				reason = "has no direct target-profile candidate admitted by source policy"
+			}
+			path := fmt.Sprintf("%s[%d]", targetListKey(layer.v4.Targets), index)
+			err := v4err(code, path, 0, "target %q %s", targetID, reason)
+			attachV4ValidationContext(err, layer.Path, layerForIntentSource(source))
+			layer.errors = append(layer.errors, err)
+		}
+	}
+}
+
+func bindLayerResult(li LayerIntent, ev Evidence, source Source, allowAbsentOrgMarketplaceLock bool, skipped []MarketplaceSelectionToSkip) LayerResult {
 	lr := LayerResult{Source: li.Source, Path: li.Path, Reads: li.Reads, Sources: li.Sources()}
 	lr.Errors = append(lr.Errors, li.errors...)
 	lr.Errors = append(lr.Errors, ev.errors[source]...)
 	lr.Reads = append(lr.Reads, ev.reads[source]...)
 	if li.Present() && len(li.errors) == 0 && len(ev.errors[source]) == 0 {
-		cfg, err := li.bindWithMarketplaceSelectionSkips(ev.Locks[source], skipped)
+		var (
+			cfg *Config
+			err error
+		)
+		if allowAbsentOrgMarketplaceLock && source == Organization && ev.Locks[source] == nil && !li.hasMarketplacePlaceRequests() {
+			cfg, err = li.bindAllowAbsentMarketplaceLock(ev.Locks[source])
+		} else {
+			cfg, err = li.bindWithMarketplaceSelectionSkips(ev.Locks[source], skipped)
+		}
 		if err != nil {
 			lr.Errors = append(lr.Errors, err)
 		} else if source == RepoPersonal {
@@ -668,18 +816,18 @@ func bindLayerResult(li LayerIntent, ev Evidence, source Source, skipped []Marke
 }
 
 func bindLayers(intent Intent, ev Evidence) EffectiveConfig {
-	return bindLayersWithMarketplaceSelectionSkips(intent, ev, nil)
+	return bindLayersWithOptions(intent, ev, false, nil)
 }
 
-func bindLayersWithMarketplaceSelectionSkips(intent Intent, ev Evidence, skipped []MarketplaceSelectionToSkip) EffectiveConfig {
+func bindLayersWithOptions(intent Intent, ev Evidence, allowAbsentOrgMarketplaceLock bool, skipped []MarketplaceSelectionToSkip) EffectiveConfig {
 	ec := EffectiveConfig{Diagnostics: intent.Diagnostics}
 	ec.Errors = intent.Errors[:len(intent.Errors):len(intent.Errors)]
 	ec.Warnings = intent.Warnings[:len(intent.Warnings):len(intent.Warnings)]
 
-	ec.Organization = bindLayerResult(intent.Layers[Organization], ev, Organization, skipped)
-	ec.User = bindLayerResult(intent.Layers[UserPersonal], ev, UserPersonal, skipped)
-	ec.Repo = bindLayerResult(intent.Layers[RepoCommitted], ev, RepoCommitted, skipped)
-	ec.LocalLayer = bindLayerResult(intent.Layers[RepoPersonal], ev, RepoPersonal, skipped)
+	ec.Organization = bindLayerResult(intent.Layers[Organization], ev, Organization, allowAbsentOrgMarketplaceLock, skipped)
+	ec.User = bindLayerResult(intent.Layers[UserPersonal], ev, UserPersonal, false, skipped)
+	ec.Repo = bindLayerResult(intent.Layers[RepoCommitted], ev, RepoCommitted, false, skipped)
+	ec.LocalLayer = bindLayerResult(intent.Layers[RepoPersonal], ev, RepoPersonal, false, skipped)
 	ec.Local = ec.LocalLayer.Local
 	return ec
 }
@@ -726,12 +874,19 @@ func finishBind(intent Intent, ev Evidence, ec EffectiveConfig) EffectiveConfig 
 	if ec.Repo.Config != nil && len(ec.Repo.Config.Harnesses) > 0 {
 		ec.TargetHarnesses = append([]string(nil), ec.Repo.Config.Harnesses...)
 		ec.TargetHarnessSource = RepoCommitted
-	} else if ec.User.Config != nil && len(ec.User.Config.Harnesses) > 0 {
+	} else if ec.User.Config != nil && (ec.User.Config.HasTargets || len(ec.User.Config.Harnesses) > 0) {
 		ec.TargetHarnesses = append([]string(nil), ec.User.Config.Harnesses...)
 		ec.TargetHarnessSource = UserPersonal
-	} else if ec.Organization.Config != nil && len(ec.Organization.Config.Harnesses) > 0 {
+	} else if ec.Organization.Config != nil &&
+		(len(ec.Organization.Config.Harnesses) > 0 || len(ec.Organization.Config.PlaceTargets) > 0) {
 		ec.TargetHarnesses = append([]string(nil), ec.Organization.Config.Harnesses...)
 		ec.TargetHarnessSource = ec.Organization.Source
+	}
+	if ec.User.Config != nil &&
+		(len(ec.User.Config.Harnesses) > 0 || len(ec.User.Config.PlaceTargets) > 0 || ec.User.Config.HasTargets) {
+		ec.PlaceTargets = append([]string(nil), ec.User.Config.PlaceTargets...)
+	} else if ec.Organization.Config != nil {
+		ec.PlaceTargets = append([]string(nil), ec.Organization.Config.PlaceTargets...)
 	}
 
 	slog.Info("resolved target harness set",
@@ -786,6 +941,21 @@ func finishBind(intent Intent, ev Evidence, ec EffectiveConfig) EffectiveConfig 
 		slog.Error("effective Marketplace entries rejected", "error", err)
 		ec.Errors = append(ec.Errors, err)
 	}
+	if len(ec.Errors) == 0 {
+		selected, err := merged.SelectedMarketplaceProfiles()
+		if err != nil {
+			ec.Errors = append(ec.Errors, err)
+		} else if len(ec.PlaceTargets) > 0 {
+			for _, targetID := range ec.PlaceTargets {
+				if _, ok := selected[targetID]; !ok && !merged.HasDirectPlaceCandidate(targetID) {
+					ec.Errors = append(ec.Errors, fmt.Errorf(
+						"marketplace.profile.selection-invalid: enabled target %q has no selected profile",
+						targetID,
+					))
+				}
+			}
+		}
+	}
 	ec.ConfigurationValidationFailed = ec.ConfigurationValidationFailed || len(ec.Errors) > bindingErrorCount
 
 	if len(ec.Errors) > 0 {
@@ -833,6 +1003,16 @@ func Bind(intent Intent, ev Evidence) EffectiveConfig {
 	return finishBind(intent, ev, bindLayers(intent, ev))
 }
 
+// BindDeployedPlace binds intent against deployed lock evidence for offline
+// target-profile inspection and place-target operations. When the organization
+// layer intentionally deploys no acquisition lock and none of its Marketplace
+// sources request target profiles or place packages, organization policy,
+// targets, allowlists, and non-Marketplace sources are still bound while its
+// non-place Marketplace resources remain unacquired.
+func BindDeployedPlace(intent Intent, ev Evidence) EffectiveConfig {
+	return finishBind(intent, ev, bindLayersWithOptions(intent, ev, true, nil))
+}
+
 func BindWithMarketplaceSelectionSkips(intent Intent, ev Evidence, skipped []MarketplaceSelectionToSkip) EffectiveConfig {
-	return finishBind(intent, ev, bindLayersWithMarketplaceSelectionSkips(intent, ev, skipped))
+	return finishBind(intent, ev, bindLayersWithOptions(intent, ev, false, skipped))
 }
