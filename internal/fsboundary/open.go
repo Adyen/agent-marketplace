@@ -14,6 +14,9 @@ var ErrLink = errors.New("fsboundary: path is a link")
 // special file, following links as os.Open does.
 func OpenNonblocking(path string) (*os.File, error) { return openNonblocking(path) }
 
+// RestoreBlocking returns a file opened with OpenNonblocking to blocking mode.
+func RestoreBlocking(file *os.File) error { return restoreBlocking(file) }
+
 // OpenNoFollow opens path like os.OpenFile but never follows a link at the final
 // component: it fails with an error satisfying ErrLink instead. Ancestors are
 // resolved normally, so use a captured Dir where those must be pinned too.

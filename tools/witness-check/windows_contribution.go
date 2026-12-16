@@ -20,6 +20,10 @@ var windowsPackages = []packageWitnesses{
 		[]string{"TestJSONReadersRetainAcceptedDepthAndNativeBytes", "TestJSONReadersRetainNestedDiagnosticPaths"},
 	},
 	{
+		"github.com/Adyen/agent-marketplace/pkg/marketplace/config",
+		[]string{"TestAdministrationOIDCSecretResolution"},
+	},
+	{
 		"github.com/Adyen/agent-marketplace/internal/fsboundary",
 		[]string{
 			"TestDirectoryCreationsCleansUpWhenReopeningFails",
