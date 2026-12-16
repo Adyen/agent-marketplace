@@ -14,4 +14,4 @@
 
 - [x] 3.1 Run `make reindex-performance` and retain all five pairs, minimum speedup, publication comparisons and separate cold and unchanged timings. Stop and report evidence if the goal is missed.
 - [x] 3.2 Run `make validate`, `make validate-e2e` and `make spec-check`. Verify the release note against the results.
-- [ ] 3.3 Run `openspec archive accelerate-small-change-reindex --yes` in the same pull request as the implementation.
+- [x] 3.3 Run `openspec archive accelerate-small-change-reindex --yes` in the same pull request as the implementation.
