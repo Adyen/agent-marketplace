@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -82,10 +83,8 @@ func PublishRegistryRevision(ctx context.Context, meta MetadataStore, blobs Blob
 		return err
 	}
 
-	for _, u := range uploads {
-		if err := putImmutableBlob(ctx, blobs, u); err != nil {
-			return fmt.Errorf("upload immutable blob %s: %w", u.Digest, err)
-		}
+	if err := publishUploads(ctx, blobs, uploads); err != nil {
+		return err
 	}
 
 	return meta.WithTx(ctx, func(txCtx context.Context, tx MetadataStore) error {
@@ -141,6 +140,29 @@ func PublishRegistryRevision(ctx context.Context, meta MetadataStore, blobs Blob
 			return err
 		}
 		return recordPublicationBlobOwners(txCtx, tx, req, uploads)
+	})
+}
+
+func publishUploads(ctx context.Context, blobs BlobStore, uploads []BlobUpload) error {
+	return WithBlobBatch(blobs, func(scoped BlobStore, concurrency int) error {
+		batchSize := 512
+		if concurrency == 1 {
+			batchSize = 1
+		}
+		for batch := range slices.Chunk(uploads, batchSize) {
+			errs := CheckBlobBatch(batch, concurrency, func(_ int, upload BlobUpload) error {
+				return checkImmutableBlob(ctx, scoped, upload)
+			})
+			for i, err := range errs {
+				if errors.Is(err, ErrNotFound) {
+					err = putMissingImmutableBlob(ctx, scoped, batch[i])
+				}
+				if err != nil {
+					return fmt.Errorf("upload immutable blob %s: %w", batch[i].Digest, err)
+				}
+			}
+		}
+		return nil
 	})
 }
 
@@ -776,6 +798,13 @@ func PutImmutableBlob(ctx context.Context, blobs BlobStore, digest ArchiveDigest
 }
 
 func putImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) error {
+	if err := checkImmutableBlob(ctx, blobs, upload); !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return putMissingImmutableBlob(ctx, blobs, upload)
+}
+
+func checkImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) error {
 	if existing, err := existingImmutableBlob(ctx, blobs, upload); err == nil {
 		if !bytes.Equal(existing, upload.Data) {
 			return fmt.Errorf("%w: blob %s already contains different data", ErrConflict, upload.Digest)
@@ -783,9 +812,12 @@ func putImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) e
 		return nil
 	} else if errors.Is(err, ErrBlobTooLarge) {
 		return fmt.Errorf("%w: blob %s already contains different data", ErrConflict, upload.Digest)
-	} else if !errors.Is(err, ErrNotFound) {
+	} else {
 		return err
 	}
+}
+
+func putMissingImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) error {
 	if immutable, ok := blobs.(immutableBlobStore); ok {
 		return immutable.PutImmutable(ctx, upload.Digest, upload.Data)
 	}

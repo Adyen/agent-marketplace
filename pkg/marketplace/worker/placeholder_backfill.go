@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
@@ -59,37 +60,49 @@ func BackfillPlaceholders(ctx context.Context, deps Deps) error {
 
 func backfillPlaceholderArchives(ctx context.Context, meta store.MetadataStore, blobs store.BlobStore, mpID store.MarketplaceID) (PlaceholderBackfillReport, error) {
 	var report PlaceholderBackfillReport
-	var after store.ArchiveDigest
-	for {
-		digests, err := meta.ListResourceArchiveDigests(ctx, mpID, after, placeholderBackfillBatch)
-		if err != nil {
-			return report, fmt.Errorf("list archive digests: %w", err)
+	err := store.WithBlobBatch(blobs, func(scoped store.BlobStore, concurrency int) error {
+		var after store.ArchiveDigest
+		checkSize := placeholderBackfillBatch
+		if concurrency == 1 {
+			checkSize = 1
 		}
-		for _, digest := range digests {
-			if err := ctx.Err(); err != nil {
-				return report, err
+		for {
+			digests, err := meta.ListResourceArchiveDigests(ctx, mpID, after, placeholderBackfillBatch)
+			if err != nil {
+				return fmt.Errorf("list archive digests: %w", err)
 			}
-			report.Examined++
-			if err := backfillPlaceholderArchive(ctx, blobs, digest, &report); err != nil {
-				return report, err
+			for batch := range slices.Chunk(digests, checkSize) {
+				present := make([]bool, len(batch))
+				errs := store.CheckBlobBatch(batch, concurrency, func(i int, digest store.ArchiveDigest) error {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					var err error
+					present[i], err = scoped.Exists(ctx, store.PlaceholderArchiveKey(digest))
+					return err
+				})
+				for i, digest := range batch {
+					report.Examined++
+					if err := errs[i]; err != nil {
+						return fmt.Errorf("check placeholder archive %s: %w", digest, err)
+					}
+					if present[i] {
+						report.Present++
+					} else if err := backfillPlaceholderArchive(ctx, scoped, digest, &report); err != nil {
+						return err
+					}
+				}
 			}
+			if len(digests) < placeholderBackfillBatch {
+				return nil
+			}
+			after = digests[len(digests)-1]
 		}
-		if len(digests) < placeholderBackfillBatch {
-			return report, nil
-		}
-		after = digests[len(digests)-1]
-	}
+	})
+	return report, err
 }
 
 func backfillPlaceholderArchive(ctx context.Context, blobs store.BlobStore, digest store.ArchiveDigest, report *PlaceholderBackfillReport) error {
-	exists, err := blobs.Exists(ctx, store.PlaceholderArchiveKey(digest))
-	if err != nil {
-		return fmt.Errorf("check placeholder archive %s: %w", digest, err)
-	}
-	if exists {
-		report.Present++
-		return nil
-	}
 	final, err := blobs.Get(ctx, digest)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
