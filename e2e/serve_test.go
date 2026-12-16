@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
@@ -349,6 +351,62 @@ func TestServeReindexSameCommitIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestServeReindexRepairsMissingArchiveAtSameCommit(t *testing.T) {
+	env := newServeReindexEnv(t)
+	env.MustRunAM("serve", "reindex", "--config", "marketplace.yaml")
+	meta := openServeMetadata(t, env)
+	coord := store.ResourceCoordinate{Marketplace: "e2e-serve-mp", Registry: "src-serve", Kind: "skill", Name: "review"}
+	revision, err := meta.GetLatestResourceRevision(t.Context(), coord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.Close(); err != nil {
+		t.Fatal(err)
+	}
+	blobs := fsblob.New(filepath.Join(env.workspace, "blobs"))
+	archive, err := blobs.Get(t.Context(), revision.ArchiveDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.Delete(t.Context(), revision.ArchiveDigest); err != nil {
+		t.Fatal(err)
+	}
+	env.MustRunAM("serve", "reindex", "--config", "marketplace.yaml")
+	got, err := blobs.Get(t.Context(), revision.ArchiveDigest)
+	if err != nil || !bytes.Equal(got, archive) {
+		t.Fatalf("same-commit reindex did not restore published archive %s: %v", revision.ArchiveDigest, err)
+	}
+}
+
+func TestServeReindexSameCommitReappliesLicensePolicy(t *testing.T) {
+	env := newServeReindexEnv(t)
+	coordinate := store.ResourceCoordinate{Marketplace: "e2e-serve-mp", Registry: "src-serve", Kind: "skill", Name: "review"}
+	reindex := func() store.AssessedResourceRevision {
+		t.Helper()
+		if r := env.RunAM("serve", "reindex", "--config", "marketplace.yaml"); r.ExitCode != 0 {
+			t.Fatalf("serve reindex exited %d:\n%s", r.ExitCode, r.Combined)
+		}
+		meta := openServeMetadata(t, env)
+		defer func() { _ = meta.Close() }()
+		revision, err := meta.GetLatestResourceRevision(t.Context(), coordinate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return revision
+	}
+	before := reindex()
+	if before.Assessment.Decision != store.AssessmentDecisionAllow {
+		t.Fatalf("initial assessment = %s, want allow", before.Assessment.Decision)
+	}
+	config := env.ReadFile("/workspace/marketplace.yaml")
+	env.WriteFile("/workspace/marketplace.yaml", strings.Replace(config, "    - MIT\n", "", 1))
+	after := reindex()
+	if after.Occurrence.Commit != before.Occurrence.Commit || after.ContentDigest != before.ContentDigest ||
+		after.Assessment.Decision != store.AssessmentDecisionReject {
+		t.Fatalf("expected a new reject assessment of the same source: before=%+v after=%+v", before, after)
+	}
+}
+
 func TestServeReindexFailurePreservesLastGoodRevision(t *testing.T) {
 	env := newServeReindexEnv(t)
 	if r := env.RunAM("serve", "reindex", "--config", "marketplace.yaml", "serve-source"); r.ExitCode != 0 {
@@ -404,6 +462,31 @@ func TestServeReindexFailurePreservesLastGoodRevision(t *testing.T) {
 
 func TestServeReindexAllContinuesAfterFailures(t *testing.T) {
 	env, registryURL := newServeReindexEnvWithURL(t)
+	if r := env.RunAM("serve", "reindex", "--config", "marketplace.yaml"); r.ExitCode != 0 {
+		t.Fatalf("seed failed (exit %d):\n%s", r.ExitCode, r.Combined)
+	}
+	ctx := t.Context()
+	coordinate := store.ResourceCoordinate{Marketplace: "e2e-serve-mp", Registry: "src-serve", Kind: "skill", Name: "review"}
+	seed := openServeMetadata(t, env)
+	lastGood, err := seed.GetLatestResourceRevision(ctx, coordinate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	blobs := fsblob.New(filepath.Join(env.workspace, "blobs"))
+	placeholder := store.PlaceholderArchiveKey(lastGood.ArchiveDigest)
+	original, err := blobs.Get(ctx, placeholder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := store.ArchiveDigest(lastGood.Assessment.InspectionManifestDigest)
+	for _, digest := range []store.ArchiveDigest{placeholder, missing} {
+		if err := blobs.Delete(ctx, digest); err != nil {
+			t.Fatal(err)
+		}
+	}
 	config := env.ReadFile("/workspace/marketplace.yaml")
 	root := "      - path: .agents\n        source_harness: factory\n"
 	config = strings.Replace(config, root, root+root, 1)
@@ -430,9 +513,20 @@ func TestServeReindexAllContinuesAfterFailures(t *testing.T) {
 	if r.ExitCode == 0 || !strings.Contains(r.Combined, `reindex registry "src-serve"`) || !strings.Contains(r.Combined, `reindex registry "src-bad-two"`) {
 		t.Fatalf("all-registry reindex result = exit %d:\n%s", r.ExitCode, r.Combined)
 	}
+	if !strings.Contains(r.Combined, fmt.Sprintf("%v: %s", store.ErrBlobMissing, missing)) {
+		t.Fatalf("partial failure did not report the missing inspection manifest:\n%s", r.Combined)
+	}
+	got, err := blobs.Get(ctx, placeholder)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("partial failure did not restore the last-good archive's placeholder: %v", err)
+	}
 
 	metadata := openServeMetadata(t, env)
 	defer func() { _ = metadata.Close() }()
+	current, err := metadata.GetLatestResourceRevision(ctx, coordinate)
+	if err != nil || current.ContentDigest != lastGood.ContentDigest || current.ArchiveDigest != lastGood.ArchiveDigest {
+		t.Fatalf("partial failure changed last-good publication: %+v, %v", current.ResourceRevision, err)
+	}
 	good, err := metadata.GetRegistry(t.Context(), "src-good")
 	if err != nil {
 		t.Fatalf("load successful registry after sibling failures: %v", err)

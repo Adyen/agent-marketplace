@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"strings"
+	"sync"
 )
 
 var ErrBlobTooLarge = errors.New("marketplace/store: blob exceeds bounded read limit")
@@ -31,6 +32,37 @@ func PlaceholderArchiveDigest(key ArchiveDigest) (ArchiveDigest, bool) {
 
 type BoundedBlobStore interface {
 	GetBounded(context.Context, ArchiveDigest, int64) ([]byte, error)
+}
+
+type blobBatchStore interface {
+	WithBlobBatch(func(BlobStore, int) error) error
+}
+
+func WithBlobBatch(blobs BlobStore, run func(BlobStore, int) error) error {
+	if batch, ok := blobs.(blobBatchStore); ok {
+		return batch.WithBlobBatch(run)
+	}
+	return run(blobs, 1)
+}
+
+func CheckBlobBatch[T any](items []T, concurrency int, check func(int, T) error) []error {
+	errs := make([]error, len(items))
+	if concurrency == 1 {
+		for i, item := range items {
+			errs[i] = check(i, item)
+		}
+		return errs
+	}
+	var wg sync.WaitGroup
+	for worker := range min(concurrency, len(items)) {
+		wg.Go(func() {
+			for i := worker; i < len(items); i += concurrency {
+				errs[i] = check(i, items[i])
+			}
+		})
+	}
+	wg.Wait()
+	return errs
 }
 
 func ReadBlobBounded(reader io.Reader, limit int64) ([]byte, error) {
