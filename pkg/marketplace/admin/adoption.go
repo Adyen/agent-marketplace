@@ -195,7 +195,7 @@ func (s Service) adoptRegistry(source config.Registry, policy config.Policy) (Re
 		Ref: source.Ref, Acquisition: store.AcquisitionMode(source.Acquisition), Publisher: store.Publisher{Name: source.Publisher.Name, URL: source.Publisher.URL},
 		License: source.License, Generation: 1, Lifecycle: "active", NonLicenseOverrides: make(map[string]any)}
 	for _, root := range source.Roots {
-		registry.Roots = append(registry.Roots, store.RegistryRoot{Path: root.Path, SourceHarness: root.SourceHarness})
+		registry.Roots = append(registry.Roots, store.RegistryRoot(root))
 	}
 	if source.CAFile != "" || source.Credentials.SSHKey != nil || source.Credentials.Token != nil {
 		for id, profile := range s.Deployment.Profiles {

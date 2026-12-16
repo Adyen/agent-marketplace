@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path"
+	"slices"
 	"sort"
 
 	"github.com/Adyen/agent-marketplace/internal/cache"
@@ -36,6 +37,7 @@ func deployedPlaceProfileSelector(
 		}
 		var identities []targetprofile.Identity
 		var profiles [][]byte
+		nativeSelected := false
 		if identity, ok := selected[targetID]; ok {
 			raw, err := readLocked(ctx, identity, mode)
 			if err != nil {
@@ -48,6 +50,7 @@ func deployedPlaceProfileSelector(
 			if entry.Source != config.Organization && entry.Source != config.UserPersonal {
 				continue
 			}
+			nativeSelected = nativeSelected || entry.SourceAdapter == targetID
 			for _, request := range entry.V4PlaceRequests {
 				if request.Kind != nameutil.TargetProfileKind || request.Name != targetID {
 					continue
@@ -61,6 +64,10 @@ func deployedPlaceProfileSelector(
 			}
 		}
 		if len(identities) == 0 {
+			if nativeSelected {
+				raw, identity, err := targetprofile.BuiltinProfile(targetID)
+				return identity, raw, err
+			}
 			return targetprofile.Identity{}, nil, fmt.Errorf("marketplace.profile.selection-invalid: target %s has no selected profile", targetID)
 		}
 		for i := 1; i < len(identities); i++ {
@@ -158,6 +165,14 @@ func resolveDirectPlacePackages(
 		if entry.Source != config.Organization && entry.Source != config.UserPersonal {
 			continue
 		}
+		if entry.SourceAdapter != "" {
+			native, err := resolveNativeDirectPlace(ctx, entry, cfg.Registries, evidence, approvedProfiles)
+			if err != nil {
+				return nil, err
+			}
+			resolved = append(resolved, native...)
+			continue
+		}
 		for _, request := range entry.V4PlaceRequests {
 			targetID, _, scoped := nameutil.SplitPlaceKind(request.Kind)
 			if !scoped {
@@ -217,6 +232,78 @@ func resolveDirectPlacePackages(
 	}
 	slog.Debug("direct target package resolution complete", "packages", len(resolved))
 	return resolved, nil
+}
+
+var nativeDirectLimits = targetprofile.PackageLimits{
+	FileCount: targetprofile.NativePackageFileLimit, FileBytes: 1 << 20, TotalBytes: 4 << 20,
+}
+
+func resolveNativeDirectPlace(ctx context.Context, entry config.RegistryEntry, entries []config.RegistryEntry, evidence config.Evidence, approved map[targetprofile.Identity][]byte) ([]marketplace.ResolvedPlacePackage, error) {
+	var wanted []config.V4ResourceRequest
+	for _, item := range entry.V4PlaceRequests {
+		id, _, scoped := nameutil.SplitPlaceKind(item.Kind)
+		if scoped && id == entry.SourceAdapter && !resolver.DirectPlaceRequestExcluded(entry, item, entries) {
+			wanted = append(wanted, item)
+		}
+	}
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	var identity targetprofile.Identity
+	var raw []byte
+	for candidate, data := range approved {
+		if candidate.TargetID == entry.SourceAdapter {
+			if raw != nil {
+				return nil, fmt.Errorf("multiple approved profiles for source_adapter %s", entry.SourceAdapter)
+			}
+			identity, raw = candidate, data
+		}
+	}
+	if raw == nil {
+		return nil, nil
+	}
+	var out []marketplace.ResolvedPlacePackage
+	err := withDirectSourceRoot(ctx, entry, evidence, func(root *fsboundary.Dir) error {
+		packages, err := targetprofile.LoadNativePackages(root, raw, identity, nativeDirectLimits)
+		if err != nil {
+			return err
+		}
+		sourceID := targetprofile.DirectoryPackageSourceID(root.Path())
+		commit := ""
+		if entry.V4Kind == config.V4SourceGit {
+			origin, oid, err := directGitCommit(evidence, entry)
+			if err != nil {
+				return err
+			}
+			sourceID = fmt.Sprintf("git:%s@%s#%s", origin, entry.Ref, entry.Path)
+			commit = oid.String()
+		}
+		for _, request := range wanted {
+			i := slices.IndexFunc(packages, func(pkg targetprofile.NativePackage) bool {
+				return pkg.Kind == request.Kind && pkg.Name == request.Name
+			})
+			if i < 0 {
+				return fmt.Errorf("source_adapter %s: native package %s/%s was not found", entry.SourceAdapter, request.Kind, request.Name)
+			}
+			pkg := packages[i]
+			requires, err := targetprofile.ParsePackageRequirements(pkg.Kind, pkg.Name, pkg.Metadata.Requires)
+			if err != nil {
+				return fmt.Errorf("%s: %w", pkg.Marker, err)
+			}
+			out = append(out, marketplace.ResolvedPlacePackage{
+				Direct: &marketplace.DirectPlacePackage{
+					SourceID: sourceID, SourcePath: path.Join(entry.Path, pkg.Marker), SourceCommit: commit,
+					Kind: pkg.Kind, Name: pkg.Name, Binding: pkg.Binding, Requirements: requires,
+				},
+				Files: pkg.Files, ManualSetup: pkg.Metadata.ManualSetup,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func withDirectSourceRoot(
@@ -336,6 +423,24 @@ func (resolved ResolveResult) ListAdapterResources(ctx context.Context) ([]Adapt
 			}
 		}
 		sourceLabel := entry.URL
+		if entry.SourceAdapter != "" {
+			identity, raw, err := readSelectedPlaceProfile(ctx, cfg, resolved.placeProfileSelector, resolved.placeProfileReader,
+				entry.SourceAdapter, resolver.MarketplaceResolveModeCachedNoFetch)
+			if err == nil {
+				err = withDirectSourceRoot(ctx, entry, resolved.placeEvidence, func(root *fsboundary.Dir) error {
+					sourceLabel = directSourceLabel(entry, root)
+					packages, err := targetprofile.LoadNativePackages(root, raw, identity, nativeDirectLimits)
+					for _, pkg := range packages {
+						add(entry, pkg.Kind, pkg.Name, sourceLabel, false)
+					}
+					return err
+				})
+			}
+			if err != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			adapterIDs = nil
+		}
 		if len(adapterIDs) != 0 &&
 			(entry.V4Kind == config.V4SourceDirectory || entry.V4Kind == config.V4SourceGit) {
 			err := withDirectSourceRoot(ctx, entry, resolved.placeEvidence, func(root *fsboundary.Dir) error {

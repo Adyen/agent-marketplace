@@ -586,6 +586,7 @@ type RegistryEntry struct {
 	// SourceHarness specifies the harness layout of this registry's content.
 	// Optional; defaults to hcc.Autodetect at sync time.
 	SourceHarness string `yaml:"source_harness,omitempty"`
+	SourceAdapter string `yaml:"source_adapter,omitempty"`
 
 	// Format opts the source into plugin package interpretation; set by the
 	// v4 adapter, never serialized. Empty keeps loose ingestion.

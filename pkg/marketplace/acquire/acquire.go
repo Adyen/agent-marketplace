@@ -33,6 +33,7 @@ type Limits struct {
 	FileCount       int
 	FileBytes       int64
 	ExactPaths      []string
+	NativeRoots     []string
 }
 
 // Credentials references server-side credential sources. No secret values are
@@ -296,6 +297,16 @@ func clone(ctx context.Context, origin, ref, exactCommit string, roots []string,
 		if err != nil {
 			return nil, err
 		}
+	}
+	for _, root := range limits.NativeRoots {
+		if root != "." {
+			if err := ValidateExactPath(root); err != nil {
+				return nil, err
+			}
+		}
+		limits.ExactPaths = append(limits.ExactPaths, root)
+	}
+	if len(limits.ExactPaths) > 0 {
 		// Full checkout: exact paths select literal filesystem entries, never Git arguments.
 		roots = nil
 	}
@@ -507,7 +518,7 @@ func pathFoldNormalizer() func(string) string {
 }
 
 func checkoutPathsOverlap(left, right string) bool {
-	return left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/")
+	return right == "." || left == right || strings.HasPrefix(left, right+"/") || strings.HasPrefix(right, left+"/")
 }
 
 func escapeSparsePattern(path string) string {

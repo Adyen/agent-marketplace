@@ -13,6 +13,7 @@ type v4EditIdentity struct {
 	ref           string
 	path          string
 	sourceHarness string
+	sourceAdapter string
 }
 
 func v4EditSourceIdentity(entry RegistryEntry, declaringPath string, layer layerKind, kind V4SourceKind) (v4EditIdentity, error) {
@@ -34,9 +35,9 @@ func v4EditSourceIdentity(entry RegistryEntry, declaringPath string, layer layer
 		if err != nil {
 			return v4EditIdentity{}, v4err("v4.directory-path", "registry.url", 0, "%v", err)
 		}
-		return v4EditIdentity{kind: kind, url: filepath.Clean(absolute), sourceHarness: strings.TrimSpace(entry.SourceHarness)}, nil
+		return v4EditIdentity{kind: kind, url: filepath.Clean(absolute), sourceHarness: strings.TrimSpace(entry.SourceHarness), sourceAdapter: entry.SourceAdapter}, nil
 	}
-	return v4EditIdentity{kind: kind, url: NormalizeGitURL(strings.TrimSpace(entry.URL)), ref: strings.TrimSpace(entry.Ref), path: NormalizeRegistryPath(entry.Path), sourceHarness: strings.TrimSpace(entry.SourceHarness)}, nil
+	return v4EditIdentity{kind: kind, url: NormalizeGitURL(strings.TrimSpace(entry.URL)), ref: strings.TrimSpace(entry.Ref), path: NormalizeRegistryPath(entry.Path), sourceHarness: strings.TrimSpace(entry.SourceHarness), sourceAdapter: entry.SourceAdapter}, nil
 }
 
 func v4EditSourcePhysicalMatches(source V4Source, identity v4EditIdentity) bool {
@@ -83,6 +84,9 @@ func addV4EditSource(root *yaml.Node, name string, entry RegistryEntry, identity
 	}
 	if strings.TrimSpace(entry.SourceHarness) != "" {
 		setMappingValue(value, "source_harness", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: strings.TrimSpace(entry.SourceHarness)})
+	}
+	if entry.SourceAdapter != "" {
+		setMappingValue(value, "source_adapter", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: entry.SourceAdapter})
 	}
 	sources.Content = append(sources.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, value)
 	return nil

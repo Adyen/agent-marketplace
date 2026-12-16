@@ -181,6 +181,7 @@ type RegistryRoot struct {
 
 	// SourceHarness is the harness layout expected at this root, when known.
 	SourceHarness string `json:"source_harness,omitempty"`
+	SourceAdapter string `json:"source_adapter,omitempty"`
 }
 
 // Publisher records publisher metadata for a registry.

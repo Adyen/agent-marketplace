@@ -510,6 +510,7 @@ func refreshManaged(ctx context.Context, deps Deps, j store.Job, worker string, 
 		return managedWorkFailure(workCtx, ErrManagedAcquire)
 	}
 	limits.ExactPaths = exactPaths
+	limits.NativeRoots = ingest.NativeCheckoutRoots(registry)
 	roots := make([]string, len(r.Roots))
 	for i := range r.Roots {
 		roots[i] = r.Roots[i].Path

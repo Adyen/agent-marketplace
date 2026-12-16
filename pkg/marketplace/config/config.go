@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/publicurl"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 	"gopkg.in/yaml.v3"
@@ -474,6 +475,7 @@ type Publisher struct {
 type RegistryRoot struct {
 	Path          string `yaml:"path"`
 	SourceHarness string `yaml:"source_harness"`
+	SourceAdapter string `yaml:"source_adapter,omitempty"`
 }
 
 // Credentials carries optional server-side credential references for a registry.
@@ -627,7 +629,7 @@ func (cfg Config) validateWithoutAdministration() error {
 	seenIDs := make(map[string]bool)
 	seenSlugs := make(map[string]bool)
 	for i, src := range cfg.Registries {
-		errs = append(errs, validateRegistry(i, src, cfg.Policy)...)
+		errs = append(errs, validateRegistry(i, src, cfg.Policy, cfg.AcquisitionDefault)...)
 		if seenIDs[src.ID] {
 			errs = append(errs, fmt.Errorf("registries[%d].id %q is duplicated", i, src.ID))
 		}
@@ -886,7 +888,7 @@ func validateRegistryOrigin(origin string) error {
 	return publicurl.Validate(origin)
 }
 
-func validateRegistry(idx int, src Registry, policy Policy) []error {
+func validateRegistry(idx int, src Registry, policy Policy, defaultAcquisition string) []error {
 	var errs []error
 	if strings.TrimSpace(src.ID) == "" {
 		errs = append(errs, fmt.Errorf("registries[%d].id is required", idx))
@@ -924,6 +926,16 @@ func validateRegistry(idx int, src Registry, policy Policy) []error {
 		}
 		if !validSourceHarnesses[root.SourceHarness] {
 			errs = append(errs, fmt.Errorf("registries[%d].roots[%d].source_harness %q is invalid", idx, i, root.SourceHarness))
+		}
+		if root.SourceAdapter != "" {
+			acquisition := src.Acquisition
+			if acquisition == "" {
+				acquisition = defaultAcquisition
+			}
+			if !nameutil.IsTargetIdentifier(root.SourceAdapter) || root.SourceHarness != "" ||
+				acquisition != "mirror" || src.TargetProfileAssessments[root.SourceAdapter] == "" {
+				errs = append(errs, fmt.Errorf("registries[%d].roots[%d].source_adapter requires a matching adapter_assessments binding and mirror acquisition without source_harness", idx, i))
+			}
 		}
 	}
 	if src.Acquisition != "" && !validAcquisition[src.Acquisition] {

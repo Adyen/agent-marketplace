@@ -412,7 +412,7 @@ func (s Service) validateRegistry(r Registry) error {
 		if strings.ContainsAny(root.Path, "\\\x00\r\n") {
 			return invalid(fmt.Sprintf("roots[%d].path", i), "Use forward slashes; backslashes and control characters are not allowed.")
 		}
-		source.Roots = append(source.Roots, config.RegistryRoot{Path: root.Path, SourceHarness: root.SourceHarness})
+		source.Roots = append(source.Roots, config.RegistryRoot(root))
 	}
 	if err := source.Validate(config.Policy{}); err != nil {
 		return registryValidationError(err)

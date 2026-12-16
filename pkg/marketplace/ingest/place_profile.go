@@ -56,6 +56,16 @@ func requirePlaceMirror(registry store.Registry) error {
 	return nil
 }
 
+func NativeCheckoutRoots(registry store.Registry) []string {
+	var roots []string
+	for _, root := range registry.Roots {
+		if root.SourceAdapter != "" {
+			roots = append(roots, root.Path)
+		}
+	}
+	return roots
+}
+
 type resolvedTargetProfileAssessment struct {
 	identity targetprofile.Identity
 	raw      []byte

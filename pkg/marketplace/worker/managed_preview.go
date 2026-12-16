@@ -102,6 +102,7 @@ func runManagedPreview(ctx context.Context, deps Deps, preview store.ManagedPrev
 		return previewFailure("acquisition_failed", "Repository acquisition failed. Check the origin, ref, credential profile and that every root exists at that ref.")
 	}
 	limits.ExactPaths = exactPaths
+	limits.NativeRoots = ingest.NativeCheckoutRoots(registry)
 	roots := make([]string, len(r.Roots))
 	for i := range r.Roots {
 		roots[i] = r.Roots[i].Path
