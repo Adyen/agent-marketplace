@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -135,18 +136,19 @@ func refreshConfigured(ctx context.Context, deps Deps, registry store.Registry, 
 		ExtraBlobs:          rev.ExtraBlobs,
 		InspectionBlobs:     rev.InspectionBlobs,
 	}
-	versioned := len(limits.NativeRoots) > 0 || len(ingest.NativeCheckoutRoots(store.Registry{Roots: head.Roots})) > 0
-	if !versioned && expectedHead != "" {
+	const nativePublicationPrefix = "native-"
+	nativePublication := len(limits.NativeRoots) > 0 || len(ingest.NativeCheckoutRoots(store.Registry{Roots: head.Roots})) > 0
+	if !nativePublication && expectedHead != "" {
 		if metadata, ok := deps.MetadataStore.(store.PublicationStore); ok {
-			_, err := metadata.CurrentRegistryPublication(ctx, merged.ID)
+			current, err := metadata.CurrentRegistryPublication(ctx, merged.ID)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				return recordRefreshFailure(ctx, deps.MetadataStore, merged.ID, err)
 			}
-			versioned = err == nil
+			nativePublication = strings.HasPrefix(string(current.ID), nativePublicationPrefix)
 		}
 	}
-	if versioned {
-		pub.PublicationID = store.PublicationID(uuid.NewString())
+	if nativePublication {
+		pub.PublicationID = store.PublicationID(nativePublicationPrefix + uuid.NewString())
 	}
 	if err := store.PublishRegistryRevision(ctx, deps.MetadataStore, deps.BlobStore, pub); err != nil {
 		if errors.Is(err, store.ErrStaleGeneration) {

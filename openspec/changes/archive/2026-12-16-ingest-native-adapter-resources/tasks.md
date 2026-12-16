@@ -10,5 +10,5 @@
 
 - [x] 2.1 Wire direct Git and directory resolution, checkout coverage, hosted mirror assessment, evidence and refresh. Prove existing curated and harness behavior and unchanged trust boundaries.
 - [x] 2.2 Document configuration, compatibility, refusal and migration-free adoption. Compare public fixtures across channels and verify the unmodified operator-supplied snapshot privately. Record any unsupported packages separately.
-- [ ] 2.3 Run focused tests, repository validation, configuration E2E and applicable domain gates. Bind every scenario and verify the archived specs in the implementation PR.
+- [x] 2.3 Run focused tests, repository validation, configuration E2E and applicable domain gates. Bind every scenario and verify the archived specs in the implementation PR.
 - [x] 2.4 `openspec archive ingest-native-adapter-resources --yes`

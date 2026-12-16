@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/ingest"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
@@ -35,7 +36,9 @@ func commitNativeWorkerInputs(t *testing.T, f *observationFixture) {
 // spec: marketplace-runtime-configuration/rule-change-at-the-same-commit
 func TestNativeWorkerReassessesAtSameCommit(t *testing.T) {
 	f := newObservationFixture(t, 1)
+	f.deps.MetadataStore = f.meta.(*refreshRequestRecorder).MetadataStore
 	src := &f.cfg.Registries[0]
+	harnessRoots := src.Roots
 	src.Roots = []config.RegistryRoot{{Path: "native", SourceAdapter: "workbench"}}
 	src.TargetProfileAssessments = map[string]string{"workbench": "adapters/first.yaml"}
 	const profile = `apiVersion: agent-marketplace.io/adapter/v1
@@ -101,6 +104,59 @@ kinds:
 	after, err := f.meta.ListResourceRevisions(f.ctx, coord)
 	if err != nil || !reflect.DeepEqual(after, before) || !latestHead(t, f).Equal(third) {
 		t.Fatalf("failed refresh changed publication: %v, %v", after, err)
+	}
+
+	src.Roots = harnessRoots
+	src.TargetProfileAssessments = nil
+	if err := Reindex(f.ctx, f.deps, f.cfg, src.Slug); err != nil {
+		t.Fatalf("switch to harness discovery at the same commit: %v", err)
+	}
+	switched := latestHead(t, f)
+	if switched.Commit != third.Commit || !reflect.DeepEqual(switched.Roots, []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}}) {
+		t.Fatalf("switch did not publish the harness layout: %#v", switched)
+	}
+	writeNativeWorkerInputs(t, f.repo, map[string]string{".agents/commands/new.md": "A new command.\n"})
+	commitNativeWorkerInputs(t, f)
+	if err := Reindex(f.ctx, f.deps, f.cfg, src.Slug); err != nil {
+		t.Fatalf("refresh after switching to harness discovery: %v", err)
+	}
+	if updated := latestHead(t, f); updated.Commit == switched.Commit {
+		t.Fatalf("harness refresh did not advance the effective head: %#v", updated)
+	}
+}
+
+func TestNativeWorkerLeavesUnrelatedPublicationUnchanged(t *testing.T) {
+	f := newObservationFixture(t, 1)
+	f.deps.MetadataStore = f.meta.(*refreshRequestRecorder).MetadataStore
+	meta := f.deps.MetadataStore.(store.PublicationStore)
+	src := f.cfg.Registries[0]
+	id := store.RegistryID(src.ID)
+	if err := Reindex(f.ctx, f.deps, f.cfg, src.Slug); err != nil {
+		t.Fatal(err)
+	}
+	head := latestHead(t, f)
+	registry, err := f.meta.GetRegistry(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := ingest.BuildRegistryRevision(f.ctx, f.cfg, f.deps.Marketplace.ID, registry, f.repo, head.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unrelatedID store.PublicationID = "existing-harness-publication"
+	if err := store.PublishRegistryRevision(f.ctx, f.deps.MetadataStore, f.deps.BlobStore, store.RegistryRevisionPublication{
+		PublicationID: unrelatedID, ExpectedHeadCommit: head.Commit, Occurrence: rev.Occurrence,
+		Resources: rev.Resources, ResourceOccurrences: rev.ResourceOccurrences, Assessments: rev.Assessments,
+		Collections: rev.Collections, ManifestPayload: rev.ManifestPayload, ExtraBlobs: rev.ExtraBlobs,
+		InspectionBlobs: rev.InspectionBlobs,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reindex(f.ctx, f.deps, f.cfg, src.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if pub, err := meta.CurrentRegistryPublication(f.ctx, id); err != nil || pub.ID != unrelatedID {
+		t.Fatalf("unchanged harness refresh replaced an unrelated publication: ID=%q, err=%v", pub.ID, err)
 	}
 }
 
