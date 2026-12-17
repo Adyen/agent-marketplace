@@ -164,8 +164,10 @@ func newKeyIndex(cs []catalog) keyIndex {
 	for _, c := range cs {
 		for key := range catalogKeys(c) {
 			if _, id, ok := strings.Cut(key, "/"); ok {
-				if prev, seen := idx.byID[id]; !seen || key < prev {
+				if prev, seen := idx.byID[id]; !seen {
 					idx.byID[id] = key
+				} else if prev != key {
+					idx.byID[id] = ""
 				}
 			}
 		}
@@ -186,7 +188,7 @@ func newKeyIndex(cs []catalog) keyIndex {
 
 func (idx keyIndex) resolve(id string) (string, bool) {
 	if key, ok := idx.byID[id]; ok {
-		return key, true
+		return key, key != ""
 	}
 	providers := idx.providers[firstSegment(id)]
 	if len(providers) != 1 {

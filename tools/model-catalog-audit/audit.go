@@ -126,6 +126,10 @@ func readLimited(reader io.Reader) ([]byte, error) {
 }
 
 func audit(ctx context.Context, files fs.FS, sources []source, baselines map[string]baseline, fetch fetchFunc, now time.Time, overrides map[string][]observedModel) report {
+	return auditSources(ctx, files, sources, baselines, fetch, now, overrides, true)
+}
+
+func auditSources(ctx context.Context, files fs.FS, sources []source, baselines map[string]baseline, fetch fetchFunc, now time.Time, overrides map[string][]observedModel, trackEvidence bool) report {
 	result := report{Schema: 1, CheckedAt: now.UTC().Format(time.RFC3339), Coverage: coverage, Sources: []sourceReport{}}
 	for _, s := range sources {
 		r := sourceReport{Name: s.Name, Harness: s.Harness, CatalogDomain: s.Domain, URL: s.URL, Status: "no-drift", Baseline: baselines[s.Name], Findings: []finding{}}
@@ -150,7 +154,7 @@ func audit(ctx context.Context, files fs.FS, sources []source, baselines map[str
 				}
 			}
 			override, hasOverride := overrides[s.Name]
-			auditSource(ctx, s, c, &r, fetch, override, hasOverride)
+			auditSource(ctx, s, c, &r, fetch, override, hasOverride, trackEvidence)
 		}
 		result.Failed = result.Failed || r.Status != "no-drift"
 		result.Sources = append(result.Sources, r)
@@ -165,7 +169,7 @@ func (r *sourceReport) add(status, code, model, message string) {
 	r.Findings = append(r.Findings, finding{Code: code, Model: model, Message: message})
 }
 
-func auditSource(ctx context.Context, s source, c catalog, r *sourceReport, fetch fetchFunc, override []observedModel, hasOverride bool) {
+func auditSource(ctx context.Context, s source, c catalog, r *sourceReport, fetch fetchFunc, override []observedModel, hasOverride, trackEvidence bool) {
 	response, err := fetch(ctx, s.URL)
 	if err != nil {
 		r.add("unknown", "source.fetch-failed", "", "Public source unavailable; no freshness conclusion. Retry or inspect the source URL.")
@@ -202,10 +206,12 @@ func auditSource(ctx context.Context, s source, c catalog, r *sourceReport, fetc
 	if inventoryKind(s.Kind) && len(observed.Models) == 0 {
 		r.add("unknown", "source.inventory-unparsed", "", "The source did not yield a parseable model inventory; review the source adapter.")
 	}
-	if observed.Text != "" && r.Baseline.SHA256 == "" {
-		r.add("unknown", "source.baseline-missing", "", "Documentation monitoring requires a reviewed baseline.")
-	} else if r.Baseline.SHA256 != "" && r.Baseline.SHA256 != r.ObservedSHA256 {
-		r.add("drift", "source.evidence-changed", "", "Inventory or resource documentation changed; review observed evidence before updating the baseline.")
+	if trackEvidence {
+		if observed.Text != "" && r.Baseline.SHA256 == "" {
+			r.add("unknown", "source.baseline-missing", "", "Documentation monitoring requires a reviewed baseline.")
+		} else if r.Baseline.SHA256 != "" && r.Baseline.SHA256 != r.ObservedSHA256 {
+			r.add("drift", "source.evidence-changed", "", "Inventory or resource documentation changed; review observed evidence before updating the baseline.")
+		}
 	}
 	if len(observed.Models) > 0 {
 		compareInventory(c, observed.Models, r)
