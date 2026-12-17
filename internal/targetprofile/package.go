@@ -354,7 +354,7 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 			if kind == "herdr-app/mod" && (strings.HasPrefix(reference, "./") || strings.HasPrefix(reference, "../")) {
 				referenced = path.Join(path.Dir(file.DestinationPath), reference)
 				if !strings.HasPrefix(referenced, packageRoot+"/") {
-					return fmt.Errorf("marketplace.package.helper-unbundled: helper reference escapes package payload")
+					return fmt.Errorf("marketplace.package.helper-unbundled: %s: helper reference escapes package payload", file.SourcePath)
 				}
 			}
 			if _, ok := destinations[referenced]; !ok {
@@ -362,7 +362,7 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 				if kind == "herdr-app/layout" {
 					code = "marketplace.package.layout-incomplete"
 				}
-				return fmt.Errorf("%s: referenced package script is not bundled", code)
+				return fmt.Errorf("%s: %s: referenced package script is not bundled", code, file.SourcePath)
 			}
 		}
 		if kind != "herdr-app/mod" {
@@ -371,10 +371,10 @@ func validateCuratedPayload(kind, name string, files []PackageFile) error {
 		for _, match := range herdrRelativeHelperPattern.FindAllSubmatch(file.Bytes, -1) {
 			referenced := path.Clean(path.Join(path.Dir(file.DestinationPath), string(match[1])))
 			if !strings.HasPrefix(referenced, packageRoot+"/") {
-				return fmt.Errorf("marketplace.package.helper-unbundled: helper reference escapes package payload")
+				return fmt.Errorf("marketplace.package.helper-unbundled: %s: helper reference escapes package payload", file.SourcePath)
 			}
 			if _, ok := destinations[referenced]; !ok {
-				return fmt.Errorf("marketplace.package.helper-unbundled: referenced helper is not bundled")
+				return fmt.Errorf("marketplace.package.helper-unbundled: %s: referenced helper is not bundled", file.SourcePath)
 			}
 		}
 	}

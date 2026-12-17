@@ -62,6 +62,16 @@ Adapter resources can come from three kinds of machine-scope sources:
 
 All three sources go through the same local approval, placement, aggregate ownership, verification, and retirement controls. Repository and personal-local configuration layers cannot select adapter resources because adapter roots are machine-wide.
 
+## Native source discovery
+
+Adapter resources usually ship as curated `resources/` packages. An adapter can instead declare `ingest` rules that recognize an application's native layout in place, so a repository of mods does not need a second curated copy. Discovery is strictly opt-in: a Git or directory source declares `source_adapter`, or a mirrored registry root selects `source_adapter` alongside its `adapter_assessments` binding.
+
+The rules are declarative data. Discovery never runs a repository installer, a host command, or any adapter argv; it never modifies the source and cannot widen the kind's allowed destinations. Matched files go through the same import validation as curated packages, including package limits, shipped-name restrictions, aggregate fragment checks, and ownership rules. A match produces the same resource name, content digest, and delivery mapping whether the input arrives through an exact Git snapshot, a local directory, or a hosted Marketplace mirror.
+
+Failures close rather than guessing: a malformed rule, a symlink, a duplicate identity, conflicting file or aggregate ownership, or a missing declared file refuses with a path-specific diagnostic and installs or publishes nothing partial. A refused Marketplace refresh keeps the previous catalog; a refused `sync` leaves existing files and ownership state untouched. Because adapter approval binds the exact profile digest, editing the adapter's ingest rules invalidates prior trust and requires a fresh approval before any new writes.
+
+Upgrade every CLI and server that reads a shared configuration or adapter before adding `source_adapter` or `ingest`. Older strict readers reject fields they do not recognize. Existing sources need no migration. Discovery does not install resources: select the resources you want and approve the exact adapter revision. The built-in adapter digest changes when its rules change, even for curated selections.
+
 ## Placement is not runtime readiness
 
 `agent-marketplace` separates placement, manual setup, prerequisites, and verification:

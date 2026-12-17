@@ -59,6 +59,7 @@ type SourceDecl struct {
 	Ref           string
 	Path          string
 	SourceHarness string
+	SourceAdapter string
 	PlaceRequests []V4ResourceRequest
 	PlaceOnly     bool
 	// Format opts a git or directory source into plugin package
@@ -236,7 +237,7 @@ func (l LayerIntent) Sources() []SourceDecl {
 		decls := make([]SourceDecl, 0, len(names))
 		for _, name := range names {
 			src := l.v4.Sources[name]
-			decl := SourceDecl{Kind: src.Kind, Name: name, Format: src.Format}
+			decl := SourceDecl{Kind: src.Kind, Name: name, Format: src.Format, SourceAdapter: src.SourceAdapter, PlaceOnly: src.SourceAdapter != ""}
 			if src.Kind == V4SourceGit {
 				decl.URL = src.URL
 				decl.Ref = src.Ref
@@ -251,7 +252,7 @@ func (l LayerIntent) Sources() []SourceDecl {
 			}
 			if group, ok := l.v4.Groups[name]; ok {
 				decl.PlaceRequests = v4PlaceRequests(group)
-				decl.PlaceOnly = len(decl.PlaceRequests) > 0 &&
+				decl.PlaceOnly = decl.PlaceOnly || len(decl.PlaceRequests) > 0 &&
 					len(effectiveV4Requests(group)) == len(decl.PlaceRequests) && !group.HasAll && !group.HasTags
 				decl.Decisions = cloneV4Decisions(group.Decisions)
 				if group.HasAll && group.All != nil && *group.All {

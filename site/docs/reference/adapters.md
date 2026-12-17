@@ -99,6 +99,28 @@ kinds:
 | `register` | list of strings | `register` only | none | Literal argv passed to `host.executable` to register a package. Must contain `{path}` as a standalone argument. |
 | `unregister` | list of strings | `register` only | none | Literal argv passed to `host.executable` to remove a registration. Must contain `{id}` as a standalone argument. |
 | `inventory` | mapping | `register` only | none | `{command, items, id, path}` querying live registrations from `host.executable`. |
+| `ingest` | list of ingest rules | no | empty | Declarative native source discovery rules for `deliver: place` kinds. See [`kinds.<local-kind>.ingest[]`](#kindslocal-kindingest). |
+
+### `kinds.<local-kind>.ingest[]`
+
+Optional per-kind rules that let an explicitly selected adapter discover native resources directly inside a source layout, so authors do not have to commit a second curated copy. Rules are data only: discovery never executes repository or adapter commands, never modifies the source, and never grants destinations beyond `into`, `support_files`, and `aggregates`. Sources opt in explicitly through `source_adapter` in consumer configuration or on a mirrored registry root; adapters without `ingest` rules and curated `resources/` packages keep working unchanged.
+
+Each rule matches a marker file and maps the marker's directory into one package through the same validation as an import manifest: package limits, shipped-name restrictions, fragment checks, and destination policy all still apply. Marker discovery visits at most 100,000 directory entries and each discovered package is limited to 64 files.
+
+| Field | Type | Required | Description |
+|---|---|:---:|---|
+| `marker` | string | yes | Source-relative marker path whose final component is a literal filename (for example `mods/*/mod.json`). Components are literal names or the `*` wildcard, and `*` is not allowed as the final component. At most 12 components; markers must be unique per kind. |
+| `name` | string | yes | `directory`: the resource name is the marker's parent directory (the marker must sit below the root). `manifest`: the name is read from the marker file's JSON `name` field. |
+| `into` | string | yes | Destination prefix containing exactly one `{name}` path segment and a trailing `/`; `{name}` expands to the resource name. |
+| `metadata` | string | no | Single filename (no `/`) for JSON `name` and same-kind `requires`. A positive `owner_up` requires this declaration. The loader uses the ancestor's `requires` only when its `name` exactly matches the resource name. |
+| `owner_up` | integer | no | Number of directories to climb from the marker's parent to find the owner. At `0`, the package is its own owner. For a positive value, missing metadata or a different `name` leaves the package without the ancestor's dependencies, metadata, display files or fragments. For example, a plugin named `collection` does not supply `keys.json` to its `widget` mod. |
+| `display` | list of strings | no | Source-relative files preserved for display and not installed. |
+| `exclude` | list of strings | no | Source-relative files or directories skipped during the package walk. `.git` is always skipped. |
+| `required` | list of strings | no | Source-relative files that must exist. |
+| `files` | list of `{source_path, destination_path}` | no | Explicit destination overrides for individual source files; every listed file must exist. |
+| `fragments` | map of aggregate name to source path | no | Source files producing fragment entries for an aggregate the kind declares. |
+
+Discovery refuses duplicate `(kind, name)` coordinates, conflicting file or aggregate ownership, symlinks in selected payloads, missing required or mapped files, shipped names and exceeded limits. It reports the affected path and does not install or publish a partial result.
 
 ## Built-in `herdr-app` adapter
 
@@ -116,6 +138,7 @@ The CLI and Marketplace ship one built-in adapter, referenced as `herdr-app` or 
 | Checks | `initial-load`: `herdr-app check {subject}` for `mods/` package names |
 | Aggregates | `keys` (`keys.json`, containers `global`, `terminal`, `layout:*`, `mod:*`, `on_edit: cede`); `programs` (`programs.json`, container `programs`, `on_edit: restore`) |
 | Kinds (`deliver: place`) | `mod` (`mods/`, verify `initial-load`, `keys`), `layout` (`layouts/`, `mods/`, support `review-prompt.md`, `keys`), `theme` (`themes/`), `icons` (`icons/`, `programs`), `shortcuts` (`keys` only) |
+| Native discovery (`mod` ingest) | `mod.json` (standalone), `mods/*/mod.json` (native mods directory), `plugins/*/*/mods/*/mod.json` (owner-grouped plugin collections); metadata `plugin.json`, `keys.json` fragments into `keys`, `README.md` display, `skills`/`.agents` excluded |
 | Shipped names | `mod`: `built-in-manager`; `layout`: `default` |
 
 ## Resource import manifest (`resource-import/v1`)

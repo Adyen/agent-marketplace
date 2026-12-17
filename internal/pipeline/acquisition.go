@@ -294,6 +294,7 @@ func registryEntryForDecl(decl config.SourceDecl) config.RegistryEntry {
 		Ref:             decl.Ref,
 		Path:            decl.Path,
 		SourceHarness:   decl.SourceHarness,
+		SourceAdapter:   decl.SourceAdapter,
 		V4Kind:          decl.Kind,
 		Format:          decl.Format,
 		Required:        decl.Required,

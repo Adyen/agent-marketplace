@@ -196,6 +196,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		}
 	}
 	var deferredRootErr error
+	var nativeRoots []store.RegistryRoot
 	for _, root := range registry.Roots {
 		rootDir := filepath.Join(dir, filepath.Clean(root.Path))
 		rel, err := filepath.Rel(dir, rootDir)
@@ -207,6 +208,13 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				return rev, fmt.Errorf("root path %q does not exist", root.Path)
 			}
 			return rev, fmt.Errorf("stat root %q: %w", root.Path, err)
+		}
+		if root.SourceAdapter != "" {
+			if root.SourceHarness != "" || cfg.TargetProfileAssessmentsFor(string(registry.ID))[root.SourceAdapter] == "" {
+				return rev, fmt.Errorf("root %q: source_adapter must have a matching assessment binding and no source_harness", root.Path)
+			}
+			nativeRoots = append(nativeRoots, root)
+			continue
 		}
 
 		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin, reportInvalidCollection)
@@ -591,7 +599,13 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		return nil
 	}
 	profilePins := make(map[string]targetprofile.Identity)
+	placePaths := make(map[string]string)
 	appendAssessedPlace := func(place placeCheckoutResult) error {
+		key := place.result.Kind + "/" + place.result.Name
+		if previous, exists := placePaths[key]; exists {
+			return fmt.Errorf("marketplace.package.native: conflicting resource %s at %q and %q", key, previous, place.sourcePath)
+		}
+		placePaths[key] = place.sourcePath
 		identity := place.profileIdentity
 		if previous, ok := profilePins[identity.TargetID]; ok && previous != identity {
 			return fmt.Errorf("marketplace.profile.selection-ambiguous: registry %q target %q has multiple profile identities",
@@ -676,6 +690,37 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			if err := appendAssessedPlace(place); err != nil {
 				return rev, err
 			}
+		}
+	}
+	nativeOwnership := make(targetprofile.NativeOwnership)
+	for _, root := range nativeRoots {
+		profile := resolvedProfiles[root.SourceAdapter]
+		if err := func() error {
+			source, err := placeCheckout.OpenPath(root.Path)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = source.Close() }()
+			packages, err := nativeOwnership.Load(source, root.Path, profile.raw, profile.identity, targetprofile.PackageLimits{
+				FileCount: min(limits.FileCount, targetprofile.NativePackageFileLimit),
+				FileBytes: limits.FileBytes, TotalBytes: limits.RepositoryBytes,
+			})
+			if err != nil {
+				return err
+			}
+			for _, pkg := range packages {
+				sourcePath := pkg.Marker
+				place, err := assessPlacePackage(ctx, registry, pkg.LoadedPackage, sourcePath, profile.identity, profile.raw, policy, limits, license)
+				if err != nil {
+					return fmt.Errorf("%s: %w", sourcePath, err)
+				}
+				if err := appendAssessedPlace(place); err != nil {
+					return err
+				}
+			}
+			return nil
+		}(); err != nil {
+			return rev, fmt.Errorf("registry %q root %q source_adapter %q: %w", registry.ID, root.Path, root.SourceAdapter, err)
 		}
 	}
 	if deferredRootErr != nil && len(profilePins) == 0 {

@@ -242,6 +242,11 @@ See the [tutorial for serving your first adapter resource](../tutorials/serve-yo
 |---|---|:---:|---|---|
 | `path` | relative path | no | `.` | Ingestion root. Absolute paths and paths containing `..` are rejected. The worker ingests each root recursively. |
 | `source_harness` | string | no | autodetect | `factory`, `claude`, `cursor`, `windsurf`, `gemini`, or `devin`. |
+| `source_adapter` | adapter ID | no | none | Discovers native resources in this root through the named adapter's `ingest` rules instead of harness scanning. Requires a matching `adapter_assessments` binding for the same adapter ID and `mirror` acquisition, and cannot be combined with `source_harness`. Invalid or conflicting combinations fail validation with a configuration diagnostic and no new publication replaces the previous catalog. |
+
+A root with `source_adapter` publishes the assessed adapter resources with their native source paths; files the adapter rules exclude (such as embedded harness resources) are not published separately. Changing the selected adapter or its effective ingest rules changes the indexing projection, so the next refresh reassesses the root even when the source commit is unchanged, and a failed reassessment preserves the last good publication.
+
+When you adopt a registry with native roots, the database keeps its `adapter_assessments` bindings. Refresh uses the managed registry, and preview uses the proposed registry. Neither reads the bindings from the startup registry list.
 
 ### `registries[].publisher`
 

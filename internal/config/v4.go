@@ -51,6 +51,7 @@ type V4Source struct {
 	Ref               string
 	Path              string
 	SourceHarness     string
+	SourceAdapter     string
 	// Format opts a git or directory source into package interpretation;
 	// empty means the source keeps its loose ingestion.
 	Format       string
@@ -382,7 +383,7 @@ var v4RootKeys = map[string]struct{}{
 }
 
 var v4SourceKeys = map[string]struct{}{
-	"git": {}, "directory": {}, "marketplace": {}, "ref": {}, "path": {}, "source_harness": {}, "format": {},
+	"git": {}, "directory": {}, "marketplace": {}, "ref": {}, "path": {}, "source_harness": {}, "source_adapter": {}, "format": {},
 }
 
 var v4GroupKeys = map[string]struct{}{
@@ -955,7 +956,7 @@ func parseV4Source(name string, n *yaml.Node, file, directoryBase string) (V4Sou
 		return V4Source{}, v4err("v4.source-name", "sources."+name, n.Line, "Marketplace source name %q is reserved for federated search", name)
 	}
 	formatLine := 0
-	for _, field := range []string{"git", "directory", "marketplace", "ref", "path", "source_harness", "format"} {
+	for _, field := range []string{"git", "directory", "marketplace", "ref", "path", "source_harness", "source_adapter", "format"} {
 		node := mappingValue(n, field)
 		if node == nil {
 			continue
@@ -973,7 +974,7 @@ func parseV4Source(name string, n *yaml.Node, file, directoryBase string) (V4Sou
 			} else {
 				s.Ref = value
 			}
-		case "directory", "marketplace", "path", "source_harness", "format":
+		case "directory", "marketplace", "path", "source_harness", "source_adapter", "format":
 			value = strings.TrimSpace(value)
 			switch field {
 			case "directory", "marketplace":
@@ -982,10 +983,21 @@ func parseV4Source(name string, n *yaml.Node, file, directoryBase string) (V4Sou
 				s.Path = value
 			case "source_harness":
 				s.SourceHarness = value
+			case "source_adapter":
+				s.SourceAdapter = value
 			case "format":
 				s.Format = value
 				formatLine = node.Line
 			}
+		}
+	}
+	if node := mappingValue(n, "source_adapter"); node != nil {
+		field := "sources." + name + ".source_adapter"
+		if !nameutil.IsTargetIdentifier(s.SourceAdapter) || s.SourceAdapter != node.Value {
+			return V4Source{}, v4err("v4.source-adapter", field, node.Line, "must be an adapter ID")
+		}
+		if s.Kind == V4SourceMarketplace || mappingValue(n, "source_harness") != nil || mappingValue(n, "format") != nil {
+			return V4Source{}, v4err("v4.option-combination", field, node.Line, "requires a direct source without source_harness or format")
 		}
 	}
 	if s.URL == "" {
@@ -1881,7 +1893,7 @@ func mergeV4Config(dst, src *V4Config) error {
 	dst.Requires = mergeV4Requires(dst.Requires, src.Requires)
 	for name, s := range src.Sources {
 		if old, ok := dst.Sources[name]; ok {
-			if old.Kind != s.Kind || old.CanonicalURL != s.CanonicalURL || old.Ref != s.Ref || old.Path != s.Path || old.SourceHarness != s.SourceHarness || old.Format != s.Format {
+			if old.Kind != s.Kind || old.CanonicalURL != s.CanonicalURL || old.Ref != s.Ref || old.Path != s.Path || old.SourceHarness != s.SourceHarness || old.SourceAdapter != s.SourceAdapter || old.Format != s.Format {
 				return v4err("v4.source-conflict", "sources."+name, s.Line, "source name is declared with conflicting values in %q and %q", old.File, s.File)
 			}
 			s.AlsoDeclaredIn = append(append(append([]string(nil), s.AlsoDeclaredIn...), old.AlsoDeclaredIn...), old.File)
@@ -2154,6 +2166,10 @@ func normalizeV4Tree(c *V4Config) error {
 		}
 		formatSource := src.Format != ""
 		for i := range g.Include {
+			request := g.Include[i]
+			if id, _, scoped := nameutil.SplitPlaceKind(request.Kind); scoped && src.SourceAdapter != "" && id != src.SourceAdapter {
+				return v4RequestError("v4.option-combination", request, "resources.%s.include: %s conflicts with source_adapter %q", name, request.Locator, src.SourceAdapter)
+			}
 			if g.Include[i].Kind == "plugin" && !formatSource {
 				return v4err("v4.locator", "resources."+name+".include", 0, "plugin requests are only valid for sources declaring a format")
 			}
@@ -2522,7 +2538,10 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 			out.Marketplaces = append(out.Marketplaces, *entry)
 			continue
 		}
-		entry := RegistryEntry{SourceHarness: src.SourceHarness, Format: src.Format, Ref: src.Ref, Path: src.Path, URL: src.URL, V4Kind: src.Kind}
+		entry := RegistryEntry{SourceHarness: src.SourceHarness, SourceAdapter: src.SourceAdapter, Format: src.Format, Ref: src.Ref, Path: src.Path, URL: src.URL, V4Kind: src.Kind}
+		if src.SourceAdapter != "" {
+			entry.Source = sourceForLayer(kind)
+		}
 		if src.Kind == V4SourceDirectory {
 			entry.Ref = ""
 			entry.Path = ""
@@ -2603,6 +2622,7 @@ func (c *V4Config) toLegacyConfig(kind layerKind, lockDoc *lockfile.Document, mo
 				}
 			}
 		}
+		entry.V4PlaceOnly = entry.V4PlaceOnly || src.SourceAdapter != ""
 		out.Registries = append(out.Registries, entry)
 	}
 	return out, nil

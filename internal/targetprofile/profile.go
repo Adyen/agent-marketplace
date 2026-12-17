@@ -103,6 +103,7 @@ type (
 		Register     []string        `yaml:"register,omitempty" json:"register,omitempty"`
 		Unregister   []string        `yaml:"unregister,omitempty" json:"unregister,omitempty"`
 		Inventory    Inventory       `yaml:"inventory,omitempty" json:"inventory,omitempty"`
+		Ingest       []IngestRule    `yaml:"ingest,omitempty" json:"ingest,omitempty"`
 	}
 	IdentitySource struct {
 		File   string `yaml:"file" json:"file"`
@@ -390,6 +391,9 @@ func validateKinds(kinds map[string]Kind, checks map[string]Check, aggregates ma
 		kind := kinds[name]
 		if !nameutil.IsTargetIdentifier(name) {
 			return fmt.Errorf("%s: invalid local kind", profileInvalidCode)
+		}
+		if err := validateIngestRules(name, kind, aggregates); err != nil {
+			return err
 		}
 		switch kind.Deliver {
 		case "place":

@@ -24,6 +24,8 @@ type ResolvedPlacePackage struct {
 
 type DirectPlacePackage struct {
 	SourceID     string
+	SourcePath   string
+	SourceCommit string
 	Kind         string
 	Name         string
 	Binding      targetprofile.Binding

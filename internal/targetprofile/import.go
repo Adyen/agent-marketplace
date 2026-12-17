@@ -105,6 +105,10 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 	if err != nil {
 		return ImportedPackage{}, importFailure("target.import.profile-invalid", "profile", err)
 	}
+	return importMappedPackage(profile, identity, manifest, limits, nil, sourcePath, nil)
+}
+
+func importMappedPackage(profile Profile, identity Identity, manifest importManifest, limits PackageLimits, source *fsboundary.Dir, sourcePath string, sourcePaths map[string]string) (ImportedPackage, error) {
 	if identity.TargetID != manifest.TargetID {
 		return ImportedPackage{}, importFailure("target.import.identity-invalid", "manifest.adapter_id", nil)
 	}
@@ -196,19 +200,29 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 		}
 	}
 
-	source, err := fsboundary.OpenDir(sourcePath)
-	if err != nil {
-		return ImportedPackage{}, importPathFailure("target.import.source-invalid", sourcePath, err)
+	var sourceFiles []string
+	if source == nil {
+		var err error
+		source, err = fsboundary.OpenDir(sourcePath)
+		if err != nil {
+			return ImportedPackage{}, importPathFailure("target.import.source-invalid", sourcePath, err)
+		}
+		defer func() { _ = source.Close() }()
+		sourceFiles, err = listImportSourceFiles(source)
+		if err != nil {
+			return ImportedPackage{}, importPathFailure("target.import.source-invalid", sourcePath, err)
+		}
 	}
-	defer func() { _ = source.Close() }()
-	sourceFiles, err := listImportSourceFiles(source)
-	if err != nil {
-		return ImportedPackage{}, importPathFailure("target.import.source-invalid", sourcePath, err)
+	authored := func(name string) string {
+		if sourcePath, ok := sourcePaths[name]; ok {
+			return sourcePath
+		}
+		return name
 	}
 	packageIdentity := manifest.Kind + "/" + manifest.Name
 	remaining := limits.TotalBytes
 	for i := range files {
-		fileBytes, fileIdentity, err := readPackageFile(source, files[i].SourcePath, limits, &remaining)
+		fileBytes, fileIdentity, err := readPackageFile(source, authored(files[i].SourcePath), limits, &remaining)
 		if err != nil {
 			return ImportedPackage{}, importPathFailure(
 				"target.import.mapped-file-invalid", files[i].SourcePath,
@@ -224,7 +238,7 @@ func ImportLocalPackage(profileBytes []byte, sourcePath string, manifestBytes []
 	}
 	displayPayload := make([]PackageFile, 0, len(manifest.DisplayFiles))
 	for _, display := range manifest.DisplayFiles {
-		fileBytes, fileIdentity, err := readPackageFile(source, display, limits, &remaining)
+		fileBytes, fileIdentity, err := readPackageFile(source, authored(display), limits, &remaining)
 		if err != nil {
 			return ImportedPackage{}, importPathFailure("target.import.display-file-invalid", display, err)
 		}

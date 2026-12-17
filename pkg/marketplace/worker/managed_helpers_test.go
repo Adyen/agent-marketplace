@@ -15,9 +15,13 @@ import (
 
 func managedFixture(t testing.TB) (Deps, admin.Service) {
 	t.Helper()
+	return adoptTestRegistry(t, createTestConfig(t, "unused"))
+}
+
+func adoptTestRegistry(t testing.TB, cfg config.Config) (Deps, admin.Service) {
+	t.Helper()
 	meta, blobs := openTestStores(t)
 	t.Cleanup(func() { _ = meta.Close() })
-	cfg := createTestConfig(t, "unused")
 	cfg.Management = config.Management{Mode: "database", AllowedOrigins: []string{"https://git.example"}}
 	cfg.Policy.LicenseUndeclared = "reject"
 	cfg.Registries[0].Origin = "https://git.example/repository"

@@ -31,7 +31,34 @@ aggregates:
   keys: {file: keys.json, format: json, fragment: keys.json, containers: [global, terminal, "layout:*", "mod:*"], on_edit: cede}
   programs: {file: programs.json, format: json, fragment: programs.json, containers: [programs], on_edit: restore}
 kinds:
-  mod: {deliver: place, into: [mods/], verify: initial-load, aggregates: [keys]}
+  mod:
+    deliver: place
+    into: [mods/]
+    verify: initial-load
+    aggregates: [keys]
+    ingest:
+      - marker: plugins/*/*/mods/*/mod.json
+        name: directory
+        into: mods/{name}/
+        metadata: plugin.json
+        owner_up: 2
+        display: [README.md]
+        exclude: [skills, .agents]
+        fragments: {keys: keys.json}
+      - marker: mods/*/mod.json
+        name: directory
+        into: mods/{name}/
+        metadata: plugin.json
+        display: [README.md]
+        exclude: [skills, .agents]
+        fragments: {keys: keys.json}
+      - marker: mod.json
+        name: manifest
+        into: mods/{name}/
+        metadata: plugin.json
+        display: [README.md]
+        exclude: [.agents, mods, plugins, skills, resources, install.sh]
+        fragments: {keys: keys.json}
   layout: {deliver: place, into: [layouts/, mods/], support_files: [review-prompt.md], aggregates: [keys]}
   theme: {deliver: place, into: [themes/]}
   icons: {deliver: place, into: [icons/], aggregates: [programs]}

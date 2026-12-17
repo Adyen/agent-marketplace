@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	"github.com/Adyen/agent-marketplace/internal/targetprofile"
@@ -98,35 +99,35 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 	if err != nil {
 		return placeCheckoutResult{}, err
 	}
-	targetID, localKind, scoped := nameutil.SplitPlaceKind(selection.Kind)
-	if !scoped {
-		return placeCheckoutResult{}, fmt.Errorf("marketplace.profile.unconfigured: %s/%s is not a scoped place kind", selection.Kind, selection.Name)
-	}
-	requires, err := indexedPlaceRequires(selection.Kind, selection.Name, pkg.Metadata.Requires)
+	sourcePath := path.Join("resources", pkg.TargetID, strings.TrimPrefix(pkg.Kind, pkg.TargetID+"/"), pkg.Name)
+	return assessPlacePackage(ctx, registry, pkg, sourcePath, identity, profileBytes, policy, limits, license)
+}
+
+func assessPlacePackage(ctx context.Context, registry store.Registry, pkg targetprofile.LoadedPackage, sourcePath string, identity targetprofile.Identity, profileBytes []byte, policy analyze.Policy, limits config.Limits, license licensePolicy) (placeCheckoutResult, error) {
+	requires, err := indexedPlaceRequires(pkg.Kind, pkg.Name, pkg.Metadata.Requires)
 	if err != nil {
 		return placeCheckoutResult{}, err
 	}
-	sourcePath := path.Join("resources", targetID, localKind, selection.Name)
 	inspectionBody, err := json.Marshal(struct {
 		Name string `json:"name"`
-	}{Name: selection.Name})
+	}{Name: pkg.Name})
 	if err != nil {
 		return placeCheckoutResult{}, fmt.Errorf("encode place inspection primary: %w", err)
 	}
 
 	canonical, err := hccartifact.NewPlaceArtifactWithMetadata(
-		selection.Kind, selection.Name, identity, pkg.Files, pkg.Metadata.ManualSetup,
+		pkg.Kind, pkg.Name, identity, pkg.Files, pkg.Metadata.ManualSetup,
 	)
 	if err != nil {
-		return placeCheckoutResult{}, fmt.Errorf("build place artifact %q: %w", selection.Name, err)
+		return placeCheckoutResult{}, fmt.Errorf("build place artifact %q: %w", pkg.Name, err)
 	}
 	canonical.Manifest.License = registry.License
 	final, placeholder, archiveDigest, err := hccartifact.EncodeArchives(canonical)
 	if err != nil {
-		return placeCheckoutResult{}, fmt.Errorf("encode place artifact %q: %w", selection.Name, err)
+		return placeCheckoutResult{}, fmt.Errorf("encode place artifact %q: %w", pkg.Name, err)
 	}
 	if limits.ArtifactBytes > 0 && (int64(len(final)) > limits.ArtifactBytes || int64(len(placeholder)) > limits.ArtifactBytes) {
-		return placeCheckoutResult{}, fmt.Errorf("marketplace.package.artifact-too-large: encoded place package %q exceeds artifact byte limit", selection.Name)
+		return placeCheckoutResult{}, fmt.Errorf("marketplace.package.artifact-too-large: encoded place package %q exceeds artifact byte limit", pkg.Name)
 	}
 	canonical.Manifest.ArchiveDigest = archiveDigest
 
@@ -141,7 +142,7 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 	}
 	report, err := analyze.AnalyzePlaceFiles(ctx, pkg.Files, opts)
 	if err != nil {
-		return placeCheckoutResult{}, fmt.Errorf("analyze place package %q: %w", selection.Name, err)
+		return placeCheckoutResult{}, fmt.Errorf("analyze place package %q: %w", pkg.Name, err)
 	}
 	result := artifact.BuildResult{
 		Artifact:           canonical,
@@ -150,8 +151,8 @@ func buildPlaceResult(ctx context.Context, registry store.Registry, checkout *fs
 		ContentDigest:      canonical.Manifest.ContentDigest,
 		ArchiveDigest:      archiveDigest,
 		Findings:           report.Findings,
-		Name:               selection.Name,
-		Kind:               selection.Kind,
+		Name:               pkg.Name,
+		Kind:               pkg.Kind,
 		License:            registry.License,
 		Rejected:           report.Rejected,
 	}

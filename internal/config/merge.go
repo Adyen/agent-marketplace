@@ -243,6 +243,7 @@ func resolveRegistryEntry(cfg *Config, entry RegistryEntry) RegistryEntry {
 		Required:          entry.Required,
 		Default:           entry.Default,
 		SourceHarness:     entry.SourceHarness,
+		SourceAdapter:     entry.SourceAdapter,
 		Format:            entry.Format,
 		V4Kind:            entry.V4Kind,
 		V4All:             entry.V4All,

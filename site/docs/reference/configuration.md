@@ -194,6 +194,7 @@ A source must contain exactly one of `git`, `directory`, or `marketplace`; zero 
 | `ref` | Git | yes | Branch, tag, or commit to resolve. |
 | `path` | Git | no | Subdirectory of the repository to discover resources in. |
 | `source_harness` | Git, directory | no | Harness layout the source content is written in. Omit it to let the CLI detect the layout. |
+| `source_adapter` | Git, directory | no | Adapter ID that opts the source into native adapter discovery through that adapter's `ingest` rules. Selecting the adapter only enables discovery: install adapter resources by selecting `<adapter-id>.<local-kind>/<name>` locators in the machine scope, and approval of the adapter profile still applies. Cannot be combined with `source_harness` or `format`. |
 | `format` | Git, directory | no | Plugin package format (`agent-plugin`, `claude-plugin`, `factory-plugin`, `codex-plugin`) or native plugin catalog format (`claude-marketplace`, `factory-marketplace`, `codex-marketplace`) the source content is written in. Sources without `format` keep loose-resource ingestion. |
 | `directory` | Directory | yes | Folder on disk, read live. |
 | `marketplace` | Marketplace | yes | Hosted Marketplace endpoint URL. |
@@ -208,6 +209,9 @@ Validation rules by kind:
 | `path` that is absolute, contains `.` or `..` segments, or leaves the repository | `v4.git-path` |
 | `ref` or `path` on a directory source | `v4.source-field` |
 | `ref`, `path`, or `source_harness` on a Marketplace source | `v4.source-field` |
+| `source_adapter` value that is not a valid adapter ID | `v4.source-adapter` |
+| `source_adapter` on a Marketplace source, or combined with `source_harness` or `format` | `v4.option-combination` |
+| An adapter resource in `resources.<source>.include` names a different adapter than the source's `source_adapter` | `v4.option-combination` |
 | `format` on a Marketplace source, or `format` combined with `source_harness` | `v4.option-combination` |
 | `format` value that is not a recognized plugin package or catalog format | `plugin.format.unknown` |
 | `directory` path that leaves its base directory, or reaches outside it through a symlink | `v4.directory-path` |

@@ -823,6 +823,9 @@ export interface components {
         AdminRegistry: {
             /** @enum {string} */
             acquisition: "index-only" | "mirror";
+            adapter_assessments?: {
+                [key: string]: string;
+            };
             aliases: string[] | null;
             /** Format: int64 */
             generation: number;
@@ -850,6 +853,7 @@ export interface components {
             retired: boolean;
             roots: {
                 path: string;
+                source_adapter?: string;
                 source_harness?: string;
             }[] | null;
             slug: string;

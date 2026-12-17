@@ -305,7 +305,7 @@ func (e *LayerEditor) ensureV4Registry(entry RegistryEntry, kind V4SourceKind, c
 			continue
 		}
 		physical = append(physical, name)
-		if source.SourceHarness == identity.sourceHarness {
+		if source.SourceHarness == identity.sourceHarness && source.SourceAdapter == identity.sourceAdapter {
 			exact = append(exact, name)
 		}
 	}
@@ -314,7 +314,7 @@ func (e *LayerEditor) ensureV4Registry(entry RegistryEntry, kind V4SourceKind, c
 			continue
 		}
 		physical = append(physical, name)
-		if added.sourceHarness == identity.sourceHarness {
+		if added.sourceHarness == identity.sourceHarness && added.sourceAdapter == identity.sourceAdapter {
 			exact = append(exact, name)
 		}
 	}
@@ -353,9 +353,9 @@ func (e *LayerEditor) ensureV4Registry(entry RegistryEntry, kind V4SourceKind, c
 
 func v4BindingEntry(entry RegistryEntry, identity v4EditIdentity, kind V4SourceKind) RegistryEntry {
 	if kind == V4SourceDirectory {
-		return RegistryEntry{URL: identity.url, V4Kind: V4SourceDirectory, SourceHarness: strings.TrimSpace(entry.SourceHarness)}
+		return RegistryEntry{URL: identity.url, V4Kind: V4SourceDirectory, SourceHarness: strings.TrimSpace(entry.SourceHarness), SourceAdapter: entry.SourceAdapter}
 	}
-	return RegistryEntry{URL: strings.TrimSpace(entry.URL), Ref: strings.TrimSpace(entry.Ref), Path: NormalizeRegistryPath(entry.Path), SourceHarness: strings.TrimSpace(entry.SourceHarness), V4Kind: V4SourceGit}
+	return RegistryEntry{URL: strings.TrimSpace(entry.URL), Ref: strings.TrimSpace(entry.Ref), Path: NormalizeRegistryPath(entry.Path), SourceHarness: strings.TrimSpace(entry.SourceHarness), SourceAdapter: entry.SourceAdapter, V4Kind: V4SourceGit}
 }
 
 func (e *LayerEditor) Apply(binding SourceBinding, change SelectionChange) error {

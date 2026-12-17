@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
+
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
 type indexingRootProjection struct {
-	Path          string `json:"path"`
-	SourceHarness string `json:"source_harness"`
+	Path                string `json:"path"`
+	SourceHarness       string `json:"source_harness"`
+	SourceAdapter       string `json:"source_adapter,omitempty"`
+	AdapterRuleRevision string `json:"adapter_rule_revision,omitempty"`
 }
 
 type indexingCredentialProjection struct {
@@ -56,7 +61,19 @@ type indexingGenerationProjection struct {
 func IndexingGeneration(cfg Config, registry Registry) (string, error) {
 	roots := make([]indexingRootProjection, len(registry.Roots))
 	for i, root := range registry.Roots {
-		roots[i] = indexingRootProjection(root)
+		roots[i] = indexingRootProjection{Path: root.Path, SourceHarness: root.SourceHarness, SourceAdapter: root.SourceAdapter}
+		if root.SourceAdapter == "" {
+			continue
+		}
+		reference := registry.TargetProfileAssessments[root.SourceAdapter]
+		if id, ok := strings.CutPrefix(reference, "builtin:"); ok {
+			_, identity, err := targetprofile.BuiltinProfile(id)
+			if err != nil {
+				return "", err
+			}
+			reference = identity.RevisionDigest
+		}
+		roots[i].AdapterRuleRevision = reference
 	}
 	acquisition := registry.Acquisition
 	if acquisition == "" {
