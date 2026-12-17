@@ -51,20 +51,34 @@ func nativeSelection(t *testing.T, source, name string) *config.Config {
 // spec: native-adapter-ingestion/plugin-collection-contains-multiple-mods
 // spec: native-adapter-ingestion/identical-source-through-three-channels
 // spec: consumer-config-format/explicit-selection-from-a-direct-source
+// spec: native-adapter-ingestion/herdr-excludes-development-files-before-package-validation
+// spec: native-adapter-ingestion/owner-support-directories-remain-manual
 func TestNativePlaceAcrossSources(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo := newPlaceGitRepo(t)
 	const mainPath = "plugins/acme/suite/mods/suite"
 	writeNativeFixture(t, repo, map[string]string{
-		mainPath + "/mod.json":                      `{"title":"Main"}`,
-		mainPath + "/entry.js":                      `import "./helper.js";`,
-		mainPath + "/helper.js":                     "export {};\n",
-		"plugins/acme/suite/mods/worker/mod.json":   `{}`,
-		"plugins/acme/suite/mods/worker/worker.js":  "export {};\n",
-		"plugins/acme/suite/plugin.json":            `{"name":"suite","requires":["worker"]}`,
-		"plugins/acme/suite/keys.json":              `{"global":{"demo":{"command":"suite"}}}`,
-		"plugins/acme/suite/README.md":              "# Display, not payload\n",
-		"plugins/acme/suite/skills/hidden/SKILL.md": "---\nname: hidden\ndescription: Embedded\n---\n",
+		mainPath + "/mod.json":                        `{"title":"Main"}`,
+		mainPath + "/entry.js":                        `import "./helper.js";`,
+		mainPath + "/helper.js":                       "export {};\n",
+		mainPath + "/RECIPE.md":                       "# Mod recipe",
+		mainPath + "/preview.png":                     "mod preview",
+		mainPath + "/logic/test_definition.mjs":       `import "./absent.js";`,
+		mainPath + "/test_copy.mjs":                   `import "../worker/worker.js";`,
+		mainPath + "/logic/editor.d.ts":               "editor only",
+		mainPath + "/logic/node_modules/a/main.js":    "not bundled",
+		mainPath + "/logic/testable.js":               "export {};\n",
+		"mods/test_fixture/mod.json":                  `{}`,
+		"plugins/acme/test_suite/mods/suite/mod.json": `{}`,
+		"plugins/acme/suite/RECIPE.md":                "# Setup",
+		"plugins/acme/suite/preview.png":              "preview",
+		"plugins/acme/suite/suite/generate.py":        "external support file",
+		"plugins/acme/suite/mods/worker/mod.json":     `{}`,
+		"plugins/acme/suite/mods/worker/worker.js":    "export {};\n",
+		"plugins/acme/suite/plugin.json":              `{"name":"suite","requires":["worker"]}`,
+		"plugins/acme/suite/keys.json":                `{"global":{"demo":{"command":"suite"}}}`,
+		"plugins/acme/suite/README.md":                "# Display, not payload\n",
+		"plugins/acme/suite/skills/hidden/SKILL.md":   "---\nname: hidden\ndescription: Embedded\n---\n",
 	})
 	placeFixtureGit(t, repo, "add", ".")
 	placeFixtureGit(t, repo, "commit", "-m", "native collection")
@@ -100,18 +114,25 @@ func TestNativePlaceAcrossSources(t *testing.T) {
 			len(got[0].Direct.Requirements) != 1 || got[0].Direct.Requirements[0].Name != "worker" {
 			t.Fatalf("explicit selection or helper dependency lost: %#v", got)
 		}
-		var shortcut, helper bool
+		if !strings.Contains(strings.Join(got[0].ManualSetup, " "), "suite/") {
+			t.Fatalf("missing setup guidance for companion directory: %v", got[0].ManualSetup)
+		}
+		var shortcut, helper, runtime bool
 		for _, f := range got[0].Files {
 			switch f.DestinationPath {
 			case "keys.json":
 				shortcut = f.Aggregate == "keys" && string(f.Bytes) == `{"global":{"demo":{"command":"suite"}}}`
 			case "mods/suite/helper.js":
 				helper = string(f.Bytes) == "export {};\n"
-			case "mods/suite/README.md", "mods/suite/plugin.json":
-				t.Fatalf("display file entered delivery: %s", f.DestinationPath)
+			case "mods/suite/logic/testable.js":
+				runtime = true
+			case "mods/suite/mod.json", "mods/suite/entry.js":
+				continue
+			default:
+				t.Fatalf("unexpected file entered delivery: %s", f.DestinationPath)
 			}
 		}
-		if !shortcut || !helper {
+		if !shortcut || !helper || !runtime {
 			t.Fatal("shortcut or helper bytes lost")
 		}
 		bindings = append(bindings, got[0].Direct.Binding)
@@ -202,6 +223,29 @@ func TestNativeRuleRevisionDoesNotReuseApproval(t *testing.T) {
 	}
 }
 
+// spec: native-adapter-ingestion/undeclared-companions-remain-optional
+func TestNativeUndeclaredCompanion(t *testing.T) {
+	root := t.TempDir()
+	writeNativeFixture(t, root, map[string]string{
+		"plugins/team/demo/plugin.json":               `{"name":"demo"}`,
+		"plugins/team/demo/mods/demo/mod.json":        `{}`,
+		"plugins/team/demo/mods/demo-notify/mod.json": `{}`,
+		"plugins/team/other/mods/other/mod.json":      `{}`,
+	})
+	raw, identity, err := targetprofile.BuiltinProfile("herdr-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := nativeSelection(t, fmt.Sprintf("directory: %q", root), "demo")
+	got, err := resolveDirectPlacePackages(t.Context(), cfg, config.Evidence{}, map[targetprofile.Identity][]byte{identity: raw})
+	if err != nil || len(got) != 1 || len(got[0].Direct.Requirements) != 0 {
+		t.Fatalf("unexpected implicit dependency or refusal: %v, %v", got, err)
+	}
+	if notes := strings.Join(got[0].ManualSetup, " "); !strings.Contains(notes, "demo-notify") || strings.Contains(notes, "other") {
+		t.Fatalf("expected only the sibling as a setup hint, got %q", notes)
+	}
+}
+
 // spec: native-adapter-ingestion/standalone-and-native-directory-sources-agree
 // spec: native-adapter-ingestion/unsafe-or-incomplete-package-is-refused
 // spec: native-adapter-ingestion/competing-matches-are-ambiguous
@@ -214,10 +258,22 @@ func TestNativePlaceBoundaries(t *testing.T) {
 	var baseline targetprofile.Binding
 	for _, prefix := range []string{"", "mods/demo/"} {
 		root := t.TempDir()
-		writeNativeFixture(t, root, map[string]string{prefix + "mod.json": `{"name":"demo"}`, prefix + "main.js": "export {};\n"})
+		writeNativeFixture(t, root, map[string]string{
+			prefix + "mod.json": `{"name":"demo"}`, prefix + "main.js": "export {};\n",
+			prefix + "logic/test_copy.mjs": `import "../../other/helper.js";`,
+			prefix + "RECIPE.md":           "# Display", prefix + "preview.png": "preview",
+		})
+		if prefix != "" {
+			if err := os.Symlink(t.TempDir(), filepath.Join(root, "mods", "test_link")); err != nil {
+				t.Fatal(err)
+			}
+		}
 		got, err := resolveDirectPlacePackages(t.Context(), nativeSelection(t, fmt.Sprintf("directory: %q", root), "demo"), config.Evidence{}, approved)
 		if err != nil || len(got) != 1 {
 			t.Fatalf("resolve %q: %d packages, %v", prefix, len(got), err)
+		}
+		if len(got[0].Files) != 2 {
+			t.Fatalf("unexpected payload for %q: %v", prefix, got[0].Files)
 		}
 		if prefix == "" {
 			baseline = got[0].Direct.Binding
@@ -227,6 +283,7 @@ func TestNativePlaceBoundaries(t *testing.T) {
 	}
 	for _, test := range []struct{ name, want string }{
 		{"collision", "mods/demo"}, {"missing helper", "main.js"}, {"symlink", "escape.js"},
+		{"marker symlink", "mods/link"},
 		{"bad aggregate", "keys.json"}, {"shipped", "built-in-manager"}, {"limit", "limit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -250,6 +307,11 @@ func TestNativePlaceBoundaries(t *testing.T) {
 				}
 			}
 			writeNativeFixture(t, root, files)
+			if test.name == "marker symlink" {
+				if err := os.Symlink(t.TempDir(), filepath.Join(root, "mods", "link")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if test.name == "symlink" {
 				external := t.TempDir()
 				writeNativeFixture(t, external, map[string]string{"outside.js": "export {};\n"})

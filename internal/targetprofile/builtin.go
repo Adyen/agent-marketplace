@@ -7,6 +7,8 @@ import (
 	"sort"
 )
 
+const herdrDevelopmentNames = `["test_*", "*.d.ts", jsconfig.json, __pycache__, node_modules, .DS_Store]`
+
 const herdrAppProfileYAML = `apiVersion: agent-marketplace.io/adapter/v1
 id: herdr-app
 label: Herdr App
@@ -42,21 +44,24 @@ kinds:
         into: mods/{name}/
         metadata: plugin.json
         owner_up: 2
-        display: [README.md]
+        display: [README.md, RECIPE.md, preview.png]
+        exclude_names: ` + herdrDevelopmentNames + `
         exclude: [skills, .agents]
         fragments: {keys: keys.json}
       - marker: mods/*/mod.json
         name: directory
         into: mods/{name}/
         metadata: plugin.json
-        display: [README.md]
+        display: [README.md, RECIPE.md, preview.png]
+        exclude_names: ` + herdrDevelopmentNames + `
         exclude: [skills, .agents]
         fragments: {keys: keys.json}
       - marker: mod.json
         name: manifest
         into: mods/{name}/
         metadata: plugin.json
-        display: [README.md]
+        display: [README.md, RECIPE.md, preview.png]
+        exclude_names: ` + herdrDevelopmentNames + `
         exclude: [.agents, mods, plugins, skills, resources, install.sh]
         fragments: {keys: keys.json}
   layout: {deliver: place, into: [layouts/, mods/], support_files: [review-prompt.md], aggregates: [keys]}

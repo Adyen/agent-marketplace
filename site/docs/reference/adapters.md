@@ -116,6 +116,7 @@ Each rule matches a marker file and maps the marker's directory into one package
 | `owner_up` | integer | no | Number of directories to climb from the marker's parent to find the owner. At `0`, the package is its own owner. For a positive value, missing metadata or a different `name` leaves the package without the ancestor's dependencies, metadata, display files or fragments. For example, a plugin named `collection` does not supply `keys.json` to its `widget` mod. |
 | `display` | list of strings | no | Source-relative files preserved for display and not installed. |
 | `exclude` | list of strings | no | Source-relative files or directories skipped during the package walk. `.git` is always skipped. |
+| `exclude_names` | list of strings | no | Case-sensitive basenames to skip during marker discovery and the package walk. A matching directory skips its whole subtree. Use a literal basename or one leading or trailing `*` with a nonempty literal, such as `"*.d.ts"`, `"test_*"` or `".*"`. No path separators or other glob syntax. Exclusions cannot hide literal marker components, required files, explicit mappings, metadata, display files or fragments. |
 | `required` | list of strings | no | Source-relative files that must exist. |
 | `files` | list of `{source_path, destination_path}` | no | Explicit destination overrides for individual source files; every listed file must exist. |
 | `fragments` | map of aggregate name to source path | no | Source files producing fragment entries for an aggregate the kind declares. |
@@ -138,8 +139,12 @@ The CLI and Marketplace ship one built-in adapter, referenced as `herdr-app` or 
 | Checks | `initial-load`: `herdr-app check {subject}` for `mods/` package names |
 | Aggregates | `keys` (`keys.json`, containers `global`, `terminal`, `layout:*`, `mod:*`, `on_edit: cede`); `programs` (`programs.json`, container `programs`, `on_edit: restore`) |
 | Kinds (`deliver: place`) | `mod` (`mods/`, verify `initial-load`, `keys`), `layout` (`layouts/`, `mods/`, support `review-prompt.md`, `keys`), `theme` (`themes/`), `icons` (`icons/`, `programs`), `shortcuts` (`keys` only) |
-| Native discovery (`mod` ingest) | `mod.json` (standalone), `mods/*/mod.json` (native mods directory), `plugins/*/*/mods/*/mod.json` (owner-grouped plugin collections); metadata `plugin.json`, `keys.json` fragments into `keys`, `README.md` display, `skills`/`.agents` excluded |
+| Native discovery (`mod` ingest) | `mod.json` (standalone), `mods/*/mod.json` (native mods directory), `plugins/*/*/mods/*/mod.json` (owner-grouped plugin collections); metadata `plugin.json`, `keys.json` fragments into `keys`, `README.md`, `RECIPE.md` and `preview.png` for display only; `skills`/`.agents` excluded |
 | Shipped names | `mod`: `built-in-manager`; `layout`: `default` |
+
+Native Herdr mod imports skip `test_*`, `*.d.ts`, `jsconfig.json`, `__pycache__`, `node_modules` and `.DS_Store` at every depth. A runtime import of a missing helper still fails validation. Older adapter readers that do not recognize `exclude_names` must be updated before loading rules that use it.
+
+For a matching plugin owner, setup notes flag a separate same-name support directory and, when no dependencies are declared, separately selectable sibling mods. Review the plugin's setup instructions: these notes do not install siblings or copy files outside `mods/`. The initial-load check does not test features that call external helpers.
 
 ## Resource import manifest (`resource-import/v1`)
 
