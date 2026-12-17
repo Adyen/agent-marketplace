@@ -195,3 +195,12 @@ An `agent-marketplace/v4` Git or directory source MAY declare `source_adapter` b
 
 - **WHEN** `source_adapter` is combined with a hosted endpoint or a conflicting source layout selector
 - **THEN** configuration validation rejects the conflicting fields before acquisition or writes
+
+### Requirement: Direct native package requests match the selected adapter
+
+A Git or directory source with `source_adapter` MUST reject an explicit adapter package include for another adapter before acquisition or writes.
+
+#### Scenario: Native source rejects mismatched adapter requests
+
+- **WHEN** an include names another adapter, alone or alongside a matching required package
+- **THEN** validation reports `v4.option-combination` with the conflicting locator and selected adapter
