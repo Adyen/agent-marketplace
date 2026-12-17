@@ -12,4 +12,4 @@
 ## 3. Verification
 
 - [x] 3.1 Run focused audit, workflow and model policy tests, `make validate` and `make spec-check`. Capture actual outcomes for the reviewed flows.
-- [ ] 3.2 `openspec archive public-model-updates --yes`
+- [x] 3.2 `openspec archive public-model-updates --yes`
