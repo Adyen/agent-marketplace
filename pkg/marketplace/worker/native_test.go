@@ -34,6 +34,7 @@ func commitNativeWorkerInputs(t *testing.T, f *observationFixture) {
 }
 
 // spec: marketplace-runtime-configuration/rule-change-at-the-same-commit
+// spec: marketplace-runtime-configuration/invalid-or-conflicting-selection
 func TestNativeWorkerReassessesAtSameCommit(t *testing.T) {
 	f := newObservationFixture(t, 1)
 	f.deps.MetadataStore = f.meta.(*refreshRequestRecorder).MetadataStore
@@ -106,8 +107,16 @@ kinds:
 		t.Fatalf("failed refresh changed publication: %v, %v", after, err)
 	}
 
-	src.Roots = harnessRoots
 	src.TargetProfileAssessments = nil
+	if err := Reindex(f.ctx, f.deps, f.cfg, src.Slug); err == nil || !strings.Contains(err.Error(), "matching assessment binding") {
+		t.Fatalf("unbound native root must refuse refresh: %v", err)
+	}
+	after, err = f.meta.ListResourceRevisions(f.ctx, coord)
+	if err != nil || !reflect.DeepEqual(after, before) || !latestHead(t, f).Equal(third) {
+		t.Fatalf("unbound refresh changed publication: %v, %v", after, err)
+	}
+
+	src.Roots = harnessRoots
 	if err := Reindex(f.ctx, f.deps, f.cfg, src.Slug); err != nil {
 		t.Fatalf("switch to harness discovery at the same commit: %v", err)
 	}

@@ -32,7 +32,7 @@ const syntheticIngest = `kinds:
     support_files: [tool-index.txt]
     verify: initial-load
     ingest:
-      - marker: components/*/entry.txt
+      - marker: "*/*/entry.txt"
         name: directory
         into: mods/{name}/
         files: [{source_path: index.txt, destination_path: tool-index.txt}]
@@ -60,6 +60,9 @@ func TestNativeMirrorIngestion(t *testing.T) {
 		writeAssessmentProfileFile(t, filepath.Join(repo, name), []byte(raw))
 	}
 	commitAllIngestRepo(t, repo, "native fixture")
+	writeAssessmentProfileFile(t, filepath.Join(repo, ".git/hooks/entry.txt"), []byte("checkout metadata\n"))
+	writeAssessmentProfileFile(t, filepath.Join(repo, ".git/hooks/index.txt"), []byte("checkout metadata\n"))
+	writeAssessmentProfileFile(t, filepath.Join(repo, "components/.GiT/entry.txt"), []byte("nested Git metadata\n"))
 	commit, err := repoCommit(repo)
 	if err != nil {
 		t.Fatal(err)

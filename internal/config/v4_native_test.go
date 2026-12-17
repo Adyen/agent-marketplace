@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,5 +20,17 @@ func TestV4NativeSelectorConflicts(t *testing.T) {
 				t.Fatalf("want native selector combination refusal, got %v", err)
 			}
 		})
+	}
+}
+
+func TestV4NativeIncludedSourceConflict(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "config.yaml")
+	v4OnlyWriteFixture(t, root, "apiVersion: agent-marketplace/v4\ninclude: fragment.yaml\nsources: {m: {directory: ./source, source_adapter: invented-app}}\n")
+	v4OnlyWriteFixture(t, filepath.Join(dir, "fragment.yaml"), "sources: {m: {directory: ./source, source_adapter: another-app}}\n")
+	_, err := LoadV4ConfigFromPath(root)
+	var validation *V4ValidationError
+	if !errors.As(err, &validation) || validation.Code != "v4.source-conflict" || validation.Path != "sources.m" {
+		t.Fatalf("want conflicting native source diagnostic, got %v", err)
 	}
 }

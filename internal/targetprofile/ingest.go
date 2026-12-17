@@ -71,6 +71,13 @@ func validateIngestRules(kindName string, kind Kind, aggregates map[string]Aggre
 				used[value] = true
 			}
 		}
+		for _, required := range rule.Required {
+			if slices.ContainsFunc(rule.Exclude, func(excluded string) bool {
+				return required == excluded || strings.HasPrefix(required, excluded+"/")
+			}) {
+				return field("required")
+			}
+		}
 		if rule.Metadata != "" && (!literalIngestPath(rule.Metadata) || strings.Contains(rule.Metadata, "/")) {
 			return field("metadata")
 		}
@@ -230,7 +237,7 @@ func matchNativeMarkers(fsys fs.FS, parent string, parts []string, visits *int, 
 		return nativePathError(parent, errors.New("marker discovery entry limit exceeded"))
 	}
 	for _, entry := range entries {
-		if parts[0] != "*" && entry.Name() != parts[0] {
+		if strings.EqualFold(entry.Name(), ".git") || parts[0] != "*" && entry.Name() != parts[0] {
 			continue
 		}
 		file := path.Join(parent, entry.Name())
