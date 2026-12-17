@@ -42,9 +42,11 @@ func init() {
 				lacks("./.claude/rules/always-rule.md", "---").
 				has("./.claude/rules/always-rule.md", "# Always rule\n\nRun the tests.\n").
 				lacks("./.claude/rules/described-rule.md", "---").
-				lacks("./.claude/rules/described-rule.md", "Use for migrations").
 				has("./.claude/rules/described-rule.md", "# Described rule\n\nMigrations only move forward.\n"),
+			// A step keeps one absent substring per path, so the description
+			// is checked here and the frontmatter delimiter in the step above.
 			exits(0, "sync", "--check").
+				lacks("./.claude/rules/described-rule.md", "Use for migrations").
 				unchanged("./.devin/rules/plain-rule.md", "./.devin/rules/scoped-rule.md", "./.claude/rules/plain-rule.md", "./.claude/rules/scoped-rule.md"),
 			writeRepoCfg(v4("sources: {}")),
 			ok("sync").

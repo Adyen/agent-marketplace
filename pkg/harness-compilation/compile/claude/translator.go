@@ -88,7 +88,7 @@ func (c *claudeCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag.
 			Target:   string(mapping.TargetClaude),
 			Resource: r.Name(),
 			Message:  "The rule body starts with a `---` block, which Claude Code reads as rule frontmatter instead of rule text",
-			Hint:     "Start the body with text, or declare file scope as `globs` in a .mdc rule; a `paths` entry in the block limits when Claude Code loads the rule",
+			Hint:     "Start the body with text to keep the rule loaded in every session, or scope it with `globs` in a .mdc rule that does not set `alwaysApply: true`. A `paths` entry in the block limits when Claude Code loads the rule",
 			Source:   compile.DiagSource(r.Source),
 		})
 	}
