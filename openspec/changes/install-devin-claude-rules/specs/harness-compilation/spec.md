@@ -33,7 +33,7 @@ Harness Compilation SHALL compile a rule for the Devin CLI harness target at rep
 
 ### Requirement: Rules compile to Claude Code rule files
 
-Harness Compilation SHALL compile a rule for the Claude Code harness target to `rules/<name>.md` at repository and machine scope. A rule that has globs and does not always apply SHALL carry the globs as the `paths` list in YAML frontmatter, followed by the rule body unchanged. Every other rule SHALL be emitted as its body alone, without frontmatter, which Claude Code loads in every session. A rule description has no Claude Code representation: it MUST be omitted and reported with the warning `rule.claude.metadata-dropped`. Extension fields preserved on the rule MUST NOT be emitted.
+Harness Compilation SHALL compile a rule for the Claude Code harness target to `rules/<name>.md` at repository and machine scope. A rule that has globs and does not always apply SHALL carry the globs as the `paths` list in YAML frontmatter, followed by the rule body unchanged. Every other rule SHALL be emitted as its body alone, without frontmatter, which Claude Code loads in every session. A rule description has no Claude Code representation: it MUST be omitted and reported with the warning `rule.claude.metadata-dropped`. Extension fields preserved on the rule MUST NOT be emitted. Claude Code reads a `---`-delimited block on the first lines of a rule file as frontmatter, so a body emitted alone that opens with such a block can scope or hide the rule: the body MUST still be emitted unchanged, and the warning `rule.claude.body-frontmatter` MUST be reported.
 
 #### Scenario: A glob-scoped rule is path-scoped in Claude Code
 
@@ -50,14 +50,28 @@ Harness Compilation SHALL compile a rule for the Claude Code harness target to `
 - **WHEN** a rule with a description is compiled for Claude Code
 - **THEN** the artifact MUST NOT contain the description and the only diagnostic MUST be the warning `rule.claude.metadata-dropped` naming the rule
 
+#### Scenario: A leading frontmatter block in a Claude Code rule body is reported
+
+- **WHEN** a rule without metadata whose body opens with a `---` line, a `paths` entry and a closing `---` line is compiled for Claude Code, alongside a body that opens with a lone `---` line and the same block behind emitted `paths` frontmatter
+- **THEN** the first artifact MUST be exactly the rule body and its only diagnostic MUST be the warning `rule.claude.body-frontmatter` naming the rule, and the other two rules MUST compile with no diagnostic
+
+### Requirement: Rule globs written as one string split at top-level commas
+
+Rule ingestion SHALL read a `globs` value written as one string as a comma-separated list of patterns, splitting only at commas outside braces, so a brace alternation such as `*.{ts,tsx}` stays one pattern. Whitespace around every comma SHALL be removed and empty entries dropped, so joining the patterns with commas gives the same text as before. Every brace counts, escaped or not. A string whose braces do not balance, or close before they open, MUST be split at every comma. A `globs` value written as a list MUST keep each entry as one pattern.
+
+#### Scenario: A brace glob keeps its commas
+
+- **WHEN** a rule declares `globs` as the string `src/**/*.{ts,tsx}, docs/**/*.md`, as a string with nested braces, as a string with whitespace around a comma inside braces, as strings whose braces are unclosed or close before they open, and as a list holding an entry with a comma
+- **THEN** the first rule MUST have exactly the globs `src/**/*.{ts,tsx}` and `docs/**/*.md`, nested braces MUST stay inside one pattern, the whitespace MUST be removed, each unbalanced string MUST be split at every comma, each list entry MUST stay one pattern unchanged, and the comma-joined patterns of every string MUST equal the comma-joined result of splitting it at every comma
+
 ### Requirement: Sync installs rules for Devin CLI and Claude Code
 
 `sync` SHALL install each rule of a source selected with `all: true` for the Devin CLI and Claude Code harness targets at the paths their compiled artifacts name: `.devin/rules/<name>.md` and `.claude/rules/<name>.md` at repository scope, and `rules/<name>.md` under the Claude Code machine root at machine scope. An installed rule MUST be removed when it is no longer selected, and a rule file `sync` did not install MUST be kept.
 
 #### Scenario: Repository sync installs rules for Devin CLI and Claude Code
 
-- **WHEN** a source that contains rules is selected with `all: true` in the repository configuration, the harness targets are Devin CLI and Claude Code, and `sync` runs
-- **THEN** `.devin/rules/<name>.md` MUST hold each rule with its `trigger` frontmatter, `.claude/rules/<name>.md` MUST hold each rule with its `paths` frontmatter or body alone, and `sync --check` MUST report no drift
+- **WHEN** a source that contains rules, one of them scoped by a brace glob, is selected with `all: true` in the repository configuration, the harness targets are Devin CLI and Claude Code, and `sync` runs
+- **THEN** `.devin/rules/<name>.md` MUST hold each rule with its `trigger` frontmatter, `.claude/rules/<name>.md` MUST hold each rule with its `paths` frontmatter or body alone, the brace glob MUST be one `globs` entry and one `paths` entry, and `sync --check` MUST report no drift
 
 #### Scenario: Unselected rules are removed and handwritten rules are kept
 

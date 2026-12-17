@@ -332,7 +332,8 @@
           "rules/example.md"
         ],
         "codes": [
-          "rule.claude.metadata-dropped"
+          "rule.claude.metadata-dropped",
+          "rule.claude.body-frontmatter"
         ]
       },
       "codex": {

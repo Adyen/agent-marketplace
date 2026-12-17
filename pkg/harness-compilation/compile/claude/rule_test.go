@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func assertPathScoped(t *testing.T, scope compile.Scope, content string, globs [
 	if err := yaml.Unmarshal([]byte(block), &fields); err != nil {
 		t.Fatalf("%s: frontmatter is not YAML: %v\n%s", scope, err, block)
 	}
-	if got := fields["paths"]; len(fields) != 1 || len(got) != len(globs) || got[0] != globs[0] || got[1] != globs[1] {
+	if len(fields) != 1 || !slices.Equal(fields["paths"], globs) {
 		t.Fatalf("%s: frontmatter = %v, want only paths %v", scope, fields, globs)
 	}
 	if body != ruleBody {
@@ -106,6 +107,45 @@ func TestRuleDescriptionIsDroppedWithWarning(t *testing.T) {
 			if got.Code != "rule.claude.metadata-dropped" || got.Severity != diag.SeverityWarning || got.Resource != "review" || got.Source.File != "rules/review.mdc" {
 				t.Errorf("%s at %s scope: diagnostic = %+v", name, scope, got)
 			}
+		}
+	}
+}
+
+// spec: harness-compilation/a-leading-frontmatter-block-in-a-claude-code-rule-body-is-reported
+func TestLeadingBodyFrontmatterBlockIsReported(t *testing.T) {
+	const blockBody = "---\npaths:\n  - never/**\n---\n# Review\n"
+	source := ir.SourceRef{File: "rules/review.md", Line: 1}
+	for _, scope := range ruleScopes {
+		for _, body := range []string{blockBody, strings.ReplaceAll(blockBody, "\n", "\r\n")} {
+			result := compileRule(t, ir.NewRule("review", "", body, nil, false, nil, source), scope)
+			if string(result.Artifacts[0].Bytes) != body {
+				t.Errorf("%s: rule content = %q, want the body unchanged", scope, result.Artifacts[0].Bytes)
+			}
+			if len(result.Diagnostics) != 1 {
+				t.Fatalf("%s: diagnostics = %+v, want one", scope, result.Diagnostics)
+			}
+			got := result.Diagnostics[0]
+			if got.Code != "rule.claude.body-frontmatter" || got.Severity != diag.SeverityWarning || got.Resource != "review" || got.Source.File != "rules/review.md" {
+				t.Errorf("%s: diagnostic = %+v", scope, got)
+			}
+		}
+
+		// A lone thematic break, a block that is not on the first line, and
+		// a body behind emitted `paths` frontmatter are not read as metadata.
+		quiet := map[string]*ir.Rule{
+			"thematic break":      ir.NewRule("review", "", "---\n# Review\n", nil, false, nil, source),
+			"block after text":    ir.NewRule("review", "", "# Review\n---\npaths:\n  - never/**\n---\n", nil, false, nil, source),
+			"block behind paths":  ir.NewRule("review", "", blockBody, []string{"src/**"}, false, nil, source),
+			"dashes inside words": ir.NewRule("review", "", "----\ntext\n---\n", nil, false, nil, source),
+		}
+		for name, rule := range quiet {
+			if result := compileRule(t, rule, scope); len(result.Diagnostics) != 0 {
+				t.Errorf("%s at %s scope: diagnostics = %+v, want none", name, scope, result.Diagnostics)
+			}
+		}
+		behind := compileRule(t, quiet["block behind paths"], scope)
+		if want := "---\npaths:\n  - src/**\n---\n" + blockBody; string(behind.Artifacts[0].Bytes) != want {
+			t.Errorf("%s: scoped rule content = %q, want %q", scope, behind.Artifacts[0].Bytes, want)
 		}
 	}
 }

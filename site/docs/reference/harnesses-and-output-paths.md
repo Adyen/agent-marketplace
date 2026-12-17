@@ -185,7 +185,7 @@ A rule is a Markdown file under `rules/` in a source. Rules are installed when t
 | Devin CLI | `.devin/rules/<name>.md` | not installed (`rule.devin.unsupported`) |
 | Factory Droid | `.factory/rules/<name>.md` | `~/.factory/rules/<name>.md` |
 
-Activation metadata comes from the frontmatter of a `.mdc` rule file (`description`, `globs`, `alwaysApply`). A `.md` rule file has no metadata.
+Activation metadata comes from the frontmatter of a `.mdc` rule file (`description`, `globs`, `alwaysApply`). A `.md` rule file has no metadata: the whole file is the rule text. A `globs` string lists patterns separated by commas; a comma inside braces, as in `*.{ts,tsx}`, stays part of its pattern.
 
 | Rule metadata | Devin CLI `trigger` | Claude Code |
 |---|---|---|
@@ -193,6 +193,8 @@ Activation metadata comes from the frontmatter of a `.mdc` rule file (`descripti
 | `globs` | `glob`, with the globs | loaded for files matching `paths` |
 | `description` only | `model_decision` | loaded in every session; the description is dropped with `rule.claude.metadata-dropped` |
 | none | `manual` | loaded in every session |
+
+Claude Code reads a `---` block on the first lines of a rule file as metadata. If a rule without globs starts with such a block, sync installs it unchanged and prints `rule.claude.body-frontmatter`; start the rule with text to avoid it.
 
 Factory Droid rules are plain Markdown without metadata. Devin CLI reads user rules from `~/.devin/rules`, outside its machine root, so a rule selected by the user or organization configuration is not installed for Devin CLI.
 

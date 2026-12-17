@@ -148,7 +148,8 @@ func ruleNameFromPath(p string) string {
 
 // parseGlobs normalizes a frontmatter globs value into a []string. It accepts a
 // YAML list (["*.ts", "*.go"]), a single string, or a comma-separated string
-// ("*.ts,*.go") — the last form matches Cursor's native .mdc convention.
+// ("*.ts,*.go") — the last form matches Cursor's native .mdc convention. List
+// entries are whole patterns and are never split.
 func parseGlobs(value any) []string {
 	switch v := value.(type) {
 	case nil:
@@ -175,16 +176,40 @@ func parseGlobs(value any) []string {
 	}
 }
 
+// splitCommaGlobs splits a comma-separated glob string into patterns. A comma
+// inside braces belongs to its pattern (`*.{ts,tsx}` is one glob), so only
+// top-level commas separate patterns. Unbalanced braces cannot mark an
+// alternation, so such a string is split at every comma. Whitespace around
+// every comma is dropped, inside braces too, which keeps the comma-joined
+// form Cursor and Windsurf output is rendered from byte-identical.
 func splitCommaGlobs(s string) []string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil
 	}
-	parts := strings.Split(s, ",")
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s) && depth >= 0; i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	if depth != 0 {
+		return trimGlobList(strings.Split(s, ","))
+	}
+	parts = append(parts, s[start:])
 	out := make([]string, 0, len(parts))
 	for _, part := range parts {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
+		if inner := trimGlobList(strings.Split(part, ",")); len(inner) > 0 {
+			out = append(out, strings.Join(inner, ","))
 		}
 	}
 	if len(out) == 0 {

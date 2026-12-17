@@ -5,6 +5,8 @@
 - [x] 1.1 Emit Devin CLI rules with `trigger` frontmatter at repository scope and keep the `rule.devin.unsupported` warning at machine scope, with tests annotated for each Devin scenario.
 - [x] 1.2 Emit Claude Code rules with `paths` frontmatter and the `rule.claude.metadata-dropped` warning, with tests annotated for each Claude Code scenario.
 - [x] 1.3 Declare the rule path in the Devin CLI and Claude Code native layouts.
+- [x] 1.4 Split rule globs only at top-level commas, and report a Claude Code rule body that opens with a frontmatter block, with annotated tests.
+- [x] 1.5 Keep `diag.CodeRuleClaudeNoPrimitive` and its catalog entry as deprecated.
 
 ## 2. Install rules
 

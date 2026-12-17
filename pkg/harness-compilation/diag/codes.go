@@ -77,6 +77,7 @@ const (
 	// for this one.
 	CodeMcpInterpolationUnsupported         = "mcp.interpolation-unsupported"           // A single MCP value used an interpolation style the target cannot represent
 	CodeRuleClaudeMetadataDropped           = "rule.claude.metadata-dropped"            // Claude rules carry only paths; description dropped
+	CodeRuleClaudeBodyFrontmatter           = "rule.claude.body-frontmatter"            // Body-only Claude rule opens with a block Claude reads as frontmatter
 	CodeRuleGeminiNoPrimitive               = "rule.gemini.no-primitive"                // Gemini has no rules directory primitive
 	CodeRuleDevinUnsupported                = "rule.devin.unsupported"                  // Devin user-scope rules live outside the target's user root; not emitted
 	CodeRuleCodexUnsupported                = "rule.codex.unsupported"                  // Codex rules and AGENTS.md generation are out of scope
@@ -580,6 +581,13 @@ const (
 	CodeMaterializeOpenCodeAggregateCollision      = "materialize.opencode.aggregate-collision"
 )
 
+// CodeRuleClaudeNoPrimitive was reported when the Claude target dropped rules.
+//
+// Deprecated: Claude rules are compiled to rules/<name>.md, so no compilation
+// reports this code. It is kept so that diagnostics recorded by earlier
+// versions still resolve.
+const CodeRuleClaudeNoPrimitive = "rule.claude.no-primitive"
+
 // codeCatalog is the single source of truth for all v0 diagnostic codes.
 var codeCatalog = []CodeDoc{
 	{CodeRuleOpenCodeUnsupported, SeverityWarning, "Rules and shared instructions are outside this target", "See the OpenCode supported-field and hook compatibility documentation"},
@@ -636,6 +644,8 @@ var codeCatalog = []CodeDoc{
 	{CodeIngestWindsurfHookEventUnmappable, SeverityWarning, "Windsurf hook event has no Claude equivalent; hook skipped", "Use a mappable Windsurf event or accept that the hook cannot round-trip through Claude IR"},
 	{CodeMcpInterpolationUnsupported, SeverityWarning, "One MCP value uses an interpolation style the target cannot represent; that value was omitted and the entry was still emitted", "Replace the interpolated value with a literal value, or use an interpolation style the target documents"},
 	{CodeRuleClaudeMetadataDropped, SeverityWarning, "Claude Code rules have no description field; the rule description was dropped", "Claude Code loads a rule in every session unless globs scope it to matching files; it cannot apply a rule by description"},
+	{CodeRuleClaudeBodyFrontmatter, SeverityWarning, "The rule body starts with a `---` block, which Claude Code reads as rule frontmatter instead of rule text", "Start the body with text, or declare file scope as `globs` in a .mdc rule; a `paths` entry in the block limits when Claude Code loads the rule"},
+	{CodeRuleClaudeNoPrimitive, SeverityWarning, "Deprecated and no longer reported: Claude Code had no rules directory primitive; rule dropped", "None. Claude rules now compile to rules/<name>.md; the code remains so earlier diagnostics resolve"},
 	{CodeRuleGeminiNoPrimitive, SeverityWarning, "Gemini CLI has no rules directory primitive; rule dropped", "Gemini reads project guidance from GEMINI.md; reference the rule content there instead"},
 	// rule.devin.unsupported is user-scope only. Project-scope rules install
 	// to .devin/rules/<name>.md; Devin reads user rules from ~/.devin/rules,

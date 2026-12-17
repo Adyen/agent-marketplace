@@ -2,6 +2,7 @@ package claude
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile"
@@ -52,6 +53,11 @@ func (c *claudeCompiler) TranslateWithOptions(r ir.Resource, opts compile.Option
 // without frontmatter in every session and scopes one to matching files
 // through `paths`, so globs are the only rule metadata it can carry. A rule
 // that always applies is emitted without `paths` even when it has globs.
+//
+// A body emitted alone is the whole file, so a body that opens with a `---`
+// block is read by Claude Code as frontmatter and can scope or hide the rule.
+// The body is still emitted unchanged, because rewriting it would change the
+// rule text, and the block is reported.
 func (c *claudeCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag.Diagnostic, error) {
 	var diags []diag.Diagnostic
 	if r.Description != "" {
@@ -75,11 +81,37 @@ func (c *claudeCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag.
 			return nil, nil, fmt.Errorf("claude: render rule frontmatter: %w", err)
 		}
 		content = frontmatter + r.Body
+	} else if opensWithFrontmatterBlock(r.Body) {
+		diags = append(diags, diag.Diagnostic{
+			Code:     diag.CodeRuleClaudeBodyFrontmatter,
+			Severity: diag.SeverityWarning,
+			Target:   string(mapping.TargetClaude),
+			Resource: r.Name(),
+			Message:  "The rule body starts with a `---` block, which Claude Code reads as rule frontmatter instead of rule text",
+			Hint:     "Start the body with text, or declare file scope as `globs` in a .mdc rule; a `paths` entry in the block limits when Claude Code loads the rule",
+			Source:   compile.DiagSource(r.Source),
+		})
 	}
 	return []artifact.Artifact{{
 		Path:  fmt.Sprintf("rules/%s.md", r.Name()),
 		Bytes: []byte(content),
 	}}, diags, nil
+}
+
+// opensWithFrontmatterBlock reports whether body's first line is `---` and a
+// later `---` line closes it, the shape a Markdown frontmatter reader takes
+// for metadata. A lone leading `---` is a thematic break, not a block.
+func opensWithFrontmatterBlock(body string) bool {
+	first, rest, found := strings.Cut(body, "\n")
+	if !found || strings.TrimRight(first, " \t\r") != "---" {
+		return false
+	}
+	for line := range strings.SplitSeq(rest, "\n") {
+		if strings.TrimRight(line, " \t\r") == "---" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *claudeCompiler) translateSkill(s *ir.Skill, opts compile.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {
