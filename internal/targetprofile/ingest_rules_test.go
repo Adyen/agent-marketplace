@@ -10,12 +10,16 @@ import (
 )
 
 // spec: native-adapter-ingestion/owner-support-directories-remain-manual
+// spec: native-adapter-ingestion/undeclared-companions-remain-optional
 // spec: native-adapter-ingestion/plugin-collection-contains-multiple-mods
 func TestNativeOwnerBesidePackage(t *testing.T) {
 	data := replaceProfileText(t, "verify: initial-load}}", `verify: initial-load, ingest: [
-		{marker: components/*/entry.txt, name: directory, into: "mods/{name}/", owner_up: 1, metadata: plugin.json, display: [preview.png]}]}}`)
+		{marker: components/*/entry.txt, name: directory, into: "mods/{name}/", owner_up: 1, metadata: plugin.json, display: [preview.png]},
+		{marker: components/*/other.txt, name: directory, into: "mods/{name}/", owner_up: 2, metadata: plugin.json}]}}`)
 	dir := t.TempDir()
 	for name, content := range map[string]string{
+		"plugin.json":                 `{"name":"other"}`,
+		"components/other/other.txt":  "other payload",
 		"components/plugin.json":      `{"name":"demo"}`,
 		"components/demo/entry.txt":   "payload",
 		"components/preview.png":      "owner preview",
@@ -29,12 +33,17 @@ func TestNativeOwnerBesidePackage(t *testing.T) {
 	}
 	defer func() { _ = root.Close() }()
 	pkgs, err := LoadNativePackages(root, data, profileIdentity(data, "invented-app"), PackageLimits{FileCount: 4, FileBytes: 1024, TotalBytes: 4096})
-	if err != nil || len(pkgs) != 1 {
+	if err != nil || len(pkgs) != 2 {
 		t.Fatalf("load native package: %d packages, %v", len(pkgs), err)
 	}
+	for _, pkg := range pkgs {
+		if len(pkg.Metadata.ManualSetup) != 0 {
+			t.Fatalf("%s has no separate support or same-owner siblings, got %v", pkg.Name, pkg.Metadata.ManualSetup)
+		}
+	}
 	pkg := pkgs[0]
-	if len(pkg.Files) != 1 || pkg.Files[0].DestinationPath != "mods/demo/entry.txt" || len(pkg.Metadata.ManualSetup) != 0 {
-		t.Fatalf("package incorrectly classified as separate support: %v, %v", pkg.Files, pkg.Metadata.ManualSetup)
+	if len(pkg.Files) != 1 || pkg.Files[0].DestinationPath != "mods/demo/entry.txt" {
+		t.Fatalf("unexpected package payload: %v", pkg.Files)
 	}
 	if !slices.Contains(pkg.DisplayFiles, "preview.png") || !slices.Contains(pkg.DisplayFiles, "components/demo/preview.png") {
 		t.Fatalf("missing owner or local preview: %v", pkg.DisplayFiles)

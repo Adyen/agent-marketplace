@@ -263,6 +263,11 @@ func TestNativePlaceBoundaries(t *testing.T) {
 			prefix + "logic/test_copy.mjs": `import "../../other/helper.js";`,
 			prefix + "RECIPE.md":           "# Display", prefix + "preview.png": "preview",
 		})
+		if prefix != "" {
+			if err := os.Symlink(t.TempDir(), filepath.Join(root, "mods", "test_link")); err != nil {
+				t.Fatal(err)
+			}
+		}
 		got, err := resolveDirectPlacePackages(t.Context(), nativeSelection(t, fmt.Sprintf("directory: %q", root), "demo"), config.Evidence{}, approved)
 		if err != nil || len(got) != 1 {
 			t.Fatalf("resolve %q: %d packages, %v", prefix, len(got), err)
@@ -278,6 +283,7 @@ func TestNativePlaceBoundaries(t *testing.T) {
 	}
 	for _, test := range []struct{ name, want string }{
 		{"collision", "mods/demo"}, {"missing helper", "main.js"}, {"symlink", "escape.js"},
+		{"marker symlink", "mods/link"},
 		{"bad aggregate", "keys.json"}, {"shipped", "built-in-manager"}, {"limit", "limit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -301,6 +307,11 @@ func TestNativePlaceBoundaries(t *testing.T) {
 				}
 			}
 			writeNativeFixture(t, root, files)
+			if test.name == "marker symlink" {
+				if err := os.Symlink(t.TempDir(), filepath.Join(root, "mods", "link")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if test.name == "symlink" {
 				external := t.TempDir()
 				writeNativeFixture(t, external, map[string]string{"outside.js": "export {};\n"})

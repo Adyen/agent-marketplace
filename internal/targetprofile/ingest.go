@@ -265,16 +265,23 @@ func DiscoverNative(root *fsboundary.Dir, raw []byte, identity Identity, limits 
 		}
 	}
 	slices.SortFunc(out, func(a, b NativeMatch) int { return strings.Compare(a.SourcePath, b.SourcePath) })
-	// Use already-discovered markers, not an additional walk of the source tree.
-	groups := make(map[[2]string][]string)
+	// Under one parent, packages share an owner only at the same owner depth.
+	type siblingGroup struct {
+		kind, parent string
+		ownerUp      int
+	}
+	groupOf := func(m NativeMatch) siblingGroup {
+		return siblingGroup{m.Kind, path.Dir(path.Dir(m.SourcePath)), m.rule.OwnerUp}
+	}
+	groups := make(map[siblingGroup][]string)
 	for _, m := range out {
 		if m.rule.OwnerUp > 0 {
-			key := [2]string{m.Kind, path.Dir(path.Dir(m.SourcePath))}
+			key := groupOf(m)
 			groups[key] = append(groups[key], m.Name)
 		}
 	}
 	for i, m := range out {
-		out[i].siblings = groups[[2]string{m.Kind, path.Dir(path.Dir(m.SourcePath))}]
+		out[i].siblings = groups[groupOf(m)]
 	}
 	return out, nil
 }
@@ -289,7 +296,7 @@ func (rule IngestRule) matchNativeMarkers(fsys fs.FS, parent string, parts []str
 		return nativePathError(parent, errors.New("marker discovery entry limit exceeded"))
 	}
 	for _, entry := range entries {
-		if strings.EqualFold(entry.Name(), ".git") || parts[0] != "*" && entry.Name() != parts[0] {
+		if strings.EqualFold(entry.Name(), ".git") || parts[0] != "*" && entry.Name() != parts[0] || rule.skipsName(entry.Name()) {
 			continue
 		}
 		file := path.Join(parent, entry.Name())
@@ -303,7 +310,7 @@ func (rule IngestRule) matchNativeMarkers(fsys fs.FS, parent string, parts []str
 			if err := match(file); err != nil {
 				return err
 			}
-		} else if entry.IsDir() && !rule.skipsName(entry.Name()) {
+		} else if entry.IsDir() {
 			if err := rule.matchNativeMarkers(fsys, file, parts[1:], visits, match); err != nil {
 				return err
 			}
