@@ -33,6 +33,14 @@ func TestNightlyProposalRequiresCatalogChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reuse the modules already needed by go test, but share a private build cache across rows.
+	modCache, err := exec.CommandContext(t.Context(), goBin, "env", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOMODCACHE", strings.TrimSpace(string(modCache)))
+	t.Setenv("GOCACHE", t.TempDir())
+	t.Setenv("GOENV", "off")
 	for name, content := range map[string]string{
 		"go": `#!/bin/sh
 set -eu
@@ -98,6 +106,7 @@ esac
 			root := writeProposeTree(t, catalogs)
 			before := readProposeFile(t, root, baselinesPath)
 			temp := t.TempDir()
+			t.Setenv("HOME", t.TempDir())
 			calls := filepath.Join(temp, "gh-calls")
 			summary := filepath.Join(temp, "summary")
 			for _, path := range []string{calls, summary} {

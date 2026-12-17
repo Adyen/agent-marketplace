@@ -32,6 +32,22 @@ func nightlyWorkflowSteps(t *testing.T, job string) []struct{ Name, Run string }
 	return workflow.Jobs[job].Steps
 }
 
+func writeNightlyTree(t *testing.T) string {
+	t.Helper()
+	catalogs := map[string]string{}
+	for _, s := range sources {
+		if s.Domain != "" {
+			continue
+		}
+		if catalogs[s.Harness] == "" {
+			catalogs[s.Harness] = "schema: 1\nharness: " + s.Harness + "\nsurfaces: {subagent: {model_field: model}}\nevidence:\n  refs:\n"
+		}
+		catalogs[s.Harness] += "    - " + s.URL + "\n"
+	}
+	catalogs["claude"] += "models:\n  anthropic/claude-opus-5:\n    model: claude-opus-5\n"
+	return writeProposeTree(t, catalogs)
+}
+
 // spec: model-catalog-audit/cursor-unavailable-alongside-usable-inventories
 // spec: model-catalog-audit/no-usable-inventory
 // spec: model-catalog-audit/no-actionable-additions
@@ -44,11 +60,11 @@ func TestNightlyPublicDiscovery(t *testing.T) {
 		{"existing ID only", "| Claude API ID | `claude-opus-5` |", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const claude = "https://platform.claude.com/docs/en/about-claude/models/overview.md"
+			root := writeNightlyTree(t)
 			const cursor = "https://cursor.com/docs/models-and-pricing.md"
 			fetch := func(_ context.Context, endpoint string) (fetched, error) {
 				switch endpoint {
-				case claude:
+				case proposeSourceURL:
 					return fetched{Body: []byte(tc.claudePage), URL: endpoint}, nil
 				case cursor:
 					return fetched{Body: []byte(cursorDocsFixture), URL: endpoint}, nil
@@ -58,7 +74,7 @@ func TestNightlyPublicDiscovery(t *testing.T) {
 			}
 			now := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 			var out bytes.Buffer
-			err := run([]string{"discover", "--root", "../.."}, strings.NewReader(""), &out, fetch, now)
+			err := run([]string{"discover", "--root", root}, strings.NewReader(""), &out, fetch, now)
 			if (err != nil) != (tc.claudePage == "") {
 				t.Fatalf("discover error = %v for Claude evidence %q\n%s", err, tc.claudePage, out.String())
 			}
@@ -84,12 +100,14 @@ func TestNightlyPublicDiscovery(t *testing.T) {
 			if tc.claudePage == "" {
 				return
 			}
-			root := writeProposeTree(t, map[string]string{"claude": "schema: 1\nharness: claude\nsurfaces: {subagent: {model_field: model}}\nmodels:\n  anthropic/claude-opus-5:\n    model: claude-opus-5\n"})
 			before := readProposeFile(t, root, catalogPath("claude"))
 			if err := run([]string{"propose", "--root", root}, &out, &bytes.Buffer{}, nil, now); err != nil {
 				t.Fatal(err)
 			}
 			after := readProposeFile(t, root, catalogPath("claude"))
+			if tc.candidate != "" && !strings.Contains(after, "model: "+tc.candidate) {
+				t.Fatalf("proposal omitted %s:\n%s", tc.candidate, after)
+			}
 			if tc.candidate == "" && after != before || !strings.Contains(after, "model: claude-opus-5") {
 				t.Fatalf("proposal edited existing models:\n%s", after)
 			}
@@ -127,18 +145,11 @@ done
 	if err := os.WriteFile(filepath.Join(temp, "gh"), []byte(gh), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	read := func(path string) string {
-		t.Helper()
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
-	before := read("../../" + baselinesPath)
+	root := writeNightlyTree(t)
+	before := readProposeFile(t, root, baselinesPath)
 	for night, text := range []string{"Responds quickly", "Supports additional domains"} {
 		var out bytes.Buffer
-		err := run([]string{"documentation", "--root", "../.."}, strings.NewReader(""), &out, func(_ context.Context, endpoint string) (fetched, error) {
+		err := run([]string{"documentation", "--root", root}, strings.NewReader(""), &out, func(_ context.Context, endpoint string) (fetched, error) {
 			if endpoint == "https://cursor.com/docs/models-and-pricing.md" {
 				page := cursorDocsFixture + "\n| Composer 3 | Cursor | $0 | " + text + " |"
 				return fetched{Body: []byte(page), URL: endpoint}, nil
@@ -161,12 +172,12 @@ done
 		if log, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("track documentation: %v\n%s", err, log)
 		}
-		if got := read(filepath.Join(temp, "issue-body")); got != out.String() {
+		if got := readProposeFile(t, temp, "issue-body"); got != out.String() {
 			t.Fatalf("issue body did not preserve the night's evidence:\n%s", got)
 		}
 	}
-	read(filepath.Join(temp, "updated"))
-	if read("../../"+baselinesPath) != before {
+	readProposeFile(t, temp, "updated")
+	if readProposeFile(t, root, baselinesPath) != before {
 		t.Fatal("monitor rewrote reviewed baselines")
 	}
 }
