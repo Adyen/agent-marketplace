@@ -99,7 +99,7 @@ func validateIngestRules(kindName string, kind Kind, aggregates map[string]Aggre
 			if literal == pattern {
 				literal = strings.TrimSuffix(pattern, "*")
 			}
-			if names[pattern] || strings.Contains(pattern, "/") || !literalIngestPath(literal) {
+			if names[pattern] || strings.Contains(pattern, "/") || (pattern != ".*" && !literalIngestPath(literal)) {
 				return field("exclude_names")
 			}
 			names[pattern] = true
@@ -112,6 +112,11 @@ func validateIngestRules(kindName string, kind Kind, aggregates map[string]Aggre
 		}
 		if rule.Metadata != "" && (!literalIngestPath(rule.Metadata) || strings.Contains(rule.Metadata, "/") || rule.excludes(rule.Metadata)) {
 			return field("metadata")
+		}
+		for _, dir := range parts[:len(parts)-1] {
+			if dir != "*" && rule.skipsName(dir) {
+				return field("marker")
+			}
 		}
 		if rule.excludes(parts[len(parts)-1]) || slices.Contains(rule.Display, parts[len(parts)-1]) || rule.Metadata == parts[len(parts)-1] {
 			return field("marker")
@@ -231,7 +236,7 @@ func DiscoverNative(root *fsboundary.Dir, raw []byte, identity Identity, limits 
 	visits := 100_000
 	for _, kind := range slices.Sorted(maps.Keys(profile.Kinds)) {
 		for _, rule := range profile.Kinds[kind].Ingest {
-			err := matchNativeMarkers(native.FS(), ".", strings.Split(rule.Marker, "/"), &visits, func(marker string) error {
+			err := rule.matchNativeMarkers(native.FS(), ".", strings.Split(rule.Marker, "/"), &visits, func(marker string) error {
 				name := path.Base(path.Dir(marker))
 				if rule.Name == "manifest" {
 					doc, err := readNativeMetadata(root, marker, limits)
@@ -274,7 +279,7 @@ func DiscoverNative(root *fsboundary.Dir, raw []byte, identity Identity, limits 
 	return out, nil
 }
 
-func matchNativeMarkers(fsys fs.FS, parent string, parts []string, visits *int, match func(string) error) error {
+func (rule IngestRule) matchNativeMarkers(fsys fs.FS, parent string, parts []string, visits *int, match func(string) error) error {
 	entries, err := fs.ReadDir(fsys, parent)
 	if err != nil {
 		return nativePathError(parent, err)
@@ -298,8 +303,8 @@ func matchNativeMarkers(fsys fs.FS, parent string, parts []string, visits *int, 
 			if err := match(file); err != nil {
 				return err
 			}
-		} else if entry.IsDir() {
-			if err := matchNativeMarkers(fsys, file, parts[1:], visits, match); err != nil {
+		} else if entry.IsDir() && !rule.skipsName(entry.Name()) {
+			if err := rule.matchNativeMarkers(fsys, file, parts[1:], visits, match); err != nil {
 				return err
 			}
 		}
@@ -427,12 +432,13 @@ func (m NativeMatch) Load(root *fsboundary.Dir, limits PackageLimits) (LoadedPac
 		}
 		// An owner may ship a separate support directory beside its package tree.
 		// Discovery does not authorize copying it to a new destination.
-		support := path.Join(owner, m.Name)
-		if info, err := native.Lstat(support); err == nil && info.IsDir() {
-			manifest.Metadata.ManualSetup = append(manifest.Metadata.ManualSetup,
-				fmt.Sprintf("The source includes a separate %s/ support directory. Review the owner's setup instructions; this directory is not installed automatically.", m.Name))
-		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return LoadedPackage{}, nativePathError(support, err)
+		if support := path.Join(owner, m.Name); support != base {
+			if info, err := native.Lstat(support); err == nil && info.IsDir() {
+				manifest.Metadata.ManualSetup = append(manifest.Metadata.ManualSetup,
+					fmt.Sprintf("The source includes a separate %s/ support directory. Review the owner's setup instructions; this directory is not installed automatically.", m.Name))
+			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return LoadedPackage{}, nativePathError(support, err)
+			}
 		}
 		companions := append(slices.Clone(m.rule.Display), m.rule.Metadata)
 		companions = append(companions, slices.Sorted(maps.Values(m.rule.Fragment))...)
@@ -444,6 +450,13 @@ func (m NativeMatch) Load(root *fsboundary.Dir, limits PackageLimits) (LoadedPac
 			}
 			if err != nil || !info.Mode().IsRegular() {
 				return LoadedPackage{}, nativePathError(actual, errors.New("native companion must be a regular file"))
+			}
+			if local, exists := sources[logical]; exists && logical != m.rule.Metadata && slices.Contains(m.rule.Display, logical) {
+				// Keep both display files. The local copy's source-relative path
+				// distinguishes it without claiming another package mapping.
+				manifest.DisplayFiles = append(manifest.DisplayFiles, local)
+				sources[logical] = actual
+				continue
 			}
 			if err := include(logical, actual); err != nil {
 				return LoadedPackage{}, err

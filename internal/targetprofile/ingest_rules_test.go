@@ -1,9 +1,45 @@
 package targetprofile
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
+
+// spec: native-adapter-ingestion/owner-support-directories-remain-manual
+// spec: native-adapter-ingestion/plugin-collection-contains-multiple-mods
+func TestNativeOwnerBesidePackage(t *testing.T) {
+	data := replaceProfileText(t, "verify: initial-load}}", `verify: initial-load, ingest: [
+		{marker: components/*/entry.txt, name: directory, into: "mods/{name}/", owner_up: 1, metadata: plugin.json, display: [preview.png]}]}}`)
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"components/plugin.json":      `{"name":"demo"}`,
+		"components/demo/entry.txt":   "payload",
+		"components/preview.png":      "owner preview",
+		"components/demo/preview.png": "local preview",
+	} {
+		writePackageFixtureFile(t, filepath.Join(dir, name), []byte(content), 0o644)
+	}
+	root, err := fsboundary.OpenDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	pkgs, err := LoadNativePackages(root, data, profileIdentity(data, "invented-app"), PackageLimits{FileCount: 4, FileBytes: 1024, TotalBytes: 4096})
+	if err != nil || len(pkgs) != 1 {
+		t.Fatalf("load native package: %d packages, %v", len(pkgs), err)
+	}
+	pkg := pkgs[0]
+	if len(pkg.Files) != 1 || pkg.Files[0].DestinationPath != "mods/demo/entry.txt" || len(pkg.Metadata.ManualSetup) != 0 {
+		t.Fatalf("package incorrectly classified as separate support: %v, %v", pkg.Files, pkg.Metadata.ManualSetup)
+	}
+	if !slices.Contains(pkg.DisplayFiles, "preview.png") || !slices.Contains(pkg.DisplayFiles, "components/demo/preview.png") {
+		t.Fatalf("missing owner or local preview: %v", pkg.DisplayFiles)
+	}
+}
 
 // spec: native-adapter-ingestion/invalid-source-declarations-fail-closed
 // spec: native-adapter-ingestion/name-filters-cannot-hide-required-files
@@ -21,6 +57,10 @@ func TestNativeIngestRuleValidation(t *testing.T) {
 		{"{" + rule + ", required: [helper.txt], exclude: [helper.txt]}", "ingest[0].required"},
 		{"{" + rule + ", required: [extras/helper.txt], exclude: [extras]}", "ingest[0].required"},
 		{"{" + rule + `, exclude_names: ["test_*", "*.d.ts"]}`, ""},
+		{"{" + rule + `, exclude_names: [".*"]}`, ""},
+		{"{" + rule + `, exclude_names: ["."]}`, "ingest[0].exclude_names"},
+		{"{" + rule + `, required: [logic/.private/helper.js], exclude_names: [".*"]}`, "ingest[0].required"},
+		{"{" + rule + `, exclude_names: ["comp*"]}`, "ingest[0].marker"},
 		{"{" + rule + `, exclude_names: ["foo/*"]}`, "ingest[0].exclude_names"},
 		{"{" + rule + `, exclude_names: ["**"]}`, "ingest[0].exclude_names"},
 		{"{" + rule + `, exclude_names: ["*.txt"]}`, "ingest[0].marker"},
