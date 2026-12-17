@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -160,6 +161,18 @@ registries: [{id: native, slug: native, origin: https://git.example.com/tools.gi
 	t.Fatal("main mod is missing from occurrence")
 }
 
+func expectUnchangedNativeTrees(t *testing.T, roots ...string) {
+	t.Helper()
+	for _, root := range roots {
+		before := snapshotPlaceCheckTree(t, root)
+		t.Cleanup(func() {
+			if !reflect.DeepEqual(before, snapshotPlaceCheckTree(t, root)) {
+				t.Errorf("refusal changed the tree under %s", root)
+			}
+		})
+	}
+}
+
 // spec: native-adapter-ingestion/new-adapter-revision-needs-fresh-approval
 func TestNativeRuleRevisionDoesNotReuseApproval(t *testing.T) {
 	const rule = `into: [mods/], ingest: [{marker: components/*/entry.txt, name: directory, into: "mods/{name}/"}]`
@@ -169,10 +182,7 @@ func TestNativeRuleRevisionDoesNotReuseApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeNativeFixture(t, fixture.root, map[string]string{"mods/kept/entry.txt": "existing content"})
-	before, err := os.ReadDir(fixture.state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	expectUnchangedNativeTrees(t, fixture.state, fixture.root)
 	next := []byte(strings.Replace(raw, "components/*/", "updated/*/", 1))
 	identity, err := targetprofile.IdentityForProfile(next)
 	if err != nil {
@@ -187,13 +197,8 @@ func TestNativeRuleRevisionDoesNotReuseApproval(t *testing.T) {
 	if err != nil || len(plan.Pending) != 1 || plan.Pending[0] != identity || len(plan.Packages) != 0 {
 		t.Fatalf("approval plan = %#v, %v", plan, err)
 	}
-	data, err := os.ReadFile(filepath.Join(fixture.root, "mods/kept/entry.txt"))
-	if err != nil || string(data) != "existing content" {
-		t.Fatalf("installed file changed: %q, %v", data, err)
-	}
-	after, err := os.ReadDir(fixture.state)
-	if err != nil || len(before) != len(after) || fixture.requests.requests.Load() != 0 {
-		t.Fatalf("state changed or HTTP requested during refusal: %v, %v, %v", before, after, err)
+	if got := fixture.requests.requests.Load(); got != 0 {
+		t.Fatalf("pending approval made %d HTTP requests", got)
 	}
 }
 
@@ -315,12 +320,12 @@ func TestNativeSyncRefusalPreservesInstallation(t *testing.T) {
 			if err != nil || len(installed.Committed) != 1 {
 				t.Fatalf("initial installation = %#v, %v", installed, err)
 			}
-			fixture := placeAdmissionFixture{binding: binding, identity: identity, root: dest, state: state}
-			owner, _ := openPlacePublishOwnership(t, fixture)
-			before, err := os.ReadFile(owner.StateFile())
-			if err != nil {
-				t.Fatal(err)
+			assertPlacePublishFile(t, filepath.Join(dest, "mods/live/main.js"), []byte("export const original = true;\n"), 0o644)
+			_, ownership := openPlacePublishOwnership(t, placeAdmissionFixture{binding: binding})
+			if !ownership.HasRecord() {
+				t.Fatal("initial installation did not record ownership")
 			}
+			expectUnchangedNativeTrees(t, state, dest)
 			files := map[string]string{
 				"mods/live/main.js": "export const changed = true;\n", "mods/unsafe/mod.json": `{}`,
 			}
@@ -336,12 +341,6 @@ func TestNativeSyncRefusalPreservesInstallation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), failure) || len(result.Committed) != 0 {
 				t.Fatalf("expected %s without committing: %#v, %v", failure, result, err)
 			}
-			after, err := os.ReadFile(owner.StateFile())
-			if err != nil || string(before) != string(after) {
-				t.Fatalf("ownership changed during refusal: %v", err)
-			}
-			assertPlacePublishFile(t, filepath.Join(dest, "mods/live/main.js"), []byte("export const original = true;\n"), 0o644)
-			assertPlacePublishPathAbsent(t, filepath.Join(dest, "mods/unsafe"))
 		})
 	}
 }

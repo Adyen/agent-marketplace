@@ -112,8 +112,8 @@ Each rule matches a marker file and maps the marker's directory into one package
 | `marker` | string | yes | Source-relative marker path whose final component is a literal filename (for example `mods/*/mod.json`). Components are literal names or the `*` wildcard, and `*` is not allowed as the final component. At most 12 components; markers must be unique per kind. |
 | `name` | string | yes | `directory`: the resource name is the marker's parent directory (the marker must sit below the root). `manifest`: the name is read from the marker file's JSON `name` field. |
 | `into` | string | yes | Destination prefix containing exactly one `{name}` path segment and a trailing `/`; `{name}` expands to the resource name. |
-| `metadata` | string | no | Single filename (no `/`) read from the owner directory. Its JSON `name` and `requires` supply package identity checks and same-kind dependencies. Required when `owner_up` is greater than `0`. |
-| `owner_up` | integer | no | Directories above the marker's parent that form the owner (plugin collection) directory. Companion `display`, `metadata`, and `fragments` files are read there instead of the package directory. |
+| `metadata` | string | no | Single filename (no `/`) for JSON `name` and same-kind `requires`. A positive `owner_up` requires this declaration. The loader uses the ancestor's `requires` only when its `name` exactly matches the resource name. |
+| `owner_up` | integer | no | Number of directories to climb from the marker's parent to find the owner. At `0`, the package is its own owner. For a positive value, missing metadata or a different `name` leaves the package without the ancestor's dependencies, metadata, display files or fragments. For example, a plugin named `collection` does not supply `keys.json` to its `widget` mod. |
 | `display` | list of strings | no | Source-relative files preserved for display and not installed. |
 | `exclude` | list of strings | no | Source-relative files or directories skipped during the package walk. `.git` is always skipped. |
 | `required` | list of strings | no | Source-relative files that must exist. |

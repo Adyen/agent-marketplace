@@ -246,6 +246,8 @@ See the [tutorial for serving your first adapter resource](../tutorials/serve-yo
 
 A root with `source_adapter` publishes the assessed adapter resources with their native source paths; files the adapter rules exclude (such as embedded harness resources) are not published separately. Changing the selected adapter or its effective ingest rules changes the indexing projection, so the next refresh reassesses the root even when the source commit is unchanged, and a failed reassessment preserves the last good publication.
 
+When you adopt a registry with native roots, the database keeps its `adapter_assessments` bindings. Refresh uses the managed registry, and preview uses the proposed registry. Neither reads the bindings from the startup registry list.
+
 ### `registries[].publisher`
 
 | Field | Type | Required | Default | Description |

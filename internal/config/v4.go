@@ -2166,6 +2166,10 @@ func normalizeV4Tree(c *V4Config) error {
 		}
 		formatSource := src.Format != ""
 		for i := range g.Include {
+			request := g.Include[i]
+			if id, _, scoped := nameutil.SplitPlaceKind(request.Kind); scoped && src.SourceAdapter != "" && id != src.SourceAdapter {
+				return v4RequestError("v4.option-combination", request, "resources.%s.include: %s conflicts with source_adapter %q", name, request.Locator, src.SourceAdapter)
+			}
 			if g.Include[i].Kind == "plugin" && !formatSource {
 				return v4err("v4.locator", "resources."+name+".include", 0, "plugin requests are only valid for sources declaring a format")
 			}

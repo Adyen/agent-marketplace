@@ -303,6 +303,10 @@ func managedCredentials(m config.Management, r admin.Registry) (acquire.Credenti
 
 func managedInputs(deps Deps, view admin.View, r admin.Registry) (config.Config, store.Registry) {
 	cfg := deps.Config
+	// Native roots and their assessment bindings belong to the same managed revision.
+	if r.AdapterAssessments != nil || slices.ContainsFunc(r.Roots, func(root store.RegistryRoot) bool { return root.SourceAdapter != "" }) {
+		cfg.Registries = []config.Registry{{ID: string(r.ID), TargetProfileAssessments: r.AdapterAssessments}}
+	}
 	cfg.Policy.LicenseAllowlist = slices.Clone(view.Snapshot.LicensePolicy.Allowlist)
 	cfg.Policy.LicenseUndeclared = view.Snapshot.LicensePolicy.Undeclared
 	cfg.Policy.RejectedResources = config.ResolveRejectedResourcesOutcome(view.Snapshot.DistributionPolicy.RejectedResources)

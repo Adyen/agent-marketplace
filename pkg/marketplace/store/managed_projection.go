@@ -22,6 +22,7 @@ type managedRegistryProjection struct {
 	HistoricalOrigins   []string              `json:"historical_origins"`
 	Ref                 string                `json:"ref"`
 	Roots               []RegistryRoot        `json:"roots"`
+	AdapterAssessments  map[string]string     `json:"adapter_assessments,omitempty"`
 	Acquisition         AcquisitionMode       `json:"acquisition"`
 	Publisher           Publisher             `json:"publisher"`
 	License             string                `json:"license"`

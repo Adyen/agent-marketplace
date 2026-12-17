@@ -1108,6 +1108,10 @@ components:
             properties:
               path: { type: string }
               source_harness: { type: string }
+              source_adapter: { type: string }
+        adapter_assessments:
+          type: object
+          additionalProperties: { type: string }
         acquisition: { type: string, enum: [index-only, mirror] }
         publisher:
           type: object

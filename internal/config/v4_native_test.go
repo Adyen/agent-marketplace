@@ -2,10 +2,30 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// spec: consumer-config-format/native-source-rejects-mismatched-adapter-requests
+func TestV4NativeRequestTarget(t *testing.T) {
+	for _, tc := range []struct{ source, group string }{
+		{"directory: ./mods", "required: true, include: [herdr-app.mod/suite, other-app.mod/helper]"},
+		{"git: https://git.example/mods.git, ref: main", "include: [other-app.mod/helper]"},
+	} {
+		raw := fmt.Sprintf("apiVersion: agent-marketplace/v4\nsources: {m: {%s, source_adapter: herdr-app}}\nresources: {m: {%s}}\n", tc.source, tc.group)
+		_, err := ParseV4([]byte(raw))
+		var validation *V4ValidationError
+		if !errors.As(err, &validation) || validation.Code != "v4.option-combination" ||
+			validation.Line != 3 || !strings.Contains(err.Error(), "other-app.mod/helper") || !strings.Contains(err.Error(), "herdr-app") {
+			t.Fatalf("want a source_adapter conflict at the mismatched request, got %v", err)
+		}
+		if _, err := ParseV4([]byte(strings.Replace(raw, "other-app", "herdr-app", 1))); err != nil {
+			t.Fatalf("matching adapter: %v", err)
+		}
+	}
+}
 
 // spec: consumer-config-format/unsupported-direct-selector-combination
 func TestV4NativeSelectorConflicts(t *testing.T) {

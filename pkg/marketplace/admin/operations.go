@@ -408,6 +408,7 @@ func (s Service) validateRegistry(r Registry) error {
 		return invalid("rejected_resources", "Choose inherit, block, or expose for rejected resources.")
 	}
 	source := config.Registry{ID: string(r.ID), Slug: r.Slug, Origin: r.Origin, Ref: r.Ref, Acquisition: string(r.Acquisition), Publisher: config.Publisher{Name: r.Publisher.Name, URL: r.Publisher.URL}, License: r.License}
+	source.TargetProfileAssessments = r.AdapterAssessments
 	for i, root := range r.Roots {
 		if strings.ContainsAny(root.Path, "\\\x00\r\n") {
 			return invalid(fmt.Sprintf("roots[%d].path", i), "Use forward slashes; backslashes and control characters are not allowed.")

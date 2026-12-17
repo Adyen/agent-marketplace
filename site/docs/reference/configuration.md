@@ -211,6 +211,7 @@ Validation rules by kind:
 | `ref`, `path`, or `source_harness` on a Marketplace source | `v4.source-field` |
 | `source_adapter` value that is not a valid adapter ID | `v4.source-adapter` |
 | `source_adapter` on a Marketplace source, or combined with `source_harness` or `format` | `v4.option-combination` |
+| An adapter resource in `resources.<source>.include` names a different adapter than the source's `source_adapter` | `v4.option-combination` |
 | `format` on a Marketplace source, or `format` combined with `source_harness` | `v4.option-combination` |
 | `format` value that is not a recognized plugin package or catalog format | `plugin.format.unknown` |
 | `directory` path that leaves its base directory, or reaches outside it through a symlink | `v4.directory-path` |

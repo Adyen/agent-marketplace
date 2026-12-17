@@ -1,17 +1,88 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/ingest"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
+
+// spec: marketplace-runtime-configuration/managed-native-roots-keep-their-assessment-bindings
+func TestManagedNativeRegistry(t *testing.T) {
+	ctx := t.Context()
+	cfg := createTestConfig(t, "unused")
+	cfg.Registries[0].Roots = []config.RegistryRoot{{Path: ".", SourceAdapter: "herdr-app"}}
+	cfg.Registries[0].TargetProfileAssessments = map[string]string{"herdr-app": "builtin:herdr-app"}
+	deps, svc := adoptTestRegistry(t, cfg)
+	deps.Config.Registries = nil
+	view, err := svc.Read(ctx, "test-mp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := view.Snapshot.Registries[0]
+	repo, _ := newManagedTelemetryRepo(t)
+	writeNativeWorkerInputs(t, repo, map[string]string{"mods/demo/mod.json": `{}`, "mods/demo/main.js": "export {};\n"})
+	runWorkerGit(t, repo, "add", "mods")
+	runWorkerGit(t, repo, "commit", "-m", "add native mod")
+	commit, err := testCommit(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := fakeClone(repo, commit, nil)
+	if err := scheduleManaged(ctx, deps, "native"); err != nil {
+		t.Fatal(err)
+	}
+	job, err := deps.MetadataStore.LeaseJob(ctx, "managed-refresh", "worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processManagedRefresh(ctx, deps, job, "worker", clone); err != nil {
+		t.Errorf("refresh without startup registry: %v", err)
+	} else if revisions, err := deps.MetadataStore.ListResourceRevisions(ctx, store.ResourceCoordinate{
+		Marketplace: "test-mp", Registry: r.ID, Kind: "herdr-app/mod", Name: "demo",
+	}); err != nil || len(revisions) != 1 {
+		t.Errorf("published mod: %v, %v", revisions, err)
+	}
+
+	deps.Config.Registries = cfg.Registries
+	deps.Config.Registries[0].TargetProfileAssessments = map[string]string{"herdr-app": "stale.yaml"}
+	m := admin.Mutation{Action: "upsert_registry", RegistryID: r.ID, Registry: &r, ExpectedRevision: view.Revision,
+		Actor: store.ManagedActor{Issuer: "test", Subject: "operator"}, Reason: "edit native registry"}
+	preview, err := svc.Preview(ctx, "test-mp", m)
+	if err != nil {
+		t.Fatalf("preview draft: %v", err)
+	}
+	result, failure := runManagedPreview(ctx, deps, preview, clone)
+	if failure != nil || !slices.ContainsFunc(result.Roots[0].Resources, func(resource store.ManagedPreviewResource) bool {
+		return resource.Kind == "herdr-app/mod" && resource.Name == "demo"
+	}) {
+		t.Fatalf("preview with stale startup binding: %+v, %+v", result, failure)
+	}
+	r.Roots = []store.RegistryRoot{{Path: ".", SourceAdapter: "unbound"}}
+	if err := svc.Validate(ctx, "test-mp", m); !errors.Is(err, admin.ErrInvalidConfiguration) || !strings.Contains(err.Error(), "source_adapter") {
+		t.Fatalf("unbound draft: %v", err)
+	}
+	r.Roots = []store.RegistryRoot{{Path: ".", SourceAdapter: "herdr-app"}}
+	r.Slug = "native-registry"
+	for _, action := range []string{"upsert_registry", "reindex", "pause", "resume"} {
+		m.Action, m.RequestID, m.IdempotencyKey = action, action, action
+		change, err := svc.Apply(ctx, "test-mp", m)
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		m.ExpectedRevision, m.Registry = change.Revision, nil
+	}
+}
 
 func writeNativeWorkerInputs(t *testing.T, repo string, files map[string]string) {
 	t.Helper()

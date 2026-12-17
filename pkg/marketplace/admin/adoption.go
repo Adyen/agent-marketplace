@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -43,6 +44,7 @@ type Registry struct {
 	HistoricalOrigins   []string              `json:"historical_origins"`
 	Ref                 string                `json:"ref"`
 	Roots               []store.RegistryRoot  `json:"roots"`
+	AdapterAssessments  map[string]string     `json:"adapter_assessments,omitempty"`
 	Acquisition         store.AcquisitionMode `json:"acquisition"`
 	Publisher           store.Publisher       `json:"publisher"`
 	License             string                `json:"license"`
@@ -196,6 +198,9 @@ func (s Service) adoptRegistry(source config.Registry, policy config.Policy) (Re
 		License: source.License, Generation: 1, Lifecycle: "active", NonLicenseOverrides: make(map[string]any)}
 	for _, root := range source.Roots {
 		registry.Roots = append(registry.Roots, store.RegistryRoot(root))
+		if root.SourceAdapter != "" && registry.AdapterAssessments == nil {
+			registry.AdapterAssessments = maps.Clone(source.TargetProfileAssessments)
+		}
 	}
 	if source.CAFile != "" || source.Credentials.SSHKey != nil || source.Credentials.Token != nil {
 		for id, profile := range s.Deployment.Profiles {
