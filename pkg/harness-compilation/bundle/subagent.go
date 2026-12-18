@@ -60,8 +60,8 @@ func loadSubagent(src fs.FS, path string, factory bool) (*ir.Subagent, error) {
 	var tools []string
 	var toolsCategory string
 	if t, ok := fm["tools"]; ok {
-		if factory {
-			tools, toolsCategory, err = yamlfm.FactoryDroidTools(t)
+		if factory && t == "read-only" {
+			toolsCategory = "read-only"
 		} else {
 			tools, err = toToolList(t)
 		}

@@ -33,14 +33,6 @@ func ValidateKebabName(scope, name string) error {
 	return nil
 }
 
-func FactoryDroidTools(value any) (tools []string, category string, err error) {
-	if value == "read-only" {
-		return nil, "read-only", nil
-	}
-	tools, err = ToStringSlice(value)
-	return tools, "", err
-}
-
 func ToStringSlice(v any) ([]string, error) {
 	switch value := v.(type) {
 	case string:

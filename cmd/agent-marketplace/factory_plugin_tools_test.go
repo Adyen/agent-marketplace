@@ -23,6 +23,7 @@ func TestFactoryPluginDroidTools(t *testing.T) {
 		{"all-documented", "factory", "tools: [Read, Grep, Glob, LS, Create, Edit, ApplyPatch, Execute, FetchUrl, WebSearch]\n", "", false,
 			[]any{"Read", "Grep", "Glob", "LS", "Create", "Edit", "ApplyPatch", "Execute", "FetchUrl", "WebSearch"}},
 		{"reviewer", "factory", "tools: [Read, Grep, Glob, LS]\n", "", false, []any{"Read", "Grep", "Glob", "LS"}},
+		{"comma-scalar-factory", "factory", "tools: Read, Grep\n", "", false, []any{"Read", "Grep"}},
 		// spec: plugin-packages/factory-plugin-read-only-category
 		{"category", "factory", "tools: read-only\n", "", false, "read-only"},
 		{"category-refused", "devin", "tools: read-only\n", "subagent.security-restriction-unsupported", true, nil},
@@ -32,6 +33,7 @@ func TestFactoryPluginDroidTools(t *testing.T) {
 		// spec: plugin-packages/explicit-factory-plugin-lists-retain-devin-translation-policy
 		{"unmappable", "devin", "tools: [Read, Grep, Glob, LS]\n", "subagent.devin.tool-unknown", false, nil},
 		{"portable", "devin", "tools: [Read, Grep, Glob]\n", "", false, []any{"read", "grep", "glob"}},
+		{"comma-scalar-devin", "devin", "tools: Read, Grep\n", "", false, []any{"read", "grep"}},
 		{"empty-factory", "factory", "tools: []\n", "", false, []any{}},
 		{"absent-factory", "factory", "", "", false, nil},
 		{"empty-devin", "devin", "tools: []\n", "", false, []any{}},
