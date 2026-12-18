@@ -235,11 +235,10 @@ Devin-specific notes:
   walks ancestors or nested `.devin` directories.
 - A round trip preserves meaning, not bytes. Every case that cannot be reversed
   is declared in the loss matrix.
-- Rules are out of scope for this target. They produce a stable
-  `rule.devin.unsupported` warning, emit no artifact, and leave the run clean.
-  This is a scope decision and not a Devin limitation: Devin 3000.3.27 does
-  discover `.devin/rules/<name>.md`, even though `devin rules paths` does not
-  list it. See `diag/codes.md`.
+- Rules compile to `rules/<name>.md` with `trigger` frontmatter at project
+  scope. At user scope they produce a stable `rule.devin.unsupported` warning,
+  emit no artifact, and leave the run clean, because Devin reads user rules
+  from `~/.devin/rules`, outside the user root. See `diag/codes.md`.
 
 Codex-specific notes:
 

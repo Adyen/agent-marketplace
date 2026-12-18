@@ -31,7 +31,7 @@ The first part of a code names the area that reported it.
 | `ingest.*` | Reading a native harness file into the internal resource model. |
 | `compile.*` | Writing the internal resource model out for a target harness. |
 | `skill.*`, `subagent.*`, `hook.*`, `mcp.*` | Translation issues for one resource kind. |
-| `rule.*` | Harness rule files that a target does not support, such as `rule.devin.unsupported`. |
+| `rule.*` | Rules a target does not install, or rule metadata it drops, such as `rule.devin.unsupported`. |
 | `bundle.*` | Conflicts between resources in one bundle, such as two resources writing the same path. |
 | `json.*` | Malformed or duplicate-key JSON in a harness file. |
 | `materialize.*` | Writing generated files into harness folders. |

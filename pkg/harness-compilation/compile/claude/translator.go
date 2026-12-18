@@ -2,6 +2,7 @@ package claude
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile"
@@ -17,7 +18,8 @@ func init() {
 }
 
 // claudeCompiler is a near-identity passthrough translator for Claude Code.
-// All 5 resource types pass through with minimal transformation.
+// Skills, commands, subagents, hooks and MCP servers pass through with minimal
+// transformation; rules are rewritten to Claude Code's rule frontmatter.
 type claudeCompiler struct{}
 
 func (c *claudeCompiler) Target() mapping.Target {
@@ -47,18 +49,69 @@ func (c *claudeCompiler) TranslateWithOptions(r ir.Resource, opts compile.Option
 	}
 }
 
-// translateRule drops the rule with a diagnostic: Claude Code has no rules
-// directory primitive (project guidance lives in a single CLAUDE.md file).
+// translateRule compiles a rule to rules/<name>.md. Claude Code loads a rule
+// without frontmatter in every session and scopes one to matching files
+// through `paths`, so globs are the only rule metadata it can carry. A rule
+// that always applies is emitted without `paths` even when it has globs.
+//
+// A body emitted alone is the whole file, so a body that opens with a `---`
+// block is read by Claude Code as frontmatter and can scope or hide the rule.
+// The body is still emitted unchanged, because rewriting it would change the
+// rule text, and the block is reported.
 func (c *claudeCompiler) translateRule(r *ir.Rule) ([]artifact.Artifact, []diag.Diagnostic, error) {
-	return nil, []diag.Diagnostic{{
-		Code:     diag.CodeRuleClaudeNoPrimitive,
-		Severity: diag.SeverityWarning,
-		Target:   string(mapping.TargetClaude),
-		Resource: r.Name(),
-		Message:  "Claude Code has no rules directory primitive; rule was dropped",
-		Hint:     "Claude reads project guidance from CLAUDE.md; reference the rule content there instead",
-		Source:   compile.DiagSource(r.Source),
-	}}, nil
+	var diags []diag.Diagnostic
+	if r.Description != "" {
+		diags = append(diags, diag.Diagnostic{
+			Code:     diag.CodeRuleClaudeMetadataDropped,
+			Severity: diag.SeverityWarning,
+			Target:   string(mapping.TargetClaude),
+			Resource: r.Name(),
+			Message:  "Claude Code rules have no description field; the rule description was dropped",
+			Hint:     "Claude Code loads a rule in every session unless globs scope it to matching files; it cannot apply a rule by description",
+			Source:   compile.DiagSource(r.Source),
+		})
+	}
+
+	content := r.Body
+	if len(r.Globs) > 0 && !r.AlwaysApply {
+		fm := compile.Frontmatter{}
+		fm.Set("paths", r.Globs)
+		frontmatter, err := fm.Render()
+		if err != nil {
+			return nil, nil, fmt.Errorf("claude: render rule frontmatter: %w", err)
+		}
+		content = frontmatter + r.Body
+	} else if opensWithFrontmatterBlock(r.Body) {
+		diags = append(diags, diag.Diagnostic{
+			Code:     diag.CodeRuleClaudeBodyFrontmatter,
+			Severity: diag.SeverityWarning,
+			Target:   string(mapping.TargetClaude),
+			Resource: r.Name(),
+			Message:  "The rule body starts with a `---` block, which Claude Code reads as rule frontmatter instead of rule text",
+			Hint:     "Start the body with text to keep the rule loaded in every session, or scope it with `globs` in a .mdc rule that does not set `alwaysApply: true`. A `paths` entry in the block limits when Claude Code loads the rule",
+			Source:   compile.DiagSource(r.Source),
+		})
+	}
+	return []artifact.Artifact{{
+		Path:  fmt.Sprintf("rules/%s.md", r.Name()),
+		Bytes: []byte(content),
+	}}, diags, nil
+}
+
+// opensWithFrontmatterBlock reports whether body's first line is `---` and a
+// later `---` line closes it, the shape a Markdown frontmatter reader takes
+// for metadata. A lone leading `---` is a thematic break, not a block.
+func opensWithFrontmatterBlock(body string) bool {
+	first, rest, found := strings.Cut(body, "\n")
+	if !found || strings.TrimRight(first, " \t\r") != "---" {
+		return false
+	}
+	for line := range strings.SplitSeq(rest, "\n") {
+		if strings.TrimRight(line, " \t\r") == "---" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *claudeCompiler) translateSkill(s *ir.Skill, opts compile.Options) ([]artifact.Artifact, []diag.Diagnostic, error) {

@@ -240,7 +240,7 @@ var nativeLayouts = map[Target]NativeLayout{
 		{
 			ID:         "default",
 			Prefix:     ".",
-			Components: []string{"skills", "commands", "agents", "hooks", "hook-support"},
+			Components: []string{"skills", "commands", "agents", "rules", "hooks", "hook-support"},
 			// The plugin manifest is retired: consumers strip marked entries
 			// out of an existing file and delete it once only empty
 			// skills/agents members remain; nothing writes it.
@@ -249,6 +249,7 @@ var nativeLayouts = map[Target]NativeLayout{
 				ir.KindSkill:    "skills/%s/SKILL.md",
 				ir.KindCommand:  "commands/%s.md",
 				ir.KindSubagent: "agents/%s.md",
+				ir.KindRule:     "rules/%s.md",
 			},
 			Aggregates: []NativeAggregate{
 				{
@@ -409,11 +410,14 @@ var nativeLayouts = map[Target]NativeLayout{
 			Prefix: ".",
 			// Project hooks merge into a root-level file (hooks.v1.json),
 			// never a hooks directory, so hooks is not a component.
-			Components: []string{"skills", "agents", "hook-support"},
+			Components: []string{"skills", "agents", "rules", "hook-support"},
 			ResourcePaths: map[ir.ResourceKind]string{
 				ir.KindSkill:    "skills/%s/SKILL.md",
 				ir.KindCommand:  "skills/%s/SKILL.md",
 				ir.KindSubagent: "agents/%s.md",
+				// Project scope only: Devin reads user rules from
+				// ~/.devin/rules, outside this target's user root.
+				ir.KindRule: "rules/%s.md",
 			},
 			SkillDirKinds: map[ir.ResourceKind]bool{ir.KindCommand: true},
 			Aggregates: []NativeAggregate{

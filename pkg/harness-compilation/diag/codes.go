@@ -76,9 +76,10 @@ const (
 	// (CodeMcpDevinInterpolationUnrepresentable) rather than a second severity
 	// for this one.
 	CodeMcpInterpolationUnsupported         = "mcp.interpolation-unsupported"           // A single MCP value used an interpolation style the target cannot represent
-	CodeRuleClaudeNoPrimitive               = "rule.claude.no-primitive"                // Claude has no rules directory primitive
+	CodeRuleClaudeMetadataDropped           = "rule.claude.metadata-dropped"            // Claude rules carry only paths; description dropped
+	CodeRuleClaudeBodyFrontmatter           = "rule.claude.body-frontmatter"            // Body-only Claude rule opens with a block Claude reads as frontmatter
 	CodeRuleGeminiNoPrimitive               = "rule.gemini.no-primitive"                // Gemini has no rules directory primitive
-	CodeRuleDevinUnsupported                = "rule.devin.unsupported"                  // Rules are out of scope for the Devin target (a scope decision, not a Devin limit)
+	CodeRuleDevinUnsupported                = "rule.devin.unsupported"                  // Devin user-scope rules live outside the target's user root; not emitted
 	CodeRuleCodexUnsupported                = "rule.codex.unsupported"                  // Codex rules and AGENTS.md generation are out of scope
 	CodeCodexFieldDropped                   = "compile.codex.field-dropped"             // Benign IR field has no documented Codex equivalent
 	CodeCompileClaudeNativeControlOmitted   = "compile.claude.native-control-omitted"   // Claude-native control from a non-Claude source omitted
@@ -580,6 +581,13 @@ const (
 	CodeMaterializeOpenCodeAggregateCollision      = "materialize.opencode.aggregate-collision"
 )
 
+// CodeRuleClaudeNoPrimitive was reported when the Claude target dropped rules.
+//
+// Deprecated: Claude rules are compiled to rules/<name>.md, so no compilation
+// reports this code. It is kept so that diagnostics recorded by earlier
+// versions still resolve.
+const CodeRuleClaudeNoPrimitive = "rule.claude.no-primitive"
+
 // codeCatalog is the single source of truth for all v0 diagnostic codes.
 var codeCatalog = []CodeDoc{
 	{CodeRuleOpenCodeUnsupported, SeverityWarning, "Rules and shared instructions are outside this target", "See the OpenCode supported-field and hook compatibility documentation"},
@@ -635,16 +643,14 @@ var codeCatalog = []CodeDoc{
 	{CodeIngestGeminiHookEventPartialMapping, SeverityWarning, "Gemini hook event only partially maps to Claude vocabulary", "The Gemini event was preserved but cannot be fully represented in canonical IR"},
 	{CodeIngestWindsurfHookEventUnmappable, SeverityWarning, "Windsurf hook event has no Claude equivalent; hook skipped", "Use a mappable Windsurf event or accept that the hook cannot round-trip through Claude IR"},
 	{CodeMcpInterpolationUnsupported, SeverityWarning, "One MCP value uses an interpolation style the target cannot represent; that value was omitted and the entry was still emitted", "Replace the interpolated value with a literal value, or use an interpolation style the target documents"},
-	{CodeRuleClaudeNoPrimitive, SeverityWarning, "Claude Code has no rules directory primitive; rule dropped", "Claude reads project guidance from CLAUDE.md; reference the rule content there instead"},
+	{CodeRuleClaudeMetadataDropped, SeverityWarning, "Claude Code rules have no description field; the rule description was dropped", "Claude Code loads a rule in every session unless globs scope it to matching files; it cannot apply a rule by description"},
+	{CodeRuleClaudeBodyFrontmatter, SeverityWarning, "The rule body starts with a `---` block, which Claude Code reads as rule frontmatter instead of rule text", "Start the body with text to keep the rule loaded in every session, or scope it with `globs` in a .mdc rule that does not set `alwaysApply: true`. A `paths` entry in the block limits when Claude Code loads the rule"},
+	{CodeRuleClaudeNoPrimitive, SeverityWarning, "Deprecated and no longer reported: Claude Code had no rules directory primitive; rule dropped", "None. Claude rules now compile to rules/<name>.md; the code remains so earlier diagnostics resolve"},
 	{CodeRuleGeminiNoPrimitive, SeverityWarning, "Gemini CLI has no rules directory primitive; rule dropped", "Gemini reads project guidance from GEMINI.md; reference the rule content there instead"},
-	// rule.devin.unsupported sits with its Claude and Gemini siblings on
-	// purpose. It is the same class of loss — the run drops a rule and
-	// continues — but the reason is different and must not be conflated: this
-	// is a SCOPE decision, not a Devin capability limit. On 3000.3.27 a rule at
-	// .devin/rules/<name>.md IS discovered even though `devin rules paths` does
-	// not advertise it
-	// (internal/devinprobe.TestProbeRulesDiscoveryUnderDevinRoots).
-	{CodeRuleDevinUnsupported, SeverityWarning, "Rules are out of scope for the Devin target; no rule artifact was emitted", "This is a scope decision, not a Devin limitation: on 3000.3.27 a rule placed at .devin/rules/<name>.md is discovered even though `devin rules paths` does not advertise it. Compile the rule to a target with a supported rules primitive (factory, cursor, windsurf), or place it under .devin/rules by hand"},
+	// rule.devin.unsupported is user-scope only. Project-scope rules install
+	// to .devin/rules/<name>.md; Devin reads user rules from ~/.devin/rules,
+	// which is outside the ~/.config/devin root this target writes.
+	{CodeRuleDevinUnsupported, SeverityWarning, "Devin reads user rules from ~/.devin/rules, outside the user root this target writes; no rule artifact was emitted", "Select the rule at repository scope, where it installs to .devin/rules/<name>.md, or place it under ~/.devin/rules by hand"},
 	{CodeRuleCodexUnsupported, SeverityWarning, "Rules are out of scope for the Codex target; no rule or AGENTS.md content was emitted", "Use a supported resource kind or manage AGENTS.md separately"},
 	{CodeCompileClaudeNativeControlOmitted, SeverityWarning, "A Claude-native execution control from a non-Claude source was omitted; Claude output emits these controls only from Claude-authored resources", "Author the control in the Claude layout if the resource needs it on Claude"},
 	{CodeCodexFieldDropped, SeverityWarning, "A benign IR field has no documented Codex equivalent and was omitted", "Remove the field or choose a target that represents it"},

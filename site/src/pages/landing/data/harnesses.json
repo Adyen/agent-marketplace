@@ -327,9 +327,13 @@
     },
     "rule": {
       "claude": {
-        "status": "none",
+        "status": "native",
+        "paths": [
+          "rules/example.md"
+        ],
         "codes": [
-          "rule.claude.no-primitive"
+          "rule.claude.metadata-dropped",
+          "rule.claude.body-frontmatter"
         ]
       },
       "codex": {
@@ -345,7 +349,10 @@
         ]
       },
       "devin": {
-        "status": "none",
+        "status": "native",
+        "paths": [
+          "rules/example.md"
+        ],
         "codes": [
           "rule.devin.unsupported"
         ]

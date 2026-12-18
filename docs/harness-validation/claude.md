@@ -104,8 +104,9 @@ source layout. During sync migration, only entries already marked
   that an on-disk hook was discovered. Hook output stays
   configuration-verified, and the fixture asserts that inspection did not fire
   it.
-- Rules: the compiler reports that this target has no rule primitive and
-  suppresses the artifact.
+- Rules: no inspected command lists installed rule files. The suite converts a
+  rule-only source and checks the compiled `rules/<name>.md` path and body; it
+  does not install the rule through the Marketplace fixture.
 - Collections: virtual Marketplace selections; validation covers their
   expanded members.
 
