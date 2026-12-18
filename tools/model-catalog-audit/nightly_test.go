@@ -48,6 +48,46 @@ func writeNightlyTree(t *testing.T) string {
 	return writeProposeTree(t, catalogs)
 }
 
+// spec: model-catalog-audit/devin-release-corroborates-a-family
+// spec: model-catalog-audit/unconfirmed-devin-family
+func TestPublicDevinLeads(t *testing.T) {
+	const listing = "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/main/internal/registry/models/devin_models.json"
+	const release = "https://devin.ai/blog/gpt-6-3-astra"
+	root := writeNightlyTree(t)
+	path := catalogPath("devin")
+	before := readProposeFile(t, root, path)
+	for _, confirmed := range []bool{true, false} {
+		pages := map[string]string{
+			listing:                        `{"devin":[{"id":"gpt-6-3-astra","thinking":{"levels":["max"]}},{"id":"../bad"},{"id":"fusion-other"}]}`,
+			"https://devin.ai/sitemap.xml": `<urlset><url><loc>` + release + `</loc></url></urlset>`,
+			release:                        `<meta name="description" content="GPT-6.3 Astra benchmarks for Devin CLI">`,
+		}
+		if confirmed {
+			pages[release] = "# GPT-6.3 Astra is now available in Devin\n\nGPT-6.3 Astra is now live in Devin Desktop and Devin CLI."
+			pages[proposeSourceURL] = "| Claude API ID | `claude-opus-5` |"
+		}
+		fetch := func(_ context.Context, endpoint string) (fetched, error) {
+			if body, ok := pages[endpoint]; ok {
+				return fetched{Body: []byte(body), URL: endpoint}, nil
+			}
+			return fetched{}, errors.New("unavailable")
+		}
+		var report, body bytes.Buffer
+		err := run([]string{"discover", "--root", root}, nil, &report, fetch, time.Now())
+		if (err == nil) != confirmed {
+			t.Fatalf("unexpected discovery status: %v", err)
+		}
+		if err := run([]string{"propose", "--root", root}, &report, &body, nil, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		text := body.String()
+		if !strings.Contains(text, listing) || !strings.Contains(text, "`gpt-6-3-astra`") || strings.Contains(text, release) != confirmed ||
+			strings.Contains(text, "fusion-other") || strings.Contains(text, "../bad") || readProposeFile(t, root, path) != before {
+			t.Fatalf("incorrect advisory evidence (confirmed=%v): %s", confirmed, text)
+		}
+	}
+}
+
 // spec: model-catalog-audit/cursor-unavailable-alongside-usable-inventories
 // spec: model-catalog-audit/no-usable-inventory
 // spec: model-catalog-audit/no-actionable-additions

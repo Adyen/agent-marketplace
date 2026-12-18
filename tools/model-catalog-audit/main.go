@@ -29,6 +29,8 @@ func trustedURL(raw string) bool {
 		return false
 	}
 	switch u.Host {
+	case "devin.ai":
+		return raw == devinSitemap || strings.HasPrefix(raw, devinBlog) && devinFamily.MatchString(strings.TrimPrefix(raw, devinBlog))
 	case "platform.claude.com", "code.claude.com", "developers.openai.com", "learn.chatgpt.com", "cursor.com", "docs.devin.ai", "docs.factory.ai", "docs.factory.com", "ai.google.dev", "aistudio.google.com", "geminicli.com", "opencode.ai", "raw.githubusercontent.com", "agent-plugins.org":
 		return true
 	case "github.com":
@@ -104,6 +106,7 @@ func run(args []string, in io.Reader, out io.Writer, fetch fetchFunc, now time.T
 				}
 			}
 			result = auditSources(ctx, files, inventories, nil, fetch, now, nil, false)
+			result.Sources = append(result.Sources, devinLeads(ctx, files, fetch))
 			usable, invalid := false, false
 			for _, s := range result.Sources {
 				usable = usable || len(s.Observed.Models) != 0
