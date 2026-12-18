@@ -33,6 +33,9 @@ var devinCapturedUIDs = []struct {
 	{"gpt-6-astra-high", "openai/gpt-6-astra", "high"},
 	{"gpt-6-astra-xhigh", "openai/gpt-6-astra", "xhigh"},
 	{"gpt-6-astra-max", "openai/gpt-6-astra", "max"},
+	{"gpt-6-3-astra-low", "openai/gpt-6.3-astra", "low"},
+	{"gpt-6-3-astra-medium", "openai/gpt-6.3-astra", "medium"},
+	{"gpt-6-3-astra-high", "openai/gpt-6.3-astra", "high"},
 	{"gpt-6-sol-medium", "openai/gpt-6-sol", "medium"},
 	{"gpt-6-sol-none", "openai/gpt-6-sol", "none"},
 	{"gpt-6-sol-low", "openai/gpt-6-sol", "low"},
@@ -198,6 +201,7 @@ var devinCapturedSelectors = []struct {
 	{"gemini-3-8-flash", "google/gemini-3.8-flash"},
 	{"gemini-3.8-flash", "google/gemini-3.8-flash"},
 	{"gemini", "google/gemini"},
+	{"gpt-6.3-astra", "openai/gpt-6.3-astra"},
 	{"fusion", "devin/fusion"},
 }
 
