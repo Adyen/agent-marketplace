@@ -5,6 +5,7 @@ import (
 	"io/fs"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/yamlfm"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	extpkg "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir/ext"
 )
@@ -36,15 +37,12 @@ func LoadSubagent(src fs.FS, path string) (*ir.Subagent, []diag.Diagnostic, erro
 		}
 	}
 	var tools []string
-	toolsCategory := ""
-	if value, ok := fm["tools"].(string); ok && value == "read-only" {
-		toolsCategory = value
-	} else if value, ok := fm["tools"]; ok {
-		parsed, err := toStringSlice(value)
+	var toolsCategory string
+	if value, ok := fm["tools"]; ok {
+		tools, toolsCategory, err = yamlfm.FactoryDroidTools(value)
 		if err != nil {
 			return nil, nil, fmt.Errorf("ingest/factory: invalid tools in %s: %w", path, err)
 		}
-		tools = parsed
 	}
 	var disallowedTools []string
 	if value, ok := fm["disallowedTools"]; ok {
