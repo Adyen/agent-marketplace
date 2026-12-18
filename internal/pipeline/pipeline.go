@@ -1308,10 +1308,7 @@ func DeliverableArtifacts(resolved []resolver.ResolvedArtifact, plan catalog.Plu
 			}))
 			continue
 		}
-		members, foundPlan, authoredExclusions := plannedPluginMemberKeys(plan, artifact)
-		if artifact.IsMarketplace {
-			members, foundPlan = externalPluginMemberKeys(plugin, authoredExclusions), true
-		}
+		members, foundPlan, authoredExclusions := plannedPluginMemberKeys(plan, artifact, plugin)
 		if !foundPlan {
 			pending = append(pending, newDiagIssue(diag.Diagnostic{
 				Code:     diag.CodePluginDeliveryPending,
@@ -1438,8 +1435,17 @@ func pluginDeliveryChoices(artifacts []resolver.ResolvedArtifact) []PluginDelive
 	return choices
 }
 
-func plannedPluginMemberKeys(plan catalog.PluginSelectionPlan, artifact resolver.ResolvedArtifact) (map[string]bool, bool, []string) {
+func plannedPluginMemberKeys(plan catalog.PluginSelectionPlan, artifact resolver.ResolvedArtifact, plugin *ir.Plugin) (map[string]bool, bool, []string) {
 	keys := map[string]bool{}
+	if artifact.IsMarketplace {
+		if artifact.Selection == nil {
+			return externalPluginMemberKeys(plugin, nil), true, nil
+		}
+		for _, member := range artifact.Selection.Members {
+			keys[member.Key()] = true
+		}
+		return keys, true, artifact.Selection.Exclusions
+	}
 	found := false
 	var exclusions []string
 	for _, planned := range plan.Plugins {

@@ -35,7 +35,7 @@ func newSearchCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&marketplaceFlag, "marketplace", "", "Marketplace alias, URL, or 'all' (default: all configured)")
-	cmd.Flags().StringVar(&kindFilter, "kind", "", "Filter by resource kind: skill, command, subagent, hook, mcp, or collection")
+	cmd.Flags().StringVar(&kindFilter, "kind", "", "Filter by resource kind: skill, command, subagent, hook, mcp, collection, or plugin")
 	cmd.Flags().StringVar(&output, "output", "table", "Output format: table or json")
 	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum results to return (server default 100)")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Result offset for pagination")

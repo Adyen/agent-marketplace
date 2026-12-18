@@ -556,6 +556,9 @@ func (r *Resolver) clientForEntry(entry config.MarketplaceEntry) (*Client, error
 
 func (r *Resolver) resolvePinWithPolicy(ctx context.Context, client *Client, cache *Cache, entry config.MarketplaceEntry, pin config.MarketplaceResourcePin, targetSet []hcc.Target, mode resolver.MarketplaceResolveMode, policy resolver.MarketplaceRevocationPolicy, allowedRegistries []string) (resolver.ResolvedArtifact, error) {
 	artifact, _, err := r.resolvePinWithArtifactPolicy(ctx, client, cache, entry, pin, targetSet, mode, policy, allowedRegistries)
+	if plugin, ok := artifact.Resource.(*ir.Plugin); err == nil && ok && pin.PluginOptions != nil {
+		artifact.Selection, err = resolver.SelectHostedPlugin(plugin, entry.URL, *pin.PluginOptions)
+	}
 	return artifact, err
 }
 

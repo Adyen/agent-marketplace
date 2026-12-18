@@ -15,7 +15,7 @@ const selectedKind = computed<ResourceKind | undefined>({
   get: () => props.modelValue || undefined,
   set: value => emit('update:modelValue', value ?? ''),
 })
-const items = computed(() => props.kinds.map(kind => ({ label: kind === 'plugin' ? 'Plugins' : kindLabel(kind), value: kind })))
+const items = computed(() => props.kinds.map(kind => ({ label: kindLabel(kind, 'filter'), value: kind })))
 </script>
 
 <template>

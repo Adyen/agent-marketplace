@@ -22,8 +22,8 @@ export const KIND_ICONS: Record<ResourceKind, string> = {
   plugin: 'i-lucide-package',
 }
 
-export function kindLabel(kind: ResourceKind): string {
-  return KIND_LABELS[kind]
+export function kindLabel(kind: ResourceKind, context?: 'filter'): string {
+  return context === 'filter' && kind === 'plugin' ? 'Plugins' : KIND_LABELS[kind]
 }
 
 export function kindIcon(kind: ResourceKind): string {

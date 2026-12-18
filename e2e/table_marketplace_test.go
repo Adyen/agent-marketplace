@@ -46,6 +46,37 @@ func init() {
 		},
 	})
 
+	hostedPluginConfig := func(options string) string {
+		return v4(
+			"harnesses: [cursor]",
+			"sources: {marketplace: {marketplace: '{{MKT:awesome-ai}}'}}",
+			"resources: {marketplace: {include: [{awesome-ai/plugin/golden-path: "+options+"}]}}",
+		)
+	}
+	hostedPlugin := hostedFactoryFixture()
+	hostedPlugin.Files[hostedFactoryPackage+"skills/retained-member/SKILL.md"] = "---\nname: retained-member\ndescription: Retained member\n---\nKeep this member\n"
+	// spec: plugin-packages/install-and-update-one-hosted-package
+	// spec: plugin-delivery/native-delivery-never-falls-back-to-decomposed-output
+	// spec: plugin-packages/exclusion-of-an-unknown-member-is-refused
+	testTable = append(testTable, TestCase{
+		Name:         "marketplace/hosted_factory_plugin_options",
+		Marketplaces: []MarketplaceDef{{Name: "awesome-ai", Registry: hostedPlugin}},
+		RepoCfg:      hostedPluginConfig("{delivery: native}"),
+		Steps: []Step{
+			exits(1, "sync").out("plugin.delivery.native-unverified").
+				absent("./.cursor/skills/golden-path-package-member", "./.cursor/skills/golden-path-retained-member"),
+			writeRepoCfg(hostedPluginConfig("{delivery: decompose}")),
+			ok("sync").has("./.cursor/skills/golden-path-package-member/SKILL.md", "First package revision").
+				has("./.cursor/skills/golden-path-retained-member/SKILL.md", "Keep this member"),
+			writeRepoCfg(hostedPluginConfig("{delivery: decompose, exclude: [skill/package-member]}")),
+			ok("sync").absent("./.cursor/skills/golden-path-package-member/SKILL.md").
+				has("./.cursor/skills/golden-path-retained-member/SKILL.md", "Keep this member"),
+			writeRepoCfg(hostedPluginConfig("{exclude: [skill/not-a-member]}")),
+			exits(1, "sync").out("plugin.member.unknown-exclusion").
+				unchanged("./.agents/config.yaml", "./.agents/lock.yaml", "./.cursor/skills"),
+		},
+	})
+
 	// spec: deployed-acquisition-locks/check-reports-every-selected-unrecorded-registration-scope
 	testTable = append(testTable, TestCase{
 		Name: "lock/check_all_unrecorded_registration_scopes",
