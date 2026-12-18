@@ -20,6 +20,10 @@ var windowsPackages = []packageWitnesses{
 		[]string{"TestJSONReadersRetainAcceptedDepthAndNativeBytes", "TestJSONReadersRetainNestedDiagnosticPaths"},
 	},
 	{
+		"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/windowstest",
+		[]string{"TestWindowsCompilerRoundTripsConvertedSkill", "TestWindowsCompilerRefusesPruningBeforeWrites"},
+	},
+	{
 		"github.com/Adyen/agent-marketplace/pkg/marketplace/config",
 		[]string{"TestAdministrationOIDCSecretResolution"},
 	},
