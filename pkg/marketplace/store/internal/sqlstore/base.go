@@ -539,7 +539,9 @@ JOIN registries r ON r.id = o.registry_id
 WHERE o.marketplace_id = $1
   AND (o.registry_id = $2 OR r.listed = $3)
   AND o.kind IN ('skill', 'command', 'subagent')
-ORDER BY r.slug, o.kind, o.name`, marketplace, registry, true)
+  AND CASE WHEN rr.requires IS NULL THEN TRUE WHEN rr.requires = '[]' THEN FALSE
+      ELSE replace(replace(replace(replace(rr.requires, ' ', ''), $4, ''), $5, ''), $6, '') <> '[]' END
+ORDER BY r.slug, o.kind, o.name`, marketplace, registry, true, "\t", "\r", "\n")
 	if err != nil {
 		return nil, err
 	}
