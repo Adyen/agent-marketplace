@@ -48,6 +48,58 @@ func writeNightlyTree(t *testing.T) string {
 	return writeProposeTree(t, catalogs)
 }
 
+// spec: model-catalog-audit/devin-release-corroborates-a-family
+// spec: model-catalog-audit/unconfirmed-devin-family
+func TestPublicDevinLeads(t *testing.T) {
+	const listing = "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI/main/internal/registry/models/devin_models.json"
+	const release = "https://devin.ai/blog/gpt-6-3-astra"
+	for _, tc := range []struct {
+		name              string
+		confirmed, usable bool
+	}{
+		{"confirmed with inventory", true, true},
+		{"confirmed without inventory", true, false},
+		{"unconfirmed with inventory", false, true},
+		{"unconfirmed without inventory", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeNightlyTree(t)
+			path := catalogPath("devin")
+			before := readProposeFile(t, root, path)
+			pages := map[string]string{
+				listing:                        `{"devin":[{"id":"gpt-6-3-astra","thinking":{"levels":["max"]}},{"id":"../bad"},{"id":"fusion-other"}]}`,
+				"https://devin.ai/sitemap.xml": `<urlset><url><loc>` + release + `</loc></url></urlset>`,
+				release:                        `<meta name="description" content="GPT-6.3 Astra benchmarks for Devin CLI">`,
+			}
+			if tc.confirmed {
+				pages[release] = "# GPT-6.3 Astra is now available in Devin\n\nGPT-6.3 Astra is now live in Devin Desktop and Devin CLI."
+			}
+			if tc.usable {
+				pages[proposeSourceURL] = "| Claude API ID | `claude-opus-5` |"
+			}
+			fetch := func(_ context.Context, endpoint string) (fetched, error) {
+				if body, ok := pages[endpoint]; ok {
+					return fetched{Body: []byte(body), URL: endpoint}, nil
+				}
+				return fetched{}, errors.New("unavailable")
+			}
+			var report, body bytes.Buffer
+			err := run([]string{"discover", "--root", root}, nil, &report, fetch, time.Now())
+			if (err == nil) != tc.usable {
+				t.Fatalf("discover error = %v, want success = %t", err, tc.usable)
+			}
+			if err := run([]string{"propose", "--root", root}, &report, &body, nil, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			text := body.String()
+			if !strings.Contains(text, listing) || !strings.Contains(text, "`gpt-6-3-astra`") || strings.Contains(text, release) != tc.confirmed ||
+				strings.Contains(text, "fusion-other") || strings.Contains(text, "../bad") || readProposeFile(t, root, path) != before {
+				t.Fatalf("incorrect advisory evidence: %s", text)
+			}
+		})
+	}
+}
+
 // spec: model-catalog-audit/cursor-unavailable-alongside-usable-inventories
 // spec: model-catalog-audit/no-usable-inventory
 // spec: model-catalog-audit/no-actionable-additions

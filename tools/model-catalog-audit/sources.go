@@ -4,7 +4,7 @@ var coverage = map[string]string{
 	"claude":   "Current Claude API IDs plus model/effort field and effort-level documentation. Provider-specific availability and older models are not exhaustively enumerated.",
 	"codex":    "ModelDetails IDs from public Codex model documentation plus subagent reasoning documentation and the per-model reasoning-effort pages the catalog cites. Rollout and authentication affect availability.",
 	"cursor":   "Partial: display-name inventory and subagent model/parameter documentation are monitored for changes, not translated into guessed native IDs.",
-	"devin":    "Partial: public model and resource-field documentation is monitored for changes. No public exhaustive concrete-ID inventory; unchanged docs do not certify current concrete models or variants.",
+	"devin":    "Partial: public proxy families and matching Devin CLI announcements are review leads, not verified native IDs or reasoning levels. Documentation is monitored separately.",
 	"factory":  "Public native model IDs and reasoning metadata plus custom-droid model/effort field documentation. Session reasoning levels do not prove custom-droid acceptance.",
 	"gemini":   "The Gemini CLI VALID_GEMINI_MODELS set and Gemini API model documentation plus the subagent model field. Preview/experimental constants are review candidates, not proof of stable release or account availability.",
 	"opencode": "Partial: agent model-field and provider-qualified model-ID documentation are monitored for changes. OpenCode model IDs are provider-qualified and depend on configured providers; no exhaustive concrete-ID inventory is claimed.",

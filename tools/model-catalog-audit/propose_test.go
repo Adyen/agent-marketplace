@@ -77,6 +77,7 @@ func TestProposeReportsEvidenceDriftWithoutEditing(t *testing.T) {
 	}
 }
 
+// spec: model-catalog-audit/mixed-proposal-separates-review-findings
 // spec: model-catalog-audit/catalog-additions-do-not-acknowledge-evidence-drift
 func TestProposeCatalogAdditionPreservesBaselines(t *testing.T) {
 	const claudeCatalog = "schema: 1\nharness: claude\nsurfaces:\n  subagent:\n    model_field: model\nmodels:\n  anthropic/claude-opus-5:\n    model: claude-opus-5\n"
@@ -91,6 +92,7 @@ func TestProposeCatalogAdditionPreservesBaselines(t *testing.T) {
 		sourceReport{Name: "claude-models", Harness: "claude", Status: "drift", URL: proposeSourceURL, ObservedSHA256: digest([]byte("new inventory")), Findings: []finding{
 			{Code: "source.evidence-changed"},
 			{Code: "catalog.model-missing", Model: "claude-sonnet-5-5"},
+			{Code: "catalog.model-not-observed", Model: "claude-opus-5"},
 		}},
 		sourceReport{Name: "hook-claude", Harness: "claude", CatalogDomain: "hookpolicy", Status: "drift", ObservedSHA256: digest([]byte("new hooks")), Findings: []finding{{Code: "source.evidence-changed"}}},
 	)
@@ -108,7 +110,10 @@ func TestProposeCatalogAdditionPreservesBaselines(t *testing.T) {
 	if readProposeFile(t, root, baselinesPath) != before || !info.ModTime().Equal(stamp) {
 		t.Fatal("catalog proposal changed reviewed baseline bytes or metadata")
 	}
-	for _, want := range []string{"Catalog stubs added", "claude-sonnet-5-5", "Evidence drift requiring review (baselines unchanged)", "**claude-models**", "**hook-claude**"} {
+	if strings.Contains(out.String(), "None.") || strings.Contains(readProposeFile(t, root, catalogPath("claude")), "TODO") {
+		t.Fatal("empty sections or review comments in shipped YAML")
+	}
+	for _, want := range []string{"## Add claude-sonnet-5-5 to Claude", "| Model | Harness | Reasoning | Evidence |", "Not verified", "<details>", "claude-opus-5", "Evidence drift requiring review (baselines unchanged)", "**claude-models**", "**hook-claude**"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q from mixed proposal:\n%s", want, out.String())
 		}

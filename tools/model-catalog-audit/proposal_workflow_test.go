@@ -14,6 +14,7 @@ import (
 // spec: model-catalog-audit/invalid-proposal-or-failed-publication
 // spec: model-catalog-audit/closed-or-merged-review-leaves-a-branch
 // spec: model-catalog-audit/active-review-changes-ownership
+// spec: model-catalog-audit/publication-validates-conversion-and-uses-the-proposal-title
 func TestNightlyProposalRequiresCatalogChanges(t *testing.T) {
 	var script string
 	for _, step := range nightlyWorkflowSteps(t, "model-catalog-drift-pr") {
@@ -42,6 +43,10 @@ func TestNightlyProposalRequiresCatalogChanges(t *testing.T) {
 	t.Setenv("GOCACHE", t.TempDir())
 	t.Setenv("GOENV", "off")
 	for name, content := range map[string]string{
+		"make": `#!/bin/sh
+[ "$1" = model-catalog-check ] || exit 1
+if [ "${FAIL_CHECK:-0}" = 1 ]; then echo 'fixture: offline checks failed'; exit 1; fi
+`,
 		"go": `#!/bin/sh
 set -eu
 case "$1" in
@@ -49,7 +54,7 @@ case "$1" in
        if [ "$INJECT_BASELINE_EDIT" = 1 ]; then
          printf '\n' >> tools/model-catalog-audit/baselines.json
        fi ;;
-  test) if [ "${FAIL_CHECK:-0}" = 1 ]; then echo 'fixture: offline checks failed'; exit 1; fi ;;
+  test) exit 0 ;;
   *) exit 1 ;;
 esac
 `,
@@ -214,6 +219,9 @@ esac
 			}
 			if got := strings.Contains(string(ghCalls), "pr edit "); got != (tt.wantPR && tt.existingPR != "") {
 				t.Fatalf("edited PR = %t, want %t:\n%s", got, tt.wantPR, ghCalls)
+			}
+			if tt.wantPR && !strings.Contains(string(ghCalls), "--title Add "+tt.model+" to Claude") {
+				t.Fatalf("missing model-specific review title: %s", ghCalls)
 			}
 			if strings.Contains(string(ghCalls), "pr close ") {
 				t.Fatal("proposal must not automatically close an existing PR")

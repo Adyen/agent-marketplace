@@ -237,12 +237,14 @@ jobs:
             echo '::error::Proposal contains edits outside existing model catalogs.'
             exit 1
           fi
-          if ! go test ./pkg/harness-compilation/modelpolicy ./tools/model-catalog-audit -count=1 > "$test_log" 2>&1; then
+          if ! { make model-catalog-check && go test ./tools/model-catalog-audit -count=1; } > "$test_log" 2>&1; then
             echo '::error::Offline catalog checks failed; no proposal published.'
             tail -n 40 "$test_log"
             exit 1
           fi
-          printf '\nOffline catalog checks: passed\n' >> "$body"
+          title=$(sed -n '1s/^## //p' "$body")
+          test -n "$title"
+          printf '\n[Offline catalog and conversion checks](https://github.com/%s/actions/runs/%s) passed. Approve pending PR workflows if prompted.\n' "$GITHUB_REPOSITORY" "$RUN_ID" >> "$body"
 
           review=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" |
             jq -r --arg base "$DEFAULT_BRANCH" '
@@ -270,9 +272,9 @@ jobs:
           git -c user.name='github-actions[bot]' -c user.email="$bot_email" commit -m "Propose model catalog drift updates from run $RUN_ID" -m "Spec-Impact: none — automated proposal for human review"
           git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "HEAD:refs/heads/$branch"
           if [[ -n "$pr_number" ]]; then
-            gh pr edit "$pr_number" --body-file "$body"
+            gh pr edit "$pr_number" --title "$title" --body-file "$body"
           else
-            gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "Review upstream model catalog drift" --body-file "$body"
+            gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "$title" --body-file "$body"
           fi
 
   verify:
