@@ -81,7 +81,7 @@ must forward it and honor `Vary`.
 - `GET /api/v1/resources/{registry}/{kind}/{name}/revisions/{revision}/inspection/content`: the revision's primary inspection file.
 - `GET /api/v1/resources/{registry}/{kind}/{name}/revisions/{revision}/inspection/content/{digest}`: one allowlisted inspection file.
 
-`{kind}` is one of `skill`, `command`, `subagent`, `hook`, `mcpserver`, or `collection`. MCP servers use `mcpserver` here, while the CLI `--kind` flag uses `mcp`. `{revision}` and the inspection file `{digest}` use the form `sha256:<64 lowercase hex>`.
+`{kind}` is one of `skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, or `plugin`. MCP servers use `mcpserver` here, while the CLI `--kind` flag uses `mcp`. `{revision}` and the inspection file `{digest}` use the form `sha256:<64 lowercase hex>`.
 
 Resource and revision responses include a `current_availability` object. Its `availability` value is one of:
 

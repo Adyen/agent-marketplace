@@ -7,9 +7,9 @@
 
 - [x] 2.1 Extend the API vocabulary, generated clients, catalog refresh, package integrity and analysis. Verify compatibility with non-plugin resources and older capability responses.
 - [x] 2.2 Implement hosted CLI search, install, locked reuse, update and removal using existing policy and delivery paths. Test tampering and revocation before writes.
-- [ ] 2.3 Add web filter, results, revision inventory and truthful installation controls. Document the workflow and compatibility. Capture actual before/after evidence separately from the mockup.
+- [x] 2.3 Add web filter, results, revision inventory and truthful installation controls. Document the workflow and compatibility. Capture actual before/after evidence separately from the mockup.
 
 ## 3. Verify and archive
 
-- [ ] 3.1 Run `make validate`, `make validate-e2e`, `pnpm --dir web run check`, `pnpm --dir web run test:e2e` and `make spec-check` in a clean delivery checkout. Verify required tests execute rather than skip.
-- [ ] 3.2 Run `openspec archive host-factory-plugins --yes` as the final commit of the implementation pull request.
+- [x] 3.1 Run `make validate`, `make validate-e2e`, `pnpm --dir web run check`, `pnpm --dir web run test:e2e` and `make spec-check` in a clean delivery checkout. Verify required tests execute rather than skip.
+- [x] 3.2 Run `openspec archive host-factory-plugins --yes` as the final commit of the implementation pull request.
