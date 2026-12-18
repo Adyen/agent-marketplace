@@ -14,12 +14,23 @@ func TestFactoryPluginDroidTools(t *testing.T) {
 	if isolateCommandTest(t) {
 		return
 	}
-	cases := []struct {
+	type toolCase struct {
 		name, target, tools, code string
 		blocked                   bool
 		want                      any
-	}{
+	}
+	factoryCases := []toolCase{
 		// spec: plugin-packages/documented-factory-plugin-tool-ids
+		{"single-Read", "factory", "tools: Read\n", "", false, []any{"Read"}},
+		{"single-Grep", "factory", "tools: Grep\n", "", false, []any{"Grep"}},
+		{"single-Glob", "factory", "tools: Glob\n", "", false, []any{"Glob"}},
+		{"single-LS", "factory", "tools: LS\n", "", false, []any{"LS"}},
+		{"single-Create", "factory", "tools: Create\n", "", false, []any{"Create"}},
+		{"single-Edit", "factory", "tools: Edit\n", "", false, []any{"Edit"}},
+		{"single-ApplyPatch", "factory", "tools: ApplyPatch\n", "", false, []any{"ApplyPatch"}},
+		{"single-Execute", "factory", "tools: Execute\n", "", false, []any{"Execute"}},
+		{"single-FetchUrl", "factory", "tools: FetchUrl\n", "", false, []any{"FetchUrl"}},
+		{"single-WebSearch", "factory", "tools: WebSearch\n", "", false, []any{"WebSearch"}},
 		{"all-documented", "factory", "tools: [Read, Grep, Glob, LS, Create, Edit, ApplyPatch, Execute, FetchUrl, WebSearch]\n", "", false,
 			[]any{"Read", "Grep", "Glob", "LS", "Create", "Edit", "ApplyPatch", "Execute", "FetchUrl", "WebSearch"}},
 		{"reviewer", "factory", "tools: [Read, Grep, Glob, LS]\n", "", false, []any{"Read", "Grep", "Glob", "LS"}},
@@ -39,27 +50,36 @@ func TestFactoryPluginDroidTools(t *testing.T) {
 		{"empty-devin", "devin", "tools: []\n", "", false, []any{}},
 		{"absent-devin", "devin", "", "", false, nil},
 	}
-	for _, source := range []string{"factory-plugin", "factory-marketplace"} {
-		t.Run(source, func(t *testing.T) {
-			for _, tc := range cases {
+	for _, source := range []struct {
+		format, manifestDir, subagentDir string
+		cases                            []toolCase
+	}{
+		{"factory-plugin", ".factory-plugin", "droids", factoryCases},
+		{"factory-marketplace", ".factory-plugin", "droids", factoryCases},
+		{"claude-plugin", ".claude-plugin", "agents", []toolCase{
+			{"bash-to-devin", "devin", "tools: [Bash]\n", "", false, []any{"exec"}},
+		}},
+	} {
+		t.Run(source.format, func(t *testing.T) {
+			for _, tc := range source.cases {
 				t.Run(tc.name, func(t *testing.T) {
 					repo, run := pluginCommandFixture(t, "")
 					root := filepath.Dir(repo)
 					sourceDir := filepath.Join(root, "factory-source")
 					pluginDir := sourceDir
-					if source == "factory-marketplace" {
+					if source.format == "factory-marketplace" {
 						pluginDir = filepath.Join(sourceDir, "packages", "review-kit")
 						writeFile(t, filepath.Join(sourceDir, ".factory-plugin", "marketplace.json"),
 							`{"name":"team","plugins":[{"name":"review-kit","source":"./packages/review-kit"}]}`)
 					}
-					writeFile(t, filepath.Join(pluginDir, ".factory-plugin", "plugin.json"), `{"name":"review-kit"}`)
-					writeFile(t, filepath.Join(pluginDir, "droids", "reviewer.md"),
+					writeFile(t, filepath.Join(pluginDir, source.manifestDir, "plugin.json"), `{"name":"review-kit"}`)
+					writeFile(t, filepath.Join(pluginDir, source.subagentDir, "reviewer.md"),
 						"---\nname: reviewer\ndescription: Reviews changes\n"+tc.tools+"---\nReview the change.\n")
 					writeConfig(t, filepath.Join(root, "home", ".agents", "config.yaml"),
 						"apiVersion: agent-marketplace/v4\nharnesses: ["+tc.target+"]\n")
 					writeConfig(t, filepath.Join(repo, ".agents", "config.yaml"),
 						"apiVersion: agent-marketplace/v4\nmaterialization: {mode: file}\nsources:\n  team: {directory: "+
-							filepath.ToSlash(sourceDir)+", format: "+source+"}\nresources:\n  team:\n    - plugin/review-kit\n")
+							filepath.ToSlash(sourceDir)+", format: "+source.format+"}\nresources:\n  team:\n    - plugin/review-kit\n")
 
 					checkDiagnostics := func(phase, output, prefix string) {
 						t.Helper()
