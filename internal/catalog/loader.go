@@ -604,6 +604,9 @@ func scanSubBundlesWalk(source *fsboundary.SourceFS, dir, sourceHarness string, 
 			continue
 		}
 		subDir := filepath.Join(dir, entry.Name())
+		if opts.SkipBundle != nil && opts.SkipBundle(subDir) {
+			continue
+		}
 		subSource, err := source.Sub(entry.Name())
 		if err != nil {
 			*bundles = append(*bundles, subBundle{path: subDir, err: err})

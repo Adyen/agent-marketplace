@@ -56,6 +56,7 @@ const (
 	PrimaryHookPath       = "HOOK.md"
 	PrimaryMCPServerPath  = ".mcp.json"
 	PrimaryCollectionPath = "COLLECTION.json"
+	PrimaryPluginPath     = "PLUGIN.json"
 )
 
 func PrimaryPath(kind string) string {
@@ -72,6 +73,8 @@ func PrimaryPath(kind string) string {
 		return PrimaryMCPServerPath
 	case "collection":
 		return PrimaryCollectionPath
+	case "plugin":
+		return PrimaryPluginPath
 	default:
 		return ""
 	}
@@ -173,6 +176,9 @@ func Build(coordinate store.ResourceCoordinate, revision string, body []byte, su
 			return Projection{}, fmt.Errorf("inspection content exceeds total limit %d", maxTotalBytes)
 		}
 		mediaType, class, expose := mediaPolicy(canonical, data)
+		if coordinate.Kind == "plugin" {
+			mediaType, class, expose = MediaMetadata, ClassMetadata, false
+		}
 		if err := add(canonical, data, mediaType, class, expose); err != nil {
 			return Projection{}, err
 		}
@@ -256,7 +262,7 @@ func primaryMediaPolicy(kind string) (string, string) {
 	switch kind {
 	case "skill", "command", "subagent", "hook":
 		return MediaMarkdown, ClassText
-	case "mcpserver", "collection":
+	case "mcpserver", "collection", "plugin":
 		return MediaJSON, ClassText
 	default:
 		return "", ""

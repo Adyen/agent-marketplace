@@ -1,12 +1,12 @@
 ## 1. Prove the missing flow
 
-- [ ] 1.1 Add failing tests with a nested Factory catalog, mixed resources, malformed sibling and changed package. Bind every new or modified scenario with `// spec: <capability-path>/<scenario-slug>` and verify retained annotations.
-- [ ] 1.2 Add real hosted CLI lifecycle and browser witnesses, including rejection, ownership, unavailable commands and same-name filtering.
+- [x] 1.1 Add failing tests with a nested Factory catalog, mixed resources, malformed sibling and changed package. Bind every new or modified scenario with `// spec: <capability-path>/<scenario-slug>` and verify retained annotations.
+- [x] 1.2 Add real hosted CLI lifecycle and browser witnesses, including rejection, ownership, unavailable commands and same-name filtering.
 
 ## 2. Deliver plugin packages
 
-- [ ] 2.1 Extend the API vocabulary, generated clients, catalog refresh, package integrity and analysis. Verify compatibility with non-plugin resources and older capability responses.
-- [ ] 2.2 Implement hosted CLI search, install, locked reuse, update and removal using existing policy and delivery paths. Test tampering and revocation before writes.
+- [x] 2.1 Extend the API vocabulary, generated clients, catalog refresh, package integrity and analysis. Verify compatibility with non-plugin resources and older capability responses.
+- [x] 2.2 Implement hosted CLI search, install, locked reuse, update and removal using existing policy and delivery paths. Test tampering and revocation before writes.
 - [ ] 2.3 Add web filter, results, revision inventory and truthful installation controls. Document the workflow and compatibility. Capture actual before/after evidence separately from the mockup.
 
 ## 3. Verify and archive

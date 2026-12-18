@@ -45,8 +45,14 @@ The response has `instance_id`, `version`, `canonical_url`, `api_base` (always `
 
 ### Capabilities and instance
 
-- `GET /api/v1/capabilities`: server capabilities. Fields: `api_versions` (`["v1"]`), `artifact_schema_versions` (`["v1"]`), `resource_kinds` (`skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`), `acquisition_modes` (`index-only`, `mirror`), and `features`. `features` contains `inspection`, plus `catalog-projection-v1alpha1` when `catalog_projection.enabled` is `true`.
+- `GET /api/v1/capabilities`: server capabilities. Fields: `api_versions` (`["v1"]`), `artifact_schema_versions` (`["v1"]`), `resource_kinds` (`skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, plus `plugin` for clients that opt in), `acquisition_modes` (`index-only`, `mirror`), and `features`. `features` contains `inspection`, plus `catalog-projection-v1alpha1` when `catalog_projection.enabled` is `true`.
 - `GET /api/v1/instance`: stored instance metadata plus the server `version`. Returns `404` if the instance row does not exist yet.
+
+Send `X-Agent-Marketplace-Plugins: 1` on well-known, capabilities, and search
+requests to receive plugin kinds and results. Without the header, the server
+advertises the six existing kinds and excludes plugins before counting or
+paginating search results. These responses vary by the request header; proxies
+must forward it and honor `Vary`.
 
 ### Search and registries
 

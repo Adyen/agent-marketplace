@@ -15,7 +15,6 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 )
 
@@ -48,9 +47,6 @@ func runSearchContext(ctx context.Context, out io.Writer, errOut io.Writer, args
 	kind, hasKind, err := parseOptionalKind(kindFilter)
 	if err != nil {
 		return err
-	}
-	if hasKind && kind == ir.KindPlugin {
-		return errors.New("search does not support --kind plugin: hosted Marketplace endpoints do not index plugins")
 	}
 	query := strings.Join(args, " ")
 

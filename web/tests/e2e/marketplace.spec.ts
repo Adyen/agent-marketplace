@@ -949,6 +949,35 @@ test.describe('Marketplace browser discovery', () => {
     await expectResourceCount(page, 2)
   })
 
+  // spec: marketplace-web-ui/find-a-package-without-knowing-its-source-layout
+  // spec: marketplace-web-ui/unavailable-package
+  test('finds a plugin by name and shows revision-specific installation controls', async ({ page }) => {
+    await page.goto('/')
+    await page.getByLabel('Search', { exact: true }).fill('golden-path')
+    await expectResourceCount(page, 2)
+    await page.getByRole('radio', { name: 'Plugins', exact: true }).check()
+    await expect(page).toHaveURL(/[?&]kind=plugin/)
+    await expectResourceCount(page, 1)
+    const card = page.locator('article').filter({ hasText: 'Automate team reviews.' })
+    await expect(card.getByText('Plugin', { exact: true })).toBeVisible()
+    await card.getByRole('link', { name: 'team-tools/golden-path' }).click()
+    await expect(page.getByRole('heading', { name: 'golden-path', exact: true })).toBeVisible()
+    await expect(page.getByText('1.0.0', { exact: true })).toBeVisible()
+    for (const [kind, name] of [['Skill', 'package-skill'], ['Subagent', 'package-agent'], ['Command', 'package-command'], ['Hook', 'package-hook']]) {
+      const member = page.getByRole('listitem').filter({ hasText: name })
+      await expect(member.getByText(name, { exact: true })).toBeVisible()
+      await expect(member.getByText(kind, { exact: true })).toBeVisible()
+    }
+    await expect(page.getByText(/agent-marketplace install .*\/r\/team-tools\/plugin\/golden-path\/revisions\//)).toBeVisible()
+
+    for (const [digit, notice] of [['4', 'revoked'], ['5', 'did not pass the Marketplace security policy']]) {
+      await page.goto(`/r/team-tools/plugin/golden-path/revisions/${encodeURIComponent(`sha256:${digit.repeat(64)}`)}`)
+      await expect(page.getByRole('heading', { name: 'golden-path', exact: true })).toBeVisible()
+      await expect(page.getByTestId('unavailable-notice')).toContainText(notice)
+      await expect(page.getByRole('button', { name: /Copy pinned CLI install command/ })).toHaveCount(0)
+    }
+  })
+
   test('renders hostile text as text and preserves safe resource links', async ({ page }) => {
     await page.goto('/?q=deploy')
     const card = page.locator('article').filter({ hasText: 'secure-review' })

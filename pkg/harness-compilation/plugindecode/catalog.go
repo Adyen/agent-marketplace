@@ -94,6 +94,15 @@ func CatalogPluginFormat(catalogFormat string) string {
 // and returns one outcome per declared entry. A returned error means the
 // catalog itself was rejected; per-entry refusals live on the entries.
 func DecodeCatalog(rootPath, format string) (*Catalog, []*diag.Diagnostic, error) {
+	return decodeCatalog(nil, rootPath, format)
+}
+
+// DecodeCatalogRoot decodes a catalog from a caller-owned directory root.
+func DecodeCatalogRoot(root *os.Root, format string) (*Catalog, []*diag.Diagnostic, error) {
+	return decodeCatalog(root, "", format)
+}
+
+func decodeCatalog(root *os.Root, rootPath, format string) (*Catalog, []*diag.Diagnostic, error) {
 	info, known, err := pluginpolicy.LookupPackageFormat(format)
 	if err != nil {
 		return nil, nil, err
@@ -103,18 +112,20 @@ func DecodeCatalog(rootPath, format string) (*Catalog, []*diag.Diagnostic, error
 		return nil, nil, diag.NewCodedError(diag.CodePluginFormatUnsupported, diag.SourceRef{},
 			fmt.Errorf("format %q is not a recognized plugin catalog format", format))
 	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return nil, nil, err
+	if root == nil {
+		root, err = os.OpenRoot(rootPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = root.Close() }()
 	}
-	defer func() { _ = root.Close() }()
 	obj, err := readBoundedJSON(root, layout.ManifestPath)
 	if err != nil {
 		var ce *diag.CodedError
 		if errors.As(err, &ce) {
 			return nil, nil, err
 		}
-		return nil, nil, codedErr(diag.CodePluginFormatManifestInvalid, layout.ManifestPath, "catalog manifest cannot be read: %v", err)
+		return nil, nil, codedErr(diag.CodePluginFormatManifestInvalid, layout.ManifestPath, "catalog manifest cannot be read: %w", err)
 	}
 	var diags []*diag.Diagnostic
 	warn := func(code, message string) {

@@ -346,6 +346,8 @@ func inspectionPrimaryPathForKind(kind string) string {
 		return ".mcp.json"
 	case "collection":
 		return "COLLECTION.json"
+	case "plugin":
+		return "PLUGIN.json"
 	default:
 		return ""
 	}
@@ -355,7 +357,7 @@ func inspectionPrimaryMediaPolicy(kind string) (string, string) {
 	switch kind {
 	case "skill", "command", "subagent", "hook":
 		return "text/markdown", "text"
-	case "mcpserver", "collection":
+	case "mcpserver", "collection", "plugin":
 		return "application/json", "text"
 	default:
 		return "", ""

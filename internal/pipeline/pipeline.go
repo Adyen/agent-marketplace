@@ -1309,6 +1309,9 @@ func DeliverableArtifacts(resolved []resolver.ResolvedArtifact, plan catalog.Plu
 			continue
 		}
 		members, foundPlan, authoredExclusions := plannedPluginMemberKeys(plan, artifact)
+		if artifact.IsMarketplace {
+			members, foundPlan = externalPluginMemberKeys(plugin, authoredExclusions), true
+		}
 		if !foundPlan {
 			pending = append(pending, newDiagIssue(diag.Diagnostic{
 				Code:     diag.CodePluginDeliveryPending,

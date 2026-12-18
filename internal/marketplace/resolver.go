@@ -728,7 +728,15 @@ func (r *Resolver) resolvePinWithArtifactPolicy(ctx context.Context, client *Cli
 		return resolver.ResolvedArtifact{}, hccartifact.CanonicalArtifact{}, err
 	}
 
-	resource, err := hccartifact.DecodeResource(pin.Kind, ca.Payload)
+	var resource ir.Resource
+	var stagedDir string
+	if pin.Kind == "plugin" {
+		resource, stagedDir, err = stageVerifiedPlugin(cache, ca)
+		artifact.PackageRoot = stagedDir
+		artifact.SourceRevision = pin.Digest
+	} else {
+		resource, err = hccartifact.DecodeResource(pin.Kind, ca.Payload)
+	}
 	if err != nil {
 		return resolver.ResolvedArtifact{}, hccartifact.CanonicalArtifact{}, fmt.Errorf("decode resource: %w", err)
 	}
@@ -740,7 +748,9 @@ func (r *Resolver) resolvePinWithArtifactPolicy(ctx context.Context, client *Cli
 		cache.invalidateArchiveVerified(form, archiveDigest)
 		return resolver.ResolvedArtifact{}, hccartifact.CanonicalArtifact{}, err
 	}
-	stagedDir, err := stageMirrorResource(cache, archiveDigest, resource, ca)
+	if pin.Kind != "plugin" {
+		stagedDir, err = stageMirrorResource(cache, archiveDigest, resource, ca)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrHookSupportMissing) && !errors.Is(err, ErrHookSupportUnsupported) {
 			cache.invalidateArchiveVerified(form, archiveDigest)
@@ -1031,7 +1041,15 @@ func (r *Resolver) resolveIndexOnlyPin(ctx context.Context, client *Client, cach
 	// Keep the cache untrusted until the payload has been decoded as the
 	// requested resource. Archive/content digests alone do not prove that the
 	// payload is a usable resource or that its identity matches this pin.
-	resource, err := hccartifact.DecodeResource(pin.Kind, ca.Payload)
+	var resource ir.Resource
+	var hostedPackageRoot string
+	if pin.Kind == "plugin" {
+		resource, hostedPackageRoot, err = stageVerifiedPlugin(cache, ca)
+		artifact.PackageRoot = hostedPackageRoot
+		artifact.SourceRevision = pin.Digest
+	} else {
+		resource, err = hccartifact.DecodeResource(pin.Kind, ca.Payload)
+	}
 	if err != nil {
 		return resolver.ResolvedArtifact{}, hccartifact.CanonicalArtifact{}, fmt.Errorf("decode re-ingested resource: %w", err)
 	}
@@ -1046,7 +1064,9 @@ func (r *Resolver) resolveIndexOnlyPin(ctx context.Context, client *Client, cach
 		supportFiles = skill.SupportFiles
 	}
 	var resourcePath string
-	if checkoutDir != "" {
+	if hostedPackageRoot != "" {
+		resourcePath = hostedPackageRoot
+	} else if checkoutDir != "" {
 		resourcePath, err = stageReconstructedResource(cache, identity, checkoutDir, registry, resource, supportFiles)
 	} else {
 		dir := cachedReconstructedResourcePath(cache, identity, pin.Kind, pin.Name)
@@ -1600,6 +1620,8 @@ func irKind(kind string) (ir.ResourceKind, error) {
 		return ir.KindMcpServer, nil
 	case "collection":
 		return ir.KindCollection, nil
+	case "plugin":
+		return ir.KindPlugin, nil
 	}
 	return 0, fmt.Errorf("unsupported resource kind %q", kind)
 }
@@ -1616,6 +1638,8 @@ func descriptionFromResource(r ir.Resource) string {
 		return ""
 	case *ir.McpServer:
 		return v.Description
+	case *ir.Plugin:
+		return v.Manifest.Description
 	}
 	return ""
 }

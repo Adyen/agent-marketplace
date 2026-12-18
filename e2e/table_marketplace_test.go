@@ -1,6 +1,51 @@
 package e2e_test
 
 func init() {
+	// spec: plugin-packages/remove-without-taking-ownership
+	// spec: plugin-packages/install-and-update-one-hosted-package
+	testTable = append(testTable, TestCase{
+		Name:         "marketplace/hosted_factory_plugin_lifecycle",
+		Marketplaces: []MarketplaceDef{{Name: "awesome-ai", Registry: hostedFactoryFixture()}},
+		RepoCfg: v4(
+			"harnesses: [factory]",
+			"sources: {marketplace: {marketplace: '{{MKT:awesome-ai}}'}}",
+			"resources: {marketplace: {include: [awesome-ai/skill/golden-path]}}",
+		),
+		LocalCfg: v4(
+			"sources: {local-kit: {directory: ./vendor/local-kit, format: factory-plugin}}",
+			"resources: {local-kit: {include: [plugin/local-kit]}}",
+		),
+		Steps: []Step{
+			writeFile("./vendor/local-kit/.factory-plugin/plugin.json", `{"name":"local-kit"}`),
+			writeFile("./vendor/local-kit/skills/local-member/SKILL.md", "---\nname: local-member\ndescription: Local member\n---\nExisting local plugin\n"),
+			writeFile("./.factory/skills/handwritten/SKILL.md", "Handwritten file\n"),
+			ok("sync").has("./.factory/skills/golden-path/SKILL.md", "Independent skill"),
+			ok("search", "--marketplace", "marketplace", "--kind", "plugin", "--output", "json", "golden-path").
+				out(`"kind": "plugin"`, `"name": "golden-path"`).notOut(`"kind": "skill"`, "package-member"),
+			ok("install", "--scope", "repo", "marketplace:awesome-ai/plugin/golden-path", "--yes").
+				has("./.agents/config.yaml", "awesome-ai/plugin/golden-path").
+				has("./.agents/lock.yaml", "kind: plugin").
+				has("./.factory/skills/golden-path-package-member/SKILL.md", "First package revision"),
+			push("awesome-ai", map[string]string{
+				"teams/development/plugins/golden-path/skills/package-member/SKILL.md": "---\nname: package-member\ndescription: Member one\n---\nSecond package revision\n",
+				"teams/development/plugins/golden-path/skills/added-member/SKILL.md":   "---\nname: added-member\ndescription: Member two\n---\nAdded on explicit update\n",
+			}),
+			reindex("awesome-ai"),
+			ok("sync", "--locked").unchanged("./.agents/lock.yaml", "./.agents/config.yaml").
+				has("./.factory/skills/golden-path-package-member/SKILL.md", "First package revision").
+				absent("./.factory/skills/golden-path-added-member"),
+			ok("update").
+				has("./.factory/skills/golden-path-package-member/SKILL.md", "Second package revision").
+				has("./.factory/skills/golden-path-added-member/SKILL.md", "Added on explicit update"),
+			writeFile("./.factory/skills/golden-path-package-member/user-notes.md", "User notes alongside the package output\n"),
+			ok("remove", "--scope", "repo", "--kind", "plugin", "golden-path").
+				absent("./.factory/skills/golden-path-package-member/SKILL.md", "./.factory/skills/golden-path-added-member/SKILL.md").
+				has("./.factory/skills/golden-path/SKILL.md", "Independent skill").
+				has("./.factory/skills/local-kit-local-member/SKILL.md", "Existing local plugin").
+				unchanged("./.factory/skills/handwritten/SKILL.md", "./.factory/skills/golden-path-package-member/user-notes.md", "./.agents/config.local.yaml"),
+		},
+	})
+
 	// spec: deployed-acquisition-locks/check-reports-every-selected-unrecorded-registration-scope
 	testTable = append(testTable, TestCase{
 		Name: "lock/check_all_unrecorded_registration_scopes",

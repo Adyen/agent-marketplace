@@ -78,7 +78,7 @@ function updateRegistry(value: string, checked: boolean) {
           :checked="kind === resourceKind"
           @change="updateKind(resourceKind)"
         >
-        <span>{{ kindLabel(resourceKind) }}</span>
+        <span>{{ resourceKind === 'plugin' ? 'Plugins' : kindLabel(resourceKind) }}</span>
       </label>
     </fieldset>
 

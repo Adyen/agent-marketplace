@@ -294,6 +294,7 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
   if (revocationKind !== undefined && !['registry', 'coordinate', 'revision'].includes(revocationKind)) throw new ApiValidationError('revocation.kind is unsupported')
   const requires = object.requires === undefined ? undefined : requiredArray(object.requires, 'requires').map((value, index) => normalizeResourceRequirement(value, `requires[${index}]`))
   const requiredBy = object.required_by === undefined ? undefined : requiredArray(object.required_by, 'required_by').map((value, index) => normalizeResourceRelation(value, `required_by[${index}]`))
+  const plugin = object.plugin === undefined ? undefined : asObject(object.plugin, 'plugin')
   return {
     coordinate,
     content_digest: digest,
@@ -305,6 +306,17 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
     ...(source === undefined ? {} : { source }),
     ...(requires === undefined ? {} : { requires }),
     ...(requiredBy === undefined ? {} : { required_by: requiredBy }),
+    ...(plugin === undefined ? {} : {
+      plugin: {
+        ...optionalString(plugin, 'version'),
+        members: boundedArray(plugin.members, 'plugin.members', MAX_ASSESSMENT_FINDINGS).map((value) => {
+          const member = asObject(value, 'plugin member')
+          const kind = requiredString(member.kind, 'plugin member.kind')
+          if (!isResourceKind(kind) || kind === 'plugin' || kind === 'collection') throw new ApiValidationError('plugin member.kind is unsupported')
+          return { kind, name: requiredString(member.name, 'plugin member.name') }
+        }),
+      },
+    }),
     ...(currentAvailability === undefined ? {} : { current_availability: { availability: currentAvailability } }),
     ...(revocationObject === undefined ? {} : { revocation: {
       kind: revocationKind as NonNullable<ResourceRevision['revocation']>['kind'],
@@ -317,7 +329,7 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
 
 // ResourceRequirement.kind excludes collection; ResourceRelation.kind admits
 // every resource kind.
-const REQUIREMENT_KINDS = RESOURCE_KINDS.filter(kind => kind !== 'collection')
+const REQUIREMENT_KINDS = RESOURCE_KINDS.filter(kind => kind !== 'collection' && kind !== 'plugin')
 
 function normalizeResourceRelation(input: unknown, label: string): ResourceRelation {
   const object = asObject(input, label)
@@ -415,6 +427,7 @@ function inspectionPrimaryPath(kind: ResourceKind): InspectionManifest['primary_
     case 'hook': return 'HOOK.md'
     case 'mcpserver': return '.mcp.json'
     case 'collection': return 'COLLECTION.json'
+    case 'plugin': return 'PLUGIN.json'
   }
 }
 
@@ -427,6 +440,7 @@ function inspectionPrimaryMediaPolicy(kind: ResourceKind): [string, InspectionFi
       return ['text/markdown', 'text']
     case 'mcpserver':
     case 'collection':
+    case 'plugin':
       return ['application/json', 'text']
   }
 }

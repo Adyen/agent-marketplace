@@ -2076,8 +2076,12 @@ func normalizeV4Tree(c *V4Config) error {
 		}
 		formatSource := src.Format != ""
 		for i := range g.Include {
-			if g.Include[i].Kind == "plugin" && !formatSource {
+			if g.Include[i].Kind == "plugin" && !formatSource && src.Kind != V4SourceMarketplace {
 				return v4err("v4.locator", "resources."+name+".include", 0, "plugin requests are only valid for sources declaring a format")
+			}
+			if g.Include[i].Kind == "plugin" && src.Kind == V4SourceMarketplace &&
+				(g.Include[i].Options.Delivery != "" || len(g.Include[i].Options.Exclude) > 0) {
+				return v4err("v4.option-combination", "resources."+name+".include", 0, "delivery and exclude require a package format source")
 			}
 			if g.Required != nil {
 				g.Include[i].Required = *g.Required
