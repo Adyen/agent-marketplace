@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
@@ -32,8 +35,8 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	write(".agents/teams/.factory-plugin/marketplace.json", `{
 		"name":"team",
 		"plugins":[
-			{"name":"golden-path","source":"./development/plugins/golden-path"},
 			{"name":"malformed","source":"./development/plugins/malformed"},
+			{"name":"golden-path","source":"./development/plugins/golden-path"},
 			{"name":"escape","source":"../../outside"}
 		]
 	}`)
@@ -123,4 +126,35 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	if _, err := build(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled publication returned %v", err)
 	}
+
+	t.Run("source generation conflict", func(t *testing.T) {
+		const invalidEntryCode = "marketplace.ingest.invalid-factory-catalog-entry"
+		previousLogger := slog.Default()
+		t.Cleanup(func() { slog.SetDefault(previousLogger) })
+		var replaced bool
+		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+			ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+				if !replaced && attr.Key == "code" && attr.Value.String() == invalidEntryCode {
+					if err := os.Rename(filepath.Join(dir, ".agents"), filepath.Join(dir, "captured-agents")); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(packagePath)), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					replaced = true
+				}
+				return attr
+			},
+		})))
+
+		rev, err := build(t.Context())
+		if !errors.Is(err, fsboundary.ErrGenerationConflict) {
+			t.Errorf("publication with a replaced source returned %v, want generation conflict", err)
+		}
+		for _, d := range rev.Diagnostics {
+			if d.Code == invalidEntryCode && strings.Contains(d.Message, "golden-path") {
+				t.Errorf("source generation conflict was downgraded to an invalid-entry warning: %+v", d)
+			}
+		}
+	})
 }
