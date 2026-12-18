@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -56,24 +57,31 @@ func (s *Server) visibleRelationCandidates(ctx context.Context, rows []store.Req
 	}
 	if reads := s.marketplaceReadStore(); reads != nil {
 		revisions, err := reads.ListLatestResourceRevisions(ctx, s.mpID, coords)
+		if err == nil {
+			byCoordinate := make(map[store.ResourceCoordinate]store.AssessedResourceRevision, len(revisions))
+			for _, revision := range revisions {
+				byCoordinate[revision.Coordinate] = revision
+			}
+			for i, coord := range coords {
+				if rev, ok := byCoordinate[coord]; ok {
+					visible[i] = s.visibleRevision(ctx, coord, rev)
+				}
+			}
+			return visible, nil
+		}
+		// A later corrupt assessment must not override an earlier visible unknown.
+		// Only a batch with multiple trailing unknowns needs ordered reads to decide.
+		if !errors.Is(err, store.ErrInvalidReadResult) || len(rows) < 2 || rows[len(rows)-2].Requires != "" {
+			return nil, err
+		}
+	}
+	for i, coord := range coords {
+		visible[i], err = s.resourceVisible(ctx, coord)
 		if err != nil {
 			return nil, err
 		}
-		byCoordinate := make(map[store.ResourceCoordinate]store.AssessedResourceRevision, len(revisions))
-		for _, revision := range revisions {
-			byCoordinate[revision.Coordinate] = revision
-		}
-		for i, coord := range coords {
-			if rev, ok := byCoordinate[coord]; ok {
-				visible[i] = s.visibleRevision(ctx, coord, rev)
-			}
-		}
-	} else {
-		for i, coord := range coords {
-			visible[i], err = s.resourceVisible(ctx, coord)
-			if err != nil {
-				return nil, err
-			}
+		if visible[i] && rows[i].Requires == "" {
+			break
 		}
 	}
 	return visible, nil

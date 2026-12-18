@@ -79,7 +79,7 @@ Label values:
 - `phase`: `authority`, `availability`, `catalog_read`, `catalog_availability`, or `catalog_response`.
 - Metadata read `operation`: `authority`, `search`, `registry_index`, `manifest_owners`, `relation_candidates`, or `relation_visibility`.
 - Metadata read `outcome`: `ok`, `cancelled`, `deadline`, `invalid` (undecodable stored data), or `error`.
-- Search failure `cause`: `cancelled`, `deadline`, `store`, `registry`, or `invalid` (undecodable or invalid results).
+- Search failure `cause`: `cancelled`, `deadline`, `store`, `registry`, or `invalid`. A decoding failure can mark both the read and the search as `invalid`. If a revision fails validation after a successful read, the search reports `cause="invalid"` but the read retains `outcome="ok"`.
 - Worker counter labels use only the fixed values listed above. The `registry` label is only the operator-configured registry ID. Worker metrics never label or expose origins, hosts, commits, generations, error text, job IDs, or credential values. Removed registry IDs are deleted from the per-registry gauges.
 
 The two public stack histograms observe only public listener requests and carry no `listener` label. A phase sample is recorded only when that phase actually ran: `authority` runs on every public route except `/healthz`, `availability` only in `database` management mode on non-admin routes, and the `catalog_*` phases only on the catalog route, with `catalog_availability` skipped when a matching conditional request short-circuits the page read. Phase values are independent observations, not slices of a shared budget; they do not sum to the full stack duration.

@@ -108,7 +108,11 @@ func TestMarketplaceReadRelationCandidates(t *testing.T) {
 			f := openMarketplaceReads(t, backend, 50)
 			path := "/api/v1/resources/fixture/skill/skill-0000"
 			mp := store.MarketplaceID(f.cfg.Instance.ID)
-			f.seedResource(t, f.reg, f.commit, KindSkill, "unassessed", store.RevisionDigest(readDigest("unassessed")), "", false)
+			const hiddenUnknowns = 12
+			for i := range hiddenUnknowns {
+				name := fmt.Sprintf("unassessed-%02d", i)
+				f.seedResource(t, f.reg, f.commit, KindSkill, name, store.RevisionDigest(readDigest(name)), "", false)
+			}
 			f.seedResource(t, f.reg, f.commit, KindSkill, "wrong-root", store.RevisionDigest(readDigest("wrong-root")),
 				`[{"kind":"skill","name":"skill-0000","registry":"fixture-reg","path":"wrong"}]`, true)
 			f.seedResource(t, f.reg, f.commit, KindSkill, "spaced-empty", store.RevisionDigest(readDigest("spaced-empty")), " [ \n\t\r ] ", true)
@@ -125,8 +129,8 @@ func TestMarketplaceReadRelationCandidates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(candidates) != 15 {
-				t.Errorf("transferred candidates = %d, want 13 dependents, one other root and one unknown", len(candidates))
+			if len(candidates) != 14+hiddenUnknowns {
+				t.Errorf("transferred candidates = %d, want 13 dependents, one other root and %d unknowns", len(candidates), hiddenUnknowns)
 			}
 			handler := NewServer(f.cfg, f.meta, f.blobs).PublicHandler()
 			start := f.sql.queries.Load()
@@ -150,6 +154,12 @@ func TestMarketplaceReadRelationCandidates(t *testing.T) {
 					t.Fatalf("dependents = %v, want %v", detail.RequiredBy, want)
 				}
 			}
+			later := f.seedResource(t, f.reg, f.commit, KindSkill, "unindexed-z", store.RevisionDigest(readDigest("unindexed-z")), "", true)
+			if _, err := f.db.ExecContext(context.Background(),
+				"UPDATE resource_assessments SET findings=$1 WHERE content_digest=$2", "{", later.ContentDigest); err != nil {
+				t.Fatal(err)
+			}
+			assertReadStatus(t, handler, path, http.StatusInternalServerError)
 			f.seedResource(t, f.reg, f.commit, KindSkill, "unindexed", store.RevisionDigest(readDigest("unindexed")), "", true)
 			f.seedResource(t, f.reg, f.commit, KindSkill, "z-later", store.RevisionDigest(readDigest("z-later")), "{", true)
 			out = assertReadStatus(t, handler, path, http.StatusOK)

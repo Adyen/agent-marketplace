@@ -80,6 +80,8 @@ interruptedJourney.test("a failed continuation leaves the accepted page navigabl
   await waitForBrowseFirstPage(fixture);
   fixture.marketplaceReleaseBrowseFirstPage?.();
   await waitForBrowseLaterPage(fixture);
+  await locate(terminal, "browse-resource-00").expect({ timeout: 5_000 });
+  await locate(terminal, /~ in sync/).unique().expect({ timeout: 30_000 });
   await step("navigate the accepted page while the continuation is held", () => terminal.write("G"), async () => {
     await locate(terminal, /Name:\s+browse-resource-49/).unique().expect();
   });
