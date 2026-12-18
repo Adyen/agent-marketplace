@@ -969,6 +969,8 @@ test.describe('Marketplace browser discovery', () => {
       await expect(member.getByText(kind, { exact: true })).toBeVisible()
     }
     await expect(page.getByText(/agent-marketplace install .*\/r\/team-tools\/plugin\/golden-path\/revisions\//)).toBeVisible()
+    await expect(page.getByText('PLUGIN.json', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('escaped-raw')).toContainText('"name":"package-skill"')
 
     for (const [digit, notice] of [['4', 'revoked'], ['5', 'did not pass the Marketplace security policy']]) {
       await page.goto(`/r/team-tools/plugin/golden-path/revisions/${encodeURIComponent(`sha256:${digit.repeat(64)}`)}`)

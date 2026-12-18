@@ -101,7 +101,8 @@ func (p PluginPayload) verifyFiles(artifact hccartifact.CanonicalArtifact) error
 	seen := make(map[string]bool, len(p.Files))
 	for _, file := range p.Files {
 		body, present := artifact.Assets[pluginAssetKey(file.Path)]
-		if err := hccartifact.ValidateSupportPath(file.Path); err != nil || seen[file.Path] || !present ||
+		// Plugin assets have hashed keys, so a root SKILL.md cannot collide with a skill payload.
+		if (file.Path != "SKILL.md" && hccartifact.ValidateSupportPath(file.Path) != nil) || seen[file.Path] || !present ||
 			hccartifact.ContentDigest(body) != "sha256:"+file.Digest {
 			return fmt.Errorf("plugin archive asset does not match its inventory")
 		}

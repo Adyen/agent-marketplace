@@ -172,7 +172,7 @@ func authoringPluginError(err error) bool {
 	case diag.CodePluginFormatManifestInvalid, diag.CodePluginFormatVersionUnsupported, diag.CodePluginPackageOversized,
 		diag.CodePluginPackageCaseCollision, diag.CodePluginPackagePathEscape, diag.CodePluginPackageSymlinkCycle,
 		diag.CodePluginPackageSpecialFile, diag.CodePluginCatalogManifestConflict, diag.CodePluginCatalogSourceUnsupported,
-		diag.CodePluginCatalogDuplicateEntry, diag.CodeJSONDuplicateKey, diag.CodeJSONMalformed:
+		diag.CodePluginCatalogDuplicateEntry, diag.CodePluginMemberInvalid, diag.CodeJSONDuplicateKey, diag.CodeJSONMalformed:
 		return true
 	}
 	return false

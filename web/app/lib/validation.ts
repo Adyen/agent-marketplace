@@ -309,7 +309,7 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
     ...(plugin === undefined ? {} : {
       plugin: {
         ...optionalString(plugin, 'version'),
-        members: boundedArray(plugin.members, 'plugin.members', MAX_ASSESSMENT_FINDINGS).map((value) => {
+        members: requiredArray(plugin.members, 'plugin.members').map((value) => {
           const member = asObject(value, 'plugin member')
           const kind = requiredString(member.kind, 'plugin member.kind')
           if (!isResourceKind(kind) || kind === 'plugin' || kind === 'collection') throw new ApiValidationError('plugin member.kind is unsupported')
@@ -405,7 +405,7 @@ export function normalizeInspectionManifest(input: unknown, expected?: ExpectedR
       const [expectedMedia, expectedClass] = inspectionPrimaryMediaPolicy(coordinateKind)
       if (mediaType !== expectedMedia || inspectionClass !== expectedClass) throw new ApiValidationError(`files[${index}] primary media policy is not canonical`)
     }
-    if (seenPaths.has(filePath) || (filePath !== primaryPath && !canonicalSupportPath(filePath))) throw new ApiValidationError(`files[${index}].path is not canonical`)
+    if (seenPaths.has(filePath) || (filePath !== primaryPath && !canonicalSupportPath(filePath, coordinateKind))) throw new ApiValidationError(`files[${index}].path is not canonical`)
     seenPaths.add(filePath)
     return {
       path: filePath,
@@ -445,10 +445,10 @@ function inspectionPrimaryMediaPolicy(kind: ResourceKind): [string, InspectionFi
   }
 }
 
-function canonicalSupportPath(value: string): boolean {
+function canonicalSupportPath(value: string, kind: ResourceKind): boolean {
   if (!value.startsWith('support/') || value === 'support/' || value.includes('\\')) return false
   const name = value.slice('support/'.length)
-  if (['SKILL.md', 'COMMAND.md', 'AGENT.md', 'HOOK.md', '.mcp.json', 'COLLECTION.json'].includes(name)) return false
+  if (kind !== 'plugin' && ['SKILL.md', 'COMMAND.md', 'AGENT.md', 'HOOK.md', '.mcp.json', 'COLLECTION.json'].includes(name)) return false
   return name.split('/').every(part => part !== '' && part !== '.' && part !== '..')
 }
 

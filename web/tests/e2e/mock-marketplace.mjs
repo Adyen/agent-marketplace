@@ -209,7 +209,7 @@ const server = createServer((request, response) => {
     return registries.some(candidate => candidate.id === parts[3]) ? sendJson(response, 200, []) : sendJson(response, 404, { error: 'registry not found' })
   }
   if (parts.length >= 6 && parts[0] === 'api' && parts[1] === 'v1' && parts[2] === 'resources') {
-    if (parts[3] === pluginItem.registry_id && parts[4] === pluginItem.kind && parts[5] === pluginItem.name && !parts[8]) {
+    if (parts[3] === pluginItem.registry_id && parts[4] === pluginItem.kind && parts[5] === pluginItem.name) {
       const revoked = `sha256:${'4'.repeat(64)}`
       const blocked = `sha256:${'5'.repeat(64)}`
       const revisions = [pluginItem.content_digest, revoked, blocked].map(revision => {
@@ -228,7 +228,16 @@ const server = createServer((request, response) => {
       })
       if (parts[6] === 'revisions' && !parts[7]) return sendJson(response, 200, revisions)
       const revision = revisions.find(detail => detail.content_digest === (parts[7] ?? pluginItem.content_digest))
-      return revision ? sendJson(response, 200, revision) : sendJson(response, 404, { error: 'revision not found' })
+      if (!revision) return sendJson(response, 404, { error: 'revision not found' })
+      if (!parts[8]) return sendJson(response, 200, revision)
+      if (parts[8] !== 'inspection' || revision.content_digest !== pluginItem.content_digest) return sendJson(response, 404, { error: 'inspection unavailable' })
+      const content = JSON.stringify(revision.plugin)
+      if (parts[9] === 'content' && (!parts[10] || parts[10] === primaryDigest)) return sendJson(response, 200, revision.plugin)
+      if (parts[9]) return sendJson(response, 404, { error: 'content not found' })
+      return sendJson(response, 200, { schema_version: 'v1', coordinate: revision.coordinate, revision_digest: revision.content_digest, primary_path: 'PLUGIN.json', files: [
+        { path: 'PLUGIN.json', content_digest: primaryDigest, media_type: 'application/json', size: Buffer.byteLength(content), inspection_class: 'text' },
+        { path: 'support/SKILL.md', content_digest: notesDigest, media_type: 'application/octet-stream', size: 13, inspection_class: 'metadata' },
+      ] })
     }
     const item = items.find(candidate => candidate.registry_id === parts[3] && candidate.kind === parts[4] && candidate.name === parts[5])
       ?? (parts[3] === longRelationsItem.registry_id && parts[4] === longRelationsItem.kind && parts[5] === longRelationsItem.name ? longRelationsItem : undefined)

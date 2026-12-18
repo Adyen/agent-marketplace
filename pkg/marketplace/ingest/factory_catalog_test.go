@@ -43,13 +43,19 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	write(packagePath+".factory-plugin/plugin.json", `{"name":"golden-path","version":"1.0.0","license":"MIT"}`)
 	write(packagePath+"skills/private-member/SKILL.md", "---\nname: private-member\ndescription: Private member\n---\nPrivate instructions\n")
 	write(packagePath+"resources/notes.txt", "Reviewed notes")
+	write(packagePath+"SKILL.md", "Package notes")
 	write(".agents/teams/development/plugins/malformed/.factory-plugin/plugin.json", `{"name":false}`)
 	write("outside/.factory-plugin/plugin.json", `{"name":"escape"}`)
+	write("other/.factory-plugin/marketplace.json", `{"name":"other","plugins":[
+		{"name":"refused","source":"./refused","strict":"no"}
+	]}`)
+	write("other/refused/.factory-plugin/plugin.json", `{"name":"refused"}`)
+	write("other/refused/skills/hidden/SKILL.md", "---\nname: hidden\ndescription: Hidden member\n---\nPrivate\n")
 	commitAllIngestRepo(t, dir, "nested Factory catalog")
 	source := store.Registry{
 		ID: "src-test", Slug: "example-source", Ref: "main", Origins: []string{"file://" + dir},
 		Acquisition: store.AcquisitionMirror, License: "MIT",
-		Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}},
+		Roots: []store.RegistryRoot{{Path: ".agents", SourceHarness: "factory"}, {Path: "other", SourceHarness: "factory"}},
 	}
 	build := func(ctx context.Context) (Revision, error) {
 		return BuildRegistryRevision(ctx, testConfig(t, dir), "mp-test", source, dir, mustRepoCommit(t, dir))
@@ -72,7 +78,7 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 			t.Errorf("missing publication %s", key)
 		}
 	}
-	for _, name := range []string{"malformed", "escape"} {
+	for _, name := range []string{"malformed", "escape", "refused"} {
 		found := false
 		for _, d := range first.Diagnostics {
 			if strings.Contains(d.Message, name) && !d.Error && !strings.Contains(d.Message, dir) {
@@ -98,8 +104,11 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(slices.Collect(maps.Values(archive.Assets)), func(body []byte) bool { return string(body) == "Reviewed notes" }) {
-		t.Fatal("verified package archive omitted the bundled support bytes")
+	assets := slices.Collect(maps.Values(archive.Assets))
+	for _, notes := range []string{"Reviewed notes", "Package notes"} {
+		if !slices.ContainsFunc(assets, func(body []byte) bool { return string(body) == notes }) {
+			t.Fatalf("verified package archive omitted %q", notes)
+		}
 	}
 
 	write(packagePath+"resources/notes.txt", "Unrecognized binary content: \xff\xe2")

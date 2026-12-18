@@ -19,9 +19,27 @@ func stageVerifiedPlugin(cache *Cache, ca hccartifact.CanonicalArtifact) (*ir.Pl
 		return nil, "", err
 	}
 	root := cache.MirrorResourceDir(ca.Manifest.ContentDigest)
+	decode := func() (*ir.Plugin, error) {
+		entry := plugindecode.CatalogEntry{Name: payload.Name, Strict: payload.Strict, Overlay: payload.Overlay}
+		plugin, _, err := plugindecode.DecodeEntry(root, "factory-marketplace", entry)
+		if err != nil {
+			return nil, err
+		}
+		inventory := artifact.NewPluginPayload(plugin, payload.Strict, payload.Overlay)
+		if plugin.HasDependencies() || len(plugin.Invalid) != 0 || inventory.Name != payload.Name ||
+			inventory.Version != payload.Version || !slices.Equal(inventory.Members, payload.Members) ||
+			!slices.Equal(inventory.Files, payload.Files) {
+			return nil, fmt.Errorf("%w: decoded package does not match its hosted inventory", ErrArtifactIdentityMismatch)
+		}
+		return plugin, nil
+	}
 	decoded, err := cachefs.WithCacheMutationLock(func() (*ir.Plugin, error) {
 		if err := validateCacheDirectory(cache.root, root); err != nil {
 			return nil, err
+		}
+		// Another checkout may still be reading this exact generation.
+		if plugin, err := decode(); err == nil {
+			return plugin, nil
 		}
 		if err := os.RemoveAll(root); err != nil {
 			return nil, err
@@ -39,18 +57,7 @@ func stageVerifiedPlugin(cache *Cache, ca hccartifact.CanonicalArtifact) (*ir.Pl
 				return nil, err
 			}
 		}
-		entry := plugindecode.CatalogEntry{Name: payload.Name, Strict: payload.Strict, Overlay: payload.Overlay}
-		plugin, _, err := plugindecode.DecodeEntry(root, "factory-marketplace", entry)
-		if err != nil {
-			return nil, err
-		}
-		inventory := artifact.NewPluginPayload(plugin, payload.Strict, payload.Overlay)
-		if plugin.HasDependencies() || len(plugin.Invalid) != 0 || inventory.Name != payload.Name ||
-			inventory.Version != payload.Version || !slices.Equal(inventory.Members, payload.Members) ||
-			!slices.Equal(inventory.Files, payload.Files) {
-			return nil, fmt.Errorf("%w: decoded package does not match its hosted inventory", ErrArtifactIdentityMismatch)
-		}
-		return plugin, nil
+		return decode()
 	})
 	return decoded, root, err
 }

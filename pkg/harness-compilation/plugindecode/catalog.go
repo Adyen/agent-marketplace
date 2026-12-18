@@ -224,10 +224,18 @@ func decodeCatalogEntry(raw any, spellings map[string]string, info pluginpolicy.
 		entry.Diagnostic.Resource = name
 		return entry
 	}
+	rawSource, present := obj["source"]
+	sourceType, sourceFields := catalogEntrySourceType(rawSource)
+	mapped, recognized := spellings[sourceType]
+	allowed := recognized && info.CatalogSources[mapped] == pluginpolicy.SourceAcquire
+	// A refused entry can still mark a local package boundary for discovery.
+	var reason string
+	if allowed {
+		entry.Source, reason = catalogEntrySource(mapped, rawSource, sourceFields, pluginRoot)
+	}
 	if err := ir.ValidatePluginName(pluginFormat, name); err != nil {
 		return invalid("entry lacks a valid required name: " + err.Error()), diags
 	}
-	rawSource, present := obj["source"]
 	if !present {
 		return invalid("entry lacks a required source"), diags
 	}
@@ -247,19 +255,15 @@ func decodeCatalogEntry(raw any, spellings map[string]string, info pluginpolicy.
 			entry.Overlay[k] = v
 		}
 	}
-	sourceType, sourceFields := catalogEntrySourceType(rawSource)
-	mapped, recognized := spellings[sourceType]
-	if !recognized || info.CatalogSources[mapped] != pluginpolicy.SourceAcquire {
+	if !allowed {
 		entry.Diagnostic = entryDiag(diag.CodePluginCatalogSourceUnsupported,
 			fmt.Sprintf("catalog %q entry %q uses source type %q, which the format refuses", catalogName, name, sourceType))
 		entry.Diagnostic.Resource = name
 		return entry, diags
 	}
-	source, reason := catalogEntrySource(mapped, rawSource, sourceFields, pluginRoot)
 	if reason != "" {
 		return invalid(reason), diags
 	}
-	entry.Source = source
 	entry.Installable = true
 	return entry, diags
 }
