@@ -16,6 +16,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/hookpolicy"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	extpkg "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir/ext"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/toolpolicy"
 )
 
 // Target represents a compilation target harness.
@@ -324,6 +325,22 @@ func Compile(r ir.Resource, t Target, opts ...Option) (*Result, error) {
 	c, ok := registry[t]
 	if !ok {
 		return nil, fmt.Errorf("compile: no compiler registered for target %q", t)
+	}
+	if subagent, ok := r.(*ir.Subagent); ok && subagent.RequireFactoryToolIDs {
+		for _, tool := range subagent.Tools {
+			if !toolpolicy.IsToolOnSurface(TargetFactory, toolpolicy.SurfaceSubagentTools, tool) {
+				slog.Warn("Factory droid tool unsupported", "target", t, "resource", name, "outcome", "artifact suppressed")
+				return &Result{Diagnostics: []diag.Diagnostic{{
+					Code:     diag.CodeSubagentFactoryToolUnknown,
+					Severity: diag.SeverityError,
+					Target:   string(t),
+					Resource: name,
+					Message:  "Factory droid declares an unsupported explicit tool; subagent artifact suppressed",
+					Hint:     "Use a documented Factory droid tool ID",
+					Source:   DiagSource(subagent.Source),
+				}}}, nil
+			}
+		}
 	}
 
 	cfg := &Options{}
