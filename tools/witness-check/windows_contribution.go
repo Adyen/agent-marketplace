@@ -24,6 +24,14 @@ var windowsPackages = []packageWitnesses{
 		[]string{"TestAdministrationOIDCSecretResolution"},
 	},
 	{
+		"github.com/Adyen/agent-marketplace/internal/backup/internal/windowstest",
+		[]string{
+			"TestWindowsOrdinaryBackupCreateListRotate",
+			"TestWindowsOrdinaryBackupRefusesReplacements",
+			"TestWindowsFailedBackupCleansUpItsHardLinkedArchive",
+		},
+	},
+	{
 		"github.com/Adyen/agent-marketplace/internal/fsboundary",
 		[]string{
 			"TestDirectoryCreationsCleansUpWhenReopeningFails",

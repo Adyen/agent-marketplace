@@ -297,14 +297,19 @@ func isReparsePointAt(parent *os.File, name string) (reparse bool) {
 // identityOf captures identity from the handle, never from a name: volume
 // serial number, 128-bit file ID, and link count.
 func identityOf(file *os.File) (Identity, error) {
+	_, id, err := metadataOf(file)
+	return id, err
+}
+
+func metadataOf(file *os.File) (os.FileInfo, Identity, error) {
 	handle := handleOf(file)
 	info, err := fileInformation(handle)
 	if err != nil {
-		return Identity{}, err
+		return nil, Identity{}, err
 	}
 	stat, err := file.Stat()
 	if err != nil {
-		return Identity{}, err
+		return nil, Identity{}, err
 	}
 	id := windowsObjectIdentity(handle, info)
 	id.Size = stat.Size()
@@ -314,7 +319,7 @@ func identityOf(file *os.File) (Identity, error) {
 	// would differ for the same unchanged content.
 	id.Links = uint64(info.NumberOfLinks)
 	id.Mode = stat.Mode()
-	return id, nil
+	return stat, id, nil
 }
 
 func windowsObjectIdentity(handle windows.Handle, info windows.ByHandleFileInformation) Identity {
@@ -780,13 +785,18 @@ func openFilesystemRoot() (*os.File, error) {
 // leafIdentity reads the identity of name below the captured directory from a
 // handle opened on the entry itself, without following a link.
 func (d *Dir) leafIdentity(name string) (Identity, error) {
+	_, id, err := d.leafMetadata(name)
+	return id, err
+}
+
+func (d *Dir) leafMetadata(name string) (info os.FileInfo, id Identity, err error) {
 	handle, err := ntOpen(handleOf(d.file), name, windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, windows.FILE_OPEN, noFollow|windows.FILE_OPEN_FOR_BACKUP_INTENT)
 	if err != nil {
-		return Identity{}, errnoOf(err)
+		return nil, id, errnoOf(err)
 	}
 	file := os.NewFile(uintptr(handle), filepath.Join(d.path, name))
-	defer func() { _ = file.Close() }()
-	return identityOf(file)
+	defer func() { err = errors.Join(err, file.Close()) }()
+	return metadataOf(file)
 }
 
 // ownedPrivately compares the directory's owner, read from its open handle,
