@@ -6,5 +6,5 @@
 
 ## 2. Verification
 
-- [ ] 2.1 Run focused tests and repository gates.
-- [ ] 2.2 Run `openspec archive improve-public-model-proposals --yes`.
+- [x] 2.1 Run focused tests and repository gates.
+- [x] 2.2 Run `openspec archive improve-public-model-proposals --yes`.
