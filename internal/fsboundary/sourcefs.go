@@ -32,6 +32,8 @@ func OpenSourceFS(path string) (*SourceFS, error) {
 
 func (s *SourceFS) Close() error { return s.root.Close() }
 
+func (s *SourceFS) NativeRoot() (*os.Root, error) { return s.root.NativeRoot() }
+
 func (s *SourceFS) VerifyRoot() (err error) {
 	root, err := OpenDir(s.root.Path())
 	if err != nil {

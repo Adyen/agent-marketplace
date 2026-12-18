@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
@@ -129,7 +131,9 @@ func baseAnalyzeSamples(ctx context.Context, samples []textSample, files FileSet
 		return Report{}, err
 	}
 
-	for path, data := range files {
+	paths := slices.Sorted(maps.Keys(files))
+	for _, path := range paths {
+		data := files[path]
 		if len(data) == 0 {
 			continue
 		}
@@ -149,7 +153,7 @@ func baseAnalyzeSamples(ctx context.Context, samples []textSample, files FileSet
 		findings = append(findings, runSharedScanners(s.content, s.path, an)...)
 	}
 
-	findings = append(findings, ScanAssets(files, an)...)
+	findings = append(findings, scanAssets(files, paths, an)...)
 
 	findings, rejected := applyPolicy(findings, opts.Policy)
 	if opts.Limits.MaxFindings > 0 {

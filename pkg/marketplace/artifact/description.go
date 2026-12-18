@@ -45,6 +45,10 @@ func ExtractDescription(r ir.Resource) string {
 		if res != nil {
 			description = res.Description
 		}
+	case *ir.Plugin:
+		if res != nil {
+			description = res.Manifest.Description
+		}
 	}
 
 	return store.BoundDescription(description)

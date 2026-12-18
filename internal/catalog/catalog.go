@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	hcc "github.com/Adyen/agent-marketplace/pkg/harness-compilation"
@@ -297,6 +298,7 @@ type IngestOptions struct {
 	LegacyWindsurfHooks       bool
 	LegacyBareMCP             bool
 	LegacyNativeHookInventory bool
+	SkipBundle                func(string) bool
 }
 
 func (c *Catalog) SourceRefusal() error { return c.sourceRefusal }
@@ -333,7 +335,11 @@ func LoadSourceWithOptions(srcFS *fsboundary.SourceFS, dir, sourceHarness string
 	if err != nil {
 		return nil, fmt.Errorf("resolve load root %q: %w", dir, err)
 	}
-	cat, err := LoadFSWithOptions(srcFS, sourceHarness, opts)
+	var inputs fs.FS = srcFS
+	if opts.SkipBundle != nil {
+		inputs = scopedBundlesFS{srcFS, root, opts.SkipBundle}
+	}
+	cat, err := LoadFSWithOptions(inputs, sourceHarness, opts)
 	if err != nil {
 		return nil, errors.Join(err, srcFS.Refusal())
 	}
@@ -359,6 +365,47 @@ func LoadSourceWithOptions(srcFS *fsboundary.SourceFS, dir, sourceHarness string
 		}
 	}
 	return cat, nil
+}
+
+type scopedBundlesFS struct {
+	src  *fsboundary.SourceFS
+	root string
+	skip func(string) bool
+}
+
+func (f scopedBundlesFS) excluded(name string) bool {
+	return fs.ValidPath(name) && f.skip(filepath.Join(f.root, filepath.FromSlash(name)))
+}
+
+func (f scopedBundlesFS) Open(name string) (fs.File, error) {
+	if f.excluded(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return f.src.Open(name)
+}
+
+func (f scopedBundlesFS) Stat(name string) (fs.FileInfo, error) {
+	if f.excluded(name) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+	}
+	return f.src.Stat(name)
+}
+
+func (f scopedBundlesFS) ReadFile(name string) ([]byte, error) {
+	if f.excluded(name) {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	}
+	return f.src.ReadFile(name)
+}
+
+func (f scopedBundlesFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if f.excluded(name) {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrNotExist}
+	}
+	entries, err := f.src.ReadDir(name)
+	return slices.DeleteFunc(entries, func(entry fs.DirEntry) bool {
+		return f.excluded(path.Join(name, entry.Name()))
+	}), err
 }
 
 func pluginPackageRoot(root, manifestPath, format string) string {

@@ -129,7 +129,7 @@ Each resource record has these fields:
 | Field | When present | Description |
 |---|---|---|
 | `registry_name`, `registry_id` | always | The registry that serves the resource. The pair must match a registry binding. |
-| `kind` | always | `skill`, `command`, `subagent`, `hook`, `mcpserver`, or `collection`. |
+| `kind` | always | `skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, or `plugin`. |
 | `name` | always | Resource name in that registry. |
 | `revision` | always | Exact resource revision. |
 | `content_digest` | always | Digest of the resource content. |

@@ -9,6 +9,9 @@ import (
 // spec: marketplace-api/capabilities-document-declares-acquisition-modes-and-server-features
 func TestDefaultCapabilitiesAdvertisesCatalogProjectionV1Alpha1(t *testing.T) {
 	caps := DefaultCapabilities()
+	if want := []string{"index-only", "mirror"}; !slices.Equal(caps.AcquisitionModes, want) {
+		t.Errorf("AcquisitionModes = %v, want %v", caps.AcquisitionModes, want)
+	}
 	if !slices.Contains(caps.Features, "catalog-projection-v1alpha1") {
 		t.Fatalf("Features %v does not advertise the catalog projection contract", caps.Features)
 	}
@@ -31,7 +34,7 @@ func TestDefaultWellKnownAdvertisesBrowserTemplatesOnlyWhenConfigured(t *testing
 
 // spec: marketplace-api/selectable-resource-kinds
 func TestIsMarketplaceKind(t *testing.T) {
-	if want := []string{"skill", "command", "subagent", "hook", "mcpserver", "collection"}; !slices.Equal(SupportedResourceKinds, want) {
+	if want := []string{"skill", "command", "subagent", "hook", "mcpserver", "collection", "plugin"}; !slices.Equal(SupportedResourceKinds, want) {
 		t.Fatalf("SupportedResourceKinds = %v, want %v", SupportedResourceKinds, want)
 	}
 	for _, kind := range SupportedResourceKinds {
@@ -39,7 +42,7 @@ func TestIsMarketplaceKind(t *testing.T) {
 			t.Errorf("IsMarketplaceKind(%q) = false, want true", kind)
 		}
 	}
-	for _, kind := range []string{"rule", "plugin", "", "SKILL"} {
+	for _, kind := range []string{"rule", "", "SKILL"} {
 		if IsMarketplaceKind(kind) {
 			t.Errorf("IsMarketplaceKind(%q) = true, want false", kind)
 		}

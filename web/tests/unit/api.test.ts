@@ -418,6 +418,16 @@ describe('resource revision prerequisites', () => {
     expect(() => normalizeResourceRevision(revisionPayload(digest, overrides))).toThrow(error)
   })
 
+  it('validates the complete plugin inventory independently of the findings limit', () => {
+    const revision = revisionPayload(digest)
+    revision.coordinate.kind = 'plugin'
+    const members = Array.from({ length: 1001 }, (_, index) => ({ kind: 'mcpserver', name: `server-${index}` }))
+    const payload = { ...revision, plugin: { members } }
+    expect(normalizeResourceRevision(payload).plugin?.members.at(-1)?.name).toBe('server-1000')
+    members.push({ kind: 'collection', name: 'invalid' })
+    expect(() => normalizeResourceRevision(payload)).toThrow(/plugin member.kind is unsupported/)
+  })
+
   it('normalizes complete prerequisite and dependent lists beyond the former client cap', () => {
     const requirements = Array.from({ length: 257 }, (_, index) => ({ kind: 'skill', name: `required-${index}` }))
     const requiredBy = Array.from({ length: 257 }, (_, index) => ({ registry: `registry-${index}`, kind: 'skill', name: `dependent-${index}` }))

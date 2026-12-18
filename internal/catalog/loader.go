@@ -22,6 +22,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/telemetry"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/factory"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
@@ -217,9 +218,21 @@ func DiscoverSourceWithOptions(source *fsboundary.SourceFS, dir, sourceHarness s
 		// Before falling back to DiscoverSkills, check for sub-bundles.
 		// If subdirectories contain bundle roots, load them recursively
 		// instead of relying on the legacy skill-only discovery.
+		var excluded bool
+		if skip := opts.SkipBundle; skip != nil && errors.Is(err, factory.ErrNoLayout) {
+			opts.SkipBundle = func(path string) bool {
+				matched := skip(path)
+				excluded = excluded || matched
+				return matched
+			}
+		}
 		subBundles := scanSourceSubBundles(source, dir, sourceHarness, opts)
 		if len(subBundles) > 0 {
 			return discoverSubBundles(subBundles)
+		}
+		if excluded {
+			// This root contains only packages handled by the catalog publisher.
+			return LoadedCatalog{}, nil
 		}
 
 		// No sub-bundles and no recognizable bundle format: return the
@@ -604,6 +617,9 @@ func scanSubBundlesWalk(source *fsboundary.SourceFS, dir, sourceHarness string, 
 			continue
 		}
 		subDir := filepath.Join(dir, entry.Name())
+		if opts.SkipBundle != nil && opts.SkipBundle(subDir) {
+			continue
+		}
 		subSource, err := source.Sub(entry.Name())
 		if err != nil {
 			*bundles = append(*bundles, subBundle{path: subDir, err: err})

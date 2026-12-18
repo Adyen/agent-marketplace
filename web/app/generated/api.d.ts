@@ -902,7 +902,7 @@ export interface components {
             api_versions: "v1"[];
             artifact_schema_versions: "v1"[];
             features: string[];
-            resource_kinds: ("skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection")[];
+            resource_kinds: ("skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin")[];
         };
         /** @description Direct collection relations only. Resources and includes are not recursively flattened. */
         CatalogCollection: {
@@ -957,7 +957,7 @@ export interface components {
              * @description Agent Marketplace resource kind. It is not a Backstage type.
              * @enum {string}
              */
-            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
             license?: string;
             name: string;
             registry_id: string;
@@ -1022,7 +1022,7 @@ export interface components {
             coordinate: components["schemas"]["ResourceCoordinate"];
             files: components["schemas"]["InspectionFile"][];
             /** @enum {string} */
-            primary_path: "SKILL.md" | "COMMAND.md" | "AGENT.md" | "HOOK.md" | ".mcp.json" | "COLLECTION.json";
+            primary_path: "SKILL.md" | "COMMAND.md" | "AGENT.md" | "HOOK.md" | ".mcp.json" | "COLLECTION.json" | "PLUGIN.json";
             revision_digest: string;
             /** @enum {string} */
             schema_version: "v1";
@@ -1040,6 +1040,14 @@ export interface components {
             name: string;
             /** @description Resolved version of the running Marketplace server binary. */
             version: string;
+        };
+        PluginInventory: {
+            members: {
+                /** @enum {string} */
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver";
+                name: string;
+            }[];
+            version?: string;
         };
         /** @description Public publisher metadata; unsafe legacy URLs are omitted. */
         Publisher: {
@@ -1119,7 +1127,7 @@ export interface components {
             /** @description Optional. How many distinct reporting installations enabled this resource in their latest reported configuration within the last 30 days, derived from inventory telemetry matched by Git identity or explicit coordinates from this Marketplace. Counts describe enabled configuration, not verified installation events or unique users, and can undercount non-reporting installations. Present only when the instance reports adoption for this registry; absent means unknown rather than zero. */
             installation_count?: number;
             /** @enum {string} */
-            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
             metadata?: {
                 [key: string]: string;
             };
@@ -1138,7 +1146,7 @@ export interface components {
         };
         ResourceRelation: {
             /** @enum {string} */
-            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+            kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
             name: string;
             /** @description Registry slug within this Marketplace. */
             registry: string;
@@ -1168,6 +1176,7 @@ export interface components {
             description?: string;
             license?: string;
             occurrence: components["schemas"]["ResourceOccurrence"];
+            plugin?: components["schemas"]["PluginInventory"];
             /** @description Optional; populated by the latest resource detail and revision-by-digest responses. The visible, in-scope current-head resources of this Marketplace whose indexed prerequisites resolve to this resource, sorted by registry slug, kind, and name. Absent when a visible in-scope unindexed revision leaves the dependent set unknown. */
             required_by?: components["schemas"]["ResourceRelation"][];
             /** @description Optional; populated by the latest resource detail and revision-by-digest responses. The prerequisites this revision declared at publication, in declaration order. Registry and path hints are credential-redacted before storage and are echoed redacted. An absent field means the revision predates prerequisite indexing; an empty array means it was indexed and declares none. */
@@ -1235,6 +1244,8 @@ export interface components {
         AdminMarker: "1";
         /** @description Quoted managed revision read from configuration */
         AdminRevision: string;
+        /** @description Include plugins in advertised kinds and search. Without this opt-in, search excludes plugins before pagination. */
+        HostedPlugins: "1";
     };
     requestBodies: never;
     headers: never;
@@ -1245,7 +1256,10 @@ export interface operations {
     getWellKnown: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Include plugins in advertised kinds and search. Without this opt-in, search excludes plugins before pagination. */
+                "X-Agent-Marketplace-Plugins"?: components["parameters"]["HostedPlugins"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1868,7 +1882,10 @@ export interface operations {
     getCapabilities: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Include plugins in advertised kinds and search. Without this opt-in, search excludes plugins before pagination. */
+                "X-Agent-Marketplace-Plugins"?: components["parameters"]["HostedPlugins"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2116,7 +2133,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 /** @description Route-safe registry-local name; slashes are not accepted because the Go router treats them as path separators. */
                 name: string;
                 /** @description Route-safe registry slug or ID; slashes are not accepted because the Go router cannot safely distinguish encoded slashes. */
@@ -2142,7 +2159,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 /** @description Route-safe registry-local name; slashes are not accepted because the Go router treats them as path separators. */
                 name: string;
                 /** @description Route-safe registry slug or ID; slashes are not accepted because the Go router cannot safely distinguish encoded slashes. */
@@ -2168,7 +2185,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 /** @description Route-safe registry-local name; slashes are not accepted because the Go router treats them as path separators. */
                 name: string;
                 /** @description Route-safe registry slug or ID; slashes are not accepted because the Go router cannot safely distinguish encoded slashes. */
@@ -2195,7 +2212,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 name: string;
                 registry: string;
                 revision: string;
@@ -2220,7 +2237,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 name: string;
                 registry: string;
                 revision: string;
@@ -2253,7 +2270,7 @@ export interface operations {
             header?: never;
             path: {
                 digest: string;
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 name: string;
                 registry: string;
                 revision: string;
@@ -2283,7 +2300,7 @@ export interface operations {
     searchResources: {
         parameters: {
             query?: {
-                kind?: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind?: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 limit?: number;
                 offset?: number;
                 q?: string;
@@ -2291,7 +2308,10 @@ export interface operations {
                 /** @description Optional result ordering. `installations` orders the full filtered result by descending reported installation count before pagination; text relevance still precedes adoption for text searches. Omitted requests keep the existing ordering and never require a metrics backend. Other values return HTTP 400. */
                 sort?: "installations";
             };
-            header?: never;
+            header?: {
+                /** @description Include plugins in advertised kinds and search. Without this opt-in, search excludes plugins before pagination. */
+                "X-Agent-Marketplace-Plugins"?: components["parameters"]["HostedPlugins"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2331,7 +2351,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 /** @description Route-safe registry-local name. */
                 name: string;
                 /** @description Route-safe registry slug or ID. */
@@ -2364,7 +2384,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection";
+                kind: "skill" | "command" | "subagent" | "hook" | "mcpserver" | "collection" | "plugin";
                 name: string;
                 registry: string;
                 revision: string;

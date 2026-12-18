@@ -59,8 +59,7 @@ func BuildResourceArtifact(ctx context.Context, r ir.Resource, files analyze.Fil
 		base.Support = archiveSupport
 	}
 
-	engine := analyze.NewEngine()
-	report, err := engine.Analyze(ctx, r, files, opts)
+	report, err := analyze.NewEngine().Analyze(ctx, r, files, opts)
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("analyze: %w", err)
 	}
@@ -70,6 +69,22 @@ func BuildResourceArtifact(ctx context.Context, r ir.Resource, files analyze.Fil
 	// separately by Marketplace so re-analysis cannot change resource identity.
 	base.Manifest.Capabilities = caps
 
+	return buildArchive(r, base, report, description, opts)
+}
+
+func BuildPluginArtifact(ctx context.Context, plugin *ir.Plugin, payload PluginPayload, files analyze.FileSet, opts analyze.Options) (BuildResult, error) {
+	base, err := payload.Artifact(files)
+	if err != nil {
+		return BuildResult{}, err
+	}
+	report, err := analyze.NewEngine().AnalyzePlugin(ctx, plugin, files, opts)
+	if err != nil {
+		return BuildResult{}, err
+	}
+	return buildArchive(plugin, base, report, ExtractDescription(plugin), opts)
+}
+
+func buildArchive(r ir.Resource, base hccartifact.CanonicalArtifact, report analyze.Report, description string, opts analyze.Options) (BuildResult, error) {
 	raw, placeholder, digest, err := hccartifact.EncodeArchives(base)
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("encode artifact: %w", err)
@@ -103,7 +118,7 @@ func BuildResourceArtifact(ctx context.Context, r ir.Resource, files analyze.Fil
 		ArchiveDigest:      digest,
 		RevisionDigest:     revisionDigest,
 		Findings:           report.Findings,
-		Capabilities:       caps,
+		Capabilities:       base.Manifest.Capabilities,
 		Rejected:           report.Rejected,
 		RejectReason:       rejectReason,
 	}, nil

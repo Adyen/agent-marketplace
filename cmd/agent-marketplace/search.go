@@ -15,7 +15,6 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
 )
 
@@ -36,7 +35,7 @@ func newSearchCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&marketplaceFlag, "marketplace", "", "Marketplace alias, URL, or 'all' (default: all configured)")
-	cmd.Flags().StringVar(&kindFilter, "kind", "", "Filter by resource kind: skill, command, subagent, hook, mcp, or collection")
+	cmd.Flags().StringVar(&kindFilter, "kind", "", "Filter by resource kind: skill, command, subagent, hook, mcp, collection, or plugin")
 	cmd.Flags().StringVar(&output, "output", "table", "Output format: table or json")
 	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum results to return (server default 100)")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Result offset for pagination")
@@ -48,9 +47,6 @@ func runSearchContext(ctx context.Context, out io.Writer, errOut io.Writer, args
 	kind, hasKind, err := parseOptionalKind(kindFilter)
 	if err != nil {
 		return err
-	}
-	if hasKind && kind == ir.KindPlugin {
-		return errors.New("search does not support --kind plugin: hosted Marketplace endpoints do not index plugins")
 	}
 	query := strings.Join(args, " ")
 

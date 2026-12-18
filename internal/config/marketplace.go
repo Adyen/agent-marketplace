@@ -206,6 +206,7 @@ type MarketplaceResourcePin struct {
 	// It is runtime-only and always empty for configuration-authored pins:
 	// selected_by in configuration stays collection-only.
 	RequiresEdges MarketplaceRequirementEdges `yaml:"-"`
+	PluginOptions *V4ResourceOptions          `yaml:"-"`
 }
 
 // RequiresHeld reports whether the pin is selected only through requires

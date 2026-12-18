@@ -56,6 +56,7 @@ const (
 	PrimaryHookPath       = "HOOK.md"
 	PrimaryMCPServerPath  = ".mcp.json"
 	PrimaryCollectionPath = "COLLECTION.json"
+	PrimaryPluginPath     = "PLUGIN.json"
 )
 
 func PrimaryPath(kind string) string {
@@ -72,6 +73,8 @@ func PrimaryPath(kind string) string {
 		return PrimaryMCPServerPath
 	case "collection":
 		return PrimaryCollectionPath
+	case "plugin":
+		return PrimaryPluginPath
 	default:
 		return ""
 	}
@@ -163,7 +166,7 @@ func Build(coordinate store.ResourceCoordinate, revision string, body []byte, su
 	sort.Strings(keys)
 	total := int64(len(body))
 	for _, name := range keys {
-		canonical, err := canonicalSupportPath(name)
+		canonical, err := canonicalSupportPath(name, coordinate.Kind)
 		if err != nil {
 			return Projection{}, err
 		}
@@ -173,6 +176,9 @@ func Build(coordinate store.ResourceCoordinate, revision string, body []byte, su
 			return Projection{}, fmt.Errorf("inspection content exceeds total limit %d", maxTotalBytes)
 		}
 		mediaType, class, expose := mediaPolicy(canonical, data)
+		if coordinate.Kind == "plugin" {
+			mediaType, class, expose = MediaMetadata, ClassMetadata, false
+		}
 		if err := add(canonical, data, mediaType, class, expose); err != nil {
 			return Projection{}, err
 		}
@@ -200,7 +206,7 @@ func Build(coordinate store.ResourceCoordinate, revision string, body []byte, su
 	return Projection{Manifest: out, Payload: final, Bodies: bodies}, nil
 }
 
-func canonicalSupportPath(name string) (string, error) {
+func canonicalSupportPath(name, kind string) (string, error) {
 	original := name
 	name = strings.ReplaceAll(name, "\\", "/")
 	if name == "" || path.IsAbs(name) || strings.HasPrefix(name, "/") {
@@ -216,7 +222,9 @@ func canonicalSupportPath(name string) (string, error) {
 	}
 	switch name {
 	case PrimarySkillPath, PrimaryCommandPath, PrimarySubagentPath, PrimaryHookPath, PrimaryMCPServerPath, PrimaryCollectionPath:
-		return "", fmt.Errorf("support path %q shadows primary document", original)
+		if kind != "plugin" {
+			return "", fmt.Errorf("support path %q shadows primary document", original)
+		}
 	}
 	return path.Join("support", name), nil
 }
@@ -256,7 +264,7 @@ func primaryMediaPolicy(kind string) (string, string) {
 	switch kind {
 	case "skill", "command", "subagent", "hook":
 		return MediaMarkdown, ClassText
-	case "mcpserver", "collection":
+	case "mcpserver", "collection", "plugin":
 		return MediaJSON, ClassText
 	default:
 		return "", ""
@@ -370,7 +378,7 @@ func Verify(manifest Manifest, payload []byte, expected string) error {
 			if !strings.HasPrefix(file.Path, "support/") || file.Path == "support/" {
 				return fmt.Errorf("invalid inspection file path %q", file.Path)
 			}
-			if canonical, err := canonicalSupportPath(strings.TrimPrefix(file.Path, "support/")); err != nil || canonical != file.Path {
+			if canonical, err := canonicalSupportPath(strings.TrimPrefix(file.Path, "support/"), manifest.Coordinate.Kind); err != nil || canonical != file.Path {
 				return fmt.Errorf("invalid inspection file path %q", file.Path)
 			}
 		}
