@@ -41,6 +41,9 @@ func TestFactoryPluginDroidTools(t *testing.T) {
 		// spec: plugin-packages/unknown-factory-plugin-tool-remains-blocked
 		{"unknown", "factory", "tools: [Read, UnknownTool]\n", "subagent.factory.tool-unknown", true, nil},
 		{"hook-only", "factory", "tools: [Read, Task]\n", "subagent.factory.tool-unknown", true, nil},
+		{"unknown-devin", "devin", "tools: [Read, UnknownTool]\n", "subagent.factory.tool-unknown", true, nil},
+		{"foreign-devin", "devin", "tools: [Read, Bash]\n", "subagent.factory.tool-unknown", true, nil},
+		{"hook-only-devin", "devin", "tools: [Read, Task]\n", "subagent.factory.tool-unknown", true, nil},
 		// spec: plugin-packages/explicit-factory-plugin-lists-retain-devin-translation-policy
 		{"unmappable", "devin", "tools: [Read, Grep, Glob, LS]\n", "subagent.devin.tool-unknown", false, nil},
 		{"portable", "devin", "tools: [Read, Grep, Glob]\n", "", false, []any{"read", "grep", "glob"}},

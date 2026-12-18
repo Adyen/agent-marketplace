@@ -129,23 +129,19 @@ func (f *factoryCompiler) translateSubagent(s *ir.Subagent, opts compile.Options
 	// Map tools. Factory's droid frontmatter rejects unknown tool identifiers,
 	// and omitting the tools key allows Factory's default tool set. An unmapped
 	// tool therefore suppresses the droid instead of broadening its permissions.
-	var mappedTools, uncoveredTools []string
-	if s.RequireFactoryToolIDs {
-		for _, name := range s.Tools {
-			if !toolpolicy.IsToolOnSurface(mapping.TargetFactory, toolpolicy.SurfaceSubagentTools, name) {
-				uncoveredTools = append(uncoveredTools, name)
-			}
-		}
+	var mappedTools []string
+	if s.Tools != nil {
+		mappedTools = make([]string, 0, len(s.Tools))
 	}
-	if len(uncoveredTools) == 0 {
-		var err error
-		mappedTools, uncoveredTools, err = toolpolicy.TranslateToolList(mapping.Target(s.ToolSource), mapping.TargetFactory, toolpolicy.SurfaceSubagentTools, s.Tools, opts.ToolOverride())
-		if err != nil {
-			return nil, nil, fmt.Errorf("factory: translate subagent tools: %w", err)
-		}
+	emittedTools, uncoveredTools, toolErr := toolpolicy.TranslateToolList(mapping.Target(s.ToolSource), mapping.TargetFactory, toolpolicy.SurfaceSubagentTools, s.Tools, opts.ToolOverride())
+	if toolErr != nil {
+		return nil, nil, fmt.Errorf("factory: translate subagent tools: %w", toolErr)
 	}
-	if s.Tools != nil && mappedTools == nil {
-		mappedTools = []string{}
+	if s.Tools != nil {
+		mappedTools = emittedTools
+		if mappedTools == nil {
+			mappedTools = []string{}
+		}
 	}
 	toolsUnknown := false
 	for range uncoveredTools {
