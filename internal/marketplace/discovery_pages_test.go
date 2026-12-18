@@ -35,6 +35,7 @@ func TestDiscoveryBrowseContinuation(t *testing.T) {
 	}{
 		{"complete", []int{0, 50}, 520},
 		{"short", []int{0, 50, 67}, 520},
+		{"overlap", []int{0, 50}, 519},
 		{"failed", []int{0, 50}, 50},
 		{"oversized", []int{0, 50}, 50},
 		{"cancelled", []int{0, 50}, 50},
@@ -51,7 +52,7 @@ func TestDiscoveryBrowseContinuation(t *testing.T) {
 					offset, _ := strconv.Atoi(q.Get("offset"))
 					limit, _ := strconv.Atoi(q.Get("limit"))
 					requests <- SearchRequest{Offset: offset, Limit: limit, Query: q.Get("q"), Kind: q.Get("kind")}
-					end := min(offset+limit, len(items))
+					start, end := offset, min(offset+limit, len(items))
 					if offset == 50 && q.Get("q") == "" && q.Get("kind") == "" {
 						select {
 						case <-release:
@@ -61,6 +62,9 @@ func TestDiscoveryBrowseContinuation(t *testing.T) {
 						switch tc.mode {
 						case "short":
 							end = min(end, offset+17)
+						case "overlap":
+							start--
+							end--
 						case "failed":
 							http.Error(w, "fixture unavailable", http.StatusInternalServerError)
 							return
@@ -70,7 +74,7 @@ func TestDiscoveryBrowseContinuation(t *testing.T) {
 							return
 						}
 					}
-					_ = json.NewEncoder(w).Encode(SearchResponse{Items: items[offset:end], Total: len(items), Offset: offset, Limit: limit})
+					_ = json.NewEncoder(w).Encode(SearchResponse{Items: items[start:end], Total: len(items), Offset: offset, Limit: limit})
 				default:
 					http.NotFound(w, r)
 				}
@@ -113,6 +117,10 @@ func TestDiscoveryBrowseContinuation(t *testing.T) {
 				if last[0].Err == nil || !last[0].Truncated {
 					t.Error("interrupted continuation lost its error or partial marker")
 				}
+			}
+			if tc.mode == "overlap" && (last[0].Total != len(items) || !last[0].Truncated ||
+				last[0].Err == nil || !strings.Contains(last[0].Err.Error(), "fewer distinct resources than reported total")) {
+				t.Errorf("overlap must report partial progress: total=%d truncated=%t err=%v", last[0].Total, last[0].Truncated, last[0].Err)
 			}
 			if initial.Limit != 50 || continuation.Limit <= 50 || continuation.Limit > 1000 {
 				t.Errorf("browse limits = %d then %d, want 50 then (50,1000]", initial.Limit, continuation.Limit)

@@ -14,6 +14,7 @@ import (
 
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
@@ -163,18 +164,42 @@ func TestMarketplaceReadRelationCandidates(t *testing.T) {
 	}
 }
 
-type fullSearchReads struct {
+type fullSearchBackend interface {
 	store.MetadataStore
+	store.ManagedConfigurationStore
+	store.PublicationStore
+	store.ManagedRefreshAttemptStore
+	store.BlobOwnerStore
+	store.BlobOwnerMaintenanceStore
 }
 
-func (s fullSearchReads) CurrentManagedConfiguration(ctx context.Context, id store.MarketplaceID) (store.ManagedChange, error) {
-	return s.MetadataStore.(interface {
-		CurrentManagedConfiguration(context.Context, store.MarketplaceID) (store.ManagedChange, error)
-	}).CurrentManagedConfiguration(ctx, id)
+type fullSearchReads struct {
+	fullSearchBackend
 }
 
 // spec: marketplace-catalog-performance/browse-projection-preserves-winners-and-validation
 func TestMarketplaceReadBrowseProjection(t *testing.T) {
+	compare := func(t *testing.T, sql *observedReadSQL, projected, full http.Handler, path string, wantHydrated int) *httptest.ResponseRecorder {
+		t.Helper()
+		old := assertReadStatus(t, full, path, http.StatusOK)
+		var hydratedRequires int
+		sql.fail = func(_ context.Context, query string, _ []any) error {
+			if strings.Contains(query, "ORDER BY rr.registry_id, rr.kind, rr.name, rr.content_digest DESC") &&
+				strings.Contains(query, "COALESCE(rr.requires") {
+				hydratedRequires++
+			}
+			return nil
+		}
+		defer func() { sql.fail = nil }()
+		new := assertReadStatus(t, projected, path, http.StatusOK)
+		if !reflect.DeepEqual(old.Body.Bytes(), new.Body.Bytes()) {
+			t.Fatalf("projected result for %s differs from full response: %s != %s", path, new.Body, old.Body)
+		}
+		if hydratedRequires != wantHydrated {
+			t.Errorf("full-width search statements for %s = %d, want %d", path, hydratedRequires, wantHydrated)
+		}
+		return new
+	}
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			f := openMarketplaceReads(t, backend, 50)
@@ -185,30 +210,20 @@ func TestMarketplaceReadBrowseProjection(t *testing.T) {
 			}
 			f.cfg.Revocations.Revisions = []string{"reads-fixture/fixture-reg/skill/skill-0001@" + string(f.digests[1])}
 			projected := NewServer(f.cfg, f.meta, f.blobs).PublicHandler()
-			full := NewServer(f.cfg, fullSearchReads{f.meta}, f.blobs).PublicHandler()
-			var hydratedRequires int
-			f.sql.fail = func(_ context.Context, query string, _ []any) error {
-				if strings.Contains(query, "ORDER BY rr.registry_id, rr.kind, rr.name, rr.content_digest DESC") &&
-					strings.Contains(query, "COALESCE(rr.requires") {
-					hydratedRequires++
-				}
-				return nil
-			}
-			for _, path := range []string{"/api/v1/search?limit=1", "/api/v1/search?limit=50&offset=1", "/api/v1/search?q=skill-000&limit=1"} {
-				old := assertReadStatus(t, full, path, http.StatusOK)
-				hydratedRequires = 0
-				new := assertReadStatus(t, projected, path, http.StatusOK)
-				if !reflect.DeepEqual(old.Body.Bytes(), new.Body.Bytes()) {
-					t.Fatalf("projected result differs from full response: %s != %s", new.Body, old.Body)
-				}
-				wantHydrated := 0
-				if strings.Contains(path, "q=") {
-					wantHydrated = 1
-				}
-				if hydratedRequires != wantHydrated {
-					t.Errorf("full-width search statements for %s = %d, want %d", path, hydratedRequires, wantHydrated)
-				}
-				if path == "/api/v1/search?limit=1" && (!strings.Contains(new.Body.String(), string(winner.ContentDigest)) ||
+			full := NewServer(f.cfg, fullSearchReads{f.meta.(fullSearchBackend)}, f.blobs).PublicHandler()
+			for _, tc := range []struct {
+				path         string
+				wantHydrated int
+			}{
+				{"/api/v1/search?limit=1", 0},
+				{"/api/v1/search?limit=50&offset=1", 0},
+				{"/api/v1/search?q=skill-000&limit=1", 1},
+				{"/api/v1/search?kind=skill&limit=1", 1},
+				{"/api/v1/search?registry=fixture&limit=1", 1},
+				{"/api/v1/search?sort=installations&limit=1", 1},
+			} {
+				new := compare(t, f.sql, projected, full, tc.path, tc.wantHydrated)
+				if tc.path == "/api/v1/search?limit=1" && (!strings.Contains(new.Body.String(), string(winner.ContentDigest)) ||
 					!strings.Contains(new.Body.String(), `"total":49`) || !strings.Contains(new.Body.String(), `"description":"Fixture winner"`)) {
 					t.Fatalf("incorrect winner or total: %s", new.Body)
 				}
@@ -220,6 +235,23 @@ func TestMarketplaceReadBrowseProjection(t *testing.T) {
 			for _, handler := range []http.Handler{full, projected} {
 				assertReadStatus(t, handler, "/api/v1/search?limit=1", http.StatusInternalServerError)
 			}
+			t.Run("database", func(t *testing.T) {
+				f := openMarketplaceReads(t, backend, 1)
+				f.cfg.Management.Mode = "database"
+				f.cfg.Management.AllowedOrigins = []string{"https://example.com"}
+				f.cfg.Policy = config.Policy{LicenseAllowlist: []string{"MIT"}, LicenseUndeclared: "reject"}
+				f.cfg.Registries = []config.Registry{{
+					ID: string(f.reg.ID), Slug: f.reg.Slug, Origin: f.reg.Origins[0], Ref: f.reg.Ref,
+					Acquisition: string(f.reg.Acquisition), License: "MIT", Roots: []config.RegistryRoot{{Path: "team"}},
+				}}
+				adoptManagedConfiguration(t, f.meta, f.cfg)
+				projected := NewServer(f.cfg, f.meta, f.blobs).PublicHandler()
+				full := NewServer(f.cfg, fullSearchReads{f.meta.(fullSearchBackend)}, f.blobs).PublicHandler()
+				out := compare(t, f.sql, projected, full, "/api/v1/search?limit=1", 1)
+				if !strings.Contains(out.Body.String(), string(f.digests[0])) {
+					t.Fatalf("database-mode browse omitted the seeded resource: %s", out.Body)
+				}
+			})
 		})
 	}
 }
