@@ -101,6 +101,14 @@ func TestMarketplaceReadManifestOwners(t *testing.T) {
 	}
 }
 
+func (f marketplaceReadsFixture) corruptFindings(t *testing.T, digest store.RevisionDigest) {
+	t.Helper()
+	if _, err := f.db.ExecContext(context.Background(),
+		"UPDATE resource_assessments SET findings=$1 WHERE content_digest=$2", "{", digest); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // spec: marketplace-catalog-performance/unknown-dependents-remain-distinct-from-empty-prerequisites
 func TestMarketplaceReadRelationCandidates(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
@@ -155,10 +163,7 @@ func TestMarketplaceReadRelationCandidates(t *testing.T) {
 				}
 			}
 			later := f.seedResource(t, f.reg, f.commit, KindSkill, "unindexed-z", store.RevisionDigest(readDigest("unindexed-z")), "", true)
-			if _, err := f.db.ExecContext(context.Background(),
-				"UPDATE resource_assessments SET findings=$1 WHERE content_digest=$2", "{", later.ContentDigest); err != nil {
-				t.Fatal(err)
-			}
+			f.corruptFindings(t, later.ContentDigest)
 			assertReadStatus(t, handler, path, http.StatusInternalServerError)
 			f.seedResource(t, f.reg, f.commit, KindSkill, "unindexed", store.RevisionDigest(readDigest("unindexed")), "", true)
 			f.seedResource(t, f.reg, f.commit, KindSkill, "z-later", store.RevisionDigest(readDigest("z-later")), "{", true)
@@ -170,6 +175,38 @@ func TestMarketplaceReadRelationCandidates(t *testing.T) {
 			if strings.Contains(exact.Body.String(), `"required_by"`) {
 				t.Fatalf("visible unknown must also suppress revision required_by: %s", exact.Body)
 			}
+		})
+	}
+}
+
+func TestRequiredByUnknownBeforeUnindexedTarget(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			f := openMarketplaceReads(t, backend, 1)
+			seed := func(name, requires string) store.RevisionDigest {
+				digest := store.RevisionDigest(readDigest(name))
+				f.seedResource(t, f.reg, f.commit, KindSkill, name, digest, requires, true)
+				return digest
+			}
+			target := seed("b-target", "")
+			const match = `[{"kind":"skill","name":"b-target"}]`
+			seed("c-match", match)
+			f.corruptFindings(t, seed("d-corrupt", match))
+			handler := NewServer(f.cfg, f.meta, f.blobs).PublicHandler()
+			path := "/api/v1/resources/fixture/skill/b-target"
+			assertReadStatus(t, handler, path, http.StatusInternalServerError)
+			seed("a-unknown", "")
+			checkUnknown := func(t *testing.T) {
+				for _, url := range []string{path, path + "/revisions/" + string(target)} {
+					out := readRequest(handler, url)
+					if out.Code != http.StatusOK || strings.Contains(out.Body.String(), `"required_by"`) {
+						t.Errorf("GET %s: want 200 without required_by, got %d: %s", url, out.Code, out.Body)
+					}
+				}
+			}
+			t.Run("corrupt-assessment", checkUnknown)
+			seed("c-bad", "{")
+			t.Run("malformed-requires", checkUnknown)
 		})
 	}
 }
@@ -238,10 +275,7 @@ func TestMarketplaceReadBrowseProjection(t *testing.T) {
 					t.Fatalf("incorrect winner or total: %s", new.Body)
 				}
 			}
-			if _, err := f.db.ExecContext(context.Background(),
-				"UPDATE resource_assessments SET findings=$1 WHERE content_digest=$2", "{", f.digests[49]); err != nil {
-				t.Fatal(err)
-			}
+			f.corruptFindings(t, f.digests[49])
 			for _, handler := range []http.Handler{full, projected} {
 				assertReadStatus(t, handler, "/api/v1/search?limit=1", http.StatusInternalServerError)
 			}

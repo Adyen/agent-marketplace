@@ -1262,9 +1262,16 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 		pending = pending[:0]
 		return false, nil
 	}
-	for i, row := range candidates {
+	for _, row := range candidates {
 		if row.Registry == coord.Registry && row.Kind == coord.Kind && row.Name == coord.Name {
 			continue
+		}
+		// A visible unknown must stop the lookup before we decode the next indexed row.
+		endOfUnknowns := row.Requires != "" && len(pending) > 0 && pending[len(pending)-1].Requires == ""
+		if len(pending) == batchSize || endOfUnknowns {
+			if unknown, err := flush(); err != nil || unknown {
+				return nil, err
+			}
 		}
 		matched := false
 		if row.Requires != "" {
@@ -1309,13 +1316,6 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 			}
 		}
 		pending = append(pending, row)
-		// A visible unknown must stop the lookup before we decode the next indexed row.
-		endOfUnknowns := row.Requires == "" && i+1 < len(candidates) && candidates[i+1].Requires != ""
-		if len(pending) == batchSize || endOfUnknowns {
-			if unknown, err := flush(); err != nil || unknown {
-				return nil, err
-			}
-		}
 	}
 	if unknown, err := flush(); err != nil || unknown {
 		return nil, err
