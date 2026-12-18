@@ -6,5 +6,5 @@
 
 ## 2. Verify and archive
 
-- [ ] 2.1 Run focused harness and CLI witnesses, `make catalog-check`, `make validate`, `make validate-e2e` and `make spec-check` in the isolated delivery checkout.
-- [ ] 2.2 Run `openspec archive preserve-factory-plugin-tools --yes` as the final commit in the implementation pull request.
+- [x] 2.1 Run focused harness and CLI witnesses, `make catalog-check`, `make validate`, `make validate-e2e` and `make spec-check` in the isolated delivery checkout.
+- [x] 2.2 Run `openspec archive preserve-factory-plugin-tools --yes` as the final commit in the implementation pull request.
