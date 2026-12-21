@@ -1,7 +1,7 @@
 schema: 1
 harness: devin
 evidence:
-  checked: "2026-12-07"
+  checked: "2026-12-21"
   refs:
     - https://docs.devin.ai/cli/subagents.md
     - https://docs.devin.ai/cli/models.md
@@ -165,6 +165,9 @@ models:
   anthropic/claude-fable-5.2:
     model: claude-fable-5.2
     reasoning: {low: {model: claude-fable-5-2-low}, medium: {model: claude-fable-5-2-medium}, high: {model: claude-fable-5-2-high}}
+  openai/gpt-6.3-astra:
+    model: gpt-6.3-astra
+    reasoning: {low: {model: gpt-6-3-astra-low}, medium: {model: gpt-6-3-astra-medium}, high: {model: gpt-6-3-astra-high}}
   openai/gpt-6.2-astra:
     model: gpt-6.2-astra
     reasoning: {low: {model: gpt-6-2-astra-low}, medium: {model: gpt-6-2-astra-medium}, high: {model: gpt-6-2-astra-high}}
@@ -190,6 +193,12 @@ models:
     model: swe-2-1
     aliases: [swe-2.1]
     reasoning: {low: {model: swe-2-1-low}, medium: {model: swe-2-1-medium}, high: {model: swe-2-1-high}, xhigh: {model: swe-2-1-xhigh}, max: {model: swe-2-1-max}}
+  amazon/ergo-1.0:
+    model: ergo-1.0
+    reasoning: {low: {model: ergo-1-0-low}, medium: {model: ergo-1-0-medium}, high: {model: ergo-1-0-high}, xhigh: {model: ergo-1-0-xhigh}, max: {model: ergo-1-0-max}}
+  cognition/swe-1.6:
+    model: swe-1-6
+    aliases: [swe-1.6]
 families:
   anthropic/sonnet:
     model: sonnet

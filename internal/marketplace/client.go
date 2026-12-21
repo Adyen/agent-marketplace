@@ -669,6 +669,7 @@ func (c *Client) newGETRequest(ctx context.Context, requestURL, feature string) 
 	if feature != "" {
 		req.Header.Set("X-Agent-Marketplace-Features", feature)
 	}
+	req.Header.Set(mpapi.HostedPluginsHeader, "1")
 	return req, nil
 }
 

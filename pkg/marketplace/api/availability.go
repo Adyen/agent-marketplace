@@ -211,6 +211,7 @@ type resourceRevisionDTO struct {
 	Requires            *[]ResourceRequirement `json:"requires,omitempty"`
 	RequiredBy          *[]ResourceRelation    `json:"required_by,omitempty"`
 	PublishedEvidence   *PublishedEvidence     `json:"published_evidence,omitempty"`
+	Plugin              *pluginInventory       `json:"plugin,omitempty"`
 }
 
 func (s *Server) availabilityResourceDTO(ctx context.Context, rev store.AssessedResourceRevision, resolveSource func(store.AssessedResourceRevision) *CatalogSource) resourceRevisionDTO {

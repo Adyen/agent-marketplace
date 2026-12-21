@@ -160,6 +160,8 @@ export interface MarketplaceStubOptions {
   // Serve one adapter profile and one scoped adapter resource so the TUI can
   // browse, search, and open the user-scope toggle for adapter resources.
   adapterItems?: boolean;
+  extraBrowseRows?: number;
+  failBrowseContinuation?: boolean;
   // Assess the installable skill with one warning finding, so installing it
   // requires consent.
   installFindings?: boolean;
@@ -333,11 +335,14 @@ const adapterSearchItems = [
 export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}): Promise<MarketplaceStub> => {
   const instanceID = "tui-qa-marketplace";
   const acquisitionDataRequests: string[] = [];
-  const startupBrowseItems = Array.from({ length: 61 }, (_, index) => ({
+  const browseNames = Array.from({ length: 61 }, (_, index) => `browse-resource-${String(index).padStart(2, "0")}`);
+  browseNames.splice(60, 0, ...Array.from({ length: options.extraBrowseRows ?? 0 }, (_, index) =>
+    `browse-resource-59-extra-${String(index).padStart(3, "0")}`));
+  const startupBrowseItems = browseNames.map((name) => ({
     registry_id: registryID,
     registry_slug: registrySlug,
     kind: "skill",
-    name: `browse-resource-${String(index).padStart(2, "0")}`,
+    name,
     revision: inspectionRevision,
     content_digest: inspectionRevision,
     description: "Startup browse fixture resource",
@@ -430,7 +435,6 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
       return;
     }
     if (request.method === "GET" && url.pathname === searchPath) {
-      response.writeHead(200, { "content-type": "application/json" });
       const offset = Number(url.searchParams.get("offset") ?? "") || 0;
       const limit = Number(url.searchParams.get("limit") ?? "") || 50;
       const terms = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -451,6 +455,11 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
           response.once("close", resolveBrowsePageReleased);
           await browsePageReleased;
           if (response.destroyed) return;
+        }
+        if (offset > 0 && options.failBrowseContinuation) {
+          response.writeHead(500, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: "Fixture continuation failed" }));
+          return;
         }
       }
       const candidates = options.startupBrowse
@@ -473,6 +482,7 @@ export const createMarketplaceStub = async (options: MarketplaceStubOptions = {}
         const matchesQuery = terms.length > 0 ? terms.some((term) => text.includes(term)) : Boolean(kind) || Boolean(options.startupBrowse) || Boolean(options.adapterItems);
         return matchesKind && matchesQuery;
       });
+      response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ items: matches.slice(offset, offset + limit), total: matches.length, offset, limit }));
       return;
     }

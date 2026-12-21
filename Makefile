@@ -295,6 +295,10 @@ released-client-gate:
 	@test -n "$(AM_E2E_RELEASED_BINARY)" || { echo "ERROR: AM_E2E_RELEASED_BINARY must point to the verified latest Linux release" >&2; exit 1; }
 	AM_E2E_RELEASED_BINARY="$(abspath $(AM_E2E_RELEASED_BINARY))" AM_E2E_RELEASED_IMAGE="$(AM_E2E_RELEASED_IMAGE)" CGO_ENABLED=0 $(GO) -C e2e test -json -count=1 -timeout 10m -run '^($(subst $(comma),|,$(RELEASED_CLIENT_GATE_TESTS)))$$' . | CGO_ENABLED=0 $(GO) run ./tools/witness-check -require $(RELEASED_CLIENT_GATE_TESTS)
 
+.PHONY: reindex-performance
+reindex-performance:
+	AM_E2E_REINDEX_PERFORMANCE=1 CGO_ENABLED=0 $(GO) -C e2e test -json -count=1 -timeout 45m -run '^TestReindexPerformance$$' . | tee "$${AM_E2E_REINDEX_LOG:-/dev/null}" | CGO_ENABLED=0 $(GO) run ./tools/witness-check -require TestReindexPerformance
+
 # Cross-compilation targets
 darwin-arm64:
 	@mkdir -p $(DIST_DIR)

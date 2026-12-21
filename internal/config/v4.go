@@ -2170,7 +2170,7 @@ func normalizeV4Tree(c *V4Config) error {
 			if id, _, scoped := nameutil.SplitPlaceKind(request.Kind); scoped && src.SourceAdapter != "" && id != src.SourceAdapter {
 				return v4RequestError("v4.option-combination", request, "resources.%s.include: %s conflicts with source_adapter %q", name, request.Locator, src.SourceAdapter)
 			}
-			if g.Include[i].Kind == "plugin" && !formatSource {
+			if g.Include[i].Kind == "plugin" && !formatSource && src.Kind != V4SourceMarketplace {
 				return v4err("v4.locator", "resources."+name+".include", 0, "plugin requests are only valid for sources declaring a format")
 			}
 			if g.Required != nil {
@@ -2789,6 +2789,9 @@ func (c *V4Config) marketplaceEntryForLock(name string, src V4Source, group V4Re
 			pin.Direct = true
 			if request.Options.HasAs {
 				pin.InstalledName = request.Options.As
+			}
+			if request.Kind == "plugin" {
+				pin.PluginOptions = &request.Options
 			}
 		}
 		entry.Resources = append(entry.Resources, pin)

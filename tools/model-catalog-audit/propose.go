@@ -26,11 +26,12 @@ type stub struct {
 }
 
 type proposal struct {
-	evidence   []evidenceChange
-	skipped    []string
-	stubs      []stub
-	manual     []string
-	collisions []string
+	evidence    []evidenceChange
+	skipped     []string
+	stubs       []stub
+	manual      []string
+	unconfirmed []string
+	collisions  []string
 }
 
 type keyIndex struct {
@@ -70,7 +71,7 @@ func proposeChanges(root string, r report, out io.Writer) error {
 }
 
 func (p proposal) empty() bool {
-	return len(p.evidence)+len(p.skipped)+len(p.stubs)+len(p.manual)+len(p.collisions) == 0
+	return len(p.evidence)+len(p.skipped)+len(p.stubs)+len(p.manual)+len(p.unconfirmed)+len(p.collisions) == 0
 }
 
 func (p *proposal) collectEvidence(r report) {
@@ -98,6 +99,21 @@ func (p *proposal) planStubs(r report, cs []catalog) {
 			continue
 		}
 		for _, f := range s.Findings {
+			if s.Harness == "devin" {
+				if !devinFamily.MatchString(f.Model) {
+					continue
+				}
+				switch f.Code {
+				case "devin.release":
+					p.manual = append(p.manual, fmt.Sprintf("Devin `%s` ([proxy family](%s), [Devin CLI release](%s)): verify native selectors and reasoning.", f.Model, devinListing, devinBlog+f.Model))
+				case "devin.unconfirmed":
+					p.unconfirmed = append(p.unconfirmed, "`"+f.Model+"`")
+				}
+				continue
+			}
+			if s.Status == "unknown" || s.Harness == "" {
+				continue
+			}
 			if f.Code != "catalog.model-missing" || seen[s.Harness+" "+f.Model] {
 				continue
 			}
@@ -164,8 +180,10 @@ func newKeyIndex(cs []catalog) keyIndex {
 	for _, c := range cs {
 		for key := range catalogKeys(c) {
 			if _, id, ok := strings.Cut(key, "/"); ok {
-				if prev, seen := idx.byID[id]; !seen || key < prev {
+				if prev, seen := idx.byID[id]; !seen {
 					idx.byID[id] = key
+				} else if prev != key {
+					idx.byID[id] = ""
 				}
 			}
 		}
@@ -186,7 +204,7 @@ func newKeyIndex(cs []catalog) keyIndex {
 
 func (idx keyIndex) resolve(id string) (string, bool) {
 	if key, ok := idx.byID[id]; ok {
-		return key, true
+		return key, key != ""
 	}
 	providers := idx.providers[firstSegment(id)]
 	if len(providers) != 1 {
@@ -275,7 +293,6 @@ func insertStubs(body []byte, stubs []stub) ([]byte, error) {
 
 func stubLines(s stub) []string {
 	lines := []string{
-		"  # TODO(model-catalog-drift): stub from " + s.url + "; verify native resource support and reasoning before merging.",
 		"  " + s.key + ":",
 		"    model: " + s.model,
 	}
@@ -289,30 +306,56 @@ func stubLines(s stub) []string {
 	return lines
 }
 
+func proposalTitle(stubs []stub) string {
+	if len(stubs) == 0 {
+		return "Model catalog review"
+	}
+	models, harnesses := map[string]int{}, map[string]bool{}
+	for _, s := range stubs {
+		models[s.model]++
+		harnesses[strings.ToUpper(s.harness[:1])+s.harness[1:]] = true
+	}
+	names := slices.Sorted(maps.Keys(models))
+	slices.SortStableFunc(names, func(a, b string) int { return models[b] - models[a] })
+	subject := names[0]
+	if len(names) > 1 {
+		subject += fmt.Sprintf(" and %d more", len(names)-1)
+	}
+	return "Add " + subject + " to " + strings.Join(slices.Sorted(maps.Keys(harnesses)), ", ")
+}
+
 func writeProposal(out io.Writer, r report, p proposal) error {
 	esc := html.EscapeString
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Model catalog drift proposal\n\nChecked: %s\n\n", esc(r.CheckedAt))
+	fmt.Fprintf(&b, "## %s\n\nChecked: %s\n\n", esc(proposalTitle(p.stubs)), esc(r.CheckedAt))
 	section := func(title string, items []string) {
-		fmt.Fprintf(&b, "### %s\n\n", title)
 		if len(items) == 0 {
-			b.WriteString("None.\n\n")
 			return
 		}
+		fmt.Fprintf(&b, "### %s\n\n", title)
 		for _, item := range items {
 			fmt.Fprintf(&b, "- %s\n", item)
 		}
 		b.WriteString("\n")
 	}
-	var evidenceItems, stubItems, reviewItems, unknownItems, skippedItems []string
+	var evidenceItems, reviewItems, unknownItems, skippedItems []string
 	for _, c := range p.evidence {
 		evidenceItems = append(evidenceItems, fmt.Sprintf("**%s**: `%s` → `%s` ([source](%s))", esc(c.name), short(c.oldSHA), short(c.newSHA), esc(c.url)))
 	}
 	for _, name := range p.skipped {
 		skippedItems = append(skippedItems, fmt.Sprintf("**%s**: observed digest is not a 64-character lowercase hex value; baseline unchanged", esc(name)))
 	}
-	for _, s := range p.stubs {
-		stubItems = append(stubItems, fmt.Sprintf("%s `%s` (model `%s`) from %s", esc(s.harness), esc(s.key), esc(s.model), esc(s.url)))
+	if len(p.stubs) > 0 {
+		b.WriteString("| Model | Harness | Reasoning | Evidence |\n|---|---|---|---|\n")
+		slices.SortStableFunc(p.stubs, func(a, b stub) int { return strings.Compare(a.key, b.key) })
+		for _, s := range p.stubs {
+			levels := strings.Join(s.reasoning, ", ")
+			if levels == "" {
+				levels = "Not verified"
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | %s | [Native ID](%s) |\n", esc(s.key), esc(s.harness), levels, esc(s.url))
+		}
+		b.WriteString("\nVerify native resource support and add conversion fixtures before merging. Inventory evidence alone does not prove resource support.\n\n")
 	}
 	for _, s := range r.Sources {
 		if s.Status == "unknown" {
@@ -324,22 +367,20 @@ func writeProposal(out io.Writer, r report, p proposal) error {
 			}
 		}
 	}
-	section("Evidence drift requiring review (baselines unchanged)", evidenceItems)
-	section("Catalog stubs added", stubItems)
 	section("Needs a manual catalog entry", p.manual)
+	if len(p.unconfirmed) != 0 {
+		fmt.Fprintf(&b, "<details><summary>%d unconfirmed Devin families</summary>\n\n[Third-party listing](%s) only, not native IDs: %s.\n\n</details>\n\n", len(p.unconfirmed), devinListing, strings.Join(p.unconfirmed, ", "))
+	}
 	section("Collisions with existing keys (not changed)", p.collisions)
-	section("Review only (not changed automatically)", reviewItems)
+	section("Evidence drift requiring review (baselines unchanged)", evidenceItems)
 	section("Sources without a freshness conclusion", unknownItems)
 	section("Evidence digests skipped", skippedItems)
-	b.WriteString("### Reviewer checklist\n\n")
-	b.WriteString("- [ ] Verify each stub against first-party documentation.\n")
-	b.WriteString("- [ ] Add reasoning and aliases where the native resource format requires them.\n")
-	b.WriteString("- [ ] Add conversion fixtures per `pkg/harness-compilation/README.md` → \"Update a shipped model catalog\".\n")
-	b.WriteString("- [ ] Review evidence drift before manually updating any baseline hash or checked date.\n")
-	b.WriteString("- [ ] Run `make model-catalog-check`.\n\n")
-	if len(p.stubs) > 0 {
-		b.WriteString("This PR was opened with GITHUB_TOKEN, so CI does not run automatically; push a commit (or close and reopen) to trigger checks.\n")
-	} else {
+	if len(reviewItems) != 0 {
+		fmt.Fprintf(&b, "<details><summary>%d other findings (no removals)</summary>\n\n", len(reviewItems))
+		section("Review only", reviewItems)
+		b.WriteString("</details>\n\n")
+	}
+	if len(p.stubs) == 0 {
 		b.WriteString("No catalog changes proposed; no pull request will be opened. Review the audit evidence before manually updating any baseline.\n")
 	}
 	_, err := io.WriteString(out, b.String())

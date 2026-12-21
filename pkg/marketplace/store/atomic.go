@@ -84,12 +84,7 @@ func PublishRegistryRevision(ctx context.Context, meta MetadataStore, blobs Blob
 	}
 
 	upload := func(ctx context.Context) error {
-		for _, u := range uploads {
-			if err := putImmutableBlob(ctx, blobs, u); err != nil {
-				return fmt.Errorf("upload immutable blob %s: %w", u.Digest, err)
-			}
-		}
-		return nil
+		return publishUploads(ctx, blobs, uploads)
 	}
 
 	stageMetadata := func(txCtx context.Context, tx MetadataStore) error {
@@ -193,6 +188,29 @@ func PublishResourceRevision(ctx context.Context, meta MetadataStore, blobs Blob
 
 	return meta.WithTx(ctx, func(txCtx context.Context, tx MetadataStore) error {
 		return tx.PutResourceRevision(txCtx, pub.Revision)
+	})
+}
+
+func publishUploads(ctx context.Context, blobs BlobStore, uploads []BlobUpload) error {
+	return WithBlobBatch(blobs, func(scoped BlobStore, concurrency int) error {
+		batchSize := 512
+		if concurrency == 1 {
+			batchSize = 1
+		}
+		for batch := range slices.Chunk(uploads, batchSize) {
+			errs := CheckBlobBatch(batch, concurrency, func(_ int, upload BlobUpload) error {
+				return checkImmutableBlob(ctx, scoped, upload)
+			})
+			for i, err := range errs {
+				if errors.Is(err, ErrNotFound) {
+					err = putMissingImmutableBlob(ctx, scoped, batch[i])
+				}
+				if err != nil {
+					return fmt.Errorf("upload immutable blob %s: %w", batch[i].Digest, err)
+				}
+			}
+		}
+		return nil
 	})
 }
 func validateRegistryRevisionPublication(req RegistryRevisionPublication) error {
@@ -332,7 +350,7 @@ func validateInspectionManifestOwnership(data []byte, rev ResourceRevision, blob
 				return errors.New("virtual target profile requires its exact primary content")
 			}
 			primary = true
-		} else if !canonicalInspectionSupportPath(file.Path) {
+		} else if !canonicalInspectionSupportPath(file.Path, rev.Coordinate.Kind) {
 			return fmt.Errorf("non-canonical file path %q", file.Path)
 		}
 		bodyRequired := file.InspectionClass == "text" || file.InspectionClass == "image"
@@ -409,6 +427,8 @@ func inspectionPrimaryPathForKind(kind string) string {
 		return "COLLECTION.json"
 	case nameutil.TargetProfileKind:
 		return nameutil.TargetProfileInspectionPath
+	case "plugin":
+		return "PLUGIN.json"
 	default:
 		return ""
 	}
@@ -421,7 +441,7 @@ func inspectionPrimaryMediaPolicy(kind string) (string, string) {
 	switch kind {
 	case "skill", "command", "subagent", "hook":
 		return "text/markdown", "text"
-	case "mcpserver", "collection":
+	case "mcpserver", "collection", "plugin":
 		return "application/json", "text"
 	case nameutil.TargetProfileKind:
 		return "application/yaml", "text"
@@ -561,14 +581,16 @@ func isSafeInspectionText(data []byte) bool {
 	return true
 }
 
-func canonicalInspectionSupportPath(value string) bool {
+func canonicalInspectionSupportPath(value, kind string) bool {
 	if !strings.HasPrefix(value, "support/") || value == "support/" || strings.Contains(value, "\\") {
 		return false
 	}
 	name := strings.TrimPrefix(value, "support/")
 	switch name {
 	case "SKILL.md", "COMMAND.md", "AGENT.md", "HOOK.md", ".mcp.json", "COLLECTION.json":
-		return false
+		if kind != "plugin" {
+			return false
+		}
 	}
 	for _, part := range strings.Split(name, "/") {
 		if part == "" || part == "." || part == ".." {
@@ -869,6 +891,13 @@ func PutImmutableBlob(ctx context.Context, blobs BlobStore, digest ArchiveDigest
 }
 
 func putImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) error {
+	if err := checkImmutableBlob(ctx, blobs, upload); !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return putMissingImmutableBlob(ctx, blobs, upload)
+}
+
+func checkImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) error {
 	if existing, err := existingImmutableBlob(ctx, blobs, upload); err == nil {
 		if !bytes.Equal(existing, upload.Data) {
 			return fmt.Errorf("%w: blob %s already contains different data", ErrConflict, upload.Digest)
@@ -876,9 +905,12 @@ func putImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) e
 		return nil
 	} else if errors.Is(err, ErrBlobTooLarge) {
 		return fmt.Errorf("%w: blob %s already contains different data", ErrConflict, upload.Digest)
-	} else if !errors.Is(err, ErrNotFound) {
+	} else {
 		return err
 	}
+}
+
+func putMissingImmutableBlob(ctx context.Context, blobs BlobStore, upload BlobUpload) error {
 	if immutable, ok := blobs.(immutableBlobStore); ok {
 		return immutable.PutImmutable(ctx, upload.Digest, upload.Data)
 	}

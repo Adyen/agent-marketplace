@@ -82,6 +82,26 @@ agent-marketplace install marketplace:shared-agents/skill/review --scope repo
 
 It prints the same `Installing review · skill` / `✓ Installed review` output as the URL form.
 
+### Install a Factory plugin package
+
+In the Marketplace browser, select **Plugins**, open a result, and review the
+members listed for that revision. Copy its install command to pin that exact
+revision. To find and install the latest usable revision from the CLI:
+
+```bash
+agent-marketplace search golden-path --kind plugin
+agent-marketplace install marketplace:awesome-ai/plugin/golden-path --scope repo
+```
+
+Replace `marketplace` with your configured alias. The CLI installs the package
+as one selection and delivers its members to supported targets. Locked sync
+keeps the pinned revision; explicit `update` can advance it. A blocked or
+revoked revision cannot be installed, even with a previously copied command.
+
+Released v5 clients without hosted plugin support can still search and install
+the existing kinds from the same Marketplace. To install a hosted plugin, use
+a CLI that accepts `plugin` in `search --kind`.
+
 ## 4. Review findings and capabilities
 
 If the verified revision has any security findings, the CLI shows them and asks you to confirm. Capabilities are listed in the same summary, but they do not require confirmation on their own:

@@ -12,14 +12,18 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
-const assessedResourceColumns = `rr.marketplace_id, rr.registry_id, rr.kind, rr.name,
-	rr.content_digest, rr.archive_digest, rr.license, rr.description, COALESCE(rr.requires,''),
+const resourceListColumns = `rr.marketplace_id, rr.registry_id, rr.kind, rr.name,
+	rr.content_digest, rr.archive_digest, rr.license, rr.description`
+const resourceValidationColumns = `
 	ra.assessment_digest, ra.analyzer_version, ra.policy_digest, ra.decision,
 	ra.findings, ra.advisory_reports, ra.inspection_manifest_digest, ra.assessed_at, ra.host_package_identity,
-	ro.revision_commit, ro.manifest_digest, ro.source_path,
+	ro.revision_commit, ro.manifest_digest`
+const resourceRevocationColumns = `
 	rv.kind, rv.target_id, rv.reason, rv.applied_at,
 	rc.kind, rc.target_id, rc.reason, rc.applied_at,
 	rg.kind, rg.target_id, rg.reason, rg.applied_at`
+const assessedResourceColumns = resourceListColumns + `, COALESCE(rr.requires,''), ` + resourceValidationColumns + `, ro.source_path, ` + resourceRevocationColumns
+const browseResourceColumns = resourceListColumns + `, '', ` + resourceValidationColumns + `, NULL, ` + resourceRevocationColumns
 
 const assessmentJoins = `
 	JOIN current_resource_assessments cra
@@ -75,6 +79,8 @@ const headOccurrenceJoin = `
 	  ON ro.marketplace_id=rr.marketplace_id AND ro.registry_id=rr.registry_id
 	 AND ro.kind=rr.kind AND ro.name=rr.name AND ro.content_digest=rr.content_digest`
 
+const currentAssessedRevisionFrom = ` FROM resource_revisions rr` + headOccurrenceJoin + assessmentJoins
+
 func (b *Base) assessedJoins() string {
 	if b.Dialect.Postgres {
 		return assessmentJoins + pgLatestOccurrenceJoin + revocationJoins
@@ -127,14 +133,16 @@ func (b *Base) scanAssessedResourceRevision(sc rowScanner) (store.AssessedResour
 	out.Assessment.Coordinate = out.Coordinate
 	out.Assessment.ContentDigest = out.ContentDigest
 	out.Assessment.AssessedAt = microToTime(assessedAt)
-	if err := unmarshalJSON([]byte(findings), &out.Assessment.Findings); err != nil {
-		return store.AssessedResourceRevision{}, fmt.Errorf("unmarshal assessment findings: %w", err)
+	if findings == "[]" {
+		out.Assessment.Findings = []store.Finding{}
+	} else if err := unmarshalJSON([]byte(findings), &out.Assessment.Findings); err != nil {
+		return store.AssessedResourceRevision{}, fmt.Errorf("unmarshal assessment findings: %w: %w", store.ErrInvalidReadResult, err)
 	}
 	if err := store.RestoreAssessmentBinding(&out.Assessment, binding); err != nil {
 		return store.AssessedResourceRevision{}, err
 	}
 	if out.Assessment.AdvisoryReports, err = store.DecodeAdvisoryReports(advisoryReports); err != nil {
-		return store.AssessedResourceRevision{}, err
+		return store.AssessedResourceRevision{}, fmt.Errorf("%w: %w", store.ErrInvalidReadResult, err)
 	}
 	out.Occurrence.Coordinate = out.Coordinate
 	out.Occurrence.ContentDigest = out.ContentDigest
@@ -503,9 +511,27 @@ func (b *Base) ListResourceRevisionsByContentDigest(ctx context.Context, marketp
 		ORDER BY rr.registry_id, rr.kind, rr.name`, marketplace, digest)
 }
 
+func (b *Base) OwnsMarketplaceReadStore(meta store.MetadataStore) bool {
+	return meta == b.selfStore()
+}
+
+func (b *Base) ListResourceRevisionsByContentDigests(ctx context.Context, marketplace store.MarketplaceID, digests []store.RevisionDigest) ([]store.AssessedResourceRevision, error) {
+	args := make([]any, 1, len(digests)+1)
+	args[0] = marketplace
+	params := make([]string, 0, len(digests))
+	for _, digest := range digests {
+		args = append(args, digest)
+		params = append(params, fmt.Sprintf("$%d", len(args)))
+	}
+	return b.queryAssessedResourceRevisions(ctx, `SELECT `+assessedResourceColumns+`
+		FROM resource_revisions rr`+b.assessedJoins()+`
+		WHERE rr.marketplace_id=$1 AND rr.content_digest IN (`+strings.Join(params, ",")+`)
+		ORDER BY rr.registry_id, rr.kind, rr.name`, args...)
+}
+
 func (b *Base) GetLatestResourceRevision(ctx context.Context, coord store.ResourceCoordinate) (store.AssessedResourceRevision, error) {
 	row := b.Q.QueryRowContext(ctx, `SELECT `+assessedResourceColumns+`
-		FROM resource_revisions rr`+headOccurrenceJoin+assessmentJoins+revocationJoins+`
+		`+currentAssessedRevisionFrom+revocationJoins+`
 		WHERE rr.marketplace_id=$1 AND rr.registry_id=$2 AND rr.kind=$3 AND rr.name=$4
 		ORDER BY rr.content_digest DESC LIMIT 1`,
 		coord.Marketplace, coord.Registry, coord.Kind, coord.Name)
@@ -513,6 +539,16 @@ func (b *Base) GetLatestResourceRevision(ctx context.Context, coord store.Resour
 }
 
 func (b *Base) SearchResourceRevisions(ctx context.Context, filter store.ResourceSearchFilter) ([]store.AssessedResourceRevision, error) {
+	return b.searchResourceRevisions(ctx, filter, assessedResourceColumns)
+}
+
+// SearchBrowseResourceRevisions omits fields not used on the unfiltered browse
+// path. All matching revisions still go through the full assessment scan.
+func (b *Base) SearchBrowseResourceRevisions(ctx context.Context, filter store.ResourceSearchFilter) ([]store.AssessedResourceRevision, error) {
+	return b.searchResourceRevisions(ctx, filter, browseResourceColumns)
+}
+
+func (b *Base) searchResourceRevisions(ctx context.Context, filter store.ResourceSearchFilter, columns string) ([]store.AssessedResourceRevision, error) {
 	args := []any{string(filter.Marketplace)}
 	where := "rr.marketplace_id=$1 AND " + b.listedExpr()
 	var registries []string
@@ -554,8 +590,29 @@ func (b *Base) SearchResourceRevisions(ctx context.Context, filter store.Resourc
 	query := fmt.Sprintf(`SELECT %s FROM resource_revisions rr%s%s
 		JOIN registries r ON r.id=rr.registry_id%s WHERE %s
 		ORDER BY rr.registry_id, rr.kind, rr.name, rr.content_digest DESC`,
-		assessedResourceColumns, headOccurrenceJoin, assessmentJoins, revocationJoins, where)
+		columns, headOccurrenceJoin, assessmentJoins, revocationJoins, where)
 	return b.queryAssessedResourceRevisions(ctx, query, args...)
+}
+
+func (b *Base) ListLatestResourceRevisions(ctx context.Context, marketplace store.MarketplaceID, coords []store.ResourceCoordinate) ([]store.AssessedResourceRevision, error) {
+	args := make([]any, 1, 1+3*len(coords))
+	args[0] = marketplace
+	values := make([]string, 0, len(coords))
+	for _, coord := range coords {
+		n := len(args)
+		values = append(values, fmt.Sprintf("($%d,$%d,$%d)", n+1, n+2, n+3))
+		args = append(args, coord.Registry, coord.Kind, coord.Name)
+	}
+	return b.queryAssessedResourceRevisions(ctx, `WITH requested(registry_id, kind, name) AS (VALUES `+strings.Join(values, ",")+`),
+	chosen AS MATERIALIZED (
+		SELECT q.*, (SELECT rr.content_digest `+currentAssessedRevisionFrom+`
+			WHERE rr.marketplace_id=$1 AND rr.registry_id=q.registry_id AND rr.kind=q.kind AND rr.name=q.name
+			ORDER BY rr.content_digest DESC LIMIT 1) AS content_digest
+		FROM requested q
+	)
+	SELECT `+assessedResourceColumns+` FROM chosen q
+	CROSS JOIN resource_revisions rr`+headOccurrenceJoin+assessmentJoins+revocationJoins+`
+	WHERE rr.marketplace_id=$1 AND rr.registry_id=q.registry_id AND rr.kind=q.kind AND rr.name=q.name AND rr.content_digest=q.content_digest`, args...)
 }
 
 func (b *Base) queryAssessedResourceRevisions(ctx context.Context, query string, args ...any) ([]store.AssessedResourceRevision, error) {

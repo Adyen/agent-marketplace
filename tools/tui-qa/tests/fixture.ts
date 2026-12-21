@@ -42,6 +42,8 @@ export interface FixtureOptions {
   // assesses that skill with a warning so installing it requires consent.
   // "mixed-denial" adds a blocked endpoint alongside the allowed stub.
   marketplaceDiscovery?: "plain" | "findings" | "mixed-denial" | "startup-browse" | "adapters";
+  extraBrowseRows?: number;
+  failBrowseContinuation?: boolean;
   // Adds an unconfigured local Git registry for install-from-source journeys.
   adHocSource?: boolean;
   sshPromptSource?: boolean;
@@ -161,7 +163,9 @@ export const createFixture = async (name: string, options: FixtureOptions = {}):
         searchableCollection: Boolean(options.marketplaceCollectionInspection),
         installFindings: options.marketplaceDiscovery === "findings",
         startupBrowse: options.marketplaceDiscovery === "startup-browse",
-        adapterItems: options.marketplaceDiscovery === "adapters"
+        adapterItems: options.marketplaceDiscovery === "adapters",
+        extraBrowseRows: options.extraBrowseRows,
+        failBrowseContinuation: options.failBrowseContinuation
       });
     }
     if (options.organization && stub) {

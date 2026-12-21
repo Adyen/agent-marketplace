@@ -60,7 +60,7 @@ The two suffixes are not interchangeable. `/revisions` belongs only to the URL f
 |---|---|
 | `alias` | Alias of a registered Marketplace endpoint. Cannot contain `@` or `:`, and cannot be `all` (reserved for `search --marketplace all`). |
 | `registry` | Registry slug or ID, as used in Marketplace routes. |
-| `kind` | `skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, or an adapter resource kind `<adapter-id>.<local-kind>`. MCP servers use `mcpserver` here, not `mcp`; see [Kind spelling](#kind-spelling). |
+| `kind` | `skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, `plugin`, or an adapter resource kind `<adapter-id>.<local-kind>`. MCP servers use `mcpserver` here, not `mcp`; see [Kind spelling](#kind-spelling). |
 | `name` | Resource name within the registry. |
 | `revision` | Content digest of the exact revision. |
 
@@ -78,6 +78,7 @@ Built-in locator kinds use the protocol's kind names. One differs from the CLI `
 | `hook` | `hook` |
 | `mcp` | `mcpserver` |
 | `collection` | `collection` |
+| `plugin` | `plugin` |
 
 `agent-marketplace install team:shared-agents/mcp/docs-server` fails with `invalid Marketplace resource kind "mcp"`; `team:shared-agents/mcpserver/docs-server` is the valid form.
 

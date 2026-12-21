@@ -146,7 +146,7 @@ func (t RevisionRevocationTarget) String() string {
 // consumer-side override parser would reject.
 func IsMarketplaceResourceKind(kind string) bool {
 	switch kind {
-	case "skill", "command", "subagent", "hook", "mcpserver", "collection":
+	case "skill", "command", "subagent", "hook", "mcpserver", "collection", "plugin":
 		return true
 	default:
 		return false

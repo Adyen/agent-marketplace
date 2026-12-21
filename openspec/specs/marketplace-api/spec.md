@@ -64,11 +64,17 @@ responses that vary by opt-in MUST distinguish the two representations.
 
 #### Scenario: Capabilities document matches the OpenAPI contract
 
-- **WHEN** the capabilities document of a Marketplace instance is produced
+- **WHEN** the capabilities document of a Marketplace instance is produced for a plugin-aware client
 - **THEN** it MUST declare the API major versions `["v1"]`
 - **AND** the artifact schema versions `["v1"]`
 - **AND** its resource kinds MUST match the `resource_kinds` enum declared in
   the canonical OpenAPI document
+
+#### Scenario: Released v5 clients retain hosted access
+
+- **WHEN** a released v5 client without plugin support queries a Marketplace with a mixed catalog
+- **THEN** discovery and capabilities MUST expose the six previously supported kinds and search MUST exclude plugins before pagination
+- **AND** the client MUST still be able to find and install existing resources
 
 #### Scenario: Capabilities document declares acquisition modes and server features
 
@@ -81,7 +87,7 @@ responses that vary by opt-in MUST distinguish the two representations.
 
 - **WHEN** the base selectable resource kind vocabulary is inspected
 - **THEN** it MUST contain `skill`, `command`, `subagent`, `hook`, `mcpserver`,
-  `collection` in that order
+  `collection`, `plugin` in that order
 - **AND** exactly those values MUST be selectable without the place feature;
   non-selectable kinds such as `rule` MUST be rejected
 
@@ -1021,3 +1027,13 @@ The opted-in Place search, latest resource, and exact revision responses SHALL r
 #### Scenario: Oversized evidence archive does not block scoped metadata
 - **WHEN** an opted-in metadata request encounters a Place archive above the current configured artifact byte ceiling
 - **THEN** the response retains the resource and available published evidence but omits the archive-backed setup notes
+
+### Requirement: Hosted plugin identity
+
+Hosted search and detail SHALL identify a plugin by registry, kind `plugin` and package name. Detail SHALL associate description, declared version, member kinds and names with the selected revision, not a separately fetched moving catalog.
+
+#### Scenario: Same name across kinds
+
+- **WHEN** an authorized viewer searches for a name shared by a skill and a plugin
+- **THEN** unfiltered search MUST distinguish both results and filtering by `plugin` MUST return only the package
+- **AND** plugin detail MUST return the member inventory for that revision even if another revision has different members

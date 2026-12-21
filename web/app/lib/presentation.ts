@@ -11,6 +11,7 @@ export const KIND_LABELS: Partial<Record<ResourceKind, string>> = {
   hook: 'Hook',
   mcpserver: 'MCP server',
   collection: 'Collection',
+  plugin: 'Plugin',
 }
 
 export const KIND_ICONS: Partial<Record<ResourceKind, string>> = {
@@ -20,11 +21,13 @@ export const KIND_ICONS: Partial<Record<ResourceKind, string>> = {
   hook: 'i-lucide-webhook',
   mcpserver: 'i-lucide-plug',
   collection: 'i-lucide-library',
+  plugin: 'i-lucide-package',
 }
 
-export function kindLabel(kind: ResourceKind): string {
+export function kindLabel(kind: ResourceKind, context?: 'filter'): string {
   if (kind === 'adapter') return 'Adapter'
   if (isScopedResourceKind(kind)) return kind.replace('/', ' ')
+  if (context === 'filter' && kind === 'plugin') return 'Plugins'
   return KIND_LABELS[kind] ?? kind
 }
 

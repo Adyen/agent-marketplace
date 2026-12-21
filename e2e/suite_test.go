@@ -44,16 +44,7 @@ func TestMain(m *testing.M) {
 	}
 	binaryPath = filepath.Join(binaryDir, "agent-marketplace-e2e")
 	log.Println("e2e: building agent-marketplace binary ...")
-	build := exec.Command("go", "build",
-		"-tags", "e2e",
-		"-ldflags", "-X main.version=e2e-test",
-		"-o", binaryPath,
-		"./cmd/agent-marketplace",
-	)
-	build.Dir = root
-	build.Stdout = os.Stdout
-	build.Stderr = os.Stderr
-	if err := build.Run(); err != nil {
+	if err := buildE2EBinary(root, binaryPath); err != nil {
 		_ = os.RemoveAll(binaryDir)
 		log.Fatalf("e2e: build binary: %v", err)
 	}
@@ -84,6 +75,19 @@ func TestMain(m *testing.M) {
 		code = 1
 	}
 	os.Exit(code)
+}
+
+func buildE2EBinary(root, output string) error {
+	build := exec.Command("go", "build",
+		"-tags", "e2e",
+		"-ldflags", "-X main.version=e2e-test",
+		"-o", output,
+		"./cmd/agent-marketplace",
+	)
+	build.Dir = root
+	build.Stdout = os.Stdout
+	build.Stderr = os.Stderr
+	return build.Run()
 }
 
 // buildRepoScript returns a shell script that creates a bare git repo at

@@ -408,9 +408,6 @@ func clone(ctx context.Context, origin, ref, exactCommit string, roots []string,
 	if err := dereferenceRepositorySymlinks(cloneCtx, dir, limits); err != nil {
 		return nil, err
 	}
-	if err := enforceLimits(cloneCtx, dir, limits); err != nil {
-		return nil, err
-	}
 
 	cleanup := func() error {
 		_ = workspace.cleanup()
@@ -700,35 +697,10 @@ func (b *repositoryBudget) add(path string, size int64) error {
 }
 
 func dereferenceRepositorySymlinks(ctx context.Context, dir string, limits Limits) error {
-	budget, err := scanRepository(ctx, dir, limits, false)
+	var links []string
+	budget, err := scanRepository(ctx, dir, limits, &links)
 	if err != nil {
 		return fmt.Errorf("prepare symlink expansion: %w", err)
-	}
-	var links []string
-	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		if rel == ".git" {
-			return fs.SkipDir
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			links = append(links, path)
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("find repository symlinks: %w", err)
 	}
 	if len(limits.ExactPaths) > 0 {
 		normalize := pathFoldNormalizer()
@@ -767,6 +739,11 @@ func dereferenceRepositorySymlinks(ctx context.Context, dir string, limits Limit
 		if err := materializeRepositorySymlink(ctx, dir, link, budget, make(map[string]bool)); err != nil {
 			rel, _ := filepath.Rel(dir, link)
 			return fmt.Errorf("dereference symlink %q: %w", rel, err)
+		}
+	}
+	if len(links) != 0 {
+		if _, err := scanRepository(ctx, dir, limits, nil); err != nil {
+			return fmt.Errorf("enforce repository limits: %w", err)
 		}
 	}
 	return nil
@@ -967,7 +944,7 @@ func pathContains(parent, child string) bool {
 	return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func scanRepository(ctx context.Context, dir string, limits Limits, rejectSymlinks bool) (*repositoryBudget, error) {
+func scanRepository(ctx context.Context, dir string, limits Limits, links *[]string) (*repositoryBudget, error) {
 	budget := &repositoryBudget{limits: limits}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -997,9 +974,10 @@ func scanRepository(ctx context.Context, dir string, limits Limits, rejectSymlin
 			return nil
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			if rejectSymlinks {
+			if links == nil {
 				return fmt.Errorf("%w: symlink remained after expansion: %q", ErrLimitExceeded, rel)
 			}
+			*links = append(*links, path)
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -1008,13 +986,6 @@ func scanRepository(ctx context.Context, dir string, limits Limits, rejectSymlin
 		return budget.add(rel, info.Size())
 	})
 	return budget, err
-}
-
-func enforceLimits(ctx context.Context, dir string, limits Limits) error {
-	if _, err := scanRepository(ctx, dir, limits, true); err != nil {
-		return fmt.Errorf("enforce repository limits: %w", err)
-	}
-	return nil
 }
 
 func isFullCommit(value string) bool {

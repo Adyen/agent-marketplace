@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -36,6 +38,11 @@ type serverMetrics struct {
 	active         *prometheus.GaugeVec
 	publicDuration *prometheus.HistogramVec
 	phases         *prometheus.HistogramVec
+	readDuration   *prometheus.HistogramVec
+	reads          *prometheus.CounterVec
+	searchFailures *prometheus.CounterVec
+	manifestSize   prometheus.Histogram
+	relationSize   prometheus.Histogram
 
 	installationRefresh     *prometheus.CounterVec
 	installationRefreshSecs prometheus.Histogram
@@ -55,6 +62,21 @@ func newServerMetrics(meta store.MetadataStore, extra ...prometheus.Collector) *
 		phases: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "agent_marketplace_request_phase_duration_seconds", Help: "Public request phase duration in seconds.", Buckets: requestPhaseBuckets,
 		}, []string{"phase"}),
+		readDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "agent_marketplace_metadata_read_duration_seconds", Help: "Metadata read operation duration in seconds.", Buckets: requestPhaseBuckets,
+		}, []string{"operation", "outcome"}),
+		reads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_marketplace_metadata_reads_total", Help: "Metadata read operations by outcome.",
+		}, []string{"operation", "outcome"}),
+		searchFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_marketplace_search_failures_total", Help: "Search processing failures by bounded cause.",
+		}, []string{"cause"}),
+		manifestSize: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "agent_marketplace_manifest_resources", Help: "Declared resources per validated manifest.", Buckets: prometheus.ExponentialBuckets(1, 2, 13),
+		}),
+		relationSize: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "agent_marketplace_relation_candidates", Help: "Candidates returned per reverse relationship lookup.", Buckets: prometheus.ExponentialBuckets(1, 2, 13),
+		}),
 		installationRefresh: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "agent_marketplace_installation_metrics_refresh_total", Help: "Background installation metrics refresh attempts by outcome.",
 		}, []string{"outcome"}),
@@ -67,12 +89,14 @@ func newServerMetrics(meta store.MetadataStore, extra ...prometheus.Collector) *
 	}
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(metrics.requests, metrics.duration, metrics.active, metrics.publicDuration, metrics.phases,
+		metrics.readDuration, metrics.reads, metrics.searchFailures, metrics.manifestSize, metrics.relationSize,
 		metrics.installationRefresh, metrics.installationRefreshSecs, metrics.installationLastSuccess,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if len(extra) != 0 {
 		registry.MustRegister(extra...)
 	}
 	if pool, ok := meta.(interface{ PoolStats() sql.DBStats }); ok {
+		registry.MustRegister(poolConnections{stats: pool.PoolStats})
 		registry.MustRegister(
 			prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "agent_marketplace_metadata_pool_waits_total", Help: "Total metadata connection pool waits."}, func() float64 {
 				return float64(pool.PoolStats().WaitCount)
@@ -84,6 +108,43 @@ func newServerMetrics(meta store.MetadataStore, extra ...prometheus.Collector) *
 	}
 	metrics.scrape = promhttp.HandlerFor(registry, promhttp.HandlerOpts{EnableOpenMetrics: true})
 	return metrics
+}
+
+var poolConnectionsDesc = prometheus.NewDesc(
+	"agent_marketplace_metadata_pool_connections", "Metadata connection pool connections by state.", []string{"state"}, nil,
+)
+
+type poolConnections struct{ stats func() sql.DBStats }
+
+func (p poolConnections) Describe(ch chan<- *prometheus.Desc) { ch <- poolConnectionsDesc }
+
+func (p poolConnections) Collect(ch chan<- prometheus.Metric) {
+	stats := p.stats()
+	ch <- prometheus.MustNewConstMetric(poolConnectionsDesc, prometheus.GaugeValue, float64(stats.OpenConnections), "open")
+	ch <- prometheus.MustNewConstMetric(poolConnectionsDesc, prometheus.GaugeValue, float64(stats.InUse), "in_use")
+	ch <- prometheus.MustNewConstMetric(poolConnectionsDesc, prometheus.GaugeValue, float64(stats.Idle), "idle")
+}
+
+func readErrorCause(err error, other string) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, store.ErrInvalidReadResult):
+		return "invalid"
+	default:
+		return other
+	}
+}
+
+func (m *serverMetrics) observeRead(operation string, started time.Time, err error) {
+	outcome := "ok"
+	if err != nil {
+		outcome = readErrorCause(err, "error")
+	}
+	m.readDuration.WithLabelValues(operation, outcome).Observe(time.Since(started).Seconds())
+	m.reads.WithLabelValues(operation, outcome).Inc()
 }
 
 func NewOperationsMetricsHandler(extra ...prometheus.Collector) http.Handler {

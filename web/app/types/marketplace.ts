@@ -1,6 +1,6 @@
 import type { components, operations } from '~/generated/api'
 
-export const RESOURCE_KINDS = ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection'] as const
+export const RESOURCE_KINDS = ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection', 'plugin'] as const
 
 export type ScopedResourceKind = `${string}/${string}`
 export type ResourceKind = (typeof RESOURCE_KINDS)[number] | 'adapter' | ScopedResourceKind
@@ -69,9 +69,9 @@ export interface SearchParams {
 }
 
 export interface FetchOptions {
+  headers?: Record<string, string>
   query?: Record<string, string | number | string[]>
   responseType?: 'json' | 'text' | 'blob'
-  headers?: Record<string, string>
 }
 
 export type ApiFetcher = <T>(request: string, options?: FetchOptions) => Promise<T>

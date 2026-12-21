@@ -50,6 +50,12 @@ The endpoint serves the Prometheus text format and, when the scraper asks for it
 | `agent_marketplace_active_requests` | gauge | `listener` | HTTP requests in progress. |
 | `agent_marketplace_public_request_duration_seconds` | histogram | `method`, `route`, `code` | Full public request stack duration, including the configuration authority and availability checks. Buckets: 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 seconds. |
 | `agent_marketplace_request_phase_duration_seconds` | histogram | `phase` | Duration of individual public request phases, with the same buckets as the public stack histogram. |
+| `agent_marketplace_metadata_read_duration_seconds` | histogram | `operation`, `outcome` | Wall time of each metadata read operation, including pool acquisition and any local work within the operation. |
+| `agent_marketplace_metadata_reads_total` | counter | `operation`, `outcome` | Completed metadata read operations, not individual SQL statements. |
+| `agent_marketplace_search_failures_total` | counter | `cause` | One sample per search-processing failure. This does not change HTTP status or count requests rejected before search processing. |
+| `agent_marketplace_manifest_resources` | histogram | none | Declared resources in each validated registry manifest, before ownership lookup and digest deduplication. |
+| `agent_marketplace_relation_candidates` | histogram | none | Candidate rows returned by reverse relationship reads, before visibility and root matching. |
+| `agent_marketplace_metadata_pool_connections` | gauge | `state` | Current `open`, `in_use`, and `idle` connections from one metadata pool snapshot. Open includes in-use and idle connections. |
 | `agent_marketplace_metadata_pool_waits_total` | counter | none | Cumulative metadata database connection pool waits since the metadata connection pool opened, from `database/sql` pool statistics. |
 | `agent_marketplace_metadata_pool_wait_seconds_total` | counter | none | Cumulative metadata database connection pool wait time in seconds since the metadata connection pool opened, from `database/sql` pool statistics. |
 | `agent_marketplace_source_observations_total` | counter | `outcome` | Source observations: `changed`, `unchanged`, or `failed`. |
@@ -71,9 +77,14 @@ Label values:
 - `route`: the registered route pattern that matched, for example `/api/v1/search` or `/api/v1/resources/`. Requests that match no route use `unmatched`. Raw request paths never become label values.
 - `code`: the response status code, for example `200` or `404`.
 - `phase`: `authority`, `availability`, `catalog_read`, `catalog_availability`, or `catalog_response`.
+- Metadata read `operation`: `authority`, `search`, `registry_index`, `manifest_owners`, `relation_candidates`, or `relation_visibility`.
+- Metadata read `outcome`: `ok`, `cancelled`, `deadline`, `invalid` (undecodable stored data), or `error`.
+- Search failure `cause`: `cancelled`, `deadline`, `store`, `registry`, or `invalid`. A decoding failure can mark both the read and the search as `invalid`. If a revision fails validation after a successful read, the search reports `cause="invalid"` but the read retains `outcome="ok"`.
 - Worker counter labels use only the fixed values listed above. The `registry` label is only the operator-configured registry ID. Worker metrics never label or expose origins, hosts, commits, generations, error text, job IDs, or credential values. Removed registry IDs are deleted from the per-registry gauges.
 
 The two public stack histograms observe only public listener requests and carry no `listener` label. A phase sample is recorded only when that phase actually ran: `authority` runs on every public route except `/healthz`, `availability` only in `database` management mode on non-admin routes, and the `catalog_*` phases only on the catalog route, with `catalog_availability` skipped when a matching conditional request short-circuits the page read. Phase values are independent observations, not slices of a shared budget; they do not sum to the full stack duration.
+
+Use the search cause counters to distinguish cancellations and deadlines from store, registry and data failures; response time alone cannot distinguish them. Compare changes in pool waits and cumulative wait time under matched load before attributing slow metadata reads to pool contention. These metrics do not record queries, raw errors, or resource identities.
 
 The endpoint also exposes the standard Go runtime (`go_*`) and process (`process_*`) collectors.
 

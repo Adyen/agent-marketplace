@@ -135,12 +135,21 @@ func pluginRequestsFor(entry config.RegistryEntry, name string) []config.V4Resou
 	return out
 }
 
+// SelectHostedPlugin applies request options to a verified hosted package.
+func SelectHostedPlugin(plugin *ir.Plugin, url string, options config.V4ResourceOptions) (*PluginSelection, error) {
+	selection := &PluginSelection{Members: plugin.Members}
+	if err := applyPluginRequestOptions(selection, plugin.Name(), url, []config.V4ResourceOptions{options}, nil); err != nil {
+		return nil, err
+	}
+	return selection, nil
+}
+
 // applyPluginRequestOptions folds authored request options into the
 // selection: exclusions are exact kind/name member locators; unknown entries
 // refuse. An external catalog entry's members decode only after its origin
 // is acquired, so its exclusions are recorded for validation at lock time
 // instead of being matched here.
-func applyPluginRequestOptions(selection *PluginSelection, name string, options []config.V4ResourceOptions, entry config.RegistryEntry, plugin *catalog.PluginEntry) error {
+func applyPluginRequestOptions(selection *PluginSelection, name, url string, options []config.V4ResourceOptions, plugin *catalog.PluginEntry) error {
 	var excluded []string
 	selection.Delivery = "auto"
 	for _, opts := range options {
@@ -169,7 +178,7 @@ func applyPluginRequestOptions(selection *PluginSelection, name string, options 
 			matched = true
 		}
 		if !matched {
-			return &PluginUnknownExclusionError{PluginName: name, Exclusion: exclusion, URL: entry.URL}
+			return &PluginUnknownExclusionError{PluginName: name, Exclusion: exclusion, URL: url}
 		}
 		members = kept
 	}

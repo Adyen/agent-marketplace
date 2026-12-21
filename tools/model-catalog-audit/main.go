@@ -21,12 +21,16 @@ import (
 
 var errAuditFailed = errors.New("model catalog audit found drift or unverifiable evidence; inspect the report")
 
+const usage = "model-catalog-audit check|discover|documentation [--root PATH] | summary < report.json | propose [--root PATH] < report.json"
+
 func trustedURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return false
 	}
 	switch u.Host {
+	case "devin.ai":
+		return raw == devinSitemap || strings.HasPrefix(raw, devinBlog) && devinFamily.MatchString(strings.TrimPrefix(raw, devinBlog))
 	case "platform.claude.com", "code.claude.com", "developers.openai.com", "learn.chatgpt.com", "cursor.com", "docs.devin.ai", "docs.factory.ai", "docs.factory.com", "ai.google.dev", "aistudio.google.com", "geminicli.com", "opencode.ai", "raw.githubusercontent.com", "agent-plugins.org":
 		return true
 	case "github.com":
@@ -74,35 +78,63 @@ func fetchPublic(ctx context.Context, client *http.Client, endpoint string) (fet
 
 func run(args []string, in io.Reader, out io.Writer, fetch fetchFunc, now time.Time) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: model-catalog-audit check [--root PATH] | summary < report.json | propose [--root PATH] < report.json")
+		return fmt.Errorf("usage: %s", usage)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch args[0] {
-	case "check":
+	case "check", "discover", "documentation":
 		root := flags.String("root", ".", "Repository root (read-only)")
-		cursorModelsPath := flags.String("cursor-models", "", "Cursor CLI model inventory output file")
+		var cursorModelsPath string
+		if args[0] == "check" {
+			flags.StringVar(&cursorModelsPath, "cursor-models", "", "Cursor CLI model inventory output file")
+		}
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
-			return fmt.Errorf("invalid check arguments")
+			return fmt.Errorf("invalid %s arguments", args[0])
 		}
 		files := os.DirFS(*root)
-		body, err := readBounded(files, baselinesPath)
-		if err != nil {
-			return fmt.Errorf("read evidence baselines: %w", err)
-		}
-		var baselines map[string]baseline
-		if err := json.Unmarshal(body, &baselines); err != nil {
-			return fmt.Errorf("decode evidence baselines: %w", err)
-		}
-		if err := validateBaselines(baselines, sources); err != nil {
-			return err
-		}
-		slog.Info("auditing public model evidence", "sources", len(sources))
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
-		result := audit(ctx, files, sources, baselines, fetch, now, map[string][]observedModel{
-			"cursor-models": readCursorCLIModels(*cursorModelsPath),
-		})
+		slog.Info("auditing public model evidence", "mode", args[0])
+		var result report
+		failure := errAuditFailed
+		if args[0] == "discover" {
+			var inventories []source
+			for _, s := range sources {
+				if inventoryKind(s.Kind) {
+					inventories = append(inventories, s)
+				}
+			}
+			result = auditSources(ctx, files, inventories, nil, fetch, now, nil, false)
+			result.Sources = append(result.Sources, devinLeads(ctx, files, fetch))
+			usable, invalid := false, false
+			for _, s := range result.Sources {
+				usable = usable || len(s.Observed.Models) != 0
+				invalid = invalid || hasFinding(s, "catalog.invalid")
+			}
+			result.Failed = !usable || invalid
+			failure = errors.New("public discovery has no usable inventory or an invalid local catalog; inspect the report")
+		} else {
+			body, err := readBounded(files, baselinesPath)
+			if err != nil {
+				return fmt.Errorf("read evidence baselines: %w", err)
+			}
+			var baselines map[string]baseline
+			if err := json.Unmarshal(body, &baselines); err != nil {
+				return fmt.Errorf("decode evidence baselines: %w", err)
+			}
+			if err := validateBaselines(baselines, sources); err != nil {
+				return err
+			}
+			var overrides map[string][]observedModel
+			if args[0] == "check" {
+				overrides = map[string][]observedModel{"cursor-models": readCursorCLIModels(cursorModelsPath)}
+			}
+			result = audit(ctx, files, sources, baselines, fetch, now, overrides)
+			if args[0] == "documentation" {
+				return summarizeDocumentation(out, result)
+			}
+		}
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(result); err != nil {
@@ -110,7 +142,7 @@ func run(args []string, in io.Reader, out io.Writer, fetch fetchFunc, now time.T
 		}
 		slog.Info("model evidence audit finished", "failed", result.Failed, "sources", len(result.Sources))
 		if result.Failed {
-			return errAuditFailed
+			return failure
 		}
 		return nil
 	case "summary":
@@ -133,8 +165,34 @@ func run(args []string, in io.Reader, out io.Writer, fetch fetchFunc, now time.T
 		}
 		return proposeChanges(*root, result, out)
 	default:
-		return fmt.Errorf("unknown command; use check, summary, or propose")
+		return fmt.Errorf("unknown command; usage: %s", usage)
 	}
+}
+
+func summarizeDocumentation(out io.Writer, result report) error {
+	var text strings.Builder
+	fmt.Fprintf(&text, "## Upstream model documentation review\n\nChecked: %s\n\n", result.CheckedAt)
+	for _, s := range result.Sources {
+		for _, f := range s.Findings {
+			switch f.Code {
+			case "source.evidence-changed", "source.fetch-failed", "source.parse-failed", "source.baseline-missing", "catalog.invalid":
+			case "source.inventory-unparsed":
+				if s.ObservedSHA256 != "" {
+					continue
+				}
+			default:
+				continue
+			}
+			fmt.Fprintf(&text, "- %s: **%s** (%s)", s.Name, f.Code, s.URL)
+			if f.Code == "source.evidence-changed" {
+				fmt.Fprintf(&text, " `%s` → `%s`", s.Baseline.SHA256, s.ObservedSHA256)
+			}
+			text.WriteByte('\n')
+		}
+	}
+	text.WriteString("\nReview evidence before updating baselines. This monitor does not edit them.\n")
+	_, err := io.WriteString(out, text.String())
+	return err
 }
 
 func readCursorCLIModels(path string) []observedModel {
@@ -181,6 +239,8 @@ func summarize(out io.Writer, result report) error {
 	status := "PASS (no observed drift)"
 	if result.Failed {
 		status = "FAIL (drift or unknown evidence)"
+	} else if slices.ContainsFunc(result.Sources, func(s sourceReport) bool { return s.Status != "no-drift" }) {
+		status = "Review findings (usable public inventory)"
 	}
 	fmt.Fprintf(&text, "## Model catalog audit: %s\n\nChecked: %s\n\n", status, html.EscapeString(result.CheckedAt))
 	text.WriteString("Read-only review findings, not proof of native acceptance or account availability. The audit itself makes no edits; a separate job opens a pull request only when it can propose actual catalog additions. Documentation-only drift and manual-entry candidates remain in the job summaries and audit artifact; evidence baselines are never refreshed automatically. An ID absent from an inventory is not automatically retired. The per-harness coverage statements below describe existing model inventory monitoring; sources listing a catalog domain monitor hook or tool documentation drift only. This report covers the monitored sources only: their documentation changes, inventory differences against the catalogs, and sources whose evidence is unknown. Offline tests bind every catalog evidence reference to one of those sources, except the commit-pinned revisions and repository documents they check only for exact listing.\n\n")

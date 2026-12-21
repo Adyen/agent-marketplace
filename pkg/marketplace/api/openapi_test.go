@@ -115,7 +115,7 @@ func TestOpenAPIResourceRelationKindsIncludeScopedPlaceKinds(t *testing.T) {
 		}
 		return pattern
 	}
-	relationPattern := readKinds("ResourceRelation", []string{"skill", "command", "subagent", "hook", "mcpserver", "collection"})
+	relationPattern := readKinds("ResourceRelation", []string{"skill", "command", "subagent", "hook", "mcpserver", "collection", "plugin"})
 	requirementPattern := readKinds("ResourceRequirement", []string{"skill", "command", "subagent", "hook", "mcpserver"})
 	if relationPattern != requirementPattern {
 		t.Fatalf("ResourceRelation pattern = %q, ResourceRequirement pattern = %q", relationPattern, requirementPattern)
@@ -499,7 +499,7 @@ func TestOpenAPIDeclaresPublishedEvidenceOnResourceResponses(t *testing.T) {
 	ordinary := options[0].(map[string]any)
 	ordinaryKinds, ok := ordinary["enum"].([]any)
 	if ordinary["type"] != "string" || !ok ||
-		!sameAnyStrings(ordinaryKinds, []string{"skill", "command", "subagent", "hook", "mcpserver", "collection"}) {
+		!sameAnyStrings(ordinaryKinds, []string{"skill", "command", "subagent", "hook", "mcpserver", "collection", "plugin"}) {
 		t.Fatalf("ResourceListItem.kind ordinary alternative = %#v", ordinary)
 	}
 	scoped := options[1].(map[string]any)

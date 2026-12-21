@@ -148,7 +148,7 @@ agent-marketplace search [query] [flags]
 | Flag | Type | Required | Default | Description |
 |---|---|:---:|---|---|
 | `--marketplace` | alias, URL, or `all` | no | all configured | Searches one configured alias, one configured or ad hoc HTTP(S) endpoint, or every configured endpoint. |
-| `--kind` | string | no | all kinds | Filters by `skill`, `command`, `subagent`, `hook`, `mcp`, or `collection`. |
+| `--kind` | string | no | all kinds | Filters by `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, or `plugin`. |
 | `--output` | string | no | `table` | `table` or `json`. JSON includes successful results and per-endpoint errors. |
 | `--limit` | non-negative integer | no | server default `100` | Maximum results after combining endpoint responses. |
 | `--offset` | non-negative integer | no | `0` | Result offset after combining endpoint responses. |

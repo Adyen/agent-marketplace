@@ -773,6 +773,11 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 		}
 	}
 
+	pruneRequested := cfg.pruneStale || cfg.mode == WriteModeSync
+	if pruneRequested && !stalePruneSupported {
+		return nil, fmt.Errorf("harnesscompile.Materialize: stale output pruning: %w", fsboundary.ErrUnsupportedPlatform)
+	}
+
 	// Resolve ownership before fragment processing. Policy() translates old
 	// Artifact literals, while an explicit typed policy remains authoritative;
 	// refusing here guarantees no filesystem mutation for either representation.
@@ -882,7 +887,6 @@ func Materialize(r *Result, outDir string, opts ...WriteOption) (report *WriteRe
 	// output of a skipped resource is indistinguishable from the output of a
 	// removed one, so pruning here would turn one unrepresentable resource into
 	// the deletion of every sibling file the previous clean run wrote.
-	pruneRequested := cfg.pruneStale || cfg.mode == WriteModeSync
 	prune := pruneRequested && !partial
 	if pruneRequested && partial {
 		report.PruneSuppressed = true

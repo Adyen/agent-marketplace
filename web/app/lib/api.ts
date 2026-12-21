@@ -47,15 +47,16 @@ export function serializeSearchQuery(params: SearchParams): Record<string, strin
 }
 
 export function createMarketplaceApi(fetcher: ApiFetcher, apiBase?: string) {
+  const headers = { 'X-Agent-Marketplace-Plugins': '1' }
   return {
-    getWellKnown: () => fetcher<unknown>(wellKnownPath(apiBase)).then(normalizeWellKnown),
+    getWellKnown: () => fetcher<unknown>(wellKnownPath(apiBase), { headers }).then(normalizeWellKnown),
     getInstance: () => fetcher<unknown>(apiPath(apiBase, '/instance')).then(normalizeMarketplace),
     listRegistries: () => fetcher<unknown>(apiPath(apiBase, '/registries')).then(normalizeRegistrySummaries),
     getRegistry: (registry: string) => fetcher<unknown>(registryPath(apiBase, registry)).then(normalizeRegistry),
     getRegistryHistory: (registry: string) => fetcher<unknown>(registryHistoryPath(apiBase, registry)).then(normalizeRegistryHistory),
     search: (params: SearchParams) =>
       fetcher<unknown>(apiPath(apiBase, '/search'), {
-        ...placeRead,
+        headers: { ...placeRead.headers, ...headers },
         query: serializeSearchQuery(params),
       }).then(normalizeSearchResult),
     getResource: (registry: string, kind: ResourceKind, name: string) =>

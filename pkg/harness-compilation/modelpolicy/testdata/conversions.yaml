@@ -661,3 +661,29 @@
   model: gpt-6-2-sol-xhigh
   want_model: gpt-6.2-sol
   want_effort: xhigh
+
+- name: Devin ergo-1.0 maps Factory effort to native variant UID
+  source: factory
+  target: devin
+  model: ergo-1.0
+  effort: high
+  want_model: ergo-1-0-high
+
+- name: Devin ergo-1.0 max omits unsupported Factory effort without substituting model
+  source: devin
+  target: factory
+  model: ergo-1-0-max
+  want_model: ergo-1.0
+  losses: [model.reasoning-omitted]
+
+- name: Devin swe-1.6 resolves canonical selector to native variant UID
+  source: claude
+  target: devin
+  model: cognition/swe-1.6
+  want_model: swe-1-6
+
+- name: Devin swe-1.6 family slug alias preserves native selection
+  source: devin
+  target: devin
+  model: swe-1.6
+  want_model: swe-1.6

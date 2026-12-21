@@ -353,6 +353,7 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
   const requiredBy = object.required_by === undefined ? undefined : requiredArray(object.required_by, 'required_by').map((value, index) => normalizeResourceRelation(value, `required_by[${index}]`))
   const publishedEvidence = object.published_evidence === undefined ? undefined :
     normalizePublishedEvidence(object.published_evidence, 'published_evidence')
+  const plugin = object.plugin === undefined ? undefined : asObject(object.plugin, 'plugin')
   return {
     coordinate,
     content_digest: digest,
@@ -365,6 +366,17 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
     ...(requires === undefined ? {} : { requires }),
     ...(requiredBy === undefined ? {} : { required_by: requiredBy }),
     ...(publishedEvidence === undefined ? {} : { published_evidence: publishedEvidence }),
+    ...(plugin === undefined ? {} : {
+      plugin: {
+        ...optionalString(plugin, 'version'),
+        members: requiredArray(plugin.members, 'plugin.members').map((value) => {
+          const member = asObject(value, 'plugin member')
+          const kind = requiredString(member.kind, 'plugin member.kind')
+          if (!isResourceKind(kind) || kind === 'plugin' || kind === 'collection' || kind === 'adapter' || isScopedResourceKind(kind)) throw new ApiValidationError('plugin member.kind is unsupported')
+          return { kind, name: requiredString(member.name, 'plugin member.name') }
+        }),
+      },
+    }),
     ...(currentAvailability === undefined ? {} : { current_availability: { availability: currentAvailability } }),
     ...(revocationObject === undefined ? {} : { revocation: {
       kind: revocationKind as NonNullable<ResourceRevision['revocation']>['kind'],
@@ -377,7 +389,7 @@ function normalizeResourceRevisionValue(input: unknown, expected: ExpectedResour
 
 // ResourceRequirement.kind excludes collection; ResourceRelation.kind admits
 // every resource kind.
-const REQUIREMENT_KINDS = RESOURCE_KINDS.filter(kind => kind !== 'collection')
+const REQUIREMENT_KINDS = RESOURCE_KINDS.filter(kind => kind !== 'collection' && kind !== 'plugin')
 
 function normalizeResourceRelation(input: unknown, label: string): ResourceRelation {
   const object = asObject(input, label)
@@ -453,7 +465,7 @@ export function normalizeInspectionManifest(input: unknown, expected?: ExpectedR
       const [expectedMedia, expectedClass] = inspectionPrimaryMediaPolicy(coordinateKind)
       if (mediaType !== expectedMedia || inspectionClass !== expectedClass) throw new ApiValidationError(`files[${index}] primary media policy is not canonical`)
     }
-    if (seenPaths.has(filePath) || (filePath !== primaryPath && !canonicalSupportPath(filePath))) throw new ApiValidationError(`files[${index}].path is not canonical`)
+    if (seenPaths.has(filePath) || (filePath !== primaryPath && !canonicalSupportPath(filePath, coordinateKind))) throw new ApiValidationError(`files[${index}].path is not canonical`)
     seenPaths.add(filePath)
     return {
       path: filePath,
@@ -476,6 +488,7 @@ function inspectionPrimaryPath(kind: Exclude<ResourceKind, 'adapter'>): Inspecti
     case 'hook': return 'HOOK.md'
     case 'mcpserver': return '.mcp.json'
     case 'collection': return 'COLLECTION.json'
+    case 'plugin': return 'PLUGIN.json'
     default: throw new ApiValidationError('inspection kind is unsupported')
   }
 }
@@ -490,15 +503,16 @@ function inspectionPrimaryMediaPolicy(kind: Exclude<ResourceKind, 'adapter'>): [
       return ['text/markdown', 'text']
     case 'mcpserver':
     case 'collection':
+    case 'plugin':
       return ['application/json', 'text']
     default: throw new ApiValidationError('inspection kind is unsupported')
   }
 }
 
-function canonicalSupportPath(value: string): boolean {
+function canonicalSupportPath(value: string, kind: ResourceKind): boolean {
   if (!value.startsWith('support/') || value === 'support/' || value.includes('\\')) return false
   const name = value.slice('support/'.length)
-  if (['SKILL.md', 'COMMAND.md', 'AGENT.md', 'HOOK.md', '.mcp.json', 'COLLECTION.json'].includes(name)) return false
+  if (kind !== 'plugin' && ['SKILL.md', 'COMMAND.md', 'AGENT.md', 'HOOK.md', '.mcp.json', 'COLLECTION.json'].includes(name)) return false
   return name.split('/').every(part => part !== '' && part !== '.' && part !== '..')
 }
 

@@ -94,6 +94,15 @@ func CatalogPluginFormat(catalogFormat string) string {
 // and returns one outcome per declared entry. A returned error means the
 // catalog itself was rejected; per-entry refusals live on the entries.
 func DecodeCatalog(rootPath, format string) (*Catalog, []*diag.Diagnostic, error) {
+	return decodeCatalog(nil, rootPath, format)
+}
+
+// DecodeCatalogRoot decodes a catalog from a caller-owned directory root.
+func DecodeCatalogRoot(root *os.Root, format string) (*Catalog, []*diag.Diagnostic, error) {
+	return decodeCatalog(root, "", format)
+}
+
+func decodeCatalog(root *os.Root, rootPath, format string) (*Catalog, []*diag.Diagnostic, error) {
 	info, known, err := pluginpolicy.LookupPackageFormat(format)
 	if err != nil {
 		return nil, nil, err
@@ -103,18 +112,20 @@ func DecodeCatalog(rootPath, format string) (*Catalog, []*diag.Diagnostic, error
 		return nil, nil, diag.NewCodedError(diag.CodePluginFormatUnsupported, diag.SourceRef{},
 			fmt.Errorf("format %q is not a recognized plugin catalog format", format))
 	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return nil, nil, err
+	if root == nil {
+		root, err = os.OpenRoot(rootPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = root.Close() }()
 	}
-	defer func() { _ = root.Close() }()
 	obj, err := readBoundedJSON(root, layout.ManifestPath)
 	if err != nil {
 		var ce *diag.CodedError
 		if errors.As(err, &ce) {
 			return nil, nil, err
 		}
-		return nil, nil, codedErr(diag.CodePluginFormatManifestInvalid, layout.ManifestPath, "catalog manifest cannot be read: %v", err)
+		return nil, nil, codedErr(diag.CodePluginFormatManifestInvalid, layout.ManifestPath, "catalog manifest cannot be read: %w", err)
 	}
 	var diags []*diag.Diagnostic
 	warn := func(code, message string) {
@@ -213,10 +224,18 @@ func decodeCatalogEntry(raw any, spellings map[string]string, info pluginpolicy.
 		entry.Diagnostic.Resource = name
 		return entry
 	}
+	rawSource, present := obj["source"]
+	sourceType, sourceFields := catalogEntrySourceType(rawSource)
+	mapped, recognized := spellings[sourceType]
+	allowed := recognized && info.CatalogSources[mapped] == pluginpolicy.SourceAcquire
+	// A refused entry can still mark a local package boundary for discovery.
+	var reason string
+	if allowed {
+		entry.Source, reason = catalogEntrySource(mapped, rawSource, sourceFields, pluginRoot)
+	}
 	if err := ir.ValidatePluginName(pluginFormat, name); err != nil {
 		return invalid("entry lacks a valid required name: " + err.Error()), diags
 	}
-	rawSource, present := obj["source"]
 	if !present {
 		return invalid("entry lacks a required source"), diags
 	}
@@ -236,19 +255,15 @@ func decodeCatalogEntry(raw any, spellings map[string]string, info pluginpolicy.
 			entry.Overlay[k] = v
 		}
 	}
-	sourceType, sourceFields := catalogEntrySourceType(rawSource)
-	mapped, recognized := spellings[sourceType]
-	if !recognized || info.CatalogSources[mapped] != pluginpolicy.SourceAcquire {
+	if !allowed {
 		entry.Diagnostic = entryDiag(diag.CodePluginCatalogSourceUnsupported,
 			fmt.Sprintf("catalog %q entry %q uses source type %q, which the format refuses", catalogName, name, sourceType))
 		entry.Diagnostic.Resource = name
 		return entry, diags
 	}
-	source, reason := catalogEntrySource(mapped, rawSource, sourceFields, pluginRoot)
 	if reason != "" {
 		return invalid(reason), diags
 	}
-	entry.Source = source
 	entry.Installable = true
 	return entry, diags
 }

@@ -311,6 +311,8 @@ type Subagent struct {
 	Ext             extpkg.Bag     // Optional target-specific sidecars
 	Extra           map[string]any // Preserved unknown frontmatter fields
 	Source          SourceRef      // Origin in the source bundle
+
+	RequireFactoryToolIDs bool `json:"-"`
 }
 
 // SubagentOption customizes fields added after the original constructor API.
