@@ -181,10 +181,8 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		})
 	}
 
-	type rootPublication struct {
-		dir     string
-		plugins []factoryPackage
-	}
+	// The duplicate guard keeps the first coordinate. Visit every independent
+	// root before any package, preserving configured order within each group.
 	roots := make([]rootPublication, len(registry.Roots))
 	boundaries := make(map[string]bool)
 	packageRoot := func(candidate string) string {
@@ -219,16 +217,19 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		if err != nil {
 			return rev, fmt.Errorf("discover Factory catalog: %w", err)
 		}
-		roots[i] = rootPublication{dir: rootDir, plugins: plugins}
+		roots[i] = rootPublication{root: root, dir: rootDir}
+		if len(plugins) > 0 {
+			roots = append(roots, rootPublication{root: root, plugins: plugins})
+		}
 	}
-	for i, root := range registry.Roots {
-		rootDir := roots[i].dir
-		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin, reportInvalidCollection, packageRoot, roots[i].plugins)
+	for _, publication := range roots {
+		root := publication.root
+		entries, diagnostics, err := discoverRootEntries(publication, dir, registry, origin, reportInvalidCollection, packageRoot)
 		if err != nil {
 			return rev, fmt.Errorf("load catalog at %q: %w", root.Path, err)
 		}
-		pluginSources := make(map[string]artifact.PluginSource, len(roots[i].plugins))
-		for _, plugin := range roots[i].plugins {
+		pluginSources := make(map[string]artifact.PluginSource, len(publication.plugins))
+		for _, plugin := range publication.plugins {
 			entries = append(entries, plugin.Entry)
 			pluginSources[plugin.PackageRoot] = plugin.source
 		}
@@ -819,13 +820,19 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	}, nil
 }
 
-func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string), packageRoot func(string) string, plugins []factoryPackage) ([]catalog.Entry, []diag.Diagnostic, error) {
+type rootPublication struct {
+	root    store.RegistryRoot
+	dir     string
+	plugins []factoryPackage
+}
+
+func discoverRootEntries(publication rootPublication, registryDir string, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string), packageRoot func(string) string) ([]catalog.Entry, []diag.Diagnostic, error) {
 	scope := func(owner string) catalog.IngestOptions {
 		return catalog.IngestOptions{SkipBundle: func(path string) bool { return packageRoot(path) != owner }}
 	}
 	catalogs := make(map[string]catalog.LoadedCatalog)
-	if packageRoot(rootDir) == "" {
-		discovered, err := catalog.DiscoverWithOptions(rootDir, root.SourceHarness, scope(""))
+	if rootDir := publication.dir; rootDir != "" && packageRoot(rootDir) == "" {
+		discovered, err := catalog.DiscoverWithOptions(rootDir, publication.root.SourceHarness, scope(""))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -841,7 +848,7 @@ func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, r
 
 	// Only accepted packages get a standalone pass. Load the package root
 	// directly so examples and nested packages are not scanned as bundles.
-	for _, plugin := range plugins {
+	for _, plugin := range publication.plugins {
 		dir := plugin.PackageRoot
 		bundle, err := catalog.LoadWithOptions(dir, "factory", scope(dir))
 		if errors.Is(err, factory.ErrNoLayout) && !fsboundary.IsSourceRefusal(err) {

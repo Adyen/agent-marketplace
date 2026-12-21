@@ -11,7 +11,9 @@ its directory can appear side by side. For example, `team/plugin/review-kit`
 installs the package, while `team/skill/review` installs just the skill.
 A collection can refer to that skill or to an MCP server from another
 package without installing either plugin. Only resources that follow the
-standalone Factory layout get their own entries.
+standalone Factory layout get their own entries. If an independent resource
+has the same kind and name, the standalone selection uses that resource
+regardless of root order. The plugin still installs its own copy.
 
 ## Package formats and native plugin catalogs
 
