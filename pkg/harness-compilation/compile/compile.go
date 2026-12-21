@@ -170,6 +170,22 @@ func GuardNativeCodexTranslation(resource ir.Resource, target Target, translate 
 	if _, _, err := ir.ValidateResource(resource); err != nil {
 		return nil, nil, err
 	}
+	if subagent, ok := resource.(*ir.Subagent); ok && subagent.RequireFactoryToolIDs {
+		for _, tool := range subagent.Tools {
+			if !toolpolicy.IsToolOnSurface(TargetFactory, toolpolicy.SurfaceSubagentTools, tool) {
+				slog.Warn("Factory droid tool unsupported", "target", target, "resource", subagent.Name(), "outcome", "artifact suppressed")
+				return nil, []diag.Diagnostic{{
+					Code:     diag.CodeSubagentFactoryToolUnknown,
+					Severity: diag.SeverityError,
+					Target:   string(target),
+					Resource: subagent.Name(),
+					Message:  "Factory droid declares an unsupported explicit tool; subagent artifact suppressed",
+					Hint:     "Use a documented Factory droid tool ID",
+					Source:   DiagSource(subagent.Source),
+				}}, nil
+			}
+		}
+	}
 	// BASE-era Codex-native hooks carry Ext.Codex.NativeHook without the
 	// HookSource provenance newer ingesters record. Normalize a clone to the
 	// codex source so the catalog resolver understands native-only events on
@@ -326,22 +342,6 @@ func Compile(r ir.Resource, t Target, opts ...Option) (*Result, error) {
 	if !ok {
 		return nil, fmt.Errorf("compile: no compiler registered for target %q", t)
 	}
-	if subagent, ok := r.(*ir.Subagent); ok && subagent.RequireFactoryToolIDs {
-		for _, tool := range subagent.Tools {
-			if !toolpolicy.IsToolOnSurface(TargetFactory, toolpolicy.SurfaceSubagentTools, tool) {
-				slog.Warn("Factory droid tool unsupported", "target", t, "resource", name, "outcome", "artifact suppressed")
-				return &Result{Diagnostics: []diag.Diagnostic{{
-					Code:     diag.CodeSubagentFactoryToolUnknown,
-					Severity: diag.SeverityError,
-					Target:   string(t),
-					Resource: name,
-					Message:  "Factory droid declares an unsupported explicit tool; subagent artifact suppressed",
-					Hint:     "Use a documented Factory droid tool ID",
-					Source:   DiagSource(subagent.Source),
-				}}}, nil
-			}
-		}
-	}
 
 	cfg := &Options{}
 	for _, opt := range opts {
@@ -364,9 +364,8 @@ func Compile(r ir.Resource, t Target, opts ...Option) (*Result, error) {
 		diags []diag.Diagnostic
 		err   error
 	)
-	r = normalizeFactoryToolsCategory(r)
 	arts, diags, err = GuardNativeCodexTranslation(r, t, func(resource ir.Resource) ([]artifact.Artifact, []diag.Diagnostic, error) {
-		return translateSafely(c, resource, *cfg)
+		return translateSafely(c, normalizeFactoryToolsCategory(resource), *cfg)
 	})
 	if err != nil {
 		slog.Error("compile failed", "target", t, "kind", kind, "resource", name, "error", err)
