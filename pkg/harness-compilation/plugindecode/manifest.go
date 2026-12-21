@@ -83,7 +83,7 @@ func (d *decoder) decodeManifest() error {
 		if errors.As(err, &ce) {
 			return err
 		}
-		return codedErr(diag.CodePluginFormatManifestInvalid, d.layout.ManifestPath, "manifest cannot be read: %v", err)
+		return codedErr(diag.CodePluginFormatManifestInvalid, d.layout.ManifestPath, "manifest cannot be read: %w", err)
 	}
 	d.manifestObj = obj
 	if d.format == "agent-plugin" {

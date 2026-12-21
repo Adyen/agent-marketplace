@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -35,9 +37,14 @@ var scriptExtensions = map[string]bool{
 // ScanAssets examines FileSet entries for executable magic bytes, shebang lines,
 // suspicious file paths, and executable file extensions.
 func ScanAssets(files FileSet, analyzer string) []Finding {
+	return scanAssets(files, slices.Sorted(maps.Keys(files)), analyzer)
+}
+
+func scanAssets(files FileSet, paths []string, analyzer string) []Finding {
 	var findings []Finding
 
-	for filePath, data := range files {
+	for _, filePath := range paths {
+		data := files[filePath]
 		findings = append(findings, ScanSuspiciousFilePaths(filePath, filePath, analyzer)...)
 
 		// Normalize path separators so extension detection is portable.

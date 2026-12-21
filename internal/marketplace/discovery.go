@@ -23,6 +23,7 @@ import (
 
 const (
 	DiscoveryPageLimit          = 50
+	discoveryContinuationLimit  = 1000
 	DiscoveryFreshTTL           = 5 * time.Minute
 	DiscoveryStaleTTL           = 24 * time.Hour
 	DiscoveryQueryLimit         = 50
@@ -868,7 +869,7 @@ func discoverOneWithProgress(ctx context.Context, ep config.MarketplaceEntry, ve
 		if !browse {
 			return DiscoveryOutcome{Endpoint: ep, Items: items, Total: resp.Total, Truncated: truncated, CacheState: DiscoveryCacheMiss, ObservedAt: time.Now()}, nil
 		}
-		return discoverBrowsePages(requestCtx, client, ep, limit, timeout, items, resp, progress)
+		return discoverBrowsePages(requestCtx, client, ep, timeout, items, resp, progress)
 	}
 	seen := discoveryItemSet(items)
 	kindSeen := make(map[string]struct{})
@@ -929,7 +930,7 @@ func discoveryRequestContext(ctx context.Context, browse bool, timeout time.Dura
 	return ctx, func() {}
 }
 
-func discoverBrowsePages(ctx context.Context, client *Client, ep config.MarketplaceEntry, limit int, timeout time.Duration, first []mpapi.ResourceListItem, firstPage SearchResponse, progress func(DiscoveryOutcome) bool) (DiscoveryOutcome, error) {
+func discoverBrowsePages(ctx context.Context, client *Client, ep config.MarketplaceEntry, timeout time.Duration, first []mpapi.ResourceListItem, firstPage SearchResponse, progress func(DiscoveryOutcome) bool) (DiscoveryOutcome, error) {
 	items := slices.Clone(first)
 	total := firstPage.Total
 	if len(firstPage.Items) == 0 && total > 0 {
@@ -945,9 +946,12 @@ func discoverBrowsePages(ctx context.Context, client *Client, ep config.Marketpl
 	}
 	for offset < total {
 		pageCtx, cancel := discoveryRequestContext(ctx, true, timeout)
-		page, err := client.Search(pageCtx, SearchRequest{Limit: limit, Offset: offset})
+		page, err := client.Search(pageCtx, SearchRequest{Limit: discoveryContinuationLimit, Offset: offset})
 		cancel()
 		if err != nil {
+			return partialDiscovery(ep, items, total, true, err)
+		}
+		if err := ctx.Err(); err != nil {
 			return partialDiscovery(ep, items, total, true, err)
 		}
 		items = appendUnseenItems(items, seen, page.Items)

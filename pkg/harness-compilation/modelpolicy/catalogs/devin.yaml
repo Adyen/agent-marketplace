@@ -165,6 +165,9 @@ models:
   anthropic/claude-fable-5.2:
     model: claude-fable-5.2
     reasoning: {low: {model: claude-fable-5-2-low}, medium: {model: claude-fable-5-2-medium}, high: {model: claude-fable-5-2-high}}
+  openai/gpt-6.3-astra:
+    model: gpt-6.3-astra
+    reasoning: {low: {model: gpt-6-3-astra-low}, medium: {model: gpt-6-3-astra-medium}, high: {model: gpt-6-3-astra-high}}
   openai/gpt-6.2-astra:
     model: gpt-6.2-astra
     reasoning: {low: {model: gpt-6-2-astra-low}, medium: {model: gpt-6-2-astra-medium}, high: {model: gpt-6-2-astra-high}}

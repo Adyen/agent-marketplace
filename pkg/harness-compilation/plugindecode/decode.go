@@ -55,13 +55,13 @@ const agentPluginMcpSchemaID = "https://agent-plugins.org/schemas/1.0.0/mcp.sche
 // Decode reads the package rooted at rootPath as format and returns the
 // plugin IR plus the diagnostics produced along the way.
 func Decode(rootPath, format string) (*ir.Plugin, []*diag.Diagnostic, error) {
-	return decodePackage(rootPath, format, nil)
+	return decodePackage(nil, rootPath, format, nil)
 }
 
 // decodePackage is Decode with an optional catalog entry overlay: a
 // non-nil overlay applies the catalog's declared entry-overlay policy, in
 // which a missing package manifest means the entry itself is the manifest.
-func decodePackage(rootPath, format string, overlay *EntryOverlay) (*ir.Plugin, []*diag.Diagnostic, error) {
+func decodePackage(root *os.Root, rootPath, format string, overlay *EntryOverlay) (*ir.Plugin, []*diag.Diagnostic, error) {
 	info, known, err := pluginpolicy.LookupPackageFormat(format)
 	if err != nil {
 		return nil, nil, err
@@ -71,12 +71,13 @@ func decodePackage(rootPath, format string, overlay *EntryOverlay) (*ir.Plugin, 
 		return nil, nil, diag.NewCodedError(diag.CodePluginFormatUnsupported, diag.SourceRef{},
 			fmt.Errorf("format %q is not a recognized plugin package format", format))
 	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return nil, nil, err
+	if root == nil {
+		root, err = os.OpenRoot(rootPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = root.Close() }()
 	}
-	defer func() { _ = root.Close() }()
-
 	d := &decoder{root: root, src: rootFS{root: root}, format: format, info: info, layout: layout, overlay: overlay}
 	files, err := d.containedFiles()
 	if err != nil {

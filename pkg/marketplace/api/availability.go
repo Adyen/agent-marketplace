@@ -208,6 +208,7 @@ type resourceRevisionDTO struct {
 	Source              *CatalogSource         `json:"source,omitempty"`
 	Requires            *[]ResourceRequirement `json:"requires,omitempty"`
 	RequiredBy          *[]ResourceRelation    `json:"required_by,omitempty"`
+	Plugin              *pluginInventory       `json:"plugin,omitempty"`
 }
 
 func (s *Server) availabilityResourceDTO(ctx context.Context, rev store.AssessedResourceRevision, resolveSource func(store.AssessedResourceRevision) *CatalogSource) any {

@@ -27,8 +27,13 @@ type historicalWorld struct {
 // release asset named by env, failing unless its checksum is listed.
 func verifiedExecutable(t *testing.T, env string, archByDigest map[string]string) (string, string) {
 	t.Helper()
+	return verifiedExecutablePath(t, os.Getenv(env), archByDigest)
+}
+
+func verifiedExecutablePath(t *testing.T, binary string, archByDigest map[string]string) (string, string) {
+	t.Helper()
 	// Docker bind mounts require an absolute source.
-	path, err := filepath.Abs(os.Getenv(env))
+	path, err := filepath.Abs(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +44,7 @@ func verifiedExecutable(t *testing.T, env string, archByDigest map[string]string
 	sum := sha256.Sum256(data)
 	arch, ok := archByDigest[hex.EncodeToString(sum[:])]
 	if !ok {
-		t.Fatalf("%s=%s is not a verified pinned release asset", env, path)
+		t.Fatalf("%s is not a verified pinned release asset", path)
 	}
 	return path, arch
 }

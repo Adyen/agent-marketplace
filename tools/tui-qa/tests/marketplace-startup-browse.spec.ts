@@ -10,9 +10,13 @@ import { targetPID } from "./process-helpers.js";
 
 // spec: tui-startup/cold-startup-browses-beyond-the-first-page
 // spec: tui-startup/search-during-loading-and-clear-restore-complete-browsing
-const journey = defineFixture("marketplace-startup-browse", ["tui"], 80, 24, { marketplaceDiscovery: "startup-browse" });
+// spec: tui-startup/first-page-stays-usable-during-a-larger-continuation
+const journey = defineFixture("marketplace-startup-browse", ["tui"], 80, 24, { marketplaceDiscovery: "startup-browse", extraBrowseRows: 459 });
 const warmJourney = defineFixture("marketplace-startup-browse-warm", ["tui"], 80, 24, { marketplaceDiscovery: "startup-browse" });
 const searchJourney = defineFixture("marketplace-startup-browse-search", ["tui"], 80, 24, { marketplaceDiscovery: "startup-browse" });
+const interruptedJourney = defineFixture("marketplace-startup-browse-interrupted", ["tui"], 80, 24, {
+  marketplaceDiscovery: "startup-browse", extraBrowseRows: 459, failBrowseContinuation: true
+});
 type WatchedFiles = { paths: string[]; before: (Buffer | undefined)[] };
 const watchedFiles = (fixture: ReturnType<typeof journey.current>): string[] => [
   path.join(fixture.home, ".agents", "config.yaml"),
@@ -54,6 +58,8 @@ before(async () => {
   searchSnapshot = snapshotWatchedFiles(searchJourney.current());
 });
 after(searchJourney.cleanup);
+before(interruptedJourney.setup);
+after(interruptedJourney.cleanup);
 
 const waitForBrowseFirstPage = async (fixture: ReturnType<typeof journey.current>): Promise<void> => {
   const wait = fixture.marketplaceWaitForBrowseFirstPage?.();
@@ -66,6 +72,30 @@ const waitForBrowseLaterPage = async (fixture: ReturnType<typeof journey.current
   assert.ok(wait, "fixture has no held-page signal");
   await waitForSignal(wait, "later Marketplace page");
 };
+
+// spec: tui-startup/interrupted-continuation-cannot-replace-accepted-inventory
+interruptedJourney.test("a failed continuation leaves the accepted page navigable", async (terminal) => {
+  const fixture = interruptedJourney.current();
+  const snapshot = snapshotWatchedFiles(fixture);
+  await waitForBrowseFirstPage(fixture);
+  fixture.marketplaceReleaseBrowseFirstPage?.();
+  await waitForBrowseLaterPage(fixture);
+  await locate(terminal, "browse-resource-00").expect({ timeout: 5_000 });
+  await locate(terminal, /~ in sync/).unique().expect({ timeout: 30_000 });
+  await step("navigate the accepted page while the continuation is held", () => terminal.write("G"), async () => {
+    await locate(terminal, /Name:\s+browse-resource-49/).unique().expect();
+  });
+  fixture.marketplaceReleaseBrowsePages?.();
+  await step("report the failure without replacing the selected row", () => {}, async () => {
+    await locate(terminal, /Marketplace: 1 failed/).unique().expect({ timeout: 5_000 });
+    await locate(terminal, /Name:\s+browse-resource-49/).unique().expect();
+  });
+  await step("navigate the retained accepted rows", () => terminal.write("k"), async () => {
+    await locate(terminal, /Name:\s+browse-resource-48/).unique().expect();
+  });
+  assert.equal(fixture.marketplaceBrowseRequestCount?.(), 2);
+  assertWatchedFilesUnchanged(snapshot);
+});
 
 const watchPeakRSS = (pid: number): (() => Promise<number>) => {
   let peakRSSKB = 0;
@@ -161,6 +191,7 @@ journey.test("startup progressively browses the complete Marketplace catalog wit
     fixture.marketplaceReleaseBrowsePages?.();
     await step("the released page finishes loading", () => {}, async () => {
       await locate(terminal, /Marketplace: 1 loading/).unique().expect({ not: true });
+      await locate(terminal, /Name:\s+browse-resource-48/).unique().expect();
     });
     await step("reach the final resource without searching", () => terminal.write("G"), async () => {
       await locate(terminal, /Name:\s+browse-resource-60/).unique().expect({ timeout: 5_000 });

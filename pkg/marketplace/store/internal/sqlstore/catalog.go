@@ -54,7 +54,7 @@ const catalogPageKeys = `WITH ranked AS MATERIALIZED (
      AND eligible.kind=ca.kind AND eligible.name=ca.name AND eligible.content_digest=ca.content_digest
      AND eligible.assessment_digest=ca.assessment_digest
     WHERE rr.marketplace_id=$1
-      AND rr.kind IN ('skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection')
+      AND rr.kind IN ('skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection', 'plugin')
       {{AFTER}}
 ), page_keys AS MATERIALIZED (
     SELECT marketplace_id, registry_id, kind, name, content_digest,

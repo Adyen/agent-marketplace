@@ -31,6 +31,28 @@ func (e *Engine) Register(kind ir.ResourceKind, a Analyzer) {
 	e.analyzers[kind] = append(e.analyzers[kind], a)
 }
 
+func (e *Engine) AnalyzePlugin(ctx context.Context, plugin *ir.Plugin, files FileSet, opts Options) (Report, error) {
+	report, err := baseAnalyzeSamples(ctx, nil, files, "plugin", opts)
+	if err != nil {
+		return Report{}, err
+	}
+	for i := range report.Findings {
+		report.Findings[i].Message = report.Findings[i].Code
+	}
+	for _, member := range plugin.Members {
+		result, err := e.Analyze(ctx, member.Resource, nil, opts)
+		if err != nil {
+			return Report{}, err
+		}
+		report.Rejected = report.Rejected || result.Rejected
+		report.Findings = append(report.Findings, result.Findings...)
+	}
+	if opts.Limits.MaxFindings > 0 {
+		report.Findings = truncateFindings(report.Findings, opts.Limits.MaxFindings)
+	}
+	return report, nil
+}
+
 // Analyze runs all registered analyzers for r and merges their reports.
 func (e *Engine) Analyze(ctx context.Context, r ir.Resource, files FileSet, opts Options) (Report, error) {
 	if r == nil {

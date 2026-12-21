@@ -10,6 +10,9 @@ var (
 	// ErrNotFound is returned when a requested record or blob does not exist.
 	ErrNotFound = errors.New("marketplace/store: not found")
 
+	// ErrInvalidReadResult marks persisted data that could not be decoded.
+	ErrInvalidReadResult = errors.New("marketplace/store: invalid read result")
+
 	// ErrConflict is returned when a write would violate a uniqueness constraint
 	// or an idempotency key has already been used.
 	ErrConflict = errors.New("marketplace/store: conflict")

@@ -14,6 +14,7 @@ const (
 	KindHook       = "hook"
 	KindMcpServer  = "mcpserver"
 	KindCollection = "collection"
+	KindPlugin     = "plugin"
 )
 
 // SupportedResourceKinds is the ordered list of kinds exposed through the
@@ -25,6 +26,7 @@ var SupportedResourceKinds = []string{
 	KindHook,
 	KindMcpServer,
 	KindCollection,
+	KindPlugin,
 }
 
 // IsMarketplaceKind reports whether kind is a selectable Marketplace resource kind.
@@ -47,6 +49,8 @@ func ToIR(kind string) (ir.ResourceKind, bool) {
 		return ir.KindHook, true
 	case KindMcpServer:
 		return ir.KindMcpServer, true
+	case KindPlugin:
+		return ir.KindPlugin, true
 	}
 	return ir.ResourceKind(0), false
 }
@@ -67,6 +71,8 @@ func FromIR(kind ir.ResourceKind) string {
 		return KindMcpServer
 	case ir.KindCollection:
 		return KindCollection
+	case ir.KindPlugin:
+		return KindPlugin
 	}
 	return ""
 }

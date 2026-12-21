@@ -390,6 +390,16 @@ function formatValue(value: unknown): string {
     </div>
 
     <section v-if="activeTab === 'content'" id="content-panel" role="tabpanel" aria-labelledby="content-tab" class="py-6">
+      <section v-if="resource.plugin" aria-labelledby="plugin-members-title" class="pb-5">
+        <h2 id="plugin-members-title" class="text-lg font-semibold text-highlighted">Bundled resources</h2>
+        <p v-if="resource.plugin.version" class="text-sm text-muted">Version <span>{{ resource.plugin.version }}</span></p>
+        <ul class="mt-3 border-y border-default [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-default">
+          <li v-for="member in resource.plugin.members" :key="`${member.kind}:${member.name}`" class="flex items-baseline gap-3 py-3">
+            <span class="text-xs font-medium text-muted">{{ kindLabel(member.kind) }}</span>
+            <span class="font-mono text-sm font-semibold text-highlighted">{{ member.name }}</span>
+          </li>
+        </ul>
+      </section>
       <div v-if="inspection">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-default pb-3">
           <div class="min-w-0 flex-1">
