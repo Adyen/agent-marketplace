@@ -6,6 +6,13 @@ unit you select and install; its members are addressed by `kind/name` only
 within that plugin. This differs from a [collection](../glossary.md#collection),
 which groups resources but does not install as a package of its own.
 
+On a hosted Marketplace, a Factory plugin and the standalone resources in
+its directory can appear side by side. For example, `team/plugin/review-kit`
+installs the package, while `team/skill/review` installs just the skill.
+A collection can refer to that skill or to an MCP server from another
+package without installing either plugin. Only resources that follow the
+standalone Factory layout get their own entries.
+
 ## Package formats and native plugin catalogs
 
 The `format` on a Git or directory source opts into plugin interpretation.
