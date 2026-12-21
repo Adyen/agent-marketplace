@@ -171,6 +171,11 @@ func generate() ([]byte, error) {
 		buf.WriteString("### " + c.Harness + "\n\n")
 		buf.WriteString("Surfaces: " + joinOr(c.Surfaces, "none") + ". MCP naming: `" + c.MCP.Pattern +
 			"`; match-all `" + c.MCP.All + "`; server scoped: " + fmt.Sprint(c.MCP.ServerScoped) + ".\n\n")
+		if c.Harness == "factory" {
+			buf.WriteString("For an explicit Factory plugin droid `tools` list, use entries whose surfaces include `subagent_tools` (`all` includes both). " +
+				"Don't list `hook_matcher`-only entries. This table is not a runtime inventory. " +
+				"`tools: read-only` is a [droid category](https://docs.factory.com/harness/subagents#tool-categories), not a tool ID.\n\n")
+		}
 		if len(c.Tools) == 0 {
 			buf.WriteString("No tool-name vocabulary: tool selection is encoded in the hook event.\n\n")
 			continue

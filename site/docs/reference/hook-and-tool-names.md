@@ -138,6 +138,8 @@ Surfaces: hook_matcher, subagent_tools, skill_allowed_tools. MCP naming: `mcp__{
 
 Surfaces: hook_matcher, subagent_tools. MCP naming: `mcp__{server}__{tool}`; match-all `mcp__.*`; server scoped: true.
 
+For an explicit Factory plugin droid `tools` list, use entries whose surfaces include `subagent_tools` (`all` includes both). Don't list `hook_matcher`-only entries. This table is not a runtime inventory. `tools: read-only` is a [droid category](https://docs.factory.com/harness/subagents#tool-categories), not a tool ID.
+
 | Tool | Concepts | Aliases | Surfaces |
 | --- | --- | --- | --- |
 | `ApplyPatch` | file.write, file.edit | - | all |

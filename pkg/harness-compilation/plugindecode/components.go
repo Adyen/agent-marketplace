@@ -140,9 +140,12 @@ func (d *decoder) discoverMarkdown(dir string, kind ir.ResourceKind) {
 		file := path.Join(dir, entry.Name())
 		var res ir.Resource
 		var err error
-		if kind == ir.KindSubagent {
+		switch {
+		case kind == ir.KindSubagent && d.format == "factory-plugin":
+			res, err = bundle.LoadFactoryPluginDroid(d.src, file)
+		case kind == ir.KindSubagent:
 			res, err = bundle.LoadSubagent(d.src, file)
-		} else {
+		default:
 			res, err = bundle.LoadCommand(d.src, file)
 		}
 		if err != nil {

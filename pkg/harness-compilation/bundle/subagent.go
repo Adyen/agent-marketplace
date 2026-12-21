@@ -6,6 +6,7 @@ import (
 
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/yamlfm"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	extpkg "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir/ext"
 )
 
 // LoadSubagent reads a subagent .md file from src at the given path.
@@ -13,6 +14,14 @@ import (
 // The "tools" and "disallowedTools" fields can each be a YAML list or a
 // comma-separated string such as "Read, Grep, Bash".
 func LoadSubagent(src fs.FS, path string) (*ir.Subagent, error) {
+	return loadSubagent(src, path, false)
+}
+
+func LoadFactoryPluginDroid(src fs.FS, path string) (*ir.Subagent, error) {
+	return loadSubagent(src, path, true)
+}
+
+func loadSubagent(src fs.FS, path string, factory bool) (*ir.Subagent, error) {
 	if err := validatePath(path); err != nil {
 		return nil, err
 	}
@@ -49,8 +58,13 @@ func LoadSubagent(src fs.FS, path string) (*ir.Subagent, error) {
 	}
 
 	var tools []string
+	var toolsCategory string
 	if t, ok := fm["tools"]; ok {
-		tools, err = toToolList(t)
+		if factory && t == "read-only" {
+			toolsCategory = "read-only"
+		} else {
+			tools, err = toToolList(t)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("bundle: invalid tools in %s: %w", path, err)
 		}
@@ -86,5 +100,12 @@ func LoadSubagent(src fs.FS, path string) (*ir.Subagent, error) {
 	}
 	subagent := ir.NewSubagentWithOptions(name, description, body, model, tools, effort, disallowedTools, isolation, extra, source, options...)
 	subagent.ModelSource = "claude"
+	if factory && tools != nil {
+		subagent.ToolSource = "factory"
+		subagent.RequireFactoryToolIDs = true
+	}
+	if toolsCategory != "" {
+		subagent.Ext.Factory = &extpkg.Factory{ToolsCategory: toolsCategory}
+	}
 	return subagent, nil
 }
