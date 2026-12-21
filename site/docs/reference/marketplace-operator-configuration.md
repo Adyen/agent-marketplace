@@ -267,7 +267,7 @@ policy_overrides:
 | `coordinates` | list of coordinates | no | empty | Revokes all revisions of `marketplace/registry/kind/name`. The Marketplace component must equal `instance.id`. |
 | `revisions` | list of exact targets | no | empty | Revokes one revision, written `marketplace/registry/kind/name@sha256:<64 lowercase hex>`. The Marketplace component must equal `instance.id`. |
 
-Valid resource kinds in coordinates are `skill`, `command`, `subagent`, `hook`, `mcpserver`, and `collection`.
+Valid resource kinds in coordinates are `skill`, `command`, `subagent`, `hook`, `mcpserver`, `collection`, and `plugin`.
 
 `serve` and `serve reindex` write the configured revocations to the metadata store before any role starts or any registry is acquired. The API also applies them when it answers requests, and `/readyz` reports not ready until the stored set matches the file.
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"strings"
 
@@ -47,6 +48,15 @@ var entryManifestOnlyFields = []string{"mcpServers", "lspServers", "userConfig",
 // policy decode plainly; a policy identifier the decoder does not implement
 // refuses rather than silently ignoring the overlay.
 func DecodeEntry(rootPath, catalogFormat string, entry CatalogEntry) (*ir.Plugin, []*diag.Diagnostic, error) {
+	return decodeEntry(nil, rootPath, catalogFormat, entry)
+}
+
+// DecodeEntryRoot decodes an entry from its already-captured package root.
+func DecodeEntryRoot(root *os.Root, catalogFormat string, entry CatalogEntry) (*ir.Plugin, []*diag.Diagnostic, error) {
+	return decodeEntry(root, "", catalogFormat, entry)
+}
+
+func decodeEntry(root *os.Root, rootPath, catalogFormat string, entry CatalogEntry) (*ir.Plugin, []*diag.Diagnostic, error) {
 	pluginFormat := CatalogPluginFormat(catalogFormat)
 	info, known, err := pluginpolicy.LookupPackageFormat(catalogFormat)
 	if err != nil {
@@ -58,13 +68,13 @@ func DecodeEntry(rootPath, catalogFormat string, entry CatalogEntry) (*ir.Plugin
 	}
 	switch info.EntryOverlay {
 	case "":
-		return Decode(rootPath, pluginFormat)
+		return decodePackage(root, rootPath, pluginFormat, nil)
 	case entryOverlayPolicyID:
 		fields := maps.Clone(entry.Overlay)
 		delete(fields, "strict")
 		delete(fields, "name")
 		delete(fields, "source")
-		return decodePackage(rootPath, pluginFormat, &EntryOverlay{
+		return decodePackage(root, rootPath, pluginFormat, &EntryOverlay{
 			Name:   entry.Name,
 			Strict: entry.Strict,
 			Fields: fields,

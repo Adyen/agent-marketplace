@@ -17,6 +17,8 @@ import (
 // factoryPluginManifest is the Factory plugin manifest path.
 const factoryPluginManifest = ".factory-plugin/plugin.json"
 
+var ErrNoLayout = errors.New("ingest/factory: no recognizable Factory layout found")
+
 func init() {
 	ingest.Register(New())
 }
@@ -44,7 +46,7 @@ func (l *Loader) LoadBundle(src fs.FS) (*ingest.Bundle, error) {
 	hasBare := hasBarePluginForm(src)
 	hasWorkspace := hasWorkspaceForm(src)
 	if !hasPlugin && !hasBare && !hasWorkspace {
-		return nil, fmt.Errorf("ingest/factory: no recognizable Factory layout found")
+		return nil, ErrNoLayout
 	}
 
 	manifest, skillMeta, err := loadPluginManifest(src)

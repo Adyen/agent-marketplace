@@ -222,16 +222,26 @@ func (s *Server) methodGet(h http.HandlerFunc) http.HandlerFunc {
 func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
 	wk := DefaultWellKnown(s.cfg.Instance.ID, s.cfg.Instance.CanonicalURL, s.cfg.Instance.BrowserBase)
 	wk.Version = s.version
-	wk.Capabilities = s.capabilities()
+	wk.Capabilities = s.capabilities(acceptsHostedPlugins(w, r))
 	writeJSON(w, http.StatusOK, wk)
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.capabilities())
+	writeJSON(w, http.StatusOK, s.capabilities(acceptsHostedPlugins(w, r)))
 }
 
-func (s *Server) capabilities() Capabilities {
+func acceptsHostedPlugins(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Add("Vary", HostedPluginsHeader)
+	return r.Header.Get(HostedPluginsHeader) == "1"
+}
+
+func (s *Server) capabilities(plugins bool) Capabilities {
 	caps := DefaultCapabilities()
+	if !plugins {
+		caps.ResourceKinds = slices.DeleteFunc(slices.Clone(caps.ResourceKinds), func(kind string) bool {
+			return kind == KindPlugin
+		})
+	}
 	if !s.cfg.CatalogProjection.Enabled {
 		caps.Features = slices.DeleteFunc(caps.Features, func(feature string) bool {
 			return feature == CatalogProjectionV1Alpha1Feature
@@ -745,6 +755,7 @@ func (s *Server) handleInstance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	plugins := acceptsHostedPlugins(w, r)
 	q := r.URL.Query()
 	kind := q.Get("kind")
 	if kind != "" && !IsMarketplaceKind(kind) {
@@ -817,6 +828,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "search failed")
 			return
 		}
+	}
+	if !plugins {
+		revs = slices.DeleteFunc(revs, func(rev store.AssessedResourceRevision) bool {
+			return rev.Coordinate.Kind == KindPlugin
+		})
 	}
 	revs = latestEffectiveRevisions(revs, s.revocations)
 	total := len(revs)
@@ -1134,6 +1150,9 @@ func (s *Server) handleResourceDetail(w http.ResponseWriter, r *http.Request, re
 	}
 	dto.Requires = requires
 	dto.RequiredBy = requiredBy
+	if !s.attachPluginInventory(w, r, &dto, rev) {
+		return
+	}
 	writeJSON(w, http.StatusOK, dto)
 }
 
@@ -1411,7 +1430,49 @@ func (s *Server) handleResourceRevision(w http.ResponseWriter, r *http.Request, 
 	}
 	dto.Requires = requires
 	dto.RequiredBy = requiredBy
+	if !s.attachPluginInventory(w, r, &dto, rev) {
+		return
+	}
 	writeJSON(w, http.StatusOK, dto)
+}
+
+type pluginInventory = marketplaceartifact.PluginInventory
+
+func (s *Server) attachPluginInventory(w http.ResponseWriter, r *http.Request, dto *resourceRevisionDTO, rev store.AssessedResourceRevision) bool {
+	if rev.Coordinate.Kind != KindPlugin {
+		return true
+	}
+	inventory, err := s.pluginInventory(r.Context(), rev)
+	if err != nil {
+		slog.Error("plugin inventory read failed", "coord", logvalue.Safe(rev.Coordinate), "err", logvalue.Safe(err))
+		writeError(w, http.StatusInternalServerError, "failed to load plugin inventory")
+		return false
+	}
+	dto.Plugin = &inventory
+	return true
+}
+
+func (s *Server) pluginInventory(ctx context.Context, rev store.AssessedResourceRevision) (pluginInventory, error) {
+	manifest, _, err := s.readResourceInspection(ctx, rev)
+	if err != nil {
+		return pluginInventory{}, err
+	}
+	for _, file := range manifest.Files {
+		if file.Path != manifest.PrimaryPath {
+			continue
+		}
+		body, err := s.readPayloadBlob(ctx, store.ArchiveDigest(file.ContentDigest), s.cfg.Policy.Limits.FileBytes)
+		if err != nil {
+			return pluginInventory{}, err
+		}
+		if err := inspection.VerifyFileContent(file, body); err != nil {
+			return pluginInventory{}, err
+		}
+		var result pluginInventory
+		err = json.Unmarshal(body, &result)
+		return result, err
+	}
+	return pluginInventory{}, errInspectionUnavailable
 }
 
 func (s *Server) handleResourceInspection(w http.ResponseWriter, r *http.Request, registrySlug, kind, name, digest string) {
@@ -1494,6 +1555,10 @@ func (s *Server) getResourceInspection(ctx context.Context, registrySlug, kind, 
 			return inspection.Manifest{}, nil, errContentBlocked
 		}
 	}
+	return s.readResourceInspection(ctx, rev)
+}
+
+func (s *Server) readResourceInspection(ctx context.Context, rev store.AssessedResourceRevision) (inspection.Manifest, []byte, error) {
 	if !isCanonicalSHA256Digest(string(rev.Assessment.InspectionManifestDigest)) {
 		return inspection.Manifest{}, nil, errInspectionUnavailable
 	}
@@ -1512,7 +1577,7 @@ func (s *Server) getResourceInspection(ctx context.Context, registrySlug, kind, 
 	if err := inspection.Verify(manifest, payload, manifestDigest); err != nil {
 		return inspection.Manifest{}, nil, err
 	}
-	if manifest.Coordinate != coord || manifest.RevisionDigest != string(rev.ContentDigest) {
+	if manifest.Coordinate != rev.Coordinate || manifest.RevisionDigest != string(rev.ContentDigest) {
 		return inspection.Manifest{}, nil, errors.New("inspection manifest identity mismatch")
 	}
 	return manifest, payload, nil

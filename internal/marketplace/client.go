@@ -645,6 +645,7 @@ func (c *Client) newGETRequest(ctx context.Context, requestURL string) (*http.Re
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
+	req.Header.Set(mpapi.HostedPluginsHeader, "1")
 	return req, nil
 }
 

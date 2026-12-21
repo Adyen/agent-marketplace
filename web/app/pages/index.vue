@@ -46,7 +46,7 @@ const { data: results, pending, error: searchError, refresh } = await useAsyncDa
 
 const supportedKinds = computed<ResourceKind[]>(() => {
   const knownMetadata = metadata.value
-  if (!knownMetadata) return [...RESOURCE_KINDS]
+  if (!knownMetadata) return RESOURCE_KINDS.filter(kind => kind !== 'plugin')
   return RESOURCE_KINDS.filter(kind => knownMetadata.resource_kinds.includes(kind))
 })
 
