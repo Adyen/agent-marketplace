@@ -15,6 +15,8 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/fsblob"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/store/sqlite"
 )
 
 // spec: marketplace-publication/nested-factory-catalog
@@ -44,6 +46,7 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	write(packagePath+"skills/private-member/SKILL.md", "---\nname: private-member\ndescription: Private member\n---\nPrivate instructions\n")
 	write(packagePath+"resources/notes.txt", "Reviewed notes")
 	write(packagePath+"SKILL.md", "Package notes")
+	write(packagePath+".mcp.json", `{"mcpServers":{}}`)
 	write(".agents/teams/development/plugins/malformed/.factory-plugin/plugin.json", `{"name":false}`)
 	write("outside/.factory-plugin/plugin.json", `{"name":"escape"}`)
 	write("other/.factory-plugin/marketplace.json", `{"name":"other","plugins":[
@@ -63,6 +66,30 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	first, err := build(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	meta := sqlite.New(":memory:")
+	if err := meta.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = meta.Close() }()
+	if err := meta.PutMarketplace(t.Context(), store.Marketplace{ID: "mp-test", Name: "Test", CanonicalURL: "https://example.invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.PutRegistry(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	pub := store.RegistryRevisionPublication{
+		Occurrence:          first.Occurrence,
+		Resources:           first.Resources,
+		ResourceOccurrences: first.ResourceOccurrences,
+		Assessments:         first.Assessments,
+		Collections:         first.Collections,
+		ManifestPayload:     first.ManifestPayload,
+		ExtraBlobs:          append(append([]store.BlobUpload(nil), first.ExtraBlobs...), first.CollectionManifests...),
+		InspectionBlobs:     first.InspectionBlobs,
+	}
+	if err := store.PublishRegistryRevision(t.Context(), meta, fsblob.New(t.TempDir()), pub); err != nil {
+		t.Fatalf("publish Factory catalog revision: %v", err)
 	}
 	want := map[string]bool{"plugin/golden-path": false, "skill/review": false, "collection/defaults": false}
 	for _, r := range first.Resources {

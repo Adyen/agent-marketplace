@@ -279,7 +279,7 @@ func validateInspectionManifestOwnership(data []byte, rev ResourceRevision, blob
 				return errors.New("primary file media policy is not canonical")
 			}
 			primary = true
-		} else if !canonicalInspectionSupportPath(file.Path) {
+		} else if !canonicalInspectionSupportPath(file.Path, rev.Coordinate.Kind) {
 			return fmt.Errorf("non-canonical file path %q", file.Path)
 		}
 		bodyRequired := file.InspectionClass == "text" || file.InspectionClass == "image"
@@ -495,14 +495,16 @@ func isSafeInspectionText(data []byte) bool {
 	return true
 }
 
-func canonicalInspectionSupportPath(value string) bool {
+func canonicalInspectionSupportPath(value, kind string) bool {
 	if !strings.HasPrefix(value, "support/") || value == "support/" || strings.Contains(value, "\\") {
 		return false
 	}
 	name := strings.TrimPrefix(value, "support/")
 	switch name {
 	case "SKILL.md", "COMMAND.md", "AGENT.md", "HOOK.md", ".mcp.json", "COLLECTION.json":
-		return false
+		if kind != "plugin" {
+			return false
+		}
 	}
 	for _, part := range strings.Split(name, "/") {
 		if part == "" || part == "." || part == ".." {
