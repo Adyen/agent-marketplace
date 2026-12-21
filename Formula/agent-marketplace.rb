@@ -1,28 +1,28 @@
 class AgentMarketplace < Formula
   desc "Sync shared AI agent resources from Git-based or local registries"
   homepage "https://github.com/Adyen/agent-marketplace"
-  version "5.2.2"
+  version "5.2.3"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.2/agent-marketplace-v5.2.2-darwin-arm64", using: :nounzip
-      sha256 "6af42f062a6d9c79e7d374f5f492d119eec37ec1fc3894622782445bdaef2fbc"
+      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.3/agent-marketplace-v5.2.3-darwin-arm64", using: :nounzip
+      sha256 "c9ff11ee95ffb78647a7a9888e6a74969183807d0b3d96426f90853165be78e6"
     end
     on_intel do
-      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.2/agent-marketplace-v5.2.2-darwin-amd64", using: :nounzip
-      sha256 "2db4bbeb0c5af81f272f9de437d413c16fe59d77705e8ef019a1a4312ea31020"
+      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.3/agent-marketplace-v5.2.3-darwin-amd64", using: :nounzip
+      sha256 "c6d19db44f9bfee6ebdcdd49723f78cdd13e6e25f94e50da82e7d8d5fb32d6e7"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.2/agent-marketplace-v5.2.2-linux-arm64", using: :nounzip
-      sha256 "5f6bfa4cfc484cb00bf83e6c960580bfbb2a6a8c63316c18a5eb8301506cc55b"
+      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.3/agent-marketplace-v5.2.3-linux-arm64", using: :nounzip
+      sha256 "8aeaadfc7bd0d72aa403db0a5d648d94c7d3ffa5d879cbc91953d51f073bc39c"
     end
     on_intel do
-      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.2/agent-marketplace-v5.2.2-linux-amd64", using: :nounzip
-      sha256 "66fa986e1d205078aeaf04a13620a0160ed961bce6064c19f7d06b86a505899c"
+      url "https://github.com/Adyen/agent-marketplace/releases/download/v5.2.3/agent-marketplace-v5.2.3-linux-amd64", using: :nounzip
+      sha256 "eba038fa9bc4960a04ffaf9456b9c3b6343e7aa7624757aa9c2b3e72b95043f7"
     end
   end
 
@@ -42,10 +42,10 @@ class AgentMarketplace < Formula
     else
       odie "agent-marketplace supports only macOS and Linux"
     end
-    bin.install "agent-marketplace-v5.2.2-#{os}-#{arch}" => "agent-marketplace"
+    bin.install "agent-marketplace-v5.2.3-#{os}-#{arch}" => "agent-marketplace"
   end
 
   test do
-    assert_equal "v5.2.2", shell_output("#{bin}/agent-marketplace --version").strip
+    assert_equal "v5.2.3", shell_output("#{bin}/agent-marketplace --version").strip
   end
 end
