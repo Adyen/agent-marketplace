@@ -352,14 +352,15 @@ for (const mode of ['basic', 'off'] as const) {
       await page.getByRole('button', { name: 'Show diagnostics' }).click()
       await expect(page.locator('.gui-diagnostics-view')).toContainText('In sync', { timeout: 60_000 })
       await page.getByRole('button', { name: 'All resources' }).click()
-      const resource = page.getByRole('option', { name: /skill-001/, includeHidden: true })
+      const resource = page.getByRole('option', { name: /skill-001/ })
       await expect(resource).toHaveAttribute('aria-selected', 'false')
       const [response] = await Promise.all([
         page.waitForResponse((candidate) => candidate.request().method() === 'POST' && new URL(candidate.url()).pathname === '/api/telemetry', { timeout: 10_000 }),
         resource.press('Enter'),
       ])
       expect(response.status()).toBe(204)
-      await expect(resource).toHaveAttribute('aria-selected', 'true')
+      // Resource inspection hides the underlying list from the accessibility tree.
+      await expect(page.getByRole('option', { name: /skill-001/, includeHidden: true })).toHaveAttribute('aria-selected', 'true')
       expect(events.count()).toBe(1)
       await page.screenshot({ path: artifactPath(testInfo, `telemetry-${mode}-browse.png`), fullPage: true, animations: 'disabled' })
     } finally {
