@@ -11,5 +11,5 @@
 ## 3. Handoff
 
 - [x] 3.1 Document the key, the generated entry and the warning.
-- [ ] 3.2 Run `make spec-check`, `make validate` and `make validate-e2e`.
-- [ ] 3.3 `openspec archive add-mcp-launchers --yes`
+- [x] 3.2 Run `make spec-check`, `make validate` and `make validate-e2e`.
+- [x] 3.3 `openspec archive add-mcp-launchers --yes`
