@@ -20,6 +20,7 @@ import (
 )
 
 // spec: marketplace-publication/nested-factory-catalog
+// spec: marketplace-publication/standalone-selection-from-a-factory-package
 // spec: marketplace-publication/invalid-catalog-sibling
 func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	dir := createIngestRepo(t)
@@ -43,7 +44,9 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 		]
 	}`)
 	write(packagePath+".factory-plugin/plugin.json", `{"name":"golden-path","version":"1.0.0","license":"MIT"}`)
-	write(packagePath+"skills/private-member/SKILL.md", "---\nname: private-member\ndescription: Private member\n---\nPrivate instructions\n")
+	write(packagePath+"skills/research/SKILL.md", "---\nname: research\ndescription: Research\n---\nResearch instructions\n")
+	write(packagePath+"mcp.json", `{"mcpServers":{"docs":{"command":"node"}}}`)
+	write(packagePath+"collections/onboarding/COLLECTION.yaml", "name: onboarding\nversion: 1.0.0\nresources:\n  - kind: mcp\n    name: docs\n  - kind: skill\n    name: research\n")
 	write(packagePath+"resources/notes.txt", "Reviewed notes")
 	write(packagePath+"SKILL.md", "Package notes")
 	write(packagePath+".mcp.json", `{"mcpServers":{}}`)
@@ -91,7 +94,10 @@ func TestBuildRegistryRevisionPublishesFactoryCatalogPackage(t *testing.T) {
 	if err := store.PublishRegistryRevision(t.Context(), meta, fsblob.New(t.TempDir()), pub); err != nil {
 		t.Fatalf("publish Factory catalog revision: %v", err)
 	}
-	want := map[string]bool{"plugin/golden-path": false, "skill/review": false, "collection/defaults": false}
+	want := map[string]bool{
+		"plugin/golden-path": false, "skill/review": false, "collection/defaults": false,
+		"skill/research": false, "mcpserver/docs": false, "collection/onboarding": false,
+	}
 	for _, r := range first.Resources {
 		key := r.Coordinate.Kind + "/" + r.Coordinate.Name
 		if seen, ok := want[key]; seen || !ok {

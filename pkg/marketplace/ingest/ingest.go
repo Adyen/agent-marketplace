@@ -30,6 +30,7 @@ import (
 
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/factory"
 	hccir "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
@@ -129,6 +130,10 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	if dir == "" || commit == "" {
 		return rev, fmt.Errorf("dir and commit are required")
 	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return rev, fmt.Errorf("resolve registry directory: %w", err)
+	}
 	if len(registry.Origins) == 0 {
 		return rev, fmt.Errorf("registry %q has no origin", registry.ID)
 	}
@@ -197,19 +202,17 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	}
 	var deferredRootErr error
 	var nativeRoots []store.RegistryRoot
-	type rootPublication struct {
-		dir     string
-		plugins []factoryPackage
-	}
+	// The duplicate guard keeps the first coordinate. Visit every independent
+	// root before any package, preserving configured order within each group.
 	roots := make([]rootPublication, len(registry.Roots))
 	boundaries := make(map[string]bool)
-	inPackage := func(candidate string) bool {
+	packageRoot := func(candidate string) string {
 		for candidate = filepath.Clean(candidate); ; candidate = filepath.Dir(candidate) {
 			if boundaries[candidate] {
-				return true
+				return candidate
 			}
 			if filepath.Dir(candidate) == candidate {
-				return false
+				return ""
 			}
 		}
 	}
@@ -242,18 +245,17 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		if err != nil {
 			return rev, fmt.Errorf("discover Factory catalog: %w", err)
 		}
-		roots[i] = rootPublication{dir: rootDir, plugins: plugins}
+		roots[i] = rootPublication{root: root, dir: rootDir}
+		if len(plugins) > 0 {
+			roots = append(roots, rootPublication{root: root, plugins: plugins})
+		}
 	}
-	for i, root := range registry.Roots {
-		if root.SourceAdapter != "" {
+	for _, publication := range roots {
+		if publication.dir == "" && len(publication.plugins) == 0 {
 			continue
 		}
-		rootDir := roots[i].dir
-		var entries []catalog.Entry
-		var diagnostics []diag.Diagnostic
-		if !inPackage(rootDir) {
-			entries, diagnostics, err = discoverRootEntries(rootDir, dir, root, registry, origin, reportInvalidCollection, inPackage)
-		}
+		root := publication.root
+		entries, diagnostics, err := discoverRootEntries(publication, dir, registry, origin, reportInvalidCollection, packageRoot)
 		if err != nil {
 			if hasPlaceAssessments && !fsboundary.IsSourceRefusal(err) {
 				if deferredRootErr == nil {
@@ -263,8 +265,8 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			}
 			return rev, fmt.Errorf("load catalog at %q: %w", root.Path, err)
 		}
-		pluginSources := make(map[string]artifact.PluginSource, len(roots[i].plugins))
-		for _, plugin := range roots[i].plugins {
+		pluginSources := make(map[string]artifact.PluginSource, len(publication.plugins))
+		for _, plugin := range publication.plugins {
 			entries = append(entries, plugin.Entry)
 			pluginSources[plugin.PackageRoot] = plugin.source
 		}
@@ -1025,32 +1027,57 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	}, nil
 }
 
-func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string), inPackage func(string) bool) ([]catalog.Entry, []diag.Diagnostic, error) {
-	discovered, err := catalog.DiscoverWithOptions(rootDir, root.SourceHarness, catalog.IngestOptions{SkipBundle: inPackage})
-	if err != nil {
-		return nil, nil, err
+type rootPublication struct {
+	root    store.RegistryRoot
+	dir     string
+	plugins []factoryPackage
+}
+
+func discoverRootEntries(publication rootPublication, registryDir string, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string), packageRoot func(string) string) ([]catalog.Entry, []diag.Diagnostic, error) {
+	scope := func(owner string) catalog.IngestOptions {
+		return catalog.IngestOptions{SkipBundle: func(path string) bool { return packageRoot(path) != owner }}
 	}
-	if err := errors.Join(discovered.Errors...); err != nil {
-		return nil, nil, err
+	catalogs := make(map[string]catalog.LoadedCatalog)
+	if rootDir := publication.dir; rootDir != "" && packageRoot(rootDir) == "" {
+		discovered, err := catalog.DiscoverWithOptions(rootDir, publication.root.SourceHarness, scope(""))
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := errors.Join(discovered.Errors...); err != nil {
+			return nil, nil, err
+		}
+		if len(discovered.SubBundles) > 0 {
+			catalogs = discovered.SubBundles
+		} else {
+			catalogs[rootDir] = discovered
+		}
 	}
 
-	bundleDirs := []string{rootDir}
-	catalogs := map[string]catalog.LoadedCatalog{rootDir: discovered}
-	if len(discovered.SubBundles) > 0 {
-		bundleDirs = bundleDirs[:0]
-		catalogs = discovered.SubBundles
-		for bundleDir := range catalogs {
-			bundleDirs = append(bundleDirs, bundleDir)
+	// Only accepted packages get a standalone pass. Load the package root
+	// directly so examples and nested packages are not scanned as bundles.
+	for _, plugin := range publication.plugins {
+		dir := plugin.PackageRoot
+		bundle, err := catalog.LoadWithOptions(dir, "factory", scope(dir))
+		if errors.Is(err, factory.ErrNoLayout) && !fsboundary.IsSourceRefusal(err) {
+			catalogs[dir] = catalog.LoadedCatalog{}
+			continue
 		}
-		sort.Strings(bundleDirs)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := bundle.SourceRefusal(); err != nil {
+			return nil, nil, err
+		}
+		catalogs[dir] = catalog.LoadedCatalog{Entries: bundle.Entries, Diagnostics: bundle.Diagnostics}
 	}
 
 	var entries []catalog.Entry
 	var diagnostics []diag.Diagnostic
-	for _, bundleDir := range bundleDirs {
+	for _, bundleDir := range slices.Sorted(maps.Keys(catalogs)) {
 		bundle := catalogs[bundleDir]
+		owner := packageRoot(bundleDir)
 		for _, entry := range bundle.Entries {
-			if entry.Kind != hccir.KindPlugin && !inPackage(entry.Path) {
+			if entry.Kind != hccir.KindPlugin && packageRoot(entry.Path) == owner {
 				entries = append(entries, entry)
 			}
 		}
@@ -1073,7 +1100,7 @@ func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, r
 			return nil, nil, fmt.Errorf("discover collections at %q: %w", bundlePath, err)
 		}
 		for i := range cols {
-			if inPackage(filepath.Join(bundleDir, cols[i].SourceFile)) {
+			if packageRoot(filepath.Join(bundleDir, cols[i].SourceFile)) != owner {
 				continue
 			}
 			colEntries, err := catalog.EntriesFromCollections(cols[i : i+1])

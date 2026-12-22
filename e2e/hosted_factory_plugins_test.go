@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	mpconfig "github.com/Adyen/agent-marketplace/pkg/marketplace/config"
 )
 
 const hostedFactoryPackage = "teams/development/plugins/golden-path/"
@@ -20,6 +22,39 @@ func hostedFactoryFixture() RegistryDef {
 		hostedFactoryPackage + "skills/package-member/SKILL.md": "---\nname: package-member\ndescription: Member one\n---\nFirst package revision\n",
 		"skills/golden-path/SKILL.md":                           "---\nname: golden-path\ndescription: Independent selection\nlicense: MIT\n---\nIndependent skill\n",
 	}}
+}
+
+// spec: marketplace-publication/independent-skill-wins-in-either-root-order
+func TestHostedFactoryStandalonePrecedence(t *testing.T) {
+	fixture := hostedFactoryFixture()
+	const header = "---\nname: review\ndescription: Review\nlicense: MIT\n---\n"
+	fixture.Files["standalone/skills/review/SKILL.md"] = header + "Independent review\n"
+	teams := mpconfig.RegistryRoot{Path: "teams", SourceHarness: "factory"}
+	standalone := mpconfig.RegistryRoot{Path: "standalone", SourceHarness: "factory"}
+	for _, roots := range [][]mpconfig.RegistryRoot{{teams, standalone}, {standalone, teams}} {
+		t.Run(roots[0].Path+" first", func(t *testing.T) {
+			env := newEnv(t)
+			env.InitGitRepo()
+			git := newGitHTTPServer(t, env.repos)
+			t.Cleanup(git.Close)
+			target := newMarketplaceTarget(t, env, "sample", fixture, git.URL, "hub", "sample", t.TempDir())
+			pushRegistryFiles(t, target.bareURL, map[string]string{
+				hostedFactoryPackage + "skills/review/SKILL.md": header + "Packaged review\n",
+			})
+			target.cfg.Registries[0].Roots = roots
+			target.reindex(t, target.cfg)
+			env.WriteGlobalConfig(v4("harnesses: [factory]"))
+			env.WriteRepoConfig(v4(
+				"sources: {marketplace: {marketplace: '"+target.server.URL+"'}}",
+				"resources: {marketplace: {include: [sample/skill/review, sample/plugin/golden-path]}}",
+			))
+			if result := env.RunAM("sync"); result.ExitCode != 0 {
+				t.Fatal(result.Combined)
+			}
+			env.AssertFileContains("/workspace/.factory/skills/golden-path-review/SKILL.md", "Packaged review")
+			env.AssertFileContains("/workspace/.factory/skills/review/SKILL.md", "Independent review")
+		})
+	}
 }
 
 func assertHostedPluginCompatibility(t *testing.T, base string) {

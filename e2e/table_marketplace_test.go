@@ -1,6 +1,28 @@
 package e2e_test
 
 func init() {
+	standalone := hostedFactoryFixture()
+	standalone.Files["teams/.factory-plugin/marketplace.json"] = `{"name":"team","plugins":[{"name":"golden-path","source":"./development/plugins/golden-path"},{"name":"tools","source":"./tools"}]}`
+	standalone.Files["teams/tools/.factory-plugin/plugin.json"] = `{"name":"tools","license":"MIT"}`
+	standalone.Files["teams/tools/mcp.json"] = `{"mcpServers":{"docs":{"command":"fixture-server"}}}`
+	standalone.Files[hostedFactoryPackage+"collections/onboarding/COLLECTION.yaml"] = "name: onboarding\nversion: 1.0.0\nresources:\n  - kind: mcp\n    name: docs\n"
+	// spec: marketplace-publication/standalone-selection-from-a-factory-package
+	testTable = append(testTable, TestCase{
+		Name:         "marketplace/hosted_factory_standalone",
+		Marketplaces: []MarketplaceDef{{Name: "awesome-ai", Registry: standalone}},
+		RepoCfg: v4(
+			"harnesses: [factory]",
+			"sources: {marketplace: {marketplace: '{{MKT:awesome-ai}}'}}",
+			"resources: {marketplace: {include: [awesome-ai/collection/onboarding, awesome-ai/skill/package-member]}}",
+		),
+		Steps: []Step{
+			ok("update"),
+			ok("sync", "--locked").has("./.factory/skills/package-member/SKILL.md", "First package revision").
+				has("./.factory/mcp.json", "fixture-server").
+				absent("./.factory/skills/golden-path-package-member"),
+		},
+	})
+
 	// spec: plugin-packages/remove-without-taking-ownership
 	// spec: plugin-packages/install-and-update-one-hosted-package
 	testTable = append(testTable, TestCase{
@@ -23,6 +45,7 @@ func init() {
 			ok("search", "--marketplace", "marketplace", "--kind", "plugin", "--output", "json", "golden-path").
 				out(`"kind": "plugin"`, `"name": "golden-path"`).notOut(`"kind": "skill"`, "package-member"),
 			ok("install", "--scope", "repo", "marketplace:awesome-ai/plugin/golden-path", "--yes").
+				absent("./.factory/skills/package-member").
 				has("./.agents/config.yaml", "awesome-ai/plugin/golden-path").
 				has("./.agents/lock.yaml", "kind: plugin").
 				has("./.factory/skills/golden-path-package-member/SKILL.md", "First package revision"),
