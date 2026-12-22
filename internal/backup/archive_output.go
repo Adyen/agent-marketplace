@@ -79,9 +79,9 @@ func writeCapturedArchiveOutput(parent *fsboundary.Dir, path string, write func(
 				err = closeErr
 			}
 		}
-		if err != nil {
+		if err != nil && createdKnown {
 			current, statErr := parent.LeafIdentity(name)
-			if statErr == nil && createdKnown && created.SameObject(current) {
+			if statErr == nil && created.SameObject(current) {
 				// Roll back only our archive name. Unlike ordinary output removal,
 				// this must leave any other hard link to the same file intact.
 				if removeErr := native.Remove(name); removeErr != nil {
