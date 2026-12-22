@@ -2,11 +2,42 @@ package harnesscompile
 
 import (
 	"bytes"
-	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/yamlfm"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/bundle"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/compile"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/internal/yamlfm"
 )
+
+// spec: plugin-packages/unknown-factory-plugin-tool-remains-blocked
+func TestLookupRejectsUnknownFactoryPluginTool(t *testing.T) {
+	src := fstest.MapFS{"reader.md": {Data: []byte("---\ndescription: Reader\ntools: [Read, UnknownTool]\n---\nRead files.\n")}}
+	droid, err := bundle.LoadFactoryPluginDroid(src, "reader.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []compile.Target{compile.TargetFactory, compile.TargetDevin} {
+		t.Run(string(target), func(t *testing.T) {
+			c, ok := compile.Lookup(target)
+			if !ok {
+				t.Fatal("compiler not registered")
+			}
+			check := func(arts []artifact.Artifact, ds []diag.Diagnostic, err error) {
+				t.Helper()
+				if err != nil || len(arts) != 0 || len(ds) != 1 || ds[0].Code != diag.CodeSubagentFactoryToolUnknown || ds[0].Severity != diag.SeverityError {
+					t.Errorf("got %d artifacts, diagnostics %+v, error %v", len(arts), ds, err)
+				}
+			}
+			check(c.Translate(droid))
+			check(c.(compile.OptionAwareCompiler).TranslateWithOptions(droid, compile.Options{}))
+		})
+	}
+}
 
 func requireNativeSubagentTools(t *testing.T, result *Result, key string, want []string) {
 	t.Helper()

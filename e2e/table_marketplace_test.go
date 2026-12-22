@@ -1,6 +1,105 @@
 package e2e_test
 
 func init() {
+	standalone := hostedFactoryFixture()
+	standalone.Files["teams/.factory-plugin/marketplace.json"] = `{"name":"team","plugins":[{"name":"golden-path","source":"./development/plugins/golden-path"},{"name":"tools","source":"./tools"}]}`
+	standalone.Files["teams/tools/.factory-plugin/plugin.json"] = `{"name":"tools","license":"MIT"}`
+	standalone.Files["teams/tools/mcp.json"] = `{"mcpServers":{"docs":{"command":"fixture-server"}}}`
+	standalone.Files[hostedFactoryPackage+"collections/onboarding/COLLECTION.yaml"] = "name: onboarding\nversion: 1.0.0\nresources:\n  - kind: mcp\n    name: docs\n"
+	// spec: marketplace-publication/standalone-selection-from-a-factory-package
+	testTable = append(testTable, TestCase{
+		Name:         "marketplace/hosted_factory_standalone",
+		Marketplaces: []MarketplaceDef{{Name: "awesome-ai", Registry: standalone}},
+		RepoCfg: v4(
+			"harnesses: [factory]",
+			"sources: {marketplace: {marketplace: '{{MKT:awesome-ai}}'}}",
+			"resources: {marketplace: {include: [awesome-ai/collection/onboarding, awesome-ai/skill/package-member]}}",
+		),
+		Steps: []Step{
+			ok("update"),
+			ok("sync", "--locked").has("./.factory/skills/package-member/SKILL.md", "First package revision").
+				has("./.factory/mcp.json", "fixture-server").
+				absent("./.factory/skills/golden-path-package-member"),
+		},
+	})
+
+	// spec: plugin-packages/remove-without-taking-ownership
+	// spec: plugin-packages/install-and-update-one-hosted-package
+	testTable = append(testTable, TestCase{
+		Name:         "marketplace/hosted_factory_plugin_lifecycle",
+		Marketplaces: []MarketplaceDef{{Name: "awesome-ai", Registry: hostedFactoryFixture()}},
+		RepoCfg: v4(
+			"harnesses: [factory]",
+			"sources: {marketplace: {marketplace: '{{MKT:awesome-ai}}'}}",
+			"resources: {marketplace: {include: [awesome-ai/skill/golden-path]}}",
+		),
+		LocalCfg: v4(
+			"sources: {local-kit: {directory: ./vendor/local-kit, format: factory-plugin}}",
+			"resources: {local-kit: {include: [plugin/local-kit]}}",
+		),
+		Steps: []Step{
+			writeFile("./vendor/local-kit/.factory-plugin/plugin.json", `{"name":"local-kit"}`),
+			writeFile("./vendor/local-kit/skills/local-member/SKILL.md", "---\nname: local-member\ndescription: Local member\n---\nExisting local plugin\n"),
+			writeFile("./.factory/skills/handwritten/SKILL.md", "Handwritten file\n"),
+			ok("sync").has("./.factory/skills/golden-path/SKILL.md", "Independent skill"),
+			ok("search", "--marketplace", "marketplace", "--kind", "plugin", "--output", "json", "golden-path").
+				out(`"kind": "plugin"`, `"name": "golden-path"`).notOut(`"kind": "skill"`, "package-member"),
+			ok("install", "--scope", "repo", "marketplace:awesome-ai/plugin/golden-path", "--yes").
+				absent("./.factory/skills/package-member").
+				has("./.agents/config.yaml", "awesome-ai/plugin/golden-path").
+				has("./.agents/lock.yaml", "kind: plugin").
+				has("./.factory/skills/golden-path-package-member/SKILL.md", "First package revision"),
+			push("awesome-ai", map[string]string{
+				"teams/development/plugins/golden-path/skills/package-member/SKILL.md": "---\nname: package-member\ndescription: Member one\n---\nSecond package revision\n",
+				"teams/development/plugins/golden-path/skills/added-member/SKILL.md":   "---\nname: added-member\ndescription: Member two\n---\nAdded on explicit update\n",
+			}),
+			reindex("awesome-ai"),
+			ok("sync", "--locked").unchanged("./.agents/lock.yaml", "./.agents/config.yaml").
+				has("./.factory/skills/golden-path-package-member/SKILL.md", "First package revision").
+				absent("./.factory/skills/golden-path-added-member"),
+			ok("update").
+				has("./.factory/skills/golden-path-package-member/SKILL.md", "Second package revision").
+				has("./.factory/skills/golden-path-added-member/SKILL.md", "Added on explicit update"),
+			writeFile("./.factory/skills/golden-path-package-member/user-notes.md", "User notes alongside the package output\n"),
+			ok("remove", "--scope", "repo", "--kind", "plugin", "golden-path").
+				absent("./.factory/skills/golden-path-package-member/SKILL.md", "./.factory/skills/golden-path-added-member/SKILL.md").
+				has("./.factory/skills/golden-path/SKILL.md", "Independent skill").
+				has("./.factory/skills/local-kit-local-member/SKILL.md", "Existing local plugin").
+				unchanged("./.factory/skills/handwritten/SKILL.md", "./.factory/skills/golden-path-package-member/user-notes.md", "./.agents/config.local.yaml"),
+		},
+	})
+
+	hostedPluginConfig := func(options string) string {
+		return v4(
+			"harnesses: [cursor]",
+			"sources: {marketplace: {marketplace: '{{MKT:awesome-ai}}'}}",
+			"resources: {marketplace: {include: [{awesome-ai/plugin/golden-path: "+options+"}]}}",
+		)
+	}
+	hostedPlugin := hostedFactoryFixture()
+	hostedPlugin.Files[hostedFactoryPackage+"skills/retained-member/SKILL.md"] = "---\nname: retained-member\ndescription: Retained member\n---\nKeep this member\n"
+	// spec: plugin-packages/install-and-update-one-hosted-package
+	// spec: plugin-delivery/native-delivery-never-falls-back-to-decomposed-output
+	// spec: plugin-packages/exclusion-of-an-unknown-member-is-refused
+	testTable = append(testTable, TestCase{
+		Name:         "marketplace/hosted_factory_plugin_options",
+		Marketplaces: []MarketplaceDef{{Name: "awesome-ai", Registry: hostedPlugin}},
+		RepoCfg:      hostedPluginConfig("{delivery: native}"),
+		Steps: []Step{
+			exits(1, "sync").out("plugin.delivery.native-unverified").
+				absent("./.cursor/skills/golden-path-package-member", "./.cursor/skills/golden-path-retained-member"),
+			writeRepoCfg(hostedPluginConfig("{delivery: decompose}")),
+			ok("sync").has("./.cursor/skills/golden-path-package-member/SKILL.md", "First package revision").
+				has("./.cursor/skills/golden-path-retained-member/SKILL.md", "Keep this member"),
+			writeRepoCfg(hostedPluginConfig("{delivery: decompose, exclude: [skill/package-member]}")),
+			ok("sync").absent("./.cursor/skills/golden-path-package-member/SKILL.md").
+				has("./.cursor/skills/golden-path-retained-member/SKILL.md", "Keep this member"),
+			writeRepoCfg(hostedPluginConfig("{exclude: [skill/not-a-member]}")),
+			exits(1, "sync").out("plugin.member.unknown-exclusion").
+				unchanged("./.agents/config.yaml", "./.agents/lock.yaml", "./.cursor/skills"),
+		},
+	})
+
 	// spec: deployed-acquisition-locks/check-reports-every-selected-unrecorded-registration-scope
 	testTable = append(testTable, TestCase{
 		Name: "lock/check_all_unrecorded_registration_scopes",

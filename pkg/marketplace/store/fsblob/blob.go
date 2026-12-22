@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
@@ -16,12 +17,22 @@ import (
 // Store is a filesystem-backed content-addressed [store.BlobStore].
 // Blobs are laid out as <root>/<first-2-digest-chars>/<remaining-digest-chars>.
 type Store struct {
-	root string
+	root      string
+	batchRoot *os.Root
 }
 
 // New returns a filesystem blob store rooted at the given path.
 func New(root string) *Store {
 	return &Store{root: root}
+}
+
+func (s *Store) WithBlobBatch(run func(store.BlobStore, int) error) error {
+	root, err := os.OpenRoot(s.root)
+	if err != nil {
+		return run(s, 1)
+	}
+	defer func() { _ = root.Close() }()
+	return run(&Store{root: s.root, batchRoot: root}, min(runtime.GOMAXPROCS(0), 18))
 }
 
 func (s *Store) open(digest store.ArchiveDigest, create bool) (*os.Root, string, error) {
@@ -33,6 +44,9 @@ func (s *Store) open(digest store.ArchiveDigest, create bool) (*os.Root, string,
 	if len(d) > 2 {
 		p = filepath.Join(d[:2], d[2:])
 	}
+	if s.batchRoot != nil {
+		return s.batchRoot, p, nil
+	}
 	if create {
 		if err := os.MkdirAll(s.root, 0755); err != nil {
 			return nil, "", fmt.Errorf("create blob root: %w", err)
@@ -40,6 +54,12 @@ func (s *Store) open(digest store.ArchiveDigest, create bool) (*os.Root, string,
 	}
 	root, err := os.OpenRoot(s.root)
 	return root, p, err
+}
+
+func (s *Store) closeRoot(root *os.Root) {
+	if s.batchRoot == nil {
+		_ = root.Close()
+	}
 }
 
 func (s *Store) openExisting(digest store.ArchiveDigest) (*os.Root, string, error) {
@@ -104,7 +124,7 @@ func (s *Store) Get(ctx context.Context, digest store.ArchiveDigest) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = root.Close() }()
+	defer s.closeRoot(root)
 	data, err := root.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, store.ErrNotFound
@@ -123,7 +143,7 @@ func (s *Store) GetBounded(ctx context.Context, digest store.ArchiveDigest, limi
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = root.Close() }()
+	defer s.closeRoot(root)
 	file, err := root.Open(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, store.ErrNotFound
@@ -142,7 +162,7 @@ func (s *Store) Put(ctx context.Context, digest store.ArchiveDigest, data []byte
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
+	defer s.closeRoot(root)
 	tmp, err := writeTempBlob(root, p, data)
 	if err != nil {
 		return err
@@ -162,7 +182,7 @@ func (s *Store) PutImmutable(ctx context.Context, digest store.ArchiveDigest, da
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
+	defer s.closeRoot(root)
 	checkExisting := func(readOp string) (bool, error) {
 		existing, readErr := root.ReadFile(p)
 		if errors.Is(readErr, os.ErrNotExist) {
@@ -211,7 +231,7 @@ func (s *Store) Exists(ctx context.Context, digest store.ArchiveDigest) (bool, e
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = root.Close() }()
+	defer s.closeRoot(root)
 	_, err = root.Stat(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -228,7 +248,7 @@ func (s *Store) Delete(ctx context.Context, digest store.ArchiveDigest) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
+	defer s.closeRoot(root)
 	if err := root.Remove(p); errors.Is(err, os.ErrNotExist) {
 		return store.ErrNotFound
 	} else {

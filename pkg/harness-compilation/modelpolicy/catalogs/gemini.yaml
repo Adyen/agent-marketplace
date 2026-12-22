@@ -39,3 +39,15 @@ models:
     model: gemma-4-26b-a4b-it
   google/gemma-4-31b-it:
     model: gemma-4-31b-it
+  google/gemini-4-carbon:
+    model: gemini-4-carbon
+  google/gemini-4-live-translate:
+    model: gemini-4-live-translate
+  google/gemini-4-neon:
+    model: gemini-4-neon
+  google/gemini-helium:
+    model: gemini-helium
+  google/gemini-live-1:
+    model: gemini-live-1
+  google/gemini-live-duplex-1:
+    model: gemini-live-duplex-1

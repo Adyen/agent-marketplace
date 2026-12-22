@@ -6,6 +6,15 @@ unit you select and install; its members are addressed by `kind/name` only
 within that plugin. This differs from a [collection](../glossary.md#collection),
 which groups resources but does not install as a package of its own.
 
+On a hosted Marketplace, a Factory plugin and the standalone resources in
+its directory can appear side by side. For example, `team/plugin/review-kit`
+installs the package, while `team/skill/review` installs just the skill.
+A collection can refer to that skill or to an MCP server from another
+package without installing either plugin. Only resources that follow the
+standalone Factory layout get their own entries. If an independent resource
+has the same kind and name, the standalone selection uses that resource
+regardless of root order. The plugin still installs its own copy.
+
 ## Package formats and native plugin catalogs
 
 The `format` on a Git or directory source opts into plugin interpretation.
@@ -26,6 +35,12 @@ Plugin interpretation is opt-in per source. In a format source, select
 the locator grammar). Do not select a member such as `skill/review` directly
 from that source. `exclude` names exact members within the selected plugin;
 unknown member locators fail instead of silently matching nothing.
+
+## Tools for Factory plugin droids
+
+In `droids/*.md`, use the case-sensitive [Factory droid tool IDs](../reference/hook-and-tool-names.md#factory) for an explicit list. For example, `tools: [Read, Grep, Glob, LS]` keeps exactly those IDs in the Factory droid's frontmatter. Don't list hook-only names such as `Task`, `TodoWrite`, or `Skill`.
+
+Use `tools: read-only` as a scalar when you need Factory's read-only category. Devin can't enforce that category, so Agent Marketplace refuses to emit the profile. An explicit list is different: Devin maps `Read`, `Grep`, and `Glob` to `read`, `grep`, and `glob`. If the list also contains `LS`, Devin delivery warns and omits the whole `allowed-tools` field, leaving Devin's default tools in effect.
 
 ## Decomposed and native delivery
 

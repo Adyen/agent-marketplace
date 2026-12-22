@@ -13,6 +13,7 @@ const (
 	AcquisitionMirror                = "mirror"
 	AcquisitionIndexOnly             = "index-only"
 	CatalogProjectionV1Alpha1Feature = "catalog-projection-v1alpha1"
+	HostedPluginsHeader              = "X-Agent-Marketplace-Plugins"
 )
 
 // DefaultCapabilities returns the capability block advertised by this version

@@ -271,6 +271,7 @@ type ExecResult struct {
 	Stdout   string
 	Stderr   string
 	Combined string
+	WallTime time.Duration
 }
 
 // subprocessEnv returns an environment isolated from every host-controlled
@@ -338,8 +339,12 @@ func subprocessEnvWithOverrides(base []string, overrides map[string]string) []st
 // Exec runs a command inside the sandbox and returns the result.
 func (e *Env) Exec(cmd ...string) ExecResult {
 	e.t.Helper()
+	return e.execWithin(60*time.Second, cmd...)
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func (e *Env) execWithin(timeout time.Duration, cmd ...string) ExecResult {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
 	c.Dir = e.workspace
@@ -349,12 +354,15 @@ func (e *Env) Exec(cmd ...string) ExecResult {
 	c.Stdout = &stdout
 	c.Stderr = &stderr
 
+	start := time.Now()
 	err := c.Run()
+	wallTime := time.Since(start)
 
 	result := ExecResult{
 		Stdout:   stdout.String(),
 		Stderr:   stderr.String(),
 		Combined: stdout.String() + stderr.String(),
+		WallTime: wallTime,
 	}
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {

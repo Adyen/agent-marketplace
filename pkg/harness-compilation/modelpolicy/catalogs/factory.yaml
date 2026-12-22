@@ -268,6 +268,29 @@ models:
   meta/muse-spark-1.3:
     model: muse-spark-1.3
     reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
+  # TODO(model-catalog-drift): stub from https://docs.factory.ai/models.md; verify native resource support and reasoning before merging.
+  mistral/mistral-5-flash:
+    model: mistral-5-flash
+    reasoning: {low: {effort: low}, high: {effort: high}}
+  # TODO(model-catalog-drift): stub from https://docs.factory.ai/models.md; verify native resource support and reasoning before merging.
+  mistral/mistral-5-nano:
+    model: mistral-5-nano
+    reasoning: {low: {effort: low}, high: {effort: high}}
+  # TODO(model-catalog-drift): stub from https://docs.factory.ai/models.md; verify native resource support and reasoning before merging.
+  openai/gpt-6.3-astra:
+    model: gpt-6.3-astra
+    reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
+  # TODO(model-catalog-drift): stub from https://docs.factory.ai/models.md; verify native resource support and reasoning before merging.
+  openai/gpt-6.3-astra-fast:
+    model: gpt-6.3-astra-fast
+    reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
+  # TODO(model-catalog-drift): stub from https://docs.factory.ai/models.md; verify native resource support and reasoning before merging.
+  zai/glm-5.4:
+    model: glm-5.4
+    reasoning: {low: {effort: low}, high: {effort: high}}
+  google/gemini-helium:
+    model: gemini-helium
+    reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
 families:
   anthropic/sonnet:
     pin: anthropic/claude-sonnet-5

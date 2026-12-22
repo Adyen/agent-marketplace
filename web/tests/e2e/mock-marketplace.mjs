@@ -50,6 +50,16 @@ const longRelationsItem = {
   content_digest: `sha256:${'c'.repeat(64)}`,
   description: 'A detail-only resource for long relationship lists.',
 }
+const pluginItem = {
+  registry_id: 'team-tools',
+  registry_slug: 'team-tools',
+  kind: 'plugin',
+  name: 'golden-path',
+  revision: `sha256:${'3'.repeat(64)}`,
+  content_digest: `sha256:${'3'.repeat(64)}`,
+  description: 'Automate team reviews.',
+}
+const pluginSearch = [pluginItem, { ...pluginItem, kind: 'skill', description: 'Independent golden-path skill.' }]
 
 const registry = landingFixtures?.registries?.[0] ?? {
   id: 'team-tools',
@@ -87,7 +97,7 @@ const wellKnown = {
   browser_exact_route_template: `${browserBase}/r/{registry}/{kind}/{name}/revisions/{revision}`,
   api_versions: ['v1'],
   artifact_schema_versions: ['v1'],
-  resource_kinds: ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection'],
+  resource_kinds: ['skill', 'command', 'subagent', 'hook', 'mcpserver', 'collection', ...(!landingFixtures ? ['plugin'] : [])],
   acquisition_modes: ['index-only', 'mirror'],
   features: ['search', 'registry-history', 'inspection'],
 }
@@ -152,13 +162,15 @@ function decodeSegment(value) {
   }
 }
 
-function search(url) {
+function search(url, pluginAware) {
   const q = (url.searchParams.get('q') || '').trim().toLowerCase()
   const kind = url.searchParams.get('kind') || ''
   const registryIDs = url.searchParams.getAll('registry').map(value => value.trim()).filter(Boolean)
   const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0)
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 12), 1), 100)
-  const filtered = items.filter(item => {
+  const candidates = !landingFixtures && (q === pluginItem.name || kind === 'plugin') ? [...items, ...pluginSearch] : items
+  const filtered = candidates.filter(item => {
+    if (!pluginAware && item.kind === 'plugin') return false
     const matchesQuery = !q || `${item.name} ${item.description}`.toLowerCase().includes(q)
     return matchesQuery && (!kind || item.kind === kind) && (!registryIDs.length || registryIDs.includes(item.registry_id))
   })
@@ -170,7 +182,7 @@ function search(url) {
 
 const server = createServer((request, response) => {
   if (request.method === 'OPTIONS') {
-    response.writeHead(204, { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Methods': 'GET, OPTIONS' })
+    response.writeHead(204, { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'X-Agent-Marketplace-Plugins' })
     response.end()
     return
   }
@@ -181,8 +193,12 @@ const server = createServer((request, response) => {
 
   const url = new URL(request.url || '/', `http://127.0.0.1:${port}`)
   const parts = url.pathname.split('/').filter(Boolean).map(decodeSegment)
-  if (url.pathname === '/.well-known/agent-marketplace.json') return sendJson(response, 200, wellKnown)
-  if (parts.join('/') === 'api/v1/search') return sendJson(response, 200, search(url))
+  const pluginAware = request.headers['x-agent-marketplace-plugins'] === '1'
+  if (url.pathname === '/.well-known/agent-marketplace.json') {
+    const resource_kinds = wellKnown.resource_kinds.filter(kind => pluginAware || kind !== 'plugin')
+    return sendJson(response, 200, { ...wellKnown, resource_kinds })
+  }
+  if (parts.join('/') === 'api/v1/search') return sendJson(response, 200, search(url, pluginAware))
   if (parts.join('/') === 'api/v1/instance') return sendJson(response, 200, { id: 'e2e-operator', name: 'E2E Marketplace', canonical_url: landingFixtures?.canonical_url ?? appOrigin, version: 'v4.0.0-e2e' })
   if (parts.join('/') === 'api/v1/registries') return sendJson(response, 200, registrySummaries)
   if (parts.length === 4 && parts[0] === 'api' && parts[1] === 'v1' && parts[2] === 'registries') {
@@ -193,6 +209,36 @@ const server = createServer((request, response) => {
     return registries.some(candidate => candidate.id === parts[3]) ? sendJson(response, 200, []) : sendJson(response, 404, { error: 'registry not found' })
   }
   if (parts.length >= 6 && parts[0] === 'api' && parts[1] === 'v1' && parts[2] === 'resources') {
+    if (parts[3] === pluginItem.registry_id && parts[4] === pluginItem.kind && parts[5] === pluginItem.name) {
+      const revoked = `sha256:${'4'.repeat(64)}`
+      const blocked = `sha256:${'5'.repeat(64)}`
+      const revisions = [pluginItem.content_digest, revoked, blocked].map(revision => {
+        const detail = resource(pluginItem, revision, revision === revoked ? { reason: 'operator review' } : undefined)
+        if (revision === blocked) detail.assessment.decision = 'reject'
+        detail.plugin = {
+          version: '1.0.0',
+          members: [
+            { kind: 'skill', name: 'package-skill' },
+            { kind: 'subagent', name: 'package-agent' },
+            { kind: 'command', name: 'package-command' },
+            { kind: 'hook', name: 'package-hook' },
+          ],
+        }
+        return detail
+      })
+      if (parts[6] === 'revisions' && !parts[7]) return sendJson(response, 200, revisions)
+      const revision = revisions.find(detail => detail.content_digest === (parts[7] ?? pluginItem.content_digest))
+      if (!revision) return sendJson(response, 404, { error: 'revision not found' })
+      if (!parts[8]) return sendJson(response, 200, revision)
+      if (parts[8] !== 'inspection' || revision.content_digest !== pluginItem.content_digest) return sendJson(response, 404, { error: 'inspection unavailable' })
+      const content = JSON.stringify(revision.plugin)
+      if (parts[9] === 'content' && (!parts[10] || parts[10] === primaryDigest)) return sendJson(response, 200, revision.plugin)
+      if (parts[9]) return sendJson(response, 404, { error: 'content not found' })
+      return sendJson(response, 200, { schema_version: 'v1', coordinate: revision.coordinate, revision_digest: revision.content_digest, primary_path: 'PLUGIN.json', files: [
+        { path: 'PLUGIN.json', content_digest: primaryDigest, media_type: 'application/json', size: Buffer.byteLength(content), inspection_class: 'text' },
+        { path: 'support/SKILL.md', content_digest: notesDigest, media_type: 'application/octet-stream', size: 13, inspection_class: 'metadata' },
+      ] })
+    }
     const item = items.find(candidate => candidate.registry_id === parts[3] && candidate.kind === parts[4] && candidate.name === parts[5])
       ?? (parts[3] === longRelationsItem.registry_id && parts[4] === longRelationsItem.kind && parts[5] === longRelationsItem.name ? longRelationsItem : undefined)
     if (!item) return sendJson(response, 404, { error: 'resource not found' })

@@ -653,26 +653,48 @@ func (b *Base) CheckIntegrity(ctx context.Context, blobs store.BlobStore) error 
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var digest string
-		var inspection int
-		if err := rows.Scan(&digest, &inspection); err != nil {
-			return err
+	type check struct {
+		digest     string
+		inspection int
+	}
+	return store.WithBlobBatch(blobs, func(scoped store.BlobStore, concurrency int) error {
+		batchSize := 512
+		if concurrency == 1 {
+			batchSize = 1
 		}
-		exists, err := blobs.Exists(ctx, store.ArchiveDigest(digest))
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return fmt.Errorf("%w: %s", store.ErrBlobMissing, digest)
-		}
-		if inspection == 1 {
-			if err := store.CheckInspectionBlobs(ctx, blobs, store.RevisionDigest(digest)); err != nil {
+		checks := make([]check, 0, batchSize)
+		verify := func(_ int, c check) error {
+			if c.inspection == 1 {
+				return store.CheckInspectionBlobs(ctx, scoped, store.RevisionDigest(c.digest))
+			}
+			exists, err := scoped.Exists(ctx, store.ArchiveDigest(c.digest))
+			if err != nil {
 				return err
 			}
+			if !exists {
+				return fmt.Errorf("%w: %s", store.ErrBlobMissing, c.digest)
+			}
+			return nil
 		}
-	}
-	return rows.Err()
+		for {
+			for len(checks) < batchSize && rows.Next() {
+				var c check
+				if err := rows.Scan(&c.digest, &c.inspection); err != nil {
+					return err
+				}
+				checks = append(checks, c)
+			}
+			for _, err := range store.CheckBlobBatch(checks, concurrency, verify) {
+				if err != nil {
+					return err
+				}
+			}
+			if len(checks) < batchSize {
+				return rows.Err()
+			}
+			checks = checks[:0]
+		}
+	})
 }
 
 // -- Registry observations & host budgets --

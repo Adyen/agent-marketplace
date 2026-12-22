@@ -16,6 +16,7 @@ import (
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/hookpolicy"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 	extpkg "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir/ext"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/toolpolicy"
 )
 
 // Target represents a compilation target harness.
@@ -168,6 +169,22 @@ func (c guardedCompiler) translate(resource ir.Resource, translate func(ir.Resou
 func GuardNativeCodexTranslation(resource ir.Resource, target Target, translate func(ir.Resource) ([]artifact.Artifact, []diag.Diagnostic, error)) ([]artifact.Artifact, []diag.Diagnostic, error) {
 	if _, _, err := ir.ValidateResource(resource); err != nil {
 		return nil, nil, err
+	}
+	if subagent, ok := resource.(*ir.Subagent); ok && subagent.RequireFactoryToolIDs {
+		for _, tool := range subagent.Tools {
+			if !toolpolicy.IsToolOnSurface(TargetFactory, toolpolicy.SurfaceSubagentTools, tool) {
+				slog.Warn("Factory droid tool unsupported", "target", target, "resource", subagent.Name(), "outcome", "artifact suppressed")
+				return nil, []diag.Diagnostic{{
+					Code:     diag.CodeSubagentFactoryToolUnknown,
+					Severity: diag.SeverityError,
+					Target:   string(target),
+					Resource: subagent.Name(),
+					Message:  "Factory droid declares an unsupported explicit tool; subagent artifact suppressed",
+					Hint:     "Use a documented Factory droid tool ID",
+					Source:   DiagSource(subagent.Source),
+				}}, nil
+			}
+		}
 	}
 	// BASE-era Codex-native hooks carry Ext.Codex.NativeHook without the
 	// HookSource provenance newer ingesters record. Normalize a clone to the
@@ -347,9 +364,8 @@ func Compile(r ir.Resource, t Target, opts ...Option) (*Result, error) {
 		diags []diag.Diagnostic
 		err   error
 	)
-	r = normalizeFactoryToolsCategory(r)
 	arts, diags, err = GuardNativeCodexTranslation(r, t, func(resource ir.Resource) ([]artifact.Artifact, []diag.Diagnostic, error) {
-		return translateSafely(c, resource, *cfg)
+		return translateSafely(c, normalizeFactoryToolsCategory(resource), *cfg)
 	})
 	if err != nil {
 		slog.Error("compile failed", "target", t, "kind", kind, "resource", name, "error", err)

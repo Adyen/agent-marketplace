@@ -222,16 +222,26 @@ func (s *Server) methodGet(h http.HandlerFunc) http.HandlerFunc {
 func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
 	wk := DefaultWellKnown(s.cfg.Instance.ID, s.cfg.Instance.CanonicalURL, s.cfg.Instance.BrowserBase)
 	wk.Version = s.version
-	wk.Capabilities = s.capabilities()
+	wk.Capabilities = s.capabilities(acceptsHostedPlugins(w, r))
 	writeJSON(w, http.StatusOK, wk)
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.capabilities())
+	writeJSON(w, http.StatusOK, s.capabilities(acceptsHostedPlugins(w, r)))
 }
 
-func (s *Server) capabilities() Capabilities {
+func acceptsHostedPlugins(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Add("Vary", HostedPluginsHeader)
+	return r.Header.Get(HostedPluginsHeader) == "1"
+}
+
+func (s *Server) capabilities(plugins bool) Capabilities {
 	caps := DefaultCapabilities()
+	if !plugins {
+		caps.ResourceKinds = slices.DeleteFunc(slices.Clone(caps.ResourceKinds), func(kind string) bool {
+			return kind == KindPlugin
+		})
+	}
 	if !s.cfg.CatalogProjection.Enabled {
 		caps.Features = slices.DeleteFunc(caps.Features, func(feature string) bool {
 			return feature == CatalogProjectionV1Alpha1Feature
@@ -745,6 +755,7 @@ func (s *Server) handleInstance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	plugins := acceptsHostedPlugins(w, r)
 	q := r.URL.Query()
 	kind := q.Get("kind")
 	if kind != "" && !IsMarketplaceKind(kind) {
@@ -775,20 +786,30 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	revs, err := s.meta.SearchResourceRevisions(r.Context(), store.ResourceSearchFilter{
+	started := time.Now()
+	search := s.meta.SearchResourceRevisions
+	if reads := s.marketplaceReadStore(); reads != nil && searchQ == "" && kind == "" && len(registryFilters) == 0 && !sortByInstallations && s.cfg.Management.Mode != "database" {
+		search = reads.SearchBrowseResourceRevisions
+	}
+	revs, err := search(r.Context(), store.ResourceSearchFilter{
 		Marketplace: s.mpID,
 		Registries:  registryFilters,
 		Kind:        kind,
 		Query:       searchQ,
 	})
+	s.metrics.observeRead("search", started, err)
 	if err != nil {
+		s.metrics.searchFailures.WithLabelValues(readErrorCause(err, "store")).Inc()
 		slog.Error("search failed", "err", logvalue.Safe(err))
 		writeError(w, http.StatusInternalServerError, "search failed")
 		return
 	}
 
+	started = time.Now()
 	registries, err := s.registryIndex(r.Context())
+	s.metrics.observeRead("registry_index", started, err)
 	if err != nil {
+		s.metrics.searchFailures.WithLabelValues(readErrorCause(err, "registry")).Inc()
 		slog.Error("registry index failed", "err", logvalue.Safe(err))
 		writeError(w, http.StatusInternalServerError, "search failed")
 		return
@@ -796,15 +817,22 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	for _, rev := range revs {
 		if err := validatePublicResourceRevision(rev); err != nil {
+			s.metrics.searchFailures.WithLabelValues("invalid").Inc()
 			slog.Error("search returned invalid resource revision", "err", logvalue.Safe(err))
 			writeError(w, http.StatusInternalServerError, "search failed")
 			return
 		}
 		if rev.Coordinate.Marketplace != s.mpID {
+			s.metrics.searchFailures.WithLabelValues("invalid").Inc()
 			slog.Error("search returned resource from another Marketplace", "resource_marketplace", rev.Coordinate.Marketplace, "marketplace", s.mpID)
 			writeError(w, http.StatusInternalServerError, "search failed")
 			return
 		}
+	}
+	if !plugins {
+		revs = slices.DeleteFunc(revs, func(rev store.AssessedResourceRevision) bool {
+			return rev.Coordinate.Kind == KindPlugin
+		})
 	}
 	revs = latestEffectiveRevisions(revs, s.revocations)
 	total := len(revs)
@@ -1122,6 +1150,9 @@ func (s *Server) handleResourceDetail(w http.ResponseWriter, r *http.Request, re
 	}
 	dto.Requires = requires
 	dto.RequiredBy = requiredBy
+	if !s.attachPluginInventory(w, r, &dto, rev) {
+		return
+	}
 	writeJSON(w, http.StatusOK, dto)
 }
 
@@ -1135,14 +1166,18 @@ func (s *Server) resourceVisible(ctx context.Context, coord store.ResourceCoordi
 	if err != nil {
 		return false, err
 	}
+	return s.visibleRevision(ctx, coord, rev), nil
+}
+
+func (s *Server) visibleRevision(ctx context.Context, coord store.ResourceCoordinate, rev store.AssessedResourceRevision) bool {
 	if err := validatePublicResourceRevisionMatches(rev, coord, ""); err != nil {
-		return false, nil
+		return false
 	}
 	if s.cfg.Management.Mode == "database" {
 		decision := s.evaluateAvailability(availabilityFromContext(ctx), rev)
-		return decision.Availability == AvailabilityAvailable || decision.Availability == AvailabilityOperatorExposed, nil
+		return decision.Availability == AvailabilityAvailable || decision.Availability == AvailabilityOperatorExposed
 	}
-	return true, nil
+	return true
 }
 
 // resourceRequires echoes the indexed prerequisites of a revision, resolving
@@ -1209,19 +1244,53 @@ func (s *Server) resolveRequirement(ctx context.Context, requirer store.Registry
 // resource. It returns nil when a visible in-scope unindexed revision leaves
 // the dependent set unknown.
 func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoordinate) (*[]ResourceRelation, error) {
+	started := time.Now()
 	candidates, err := s.meta.ListCurrentRequirementCandidates(ctx, s.mpID, coord.Registry)
+	s.metrics.observeRead("relation_candidates", started, err)
 	if err != nil {
 		return nil, err
 	}
+	s.metrics.relationSize.Observe(float64(len(candidates)))
 	requestedRoots, rootsErr := s.meta.GetCurrentOccurrenceRoots(ctx, coord)
 	if rootsErr != nil && !errors.Is(rootsErr, store.ErrNotFound) && !errors.Is(rootsErr, store.ErrAmbiguousOccurrence) {
 		return nil, rootsErr
 	}
 	out := make([]ResourceRelation, 0)
 	seen := make(map[ResourceRelation]bool)
+	resolved := make(map[string]store.RegistryID)
+	const batchSize = 200
+	var pending []store.RequirementCandidate
+	flush := func() (bool, error) {
+		visible, err := s.visibleRelationCandidates(ctx, pending)
+		if err != nil {
+			return false, err
+		}
+		for i, row := range pending {
+			if !visible[i] {
+				continue
+			}
+			if row.Requires == "" {
+				return true, nil
+			}
+			relation := ResourceRelation{Registry: row.RegistrySlug, Kind: row.Kind, Name: row.Name}
+			if !seen[relation] {
+				seen[relation] = true
+				out = append(out, relation)
+			}
+		}
+		pending = pending[:0]
+		return false, nil
+	}
 	for _, row := range candidates {
 		if row.Registry == coord.Registry && row.Kind == coord.Kind && row.Name == coord.Name {
 			continue
+		}
+		// A visible unknown must stop the lookup before we decode the next indexed row.
+		endOfUnknowns := row.Requires != "" && len(pending) > 0 && pending[len(pending)-1].Requires == ""
+		if len(pending) == batchSize || endOfUnknowns {
+			if unknown, err := flush(); err != nil || unknown {
+				return nil, err
+			}
 		}
 		matched := false
 		if row.Requires != "" {
@@ -1241,14 +1310,17 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 						continue
 					}
 				} else {
-					registry, err := s.resolveRegistry(ctx, entry.Registry)
-					if errors.Is(err, store.ErrNotFound) {
-						continue
+					registry, known := resolved[entry.Registry]
+					if !known {
+						matchedRegistry, err := s.resolveRegistry(ctx, entry.Registry)
+						if err == nil {
+							registry = matchedRegistry.ID
+						} else if !errors.Is(err, store.ErrNotFound) {
+							return nil, err
+						}
+						resolved[entry.Registry] = registry
 					}
-					if err != nil {
-						return nil, err
-					}
-					if registry.ID != coord.Registry {
+					if registry != coord.Registry {
 						continue
 					}
 				}
@@ -1262,21 +1334,10 @@ func (s *Server) resourceRequiredBy(ctx context.Context, coord store.ResourceCoo
 				continue
 			}
 		}
-		visible, err := s.resourceVisible(ctx, store.ResourceCoordinate{Marketplace: s.mpID, Registry: row.Registry, Kind: row.Kind, Name: row.Name})
-		if err != nil {
-			return nil, err
-		}
-		if !visible {
-			continue
-		}
-		if row.Requires == "" {
-			return nil, nil
-		}
-		relation := ResourceRelation{Registry: row.RegistrySlug, Kind: row.Kind, Name: row.Name}
-		if !seen[relation] {
-			seen[relation] = true
-			out = append(out, relation)
-		}
+		pending = append(pending, row)
+	}
+	if unknown, err := flush(); err != nil || unknown {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -1369,7 +1430,49 @@ func (s *Server) handleResourceRevision(w http.ResponseWriter, r *http.Request, 
 	}
 	dto.Requires = requires
 	dto.RequiredBy = requiredBy
+	if !s.attachPluginInventory(w, r, &dto, rev) {
+		return
+	}
 	writeJSON(w, http.StatusOK, dto)
+}
+
+type pluginInventory = marketplaceartifact.PluginInventory
+
+func (s *Server) attachPluginInventory(w http.ResponseWriter, r *http.Request, dto *resourceRevisionDTO, rev store.AssessedResourceRevision) bool {
+	if rev.Coordinate.Kind != KindPlugin {
+		return true
+	}
+	inventory, err := s.pluginInventory(r.Context(), rev)
+	if err != nil {
+		slog.Error("plugin inventory read failed", "coord", logvalue.Safe(rev.Coordinate), "err", logvalue.Safe(err))
+		writeError(w, http.StatusInternalServerError, "failed to load plugin inventory")
+		return false
+	}
+	dto.Plugin = &inventory
+	return true
+}
+
+func (s *Server) pluginInventory(ctx context.Context, rev store.AssessedResourceRevision) (pluginInventory, error) {
+	manifest, _, err := s.readResourceInspection(ctx, rev)
+	if err != nil {
+		return pluginInventory{}, err
+	}
+	for _, file := range manifest.Files {
+		if file.Path != manifest.PrimaryPath {
+			continue
+		}
+		body, err := s.readPayloadBlob(ctx, store.ArchiveDigest(file.ContentDigest), s.cfg.Policy.Limits.FileBytes)
+		if err != nil {
+			return pluginInventory{}, err
+		}
+		if err := inspection.VerifyFileContent(file, body); err != nil {
+			return pluginInventory{}, err
+		}
+		var result pluginInventory
+		err = json.Unmarshal(body, &result)
+		return result, err
+	}
+	return pluginInventory{}, errInspectionUnavailable
 }
 
 func (s *Server) handleResourceInspection(w http.ResponseWriter, r *http.Request, registrySlug, kind, name, digest string) {
@@ -1452,6 +1555,10 @@ func (s *Server) getResourceInspection(ctx context.Context, registrySlug, kind, 
 			return inspection.Manifest{}, nil, errContentBlocked
 		}
 	}
+	return s.readResourceInspection(ctx, rev)
+}
+
+func (s *Server) readResourceInspection(ctx context.Context, rev store.AssessedResourceRevision) (inspection.Manifest, []byte, error) {
 	if !isCanonicalSHA256Digest(string(rev.Assessment.InspectionManifestDigest)) {
 		return inspection.Manifest{}, nil, errInspectionUnavailable
 	}
@@ -1470,7 +1577,7 @@ func (s *Server) getResourceInspection(ctx context.Context, registrySlug, kind, 
 	if err := inspection.Verify(manifest, payload, manifestDigest); err != nil {
 		return inspection.Manifest{}, nil, err
 	}
-	if manifest.Coordinate != coord || manifest.RevisionDigest != string(rev.ContentDigest) {
+	if manifest.Coordinate != rev.Coordinate || manifest.RevisionDigest != string(rev.ContentDigest) {
 		return inspection.Manifest{}, nil, errors.New("inspection manifest identity mismatch")
 	}
 	return manifest, payload, nil
@@ -1688,7 +1795,9 @@ func (s *Server) handleManifests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to fetch manifest")
 		return
 	}
+	started := time.Now()
 	restriction, err := s.manifestRestriction(r.Context(), store.RevisionDigest(digest), data)
+	s.metrics.observeRead("manifest_owners", started, err)
 	if err != nil {
 		slog.Error("manifest ownership lookup failed", "digest", logvalue.Safe(digest), "err", logvalue.Safe(err))
 		writeError(w, http.StatusInternalServerError, "failed to fetch manifest")
@@ -2122,6 +2231,17 @@ func (s *Server) manifestRestriction(ctx context.Context, digest store.RevisionD
 	if s.revocations == nil {
 		return AvailabilityBlocked, s.revocationErr
 	}
+	var registryManifest struct {
+		Resources []struct {
+			ContentDigest store.RevisionDigest `json:"content_digest"`
+		} `json:"resources"`
+	}
+	if err := json.Unmarshal(payload, &registryManifest); err != nil {
+		return AvailabilityBlocked, err
+	}
+	if registryManifest.Resources != nil {
+		s.metrics.manifestSize.Observe(float64(len(registryManifest.Resources)))
+	}
 	owners := make([]store.AssessedResourceRevision, 0)
 	collections, err := s.meta.ListResourceRevisionsByContentDigest(ctx, s.mpID, digest)
 	if err != nil {
@@ -2132,20 +2252,17 @@ func (s *Server) manifestRestriction(ctx context.Context, digest store.RevisionD
 			owners = append(owners, revision)
 		}
 	}
-	var registryManifest struct {
-		Resources []struct {
-			ContentDigest store.RevisionDigest `json:"content_digest"`
-		} `json:"resources"`
-	}
-	if err := json.Unmarshal(payload, &registryManifest); err != nil {
-		return AvailabilityBlocked, err
-	}
+	digests := make([]store.RevisionDigest, 0, len(registryManifest.Resources))
+	seen := make(map[store.RevisionDigest]struct{}, len(registryManifest.Resources))
 	for _, resource := range registryManifest.Resources {
-		revisions, err := s.meta.ListResourceRevisionsByContentDigest(ctx, s.mpID, resource.ContentDigest)
-		if err != nil {
-			return AvailabilityBlocked, err
+		if _, ok := seen[resource.ContentDigest]; !ok {
+			digests = append(digests, resource.ContentDigest)
+			seen[resource.ContentDigest] = struct{}{}
 		}
-		owners = append(owners, revisions...)
+	}
+	owners, err = s.appendManifestOwners(ctx, owners, digests)
+	if err != nil {
+		return AvailabilityBlocked, err
 	}
 	if s.cfg.Management.Mode == "database" && len(owners) > 0 {
 		restriction, err := s.managedOwnerRestriction(ctx, owners)

@@ -26,6 +26,7 @@ The declared native slices are:
 | Package | Required coverage |
 | --- | --- |
 | `pkg/marketplace/config` | OIDC session secret resolution from environment variables and bounded regular files, including invalid-input refusal. |
+| `pkg/harness-compilation/internal/windowstest` | Exact in-memory conversion of a Devin converted-command skill and no-write refusal of unsupported SDK pruning. Does not cover Windows materialization parity. |
 | `pkg/harness-compilation/jsonc` | Shared-configuration JSON parsing, byte preservation and diagnostic paths. |
 | `internal/backup/internal/windowstest` | Ordinary backup creation with nested files, listing, retention, refusal of replaced directories, and failed archive cleanup that preserves other hard links. Does not cover restore or Codex backup sets. |
 | `internal/fsboundary` | NTFS containment and successful publication, junction and hard-link refusal, unchanged outside bytes, special filenames and streams, generation conflicts, source metadata, and rollback of only attempt-created empty directories. |

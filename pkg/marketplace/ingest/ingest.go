@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 
 	hccartifact "github.com/Adyen/agent-marketplace/pkg/harness-compilation/artifact"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/diag"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ingest/factory"
 	hccir "github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
@@ -126,6 +128,10 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	if dir == "" || commit == "" {
 		return rev, fmt.Errorf("dir and commit are required")
 	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return rev, fmt.Errorf("resolve registry directory: %w", err)
+	}
 	if len(registry.Origins) == 0 {
 		return rev, fmt.Errorf("registry %q has no origin", registry.ID)
 	}
@@ -175,7 +181,21 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 		})
 	}
 
-	for _, root := range registry.Roots {
+	// The duplicate guard keeps the first coordinate. Visit every independent
+	// root before any package, preserving configured order within each group.
+	roots := make([]rootPublication, len(registry.Roots))
+	boundaries := make(map[string]bool)
+	packageRoot := func(candidate string) string {
+		for candidate = filepath.Clean(candidate); ; candidate = filepath.Dir(candidate) {
+			if boundaries[candidate] {
+				return candidate
+			}
+			if filepath.Dir(candidate) == candidate {
+				return ""
+			}
+		}
+	}
+	for i, root := range registry.Roots {
 		rootDir := filepath.Join(dir, filepath.Clean(root.Path))
 		rel, err := filepath.Rel(dir, rootDir)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -188,9 +208,30 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 			return rev, fmt.Errorf("stat root %q: %w", root.Path, err)
 		}
 
-		entries, diagnostics, err := discoverRootEntries(rootDir, dir, root, registry, origin, reportInvalidCollection)
+		plugins, err := factoryCatalogEntries(ctx, rootDir, root.Path, redact.URL(origin), commit, func(path string) { boundaries[path] = true }, func(path, reason string) {
+			skippedResources = true
+			const code = "marketplace.ingest.invalid-factory-catalog-entry"
+			slog.Warn("skipping invalid Factory catalog entry", "code", code, "registry", registry.ID, "path", path, "reason", reason)
+			rev.Diagnostics = append(rev.Diagnostics, RootDiagnostic{Root: root.Path, Code: code, Message: fmt.Sprintf("%s: %s", path, reason)})
+		})
+		if err != nil {
+			return rev, fmt.Errorf("discover Factory catalog: %w", err)
+		}
+		roots[i] = rootPublication{root: root, dir: rootDir}
+		if len(plugins) > 0 {
+			roots = append(roots, rootPublication{root: root, plugins: plugins})
+		}
+	}
+	for _, publication := range roots {
+		root := publication.root
+		entries, diagnostics, err := discoverRootEntries(publication, dir, registry, origin, reportInvalidCollection, packageRoot)
 		if err != nil {
 			return rev, fmt.Errorf("load catalog at %q: %w", root.Path, err)
+		}
+		pluginSources := make(map[string]artifact.PluginSource, len(publication.plugins))
+		for _, plugin := range publication.plugins {
+			entries = append(entries, plugin.Entry)
+			pluginSources[plugin.PackageRoot] = plugin.source
 		}
 		for i, d := range diagnostics {
 			if skippableResourceDiagnostic(d) {
@@ -256,7 +297,13 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				}
 				entry.Resource = &clone
 			}
-			files, modes, err := fileSetForResource(dir, entry)
+			var files analyze.FileSet
+			var modes map[string]bool
+			if plugin, ok := entry.Resource.(*hccir.Plugin); ok {
+				files, err = factoryPackageFiles(ctx, dir, entry.PackageRoot, plugin, limits)
+			} else {
+				files, modes, err = fileSetForResource(dir, entry)
+			}
 			if err != nil {
 				if _, hook := entry.Resource.(*hccir.Hook); hook && errors.Is(err, ErrHookSupportUnsafe) {
 					skippedResources = true
@@ -268,7 +315,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 				return rev, fmt.Errorf("support files for %s %q: %w", kind, entry.Name, err)
 			}
 			var archiveSupport map[string]hccartifact.SupportFile
-			if registry.Acquisition == store.AcquisitionMirror {
+			if registry.Acquisition == store.AcquisitionMirror && kind != api.KindPlugin {
 				archiveSupport = archiveSupportFiles(files, modes)
 				if hook, ok := entry.Resource.(*hccir.Hook); ok {
 					bundled := make(map[string]hccartifact.SupportFile, len(archiveSupport))
@@ -289,7 +336,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 					}
 				}
 			}
-			r, err := buildResource(ctx, registry, root, entry, origin, commit, policy, limits, files, archiveSupport, nil)
+			r, err := buildResource(ctx, registry, root, entry, origin, policy, limits, files, archiveSupport, nil, pluginSources[entry.PackageRoot])
 			if err != nil {
 				return rev, fmt.Errorf("build %s %q: %w", kind, entry.Name, err)
 			}
@@ -442,7 +489,7 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 
 		savedURL, savedRef, savedKey, savedPath := c.SourceRegistryURL, c.SourceRef, c.SourceCatalogKey, c.SourcePath
 		c.SourceRegistryURL, c.SourceRef, c.SourceCatalogKey, c.SourcePath = "", "", "", ""
-		r, err := buildResource(ctx, registry, root, entry, origin, commit, policy, limits, nil, nil, directResults)
+		r, err := buildResource(ctx, registry, root, entry, origin, policy, limits, nil, nil, directResults, artifact.PluginSource{})
 		c.SourceRegistryURL, c.SourceRef, c.SourceCatalogKey, c.SourcePath = savedURL, savedRef, savedKey, savedPath
 		if err != nil {
 			return artifact.BuildResult{}, nil, fmt.Errorf("build collection %q: %w", name, err)
@@ -773,31 +820,60 @@ func buildRegistryRevision(ctx context.Context, cfg config.Config, mpID store.Ma
 	}, nil
 }
 
-func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string)) ([]catalog.Entry, []diag.Diagnostic, error) {
-	discovered, err := catalog.Discover(rootDir, root.SourceHarness)
-	if err != nil {
-		return nil, nil, err
+type rootPublication struct {
+	root    store.RegistryRoot
+	dir     string
+	plugins []factoryPackage
+}
+
+func discoverRootEntries(publication rootPublication, registryDir string, registry store.Registry, origin string, reportInvalidCollection func(root, name, sourcePath, reason string), packageRoot func(string) string) ([]catalog.Entry, []diag.Diagnostic, error) {
+	scope := func(owner string) catalog.IngestOptions {
+		return catalog.IngestOptions{SkipBundle: func(path string) bool { return packageRoot(path) != owner }}
 	}
-	if err := errors.Join(discovered.Errors...); err != nil {
-		return nil, nil, err
+	catalogs := make(map[string]catalog.LoadedCatalog)
+	if rootDir := publication.dir; rootDir != "" && packageRoot(rootDir) == "" {
+		discovered, err := catalog.DiscoverWithOptions(rootDir, publication.root.SourceHarness, scope(""))
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := errors.Join(discovered.Errors...); err != nil {
+			return nil, nil, err
+		}
+		if len(discovered.SubBundles) > 0 {
+			catalogs = discovered.SubBundles
+		} else {
+			catalogs[rootDir] = discovered
+		}
 	}
 
-	bundleDirs := []string{rootDir}
-	catalogs := map[string]catalog.LoadedCatalog{rootDir: discovered}
-	if len(discovered.SubBundles) > 0 {
-		bundleDirs = bundleDirs[:0]
-		catalogs = discovered.SubBundles
-		for bundleDir := range catalogs {
-			bundleDirs = append(bundleDirs, bundleDir)
+	// Only accepted packages get a standalone pass. Load the package root
+	// directly so examples and nested packages are not scanned as bundles.
+	for _, plugin := range publication.plugins {
+		dir := plugin.PackageRoot
+		bundle, err := catalog.LoadWithOptions(dir, "factory", scope(dir))
+		if errors.Is(err, factory.ErrNoLayout) && !fsboundary.IsSourceRefusal(err) {
+			catalogs[dir] = catalog.LoadedCatalog{}
+			continue
 		}
-		sort.Strings(bundleDirs)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := bundle.SourceRefusal(); err != nil {
+			return nil, nil, err
+		}
+		catalogs[dir] = catalog.LoadedCatalog{Entries: bundle.Entries, Diagnostics: bundle.Diagnostics}
 	}
 
 	var entries []catalog.Entry
 	var diagnostics []diag.Diagnostic
-	for _, bundleDir := range bundleDirs {
+	for _, bundleDir := range slices.Sorted(maps.Keys(catalogs)) {
 		bundle := catalogs[bundleDir]
-		entries = append(entries, bundle.Entries...)
+		owner := packageRoot(bundleDir)
+		for _, entry := range bundle.Entries {
+			if entry.Kind != hccir.KindPlugin && packageRoot(entry.Path) == owner {
+				entries = append(entries, entry)
+			}
+		}
 		diagnostics = append(diagnostics, bundle.Diagnostics...)
 
 		rel, err := filepath.Rel(registryDir, bundleDir)
@@ -817,6 +893,9 @@ func discoverRootEntries(rootDir, registryDir string, root store.RegistryRoot, r
 			return nil, nil, fmt.Errorf("discover collections at %q: %w", bundlePath, err)
 		}
 		for i := range cols {
+			if packageRoot(filepath.Join(bundleDir, cols[i].SourceFile)) != owner {
+				continue
+			}
 			colEntries, err := catalog.EntriesFromCollections(cols[i : i+1])
 			if err != nil {
 				reportInvalidCollection(
@@ -901,7 +980,7 @@ func registryEntryPath(dir string, root store.RegistryRoot, entry catalog.Entry)
 // buildResource analyzes one catalog entry and builds its artifact. License
 // policy is deliberately not an input here: analysis is independent of it, and
 // the license decision is taken once, afterwards, in applyPolicyToResult.
-func buildResource(ctx context.Context, registry store.Registry, root store.RegistryRoot, entry catalog.Entry, origin, commit string, policy analyze.Policy, limits config.Limits, files analyze.FileSet, archiveSupport map[string]hccartifact.SupportFile, memberResults []artifact.BuildResult) (artifact.BuildResult, error) {
+func buildResource(ctx context.Context, registry store.Registry, root store.RegistryRoot, entry catalog.Entry, origin string, policy analyze.Policy, limits config.Limits, files analyze.FileSet, archiveSupport map[string]hccartifact.SupportFile, memberResults []artifact.BuildResult, pluginSource artifact.PluginSource) (artifact.BuildResult, error) {
 	opts := analyze.DefaultOptions()
 	opts.Policy = policy
 	opts.Registry = analyze.Registry{
@@ -920,6 +999,10 @@ func buildResource(ctx context.Context, registry store.Registry, root store.Regi
 	}
 
 	switch r := entry.Resource.(type) {
+	case *hccir.Plugin:
+		payload := artifact.NewPluginPayload(r, entry.Plugin.Strict, entry.Plugin.Overlay)
+		payload.Source = pluginSource
+		return artifact.BuildPluginArtifact(ctx, r, payload, files, opts)
 	case *hccir.Collection:
 		if r.SourcePath != "" {
 			opts.Registry.Path = r.SourcePath
@@ -959,6 +1042,10 @@ func inspectionInput(resource hccir.Resource, result artifact.BuildResult, files
 		return redactedMCPInspectionPrimary(r), nil
 	case *hccir.Collection:
 		return append([]byte(nil), result.ManifestPayload...), support
+	case *hccir.Plugin:
+		inventory := artifact.NewPluginPayload(r, false, nil).PluginInventory
+		payload, _ := json.Marshal(inventory)
+		return payload, support
 	default:
 		return nil, support
 	}
@@ -1203,6 +1290,11 @@ func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
 }
 
 func resourceLicense(r hccir.Resource, fallback string) string {
+	if plugin, ok := r.(*hccir.Plugin); ok {
+		if license, ok := plugin.Manifest.Extra["license"].(string); ok && license != "" {
+			return license
+		}
+	}
 	extra := resourceExtra(r)
 	if extra == nil {
 		return fallback
