@@ -205,13 +205,21 @@ func (d *Dir) leafMetadata(name string) (info os.FileInfo, id Identity, err erro
 	if err != nil {
 		return nil, id, err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
 	info, err = root.Lstat(name)
+	closeErr := root.Close()
 	if err != nil {
-		return nil, id, err
+		// Genuine absence is reported without a joined close error so callers
+		// can normalize optional missing entries before later descriptor cleanup.
+		if errors.Is(err, fs.ErrNotExist) {
+			if closeErr != nil {
+				return nil, id, closeErr
+			}
+			return nil, id, err
+		}
+		return nil, id, errors.Join(err, closeErr)
 	}
 	id, err = FileInfoIdentity(info)
-	return info, id, err
+	return info, id, errors.Join(err, closeErr)
 }
 
 // leafIdentity is Lstat of name below the captured directory, by descriptor.

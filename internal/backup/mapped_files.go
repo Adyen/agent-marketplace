@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -15,7 +16,7 @@ import (
 func existingMappedFiles(files map[string]string) (map[string]string, error) {
 	result := make(map[string]string)
 	for name, file := range files {
-		if !strings.HasPrefix(name, ".agent-marketplace-native/") || filepath.Clean(name) != name || !filepath.IsAbs(file) {
+		if !strings.HasPrefix(name, ".agent-marketplace-native/") || path.Clean(name) != name || !filepath.IsAbs(file) {
 			return nil, fmt.Errorf("backup: invalid mapped file")
 		}
 		if _, err := archiveTarget("/", name); err != nil {
@@ -29,7 +30,7 @@ func existingMappedFiles(files map[string]string) (map[string]string, error) {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("backup: mapped file is not regular")
+			return nil, fmt.Errorf("backup: mapped file is not regular: %w", fsboundary.ErrUnsafeFile)
 		}
 		result[name] = file
 	}

@@ -11,7 +11,9 @@ are not official releases or assurances of production readiness.
 ## Run the native slice
 
 From a clean checkout on native x64 Windows, install Git, PowerShell 7 and the Go
-version selected by `go.mod`. Ordinary public modules require network access or
+version selected by `go.mod`. The failed-archive cleanup witness creates an NTFS
+hard link in the process temporary directory, so that directory must be on a
+volume that supports hard links. Ordinary public modules require network access or
 a populated Go module cache. No installed Agent Marketplace CLI, Make, Bash,
 WSL or private services are needed. At the repository root:
 

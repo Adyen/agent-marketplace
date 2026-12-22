@@ -3,6 +3,7 @@ package backup
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,7 +17,14 @@ func readBackupSourceMetadata(root *fsboundary.Dir, rel string) (info fs.FileInf
 	}
 	if rel == "." {
 		info, err = root.Stat()
-		return info, root.Identity(), "", err
+		if err != nil {
+			return nil, identity, "", err
+		}
+		identity, err = root.CurrentIdentity()
+		if err != nil {
+			return nil, fsboundary.Identity{}, "", err
+		}
+		return info, identity, "", nil
 	}
 	parent := root
 	if parentRel := filepath.Dir(rel); parentRel != "." {
@@ -38,7 +46,8 @@ func readBackupSourceMetadata(root *fsboundary.Dir, rel string) (info fs.FileInf
 		return nil, identity, "", err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		native, err := parent.NativeRoot()
+		var native *os.Root
+		native, err = parent.NativeRoot()
 		if err != nil {
 			return nil, identity, "", err
 		}
@@ -47,7 +56,8 @@ func readBackupSourceMetadata(root *fsboundary.Dir, rel string) (info fs.FileInf
 		if err != nil {
 			return nil, identity, "", errors.Join(fsboundary.ErrGenerationConflict, err)
 		}
-		after, err := parent.LeafIdentity(name)
+		var after fsboundary.Identity
+		after, err = parent.LeafIdentity(name)
 		if err != nil || !identity.SameState(after) {
 			return nil, identity, "", errors.Join(fsboundary.ErrGenerationConflict, err)
 		}
