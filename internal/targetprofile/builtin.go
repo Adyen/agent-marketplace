@@ -70,8 +70,13 @@ kinds:
   shortcuts: {deliver: place, aggregates: [keys]}
 `
 
-var builtinProfileLookup = map[string]string{
-	"herdr-app": herdrAppProfileYAML,
+type builtinProfileEntry struct {
+	targetID string
+	yaml     string
+}
+
+var builtinProfileLookup = map[string]builtinProfileEntry{
+	"herdr-app": {targetID: "herdr-app", yaml: herdrAppProfileYAML},
 }
 
 func BuiltinProfileIDs() []string {
@@ -85,18 +90,18 @@ func BuiltinProfileIDs() []string {
 
 // BuiltinProfile returns the exact bytes and identity of a shipped target profile.
 func BuiltinProfile(targetID string) ([]byte, Identity, error) {
-	profileYAML, ok := builtinProfileLookup[targetID]
+	entry, ok := builtinProfileLookup[targetID]
 	if !ok {
 		return nil, Identity{}, fmt.Errorf("marketplace.profile.unavailable: no built-in profile for target %s", targetID)
 	}
-	raw := []byte(profileYAML)
+	raw := []byte(entry.yaml)
 	digest := sha256.Sum256(raw)
 	identity := Identity{
-		TargetID: targetID, SourceID: "builtin:agent-marketplace",
+		TargetID: entry.targetID, SourceID: "builtin:agent-marketplace",
 		RevisionDigest: "sha256:" + hex.EncodeToString(digest[:]),
 	}
 	if _, err := Parse(raw, identity); err != nil {
-		return nil, Identity{}, fmt.Errorf("validate built-in profile %s: %w", targetID, err)
+		return nil, Identity{}, fmt.Errorf("validate built-in profile %s: %w", entry.targetID, err)
 	}
 	return raw, identity, nil
 }
