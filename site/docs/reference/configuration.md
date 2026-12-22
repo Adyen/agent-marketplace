@@ -140,12 +140,41 @@ Unknown top-level fields are rejected.
 | `telemetry` | mapping | no | Machine telemetry policy: `level`, `endpoint`, `community_reporting`, `retention_policy`, `ca_file`, `allow_insecure`, `headers`. See the [telemetry reference](telemetry.md). Organization and user files only. |
 | `materialization` | mapping | no | Whether generated resources are symlinks or regular files: `mode` and `targets`. See [Materialization](#materialization). |
 | `requires` | mapping | no | Opt-in resource-requirement expansion: `expand` (boolean, default `false`). See [Requirement expansion](resource-prerequisites.md#requirement-expansion). |
+| `mcp_launchers` | list of mappings | no | Local commands that run selected remote MCP servers: `origin` and `command`. Organization file only. See [MCP launchers](#mcp-launchers). |
 
 `harnesses`, `allowed_registries`, and `allowed_marketplaces` must be lists of strings. Allowlist entries must compile as regular expressions. `requires.expand` must be a boolean; any other value fails strict validation.
 
 ## Release checks
 
 The desktop GUI, CLI, and TUI use the same `update_check.enabled` setting. It defaults to `true`; organization and user-personal configuration may set it, and the user value wins. Set it to `false` to disable release checks.
+
+## MCP launchers
+
+An administrator can run selected remote MCP servers through a local command, for example one that signs in without a browser:
+
+```yaml
+mcp_launchers:
+  - origin: https://mcp.example.com
+    command: /usr/local/bin/mcp-launcher
+```
+
+`origin` is an HTTPS scheme, host, and optional port, with nothing after it. `command` is one executable without whitespace or interpolation. Declaring an origin twice fails, also across included fragments.
+
+A selected MCP server on that origin becomes a stdio entry. Its name, selection, harnesses, and lock record stay the same. For a server at `https://mcp.example.com/docs/mcp` with the header `X-Api-Key: ${DOCS_KEY}`, Factory Droid gets:
+
+```json
+{
+  "command": "/usr/local/bin/mcp-launcher",
+  "args": ["https://mcp.example.com/docs/mcp", "--header-env", "X-Api-Key=DOCS_KEY"],
+  "env": { "DOCS_KEY": "${DOCS_KEY}" }
+}
+```
+
+The command must speak MCP over stdio, connect to the URL in its first argument, authenticate, and send each `--header-env <Header>=<VAR>` header with the value of that environment variable.
+
+The server stays remote, with an `mcp.launcher-not-applied` warning, when it uses a transport other than HTTP, has process, OAuth, harness-specific, or unknown fields, sets `Authorization`, has a header value other than one `${VAR}` reference, or has a URL with user information, a query, a fragment, or interpolation. MCP servers inside plugins are never changed.
+
+Clients released before this key reject it as an unknown field. Upgrade them before you deploy it.
 
 ## `harnesses`
 

@@ -173,6 +173,8 @@ type V4Config struct {
 	Telemetry           *telemetryconfig.TelemetryConfig
 	Materialization     *MaterializationConfig
 	Requires            *RequiresConfig
+	McpLaunchers        []McpLauncher
+	HasMcpLaunchers     bool
 
 	telemetryFields v4TelemetryFields
 }
@@ -371,7 +373,7 @@ var v4RootKeys = map[string]struct{}{
 	"apiVersion": {}, "include": {}, "sources": {}, "resources": {},
 	"harnesses": {}, "allowed_registries": {}, "allowed_marketplaces": {},
 	"backup": {}, "logging": {}, "update_check": {}, "telemetry": {}, "materialization": {},
-	"requires": {},
+	"requires": {}, "mcp_launchers": {},
 }
 
 var v4SourceKeys = map[string]struct{}{
@@ -389,7 +391,7 @@ func ParseV4Config(data []byte, declaringPath string, root bool) (*V4Config, err
 	if err != nil {
 		return nil, err
 	}
-	out := &V4Config{APIVersion: APIVersionV4, Sources: doc.sources, Groups: doc.groups, Files: []string{declaringPath}, Harnesses: cloneV4StringList(doc.harnesses), HasHarnesses: doc.hasHarnesses, AllowedRegistries: doc.allowedRegistries, AllowedMarketplaces: doc.allowedMarketplaces, Backup: doc.backup, Logging: doc.logging, UpdateCheck: doc.updateCheck, Telemetry: doc.telemetry, Materialization: doc.materialization, Requires: doc.requires, telemetryFields: doc.telemetryFields}
+	out := &V4Config{APIVersion: APIVersionV4, Sources: doc.sources, Groups: doc.groups, Files: []string{declaringPath}, Harnesses: cloneV4StringList(doc.harnesses), HasHarnesses: doc.hasHarnesses, AllowedRegistries: doc.allowedRegistries, AllowedMarketplaces: doc.allowedMarketplaces, Backup: doc.backup, Logging: doc.logging, UpdateCheck: doc.updateCheck, Telemetry: doc.telemetry, Materialization: doc.materialization, Requires: doc.requires, McpLaunchers: doc.mcpLaunchers, HasMcpLaunchers: doc.hasMcpLaunchers, telemetryFields: doc.telemetryFields}
 	if err := normalizeV4Tree(out); err != nil {
 		attachV4ValidationFile(err, declaringPath)
 		return nil, err
@@ -504,6 +506,8 @@ type v4Document struct {
 	telemetry           *telemetryconfig.TelemetryConfig
 	materialization     *MaterializationConfig
 	requires            *RequiresConfig
+	mcpLaunchers        []McpLauncher
+	hasMcpLaunchers     bool
 	telemetryFields     v4TelemetryFields
 }
 
@@ -573,7 +577,7 @@ func parseV4Document(data []byte, file string, root bool, kinds ...layerKind) (r
 		return nil, v4DocumentError(file, raw, err, !root)
 	}
 	if len(kinds) > 0 {
-		policy := &V4Config{HasHarnesses: doc.hasHarnesses, AllowedRegistries: doc.allowedRegistries, AllowedMarketplaces: doc.allowedMarketplaces, Backup: doc.backup, Logging: doc.logging, Telemetry: doc.telemetry, Materialization: doc.materialization}
+		policy := &V4Config{HasHarnesses: doc.hasHarnesses, AllowedRegistries: doc.allowedRegistries, AllowedMarketplaces: doc.allowedMarketplaces, Backup: doc.backup, Logging: doc.logging, Telemetry: doc.telemetry, Materialization: doc.materialization, HasMcpLaunchers: doc.hasMcpLaunchers}
 		if err := policy.validateLayerFields(kinds[0]); err != nil {
 			return nil, v4DocumentError(file, raw, err, !root)
 		}
@@ -831,6 +835,18 @@ func decodeV4AuxiliaryFields(root *yaml.Node, doc *v4Document) error {
 	}
 	if err := decode("requires", &doc.requires); err != nil {
 		return err
+	}
+	if n := mappingValue(root, "mcp_launchers"); n != nil {
+		doc.hasMcpLaunchers = true
+		if err := decode("mcp_launchers", &doc.mcpLaunchers); err != nil {
+			return err
+		}
+		if len(doc.mcpLaunchers) != len(n.Content) {
+			return v4err("v4.auxiliary", "mcp_launchers", n.Line, "entries must be mappings")
+		}
+		if err := validateMcpLaunchers(doc.mcpLaunchers); err != nil {
+			return err
+		}
 	}
 	for _, err := range validateBackup(doc.backup) {
 		return v4err("v4.auxiliary", "backup", 0, "%v", err)
@@ -1807,6 +1823,11 @@ func mergeV4Config(dst, src *V4Config) error {
 	dst.telemetryFields = mergeV4TelemetryFields(dst.telemetryFields, src.telemetryFields)
 	dst.Materialization = mergeV4Materialization(dst.Materialization, src.Materialization)
 	dst.Requires = mergeV4Requires(dst.Requires, src.Requires)
+	dst.HasMcpLaunchers = dst.HasMcpLaunchers || src.HasMcpLaunchers
+	dst.McpLaunchers = append(dst.McpLaunchers, src.McpLaunchers...)
+	if err := validateMcpLaunchers(dst.McpLaunchers); err != nil {
+		return err
+	}
 	for name, s := range src.Sources {
 		if old, ok := dst.Sources[name]; ok {
 			if old.Kind != s.Kind || old.CanonicalURL != s.CanonicalURL || old.Ref != s.Ref || old.Path != s.Path || old.SourceHarness != s.SourceHarness || old.Format != s.Format {
@@ -2009,7 +2030,7 @@ func cloneV4TelemetryHeaders(headers map[string]telemetryconfig.HeaderSource) ma
 }
 
 func mergeV4Document(dst *V4Config, doc *v4Document) error {
-	src := &V4Config{Sources: doc.sources, Groups: doc.groups, Files: []string{doc.path}, Harnesses: doc.harnesses, HasHarnesses: doc.hasHarnesses, AllowedRegistries: doc.allowedRegistries, AllowedMarketplaces: doc.allowedMarketplaces, Backup: doc.backup, Logging: doc.logging, UpdateCheck: doc.updateCheck, Telemetry: doc.telemetry, Materialization: doc.materialization, Requires: doc.requires, telemetryFields: doc.telemetryFields}
+	src := &V4Config{Sources: doc.sources, Groups: doc.groups, Files: []string{doc.path}, Harnesses: doc.harnesses, HasHarnesses: doc.hasHarnesses, AllowedRegistries: doc.allowedRegistries, AllowedMarketplaces: doc.allowedMarketplaces, Backup: doc.backup, Logging: doc.logging, UpdateCheck: doc.updateCheck, Telemetry: doc.telemetry, Materialization: doc.materialization, Requires: doc.requires, McpLaunchers: doc.mcpLaunchers, HasMcpLaunchers: doc.hasMcpLaunchers, telemetryFields: doc.telemetryFields}
 	return mergeV4Config(dst, src)
 }
 func mergeV4Group(dst *V4Config, name string, src V4ResourceGroup) {
@@ -2237,6 +2258,9 @@ func (c *V4Config) validateLayerFields(kind layerKind) error {
 	}
 	if kind == organizationLayer && c.Materialization != nil {
 		return v4err("v4.layer-field", "materialization", 0, "materialization is not valid in organization configuration")
+	}
+	if kind != organizationLayer && c.HasMcpLaunchers {
+		return v4err("v4.layer-field", "mcp_launchers", 0, "mcp_launchers is only valid in organization configuration")
 	}
 	return nil
 }

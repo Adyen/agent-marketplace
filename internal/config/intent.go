@@ -44,6 +44,7 @@ type Settings struct {
 	Telemetry           *telemetryconfig.TelemetryConfig
 	Materialization     *MaterializationConfig
 	Requires            *RequiresConfig
+	McpLaunchers        []McpLauncher
 }
 
 type SourceKind = V4SourceKind
@@ -144,6 +145,7 @@ func (l LayerIntent) Settings() Settings {
 			Telemetry:       l.v4.Telemetry,
 			Materialization: l.v4.Materialization,
 			Requires:        l.v4.Requires,
+			McpLaunchers:    l.v4.McpLaunchers,
 		}
 		if l.v4.AllowedRegistries != nil {
 			values := cloneV4StringList(*l.v4.AllowedRegistries)
@@ -169,6 +171,7 @@ func (s Settings) config() *Config {
 		Telemetry:           s.Telemetry,
 		Materialization:     s.Materialization,
 		Requires:            s.Requires,
+		McpLaunchers:        s.McpLaunchers,
 	}
 }
 

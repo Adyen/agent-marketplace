@@ -771,6 +771,9 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 			previousRelease()
 		}
 	}
+	if result.OrgCfg != nil {
+		result.Warnings = append(result.Warnings, applyMcpLaunchers(resolved, result.OrgCfg.McpLaunchers)...)
+	}
 	result.PluginPlan = pluginPlan
 	result.LoadedCfg = loadedCfg
 	result.Resolved = resolved
