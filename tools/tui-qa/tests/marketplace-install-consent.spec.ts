@@ -150,6 +150,8 @@ journey.test("a Marketplace skill with findings installs only after consent", as
   });
   await step("restore the consent terminal size", () => terminal.resize(80, 24), async () => {
     await locate(terminal, "provenance:").expect({ not: true });
+    await locate(terminal, /╭─+╮/).unique().expect();
+    await locate(terminal, /╰─+╯/).unique().expect();
     consentFrameRows(await terminal.text(), 80, 24);
   });
   const assertCancelledWithoutWrites = (): void => {
