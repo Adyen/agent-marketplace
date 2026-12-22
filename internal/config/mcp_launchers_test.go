@@ -70,9 +70,11 @@ func TestMcpLaunchersRejectInvalidEntries(t *testing.T) {
 		"origin with fragment":   "{origin: 'https://one.example#x', command: launch}",
 		"origin with userinfo":   "{origin: 'https://user@one.example', command: launch}",
 		"origin with empty port": "{origin: 'https://one.example:', command: launch}",
+		"port out of range":      "{origin: 'https://one.example:65536', command: launch}",
 		"interpolated origin":    "{origin: 'https://$HOST', command: launch}",
 		"padded origin":          "{origin: ' https://one.example', command: launch}",
 		"missing command":        "{origin: 'https://one.example'}",
+		"boolean command":        "{origin: 'https://one.example', command: false}",
 		"blank command":          "{origin: 'https://one.example', command: ' '}",
 		"command with arguments": "{origin: 'https://one.example', command: 'launch --now'}",
 		"command with newline":   `{origin: 'https://one.example', command: "launch\n"}`,
@@ -99,6 +101,7 @@ func TestMcpLaunchersRejectDuplicateOrigins(t *testing.T) {
 		"same":         "{origin: 'https://one.example', command: second}",
 		"letter case":  "{origin: 'https://ONE.example', command: second}",
 		"default port": "{origin: 'https://one.example:443', command: second}",
+		"padded port":  "{origin: 'https://one.example:0443', command: second}",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseV4Config([]byte(v4Header+"mcp_launchers: ["+first+", "+second+"]\n"), "config.yaml", true)

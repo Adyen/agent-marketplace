@@ -838,15 +838,11 @@ func decodeV4AuxiliaryFields(root *yaml.Node, doc *v4Document) error {
 	}
 	if n := mappingValue(root, "mcp_launchers"); n != nil {
 		doc.hasMcpLaunchers = true
-		if err := decode("mcp_launchers", &doc.mcpLaunchers); err != nil {
+		launchers, err := parseMcpLaunchers(n)
+		if err != nil {
 			return err
 		}
-		if len(doc.mcpLaunchers) != len(n.Content) {
-			return v4err("v4.auxiliary", "mcp_launchers", n.Line, "entries must be mappings")
-		}
-		if err := validateMcpLaunchers(doc.mcpLaunchers); err != nil {
-			return err
-		}
+		doc.mcpLaunchers = launchers
 	}
 	for _, err := range validateBackup(doc.backup) {
 		return v4err("v4.auxiliary", "backup", 0, "%v", err)

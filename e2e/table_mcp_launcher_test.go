@@ -31,7 +31,7 @@ func init() {
 	testTable = append(testTable, TestCase{
 		Name:       "mcp_launcher/collection_member",
 		Registries: launcherServer(""),
-		OrgCfg:     v4(launcherPolicy),
+		OrgCfg:     v4("mcp_launchers: [{origin: 'https://gateway.example:0443', command: /opt/bin/launch}]"),
 		GlobalCfg: v4(
 			"harnesses: [factory]",
 			"sources: {team: {git: '{{REG:launcher}}', ref: main}}",
