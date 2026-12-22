@@ -69,7 +69,8 @@ func writeCapturedArchiveOutput(parent *fsboundary.Dir, path string, write func(
 	if err != nil {
 		return err
 	}
-	var created os.FileInfo
+	var created fsboundary.Identity
+	createdKnown := false
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
 			if err != nil {
@@ -78,9 +79,11 @@ func writeCapturedArchiveOutput(parent *fsboundary.Dir, path string, write func(
 				err = closeErr
 			}
 		}
-		if err != nil {
-			current, statErr := native.Lstat(name)
-			if statErr == nil && created != nil && os.SameFile(created, current) {
+		if err != nil && createdKnown {
+			current, statErr := parent.LeafIdentity(name)
+			if statErr == nil && created.SameObject(current) {
+				// Roll back only our archive name. Unlike ordinary output removal,
+				// this must leave any other hard link to the same file intact.
 				if removeErr := native.Remove(name); removeErr != nil {
 					err = errors.Join(err, removeErr)
 				}
@@ -89,31 +92,24 @@ func writeCapturedArchiveOutput(parent *fsboundary.Dir, path string, write func(
 			}
 		}
 	}()
-	created, err = file.Stat()
+	created, err = fsboundary.FileIdentity(file)
 	if err != nil {
 		return err
 	}
+	createdKnown = true
 	if err := write(file); err != nil {
 		return err
 	}
-	written, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	identity, err := fsboundary.FileInfoIdentity(written)
+	identity, err := fsboundary.FileIdentity(file)
 	if err != nil {
 		return err
 	}
 	if !identity.Mode.IsRegular() || identity.Links != 1 {
 		return fsboundary.ErrUnsafeFile
 	}
-	current, err := native.Lstat(name)
+	currentID, err := parent.LeafIdentity(name)
 	if err != nil {
 		return errors.Join(fsboundary.ErrGenerationConflict, err)
-	}
-	currentID, err := fsboundary.FileInfoIdentity(current)
-	if err != nil {
-		return err
 	}
 	if !identity.SameState(currentID) {
 		return fsboundary.ErrGenerationConflict

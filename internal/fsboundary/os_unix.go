@@ -200,6 +200,28 @@ func openNoFollow(path string, flag int, perm os.FileMode, nonblock bool) (*os.F
 	return os.NewFile(uintptr(fd), path), nil
 }
 
+func (d *Dir) leafMetadata(name string) (info os.FileInfo, id Identity, err error) {
+	root, err := d.NativeRoot()
+	if err != nil {
+		return nil, id, err
+	}
+	info, err = root.Lstat(name)
+	closeErr := root.Close()
+	if err != nil {
+		// Genuine absence is reported without a joined close error so callers
+		// can normalize optional missing entries before later descriptor cleanup.
+		if errors.Is(err, fs.ErrNotExist) {
+			if closeErr != nil {
+				return nil, id, closeErr
+			}
+			return nil, id, err
+		}
+		return nil, id, errors.Join(err, closeErr)
+	}
+	id, err = FileInfoIdentity(info)
+	return info, id, errors.Join(err, closeErr)
+}
+
 // leafIdentity is Lstat of name below the captured directory, by descriptor.
 func (d *Dir) leafIdentity(name string) (Identity, error) {
 	var st unix.Stat_t

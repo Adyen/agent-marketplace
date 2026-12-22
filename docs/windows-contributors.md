@@ -11,7 +11,9 @@ are not official releases or assurances of production readiness.
 ## Run the native slice
 
 From a clean checkout on native x64 Windows, install Git, PowerShell 7 and the Go
-version selected by `go.mod`. Ordinary public modules require network access or
+version selected by `go.mod`. The failed-archive cleanup witness creates an NTFS
+hard link in the process temporary directory, so that directory must be on a
+volume that supports hard links. Ordinary public modules require network access or
 a populated Go module cache. No installed Agent Marketplace CLI, Make, Bash,
 WSL or private services are needed. At the repository root:
 
@@ -28,6 +30,7 @@ The declared native slices are:
 | `pkg/marketplace/config` | OIDC session secret resolution from environment variables and bounded regular files, including invalid-input refusal. |
 | `pkg/harness-compilation/internal/windowstest` | Exact in-memory conversion of a Devin converted-command skill and no-write refusal of unsupported SDK pruning. Does not cover Windows materialization parity. |
 | `pkg/harness-compilation/jsonc` | Shared-configuration JSON parsing, byte preservation and diagnostic paths. |
+| `internal/backup/internal/windowstest` | Ordinary backup creation with nested files, listing, retention, refusal of replaced directories, and failed archive cleanup that preserves other hard links. Does not cover restore or Codex backup sets. |
 | `internal/fsboundary` | NTFS containment and successful publication, junction and hard-link refusal, unchanged outside bytes, special filenames and streams, generation conflicts, source metadata, and rollback of only attempt-created empty directories. |
 | `internal/harness/internal/destinationpath` | Check and creation refuse a machine-scope root alias through the same capture path the harness uses, without touching its target. |
 

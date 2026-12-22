@@ -3,70 +3,64 @@ package backup
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
-func readBackupSourceMetadata(root *fsboundary.Dir, rel string) (info fs.FileInfo, link string, err error) {
+func readBackupSourceMetadata(root *fsboundary.Dir, rel string) (info fs.FileInfo, identity fsboundary.Identity, link string, err error) {
 	rel = filepath.Clean(rel)
 	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, "", fsboundary.ErrUnsafePath
+		return nil, identity, "", fsboundary.ErrUnsafePath
 	}
-	parentRel := filepath.Dir(rel)
-	parent := root
-	if parentRel != "." {
-		parent, err = root.OpenPath(parentRel)
+	if rel == "." {
+		info, err = root.Stat()
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil, "", nil
-			}
-			return nil, "", err
+			return nil, identity, "", err
 		}
-		defer func() {
-			if closeErr := parent.Close(); closeErr != nil {
-				err = errors.Join(err, closeErr)
-			}
-		}()
-	}
-	native, err := parent.NativeRoot()
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() {
-		if closeErr := native.Close(); closeErr != nil {
-			err = errors.Join(err, closeErr)
+		identity, err = root.CurrentIdentity()
+		if err != nil {
+			return nil, fsboundary.Identity{}, "", err
 		}
-	}()
-	name := filepath.Base(rel)
-	info, err = native.Lstat(name)
-	if err != nil {
+		return info, identity, "", nil
+	}
+	parent := root
+	if parentRel := filepath.Dir(rel); parentRel != "." {
+		parent, err = root.OpenPath(parentRel)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, "", nil
+			return nil, identity, "", nil
 		}
-		return nil, "", err
+		if err != nil {
+			return nil, identity, "", err
+		}
+		defer func() { err = errors.Join(err, parent.Close()) }()
+	}
+	name := filepath.Base(rel)
+	info, identity, err = parent.LeafMetadata(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, identity, "", nil
+	}
+	if err != nil {
+		return nil, identity, "", err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
+		var native *os.Root
+		native, err = parent.NativeRoot()
+		if err != nil {
+			return nil, identity, "", err
+		}
+		defer func() { err = errors.Join(err, native.Close()) }()
 		link, err = native.Readlink(name)
 		if err != nil {
-			return nil, "", errors.Join(fsboundary.ErrGenerationConflict, err)
+			return nil, identity, "", errors.Join(fsboundary.ErrGenerationConflict, err)
 		}
-		after, statErr := native.Lstat(name)
-		if statErr != nil {
-			return nil, "", errors.Join(fsboundary.ErrGenerationConflict, statErr)
-		}
-		beforeID, idErr := fsboundary.FileInfoIdentity(info)
-		if idErr != nil {
-			return nil, "", idErr
-		}
-		afterID, idErr := fsboundary.FileInfoIdentity(after)
-		if idErr != nil {
-			return nil, "", idErr
-		}
-		if !beforeID.SameState(afterID) {
-			return nil, "", fsboundary.ErrGenerationConflict
+		var after fsboundary.Identity
+		after, err = parent.LeafIdentity(name)
+		if err != nil || !identity.SameState(after) {
+			return nil, identity, "", errors.Join(fsboundary.ErrGenerationConflict, err)
 		}
 	}
-	return info, link, nil
+	return info, identity, link, nil
 }

@@ -3,12 +3,11 @@ package backup
 import (
 	"errors"
 	"io"
-	"io/fs"
 
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
-func writeCapturedBackupSource(writer io.Writer, root *fsboundary.Dir, name string, observed fs.FileInfo) (err error) {
+func writeCapturedBackupSource(writer io.Writer, root *fsboundary.Dir, name string, observed fsboundary.Identity) (err error) {
 	file, err := fsboundary.CaptureDestination(root, name, fsboundary.LinkPolicyRepository)
 	if err != nil {
 		return err
@@ -25,11 +24,7 @@ func writeCapturedBackupSource(writer io.Writer, root *fsboundary.Dir, name stri
 	if file.Link() != nil {
 		return fsboundary.ErrUnsafeFile
 	}
-	identity, err := fsboundary.FileInfoIdentity(observed)
-	if err != nil {
-		return err
-	}
-	if !file.Identity().SameState(identity) {
+	if !file.Identity().SameState(observed) {
 		return fsboundary.ErrGenerationConflict
 	}
 	return file.ReadTargetWith(func(reader io.Reader) error { _, err := io.Copy(writer, reader); return err })
