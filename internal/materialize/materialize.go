@@ -1498,6 +1498,8 @@ func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs
 	}
 
 	caseCollisions := caseOnlyNameCollisions(work)
+	hookNames := resourceHookNames(work, repoRoot)
+	hookDeclarations := make(resourceHookDeclarations)
 	for index, w := range work {
 		key := outputKey{target: w.target, machineScope: w.machineScope}
 		if w.target == hcc.TargetOpenCode && w.skill.Required && w.skill.Resource.Kind() == ir.KindHook {
@@ -2085,8 +2087,26 @@ func compileWorkItems(work []skillTarget, allDiags []diag.Diagnostic, allOutputs
 				// artifacts under the support component.
 				result.Artifacts = append(result.Artifacts, plan.artifacts...)
 			}
+			resourceFile := w.skill.Name
+			if name, ok := hookNames[index]; ok {
+				if name.err != nil {
+					blockResource(key, w)
+					allDiags = append(allDiags, diag.Diagnostic{
+						Code:     "materialize.compile.error",
+						Severity: diag.SeverityError,
+						Target:   string(w.target),
+						Resource: w.skill.Name,
+						Message:  "Another selected hook has the same name and this hook's source could not be identified; hook suppressed",
+						Source:   compilepkg.SourceOf(w.skill.Resource),
+					})
+					continue
+				}
+				hookName, _, _ := strings.Cut(name.file, ".")
+				result.Artifacts = hookDeclarations.place(key, hookName, name.file, result.Artifacts)
+				resourceFile = name.file
+			}
 			var linked []compiledResourceLink
-			result.Artifacts, linked = splitResourceArtifacts(w.target, resourceKind, w.skill.Name, result.Artifacts)
+			result.Artifacts, linked = splitResourceArtifacts(w.target, resourceKind, resourceFile, result.Artifacts)
 			for _, link := range linked {
 				installDirRel := machineSkillInstallDirRel(w.target, w.machineScope, link.installDirRel)
 				cacheDir := cachedResourceDir(w.target, resourceKind, w.skill, link.artifacts)

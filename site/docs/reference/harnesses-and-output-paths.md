@@ -146,6 +146,8 @@ OpenCode is opt-in. Select `opencode` through the harness modal or configuration
 | hook adapter | `.opencode/plugins/agent-marketplace.js` | `plugins/agent-marketplace.js` |
 | mcp | `opencode.json` or existing `opencode.jsonc`, under `mcp` | `opencode.json` or existing `opencode.jsonc`, under `mcp` |
 
+When two registries provide different hooks with the same name, the first one uses `<name>.json` and each other one uses `<name>.<key>.json`, where the key comes from its source. Equal hooks are installed once.
+
 The machine root follows `XDG_CONFIG_HOME`, falling back to `~/.config/opencode`.
 Absolute `OPENCODE_CONFIG_DIR` and `OPENCODE_CONFIG` override the resource
 folder and configuration file separately. Native configuration already in
