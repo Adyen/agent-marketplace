@@ -98,6 +98,36 @@ func TestMCPReferencesRemainData(t *testing.T) {
 	}
 }
 
+func TestMCPHTTPAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name, command, url, transport string
+		extra                         map[string]any
+		wantRemote                    bool
+	}{
+		{"matching transport", "", "https://example.org", "http", map[string]any{"type": "http"}, true},
+		{"conflicting transport", "", "https://example.org", "sse", map[string]any{"type": "http"}, false},
+		{"local command", "server", "", "", map[string]any{"type": "http"}, false},
+		{"unknown extension", "", "https://example.org", "", map[string]any{"type": "http", "custom": true}, false},
+		{"unknown type", "", "https://example.org", "", map[string]any{"type": "other"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := ir.NewMcpServerWithOptions("docs", tc.command, nil, nil, tc.extra, ir.SourceRef{},
+				ir.WithMcpURL(tc.url), ir.WithMcpTransport(tc.transport))
+			artifacts, diagnostics, err := (Compiler{}).Translate(server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRemote {
+				if len(artifacts) != 1 || len(diagnostics) != 0 {
+					t.Fatalf("expected remote server, got %v %v", artifacts, diagnostics)
+				}
+			} else if len(artifacts) != 0 || !diag.HasCode(diagnostics, diag.CodeMcpOpenCodeUnrepresentable) {
+				t.Fatalf("expected server refusal, got %v %v", artifacts, diagnostics)
+			}
+		})
+	}
+}
+
 // spec: harness-opencode/rules-preserve-shared-instructions
 func TestRulesEmitNoInstructionArtifact(t *testing.T) {
 	a, d, err := (Compiler{}).Translate(ir.NewRule("rules", "", "Instructions", nil, false, nil, ir.SourceRef{}))

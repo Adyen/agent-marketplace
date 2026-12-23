@@ -410,6 +410,10 @@ func mcp(m *ir.McpServer, opts compile.Options) ([]artifact.Artifact, []diag.Dia
 	if m.URL != "" && (m.Args != nil || m.Env != nil || m.Transport == "stdio") {
 		return fail()
 	}
+	httpAlias := len(m.Extra) == 1 && m.Extra["type"] == "http" && m.URL != "" && (m.Transport == "" || m.Transport == "http")
+	if len(m.Extra) > 0 && !httpAlias {
+		return fail()
+	}
 	native := (*ext.OpenCodeMCP)(nil)
 	if m.Ext.OpenCode != nil {
 		native = m.Ext.OpenCode.MCP
@@ -507,7 +511,7 @@ func mcp(m *ir.McpServer, opts compile.Options) ([]artifact.Artifact, []diag.Dia
 			server["oauth"] = oauth
 		}
 	}
-	if unrepresentable || len(m.Extra) > 0 {
+	if unrepresentable {
 		return fail()
 	}
 	data, err := json.MarshalIndent(map[string]any{"mcp": map[string]any{m.Name(): server}}, "", "  ")

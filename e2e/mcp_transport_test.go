@@ -58,6 +58,7 @@ func launcherEntry(t *testing.T, env *Env, harness, section string) map[string]a
 }
 
 // spec: resource-selection/sync-changes-transport-without-renaming
+// spec: harness-opencode/opencode-restores-http-after-an-override
 func TestMCPTransportInEveryHarness(t *testing.T) {
 	env := newLauncherEnv(t, launcherPolicy, "claude", "factory", "cursor", "windsurf", "gemini", "devin", "opencode", "codex")
 	env.MustRunAM("sync")
@@ -83,6 +84,16 @@ func TestMCPTransportInEveryHarness(t *testing.T) {
 	if got := readFile(t, filepath.Join(env.home, launcherOutputs["codex"])); strings.TrimSpace(got) != strings.TrimSpace(codex) {
 		t.Errorf("codex entry = %q, want %q", got, codex)
 	}
+
+	env.WriteOrgConfig(v4())
+	env.MustRunAM("sync")
+	for harness, path := range launcherOutputs {
+		got := readFile(t, filepath.Join(env.home, path))
+		if !strings.Contains(got, "https://gateway.example/code_graph/mcp") || strings.Contains(got, "/opt/bin/launch") {
+			t.Errorf("%s did not restore HTTP: %s", harness, got)
+		}
+	}
+	env.MustRunAM("sync", "--check")
 }
 
 // spec: resource-selection/transport-overrides-follow-the-selection-lifecycle
