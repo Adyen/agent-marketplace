@@ -1,6 +1,8 @@
 package e2e_test
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,6 +72,53 @@ func TestHookInvariantAmbiguousSourceAliasRefusesWithoutChangingOutput(t *testin
 				}
 			}
 		})
+	}
+}
+
+// A target whose only hook is refused gets no hook file, so the next check has
+// no unowned file to warn about. Correcting the source installs the hook.
+// spec: hook-resources/a-fully-refused-target-gets-no-hook-file
+func TestHookInvariantRefusedOnlyHookCreatesNoFile(t *testing.T) {
+	const command = "echo am-refused-only"
+	for _, target := range hookInvariantNativeTargets {
+		if target == "claude" {
+			continue // The registry uses the Claude layout, so its regex matcher is native there.
+		}
+		for _, machine := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/machine-%v", target, machine), func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				registry := hookInvariantRegistry(e, "refused", hookInvariantDocument(hookInvariantGroup("Bash.*", command)))
+				root := e.workspace
+				if machine {
+					root = e.home
+					e.WriteRepoConfig("apiVersion: agent-marketplace/v4\nharnesses: [" + target + "]\n")
+					e.WriteGlobalConfig(hookInvariantV4Config(target, registry, "hook/PreToolUse-command"))
+				} else {
+					e.WriteRepoConfig(hookInvariantV4Config(target, registry, "hook/PreToolUse-command"))
+				}
+				e.InitGitRepo()
+				for _, args := range [][]string{{"sync"}, {"sync", "--check"}} {
+					r := e.RunAM(args...)
+					if r.ExitCode == 0 || !hookInvariantErrorMentions(r.Combined, target, "hook.") {
+						t.Fatalf("%v exited %d without a hook refusal:\n%s", args, r.ExitCode, r.Combined)
+					}
+					if strings.Contains(r.Combined, "ownership.state-missing") {
+						t.Fatalf("%v reports missing ownership after a refusal:\n%s", args, r.Combined)
+					}
+					for _, file := range hookInvariantHookFiles(target, machine) {
+						if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file))); !os.IsNotExist(err) {
+							t.Fatalf("%v left %s after refusing the only hook: %v\n%s", args, file, err, data)
+						}
+					}
+				}
+				e.WriteFile("/repos/refused/hooks/hooks.json", hookInvariantDocument(hookInvariantGroup("Bash", command)))
+				e.MustRunAM("sync")
+				if got := hookInvariantLoadedCount(t, target, root, machine, command); got != 1 {
+					t.Fatalf("corrected hook loads %d times, want 1", got)
+				}
+			})
+		}
 	}
 }
 

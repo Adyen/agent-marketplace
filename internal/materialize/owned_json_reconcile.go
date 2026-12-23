@@ -411,6 +411,12 @@ func reconcileOwnedJSONAggregateFile(ctx context.Context, store *ownership.Store
 		out.diags = append(out.diags, ownedJSONShapeDiag(options.shapeCode, key, outDir, rel, envelopeErr))
 		return out
 	}
+	// A missing file gains its declared envelope above, but it is created only
+	// when an entry goes into it.
+	var emptyAggregate []byte
+	if os.IsNotExist(readErr) {
+		emptyAggregate = doc.Bytes()
+	}
 	if desiredShapeErr := validateOwnedJSONDesiredHooks(file, desired); desiredShapeErr != nil {
 		out.diags = append(out.diags, ownedJSONShapeDiag(options.shapeCode, key, outDir, rel, desiredShapeErr))
 		return out
@@ -581,6 +587,9 @@ func reconcileOwnedJSONAggregateFile(ctx context.Context, store *ownership.Store
 		} else {
 			next = doc.Bytes()
 		}
+	}
+	if emptyAggregate != nil && bytes.Equal(next, emptyAggregate) {
+		changed = false
 	}
 	plan.owned = append(plan.owned, retainedPluginEntries...)
 	plan.satisfactions = append(plan.satisfactions, retainedPluginSatisfactions...)
