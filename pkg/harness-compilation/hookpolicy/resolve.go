@@ -251,8 +251,13 @@ func Resolve(h *ir.Hook, dst target.Target, scope Scope, supportBase string) Res
 		dstEvent = ev
 
 		if len(dstEvent.Tools) != 0 || dstEvent.MCP {
-			// The event name encodes the tool selection (Windsurf); the
-			// matcher was consumed by event selection and emits nothing.
+			// The event name encodes the tool selection (Windsurf), so no
+			// matcher is emitted. An MCP event runs for every MCP tool and
+			// cannot stand in for a narrower matcher.
+			if dstEvent.MCP && !matchesEveryMCPTool(h, srcCat, srcEvent) {
+				fail(diag.CodeHookMatcherUntranslatable, "The target runs MCP hooks for every MCP tool and cannot limit them to one server or tool; hook suppressed", "Match every MCP tool, or explicitly narrow the selected harnesses; preview cleanup with agent-marketplace sync --check")
+				return res
+			}
 			res.Matcher = ""
 		} else if !resolveMatcher(h, dst, srcCat, dstCat, srcEvent, dstEvent, &res, fail) {
 			return res
@@ -350,6 +355,14 @@ func decodeSourceMatcher(h *ir.Hook, srcCat catalog, srcEvent event) (toolpolicy
 		}
 	}
 	return decoded, nil
+}
+
+// matchesEveryMCPTool reports whether the hook's matcher selects every tool of
+// every MCP server, either as the source catalog's own spelling or as a server
+// pattern whose server is itself a wildcard, such as `mcp__.*__.*`.
+func matchesEveryMCPTool(h *ir.Hook, srcCat catalog, srcEvent event) bool {
+	decoded, err := decodeSourceMatcher(h, srcCat, srcEvent)
+	return err == nil && (decoded.MCPAll || decoded.Server == ".*" && decoded.Tool == "")
 }
 
 // resolveMatcher emits the target-native matcher. Events without a tool

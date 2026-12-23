@@ -22,6 +22,11 @@ matchers:
   - {name: Legacy Task alias resolves, source: "", target: factory, event: PreToolUse, matcher: Task, want_event: PreToolUse, want_matcher: Task}
   - {name: Cursor Write becomes Write and Edit, source: cursor, target: claude, event: postToolUse, matcher: Write, want_event: PostToolUse, want_matcher: "Write|Edit"}
   - {name: Server-scoped MCP to Cursor is refused, source: claude, target: cursor, event: PreToolUse, matcher: "mcp__github__.*", want_error: hook.matcher-untranslatable}
+  - {name: Server-scoped MCP to Windsurf would widen, source: claude, target: windsurf, event: PreToolUse, matcher: "mcp__github__.*", want_error: hook.matcher-untranslatable}
+  - {name: Single MCP tool to Windsurf would widen, source: claude, target: windsurf, event: PostToolUse, matcher: "mcp__github__create_issue", want_error: hook.matcher-untranslatable}
+  - {name: Cursor MCP tool to Windsurf would widen, source: cursor, target: windsurf, event: preToolUse, matcher: "MCP:create_issue", want_error: hook.matcher-untranslatable}
+  - {name: All MCP to Windsurf splits the event, source: claude, target: windsurf, event: PreToolUse, matcher: "mcp__.*", want_event: pre_mcp_tool_use, want_matcher: ""}
+  - {name: Every MCP server to Windsurf splits the event, source: claude, target: windsurf, event: PostToolUse, matcher: "mcp__.*__.*", want_event: post_mcp_tool_use, want_matcher: ""}
   - {name: All MCP to Gemini, source: claude, target: gemini, event: PreToolUse, matcher: "mcp__.*", want_event: BeforeTool, want_matcher: "^mcp_.*"}
   - {name: Server MCP to Gemini, source: claude, target: gemini, event: PreToolUse, matcher: "mcp__github__create_issue", want_event: BeforeTool, want_matcher: "^mcp_github_create_issue$"}
   - {name: Factory native matcher kept, source: factory, target: factory, event: PreToolUse, matcher: "Execute", want_event: PreToolUse, want_matcher: Execute}

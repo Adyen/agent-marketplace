@@ -363,6 +363,58 @@ func TestHookInvariantMatchAllRegexMatcherSyncsLikeStar(t *testing.T) {
 	}
 }
 
+// spec: hook-resources/windsurf-refuses-a-narrower-mcp-matcher
+// spec: hook-resources/windsurf-installs-a-hook-for-every-mcp-tool
+// Windsurf runs a pre_mcp_tool_use hook for every MCP tool. A hook limited to
+// one server or tool is refused there instead of installed for all of them,
+// leaves the previously installed hook alone, and does not block a sibling.
+func TestHookInvariantWindsurfNarrowMCPMatcherIsNotWidened(t *testing.T) {
+	const installed, narrowed, sibling = "echo am-mcp-installed", "echo am-mcp-narrowed", "echo am-mcp-sibling"
+	for _, tc := range []struct{ name, every, narrow string }{
+		{"server", "mcp__.*", "mcp__github__.*"},
+		{"tool", "mcp__.*__.*", "mcp__github__create_issue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			registry := hookInvariantRegistry(e, "mcp", hookInvariantDocument(hookInvariantGroup(tc.every, installed)))
+			other := hookInvariantRegistry(e, "sibling", hookInvariantDocument(hookInvariantGroup("Bash", sibling)))
+			config := "apiVersion: agent-marketplace/v4\nharnesses: [windsurf]\nsources:\n  mcp: {directory: '" + registry + "'}\n  sibling: {directory: '" + other + "'}\nresources:\n  mcp: {include: [hook/PreToolUse-command]}\n"
+			e.WriteRepoConfig(config)
+			e.InitGitRepo()
+			e.MustRunAM("sync")
+			if got := hookInvariantLoadedCount(t, "windsurf", e.workspace, false, installed); got != 1 {
+				t.Fatalf("match-all control loads %d times, want 1", got)
+			}
+			e.AssertFileContains("/workspace/.devin/hooks.json", "pre_mcp_tool_use")
+
+			e.WriteFile("/repos/mcp/hooks/hooks.json", hookInvariantDocument(hookInvariantGroup(tc.narrow, narrowed)))
+			e.WriteRepoConfig(config + "  sibling: {include: [hook/PreToolUse-command]}\n")
+			for range 2 {
+				r := e.RunAM("sync")
+				if r.ExitCode == 0 || !hookInvariantErrorMentions(r.Combined, "windsurf", "hook.matcher-untranslatable") {
+					t.Fatalf("sync exited %d without a hook.matcher-untranslatable error:\n%s", r.ExitCode, r.Combined)
+				}
+				for command, want := range map[string]int{installed: 1, narrowed: 0, sibling: 1} {
+					if got := hookInvariantLoadedCount(t, "windsurf", e.workspace, false, command); got != want {
+						t.Fatalf("%q loads %d times after the refusal, want %d\n%s", command, got, want, r.Combined)
+					}
+				}
+			}
+
+			// Ownership of the kept hook survives the refusal: deselecting it
+			// still removes it.
+			e.WriteRepoConfig(strings.Replace(config, "resources:\n  mcp: {include: [hook/PreToolUse-command]}\n", "resources:\n  sibling: {include: [hook/PreToolUse-command]}\n", 1))
+			e.MustRunAM("sync")
+			for command, want := range map[string]int{installed: 0, sibling: 1} {
+				if got := hookInvariantLoadedCount(t, "windsurf", e.workspace, false, command); got != want {
+					t.Fatalf("%q loads %d times after deselection, want %d", command, got, want)
+				}
+			}
+		})
+	}
+}
+
 // spec: hook-resources/refused-sibling-does-not-block-deselection
 // Deselecting a hook removes it even when another selected hook for the
 // same target cannot be represented there.
