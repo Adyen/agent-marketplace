@@ -28,9 +28,8 @@ func TestHookInvariantEqualHooksFromDistinctProviders(t *testing.T) {
 		shared   = "echo am-equal-shared"
 		inserted = "echo am-equal-inserted"
 	)
-	// OpenCode is excluded until same-named hooks from two providers stop
-	// overwriting one declaration file (#806); see
-	// TestHookInvariantOpenCodeSameNamedProvidersBothInstall.
+	// OpenCode reads one declaration file per hook instead of one shared file;
+	// see TestHookInvariantOpenCodeSameNamedProvidersBothInstall.
 	for _, target := range hookInvariantTargets {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -91,6 +90,81 @@ func TestHookInvariantEqualHooksFromDistinctProviders(t *testing.T) {
 			e.MustRunAM("sync")
 			runs("twin after deselection", shared, 1)
 		})
+	}
+}
+
+// OpenCode installs one declaration file per hook. Two registries that name
+// different hooks alike both get a file, equal hooks install once, and each
+// provider's removal takes only its own hook.
+// spec: opencode-hooks/same-named-hooks-from-two-registries-both-install
+// spec: opencode-hooks/equal-hooks-from-two-registries-install-once
+// spec: opencode-hooks/removing-one-provider-keeps-the-other-hook
+// spec: opencode-hooks/a-refused-provider-leaves-both-installed-hooks
+func TestHookInvariantOpenCodeSameNamedProvidersBothInstall(t *testing.T) {
+	const (
+		shared   = "echo am-same-name-shared"
+		inserted = "echo am-same-name-inserted"
+		refused  = "echo am-same-name-refused"
+	)
+	for _, mode := range []string{"file", "symlink"} {
+		for _, machine := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/machine-%v", mode, machine), func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				a := hookInvariantRegistry(e, "provider-a", hookInvariantDocument(hookInvariantGroup("Bash", shared)))
+				b := hookInvariantRegistry(e, "provider-b", hookInvariantDocument(hookInvariantGroup("Bash", shared)))
+				root, write := e.workspace, e.WriteRepoConfig
+				if machine {
+					root, write = e.home, e.WriteGlobalConfig
+					e.WriteRepoConfig("apiVersion: agent-marketplace/v4\nharnesses: [opencode]\n")
+				}
+				config := func(providers ...string) string {
+					body := fmt.Sprintf("apiVersion: agent-marketplace/v4\nharnesses: [opencode]\nmaterialization: {mode: %s}\nsources:\n  a: {directory: '%s'}\n  b: {directory: '%s'}\n", mode, a, b)
+					if len(providers) > 0 {
+						body += "resources:\n"
+						for _, provider := range providers {
+							body += "  " + provider + ": {include: [hook/PreToolUse-command]}\n"
+						}
+					}
+					return body
+				}
+				sync := func(phase string, wantShared, wantInserted int) {
+					t.Helper()
+					e.MustRunAM("sync")
+					for command, want := range map[string]int{shared: wantShared, inserted: wantInserted} {
+						if got := hookInvariantLoadedCount(t, "opencode", root, machine, command); got != want {
+							t.Fatalf("%s: %q loads %d times, want %d", phase, command, got, want)
+						}
+					}
+					e.MustRunAM("sync", "--check")
+				}
+				e.InitGitRepo()
+				write(config("a", "b"))
+				sync("equal hooks", 1, 0)
+				e.WriteFile("/repos/provider-a/hooks/hooks.json", hookInvariantDocument(hookInvariantGroup("Bash", inserted), hookInvariantGroup("Bash", shared)))
+				sync("different hooks", 1, 1)
+				// OpenCode refuses Edit alone. The refused hook keeps its
+				// installed declaration, and the other provider keeps its own.
+				e.WriteFile("/repos/provider-a/hooks/hooks.json", hookInvariantDocument(hookInvariantGroup("Edit", refused)))
+				if r := e.RunAM("sync"); r.ExitCode == 0 || !hookInvariantErrorMentions(r.Combined, "opencode", "hook.") {
+					t.Fatalf("refused hook: sync exited %d without a hook error:\n%s", r.ExitCode, r.Combined)
+				}
+				for command, want := range map[string]int{shared: 1, inserted: 1, refused: 0} {
+					if got := hookInvariantLoadedCount(t, "opencode", root, machine, command); got != want {
+						t.Fatalf("refused hook: %q loads %d times, want %d", command, got, want)
+					}
+				}
+				e.WriteFile("/repos/provider-a/hooks/hooks.json", hookInvariantDocument(hookInvariantGroup("Bash", inserted)))
+				write(config("b"))
+				sync("provider a removed", 1, 0)
+				write(config("a", "b"))
+				sync("provider a selected again", 1, 1)
+				write(config("a"))
+				sync("provider b removed", 0, 1)
+				write(config())
+				sync("no providers", 0, 0)
+			})
+		}
 	}
 }
 

@@ -59,6 +59,10 @@ The fixed `agent-marketplace/opencode-hook-v1` adapter subscribes to
 outside the native `plugins` autoload directory. They run in filename order.
 The adapter is copied as a regular file even in symlink mode.
 
+A declaration file is named after its hook. When another registry provides a
+different hook with the same name, its file is `<name>.<key>.json`, with a key
+derived from its source. Equal hooks are installed once.
+
 Hooks from any source layout translate through the hook and tool catalogs.
 Declaration matchers are an empty value, `*`, or exact tool names joined with
 `|`, spelled as the adapter compares them: `Bash`, `Read`, `Write`, `Edit`,
