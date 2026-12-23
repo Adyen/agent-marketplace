@@ -139,9 +139,8 @@ func BenchmarkRunWindsurfPortablePruneDiskIONoNetwork(b *testing.B) {
 	}
 }
 
-// BenchmarkRunFileModePortable measures the portable-copy materialization path,
-// including manifest ownership bookkeeping, for a representative skill tree.
-func BenchmarkRunFileModePortable(b *testing.B) {
+func fileModePortableBench(b *testing.B) ([]resolver.ResolvedArtifact, RunOption) {
+	b.Helper()
 	discardBenchLogs(b)
 	b.Setenv("HOME", b.TempDir())
 	sourceDir := b.TempDir()
@@ -161,14 +160,36 @@ func BenchmarkRunFileModePortable(b *testing.B) {
 		Harnesses: []hcc.Target{hcc.TargetClaude},
 	}}
 	modes := config.MaterializationModes{Machine: config.MaterializationModeSymlink, Project: config.MaterializationModeFile}
+	return resolved, WithMaterializationModes(modes)
+}
 
+// BenchmarkRunFileModePortable measures the portable-copy materialization path,
+// including manifest ownership bookkeeping, for a representative skill tree.
+func BenchmarkRunFileModePortable(b *testing.B) {
+	resolved, modes := fileModePortableBench(b)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
 		repoRoot := b.TempDir()
 		b.StartTimer()
-		if _, err := Run(context.Background(), repoRoot, resolved, WithMaterializationModes(modes)); err != nil {
+		if _, err := Run(context.Background(), repoRoot, resolved, modes); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkRunFileModePortableUnchanged measures a repeat sync, which checks
+// ownership of the installed copy instead of writing it. Disk I/O is included.
+func BenchmarkRunFileModePortableUnchanged(b *testing.B) {
+	resolved, modes := fileModePortableBench(b)
+	repoRoot := b.TempDir()
+	if _, err := Run(context.Background(), repoRoot, resolved, modes); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Run(context.Background(), repoRoot, resolved, modes); err != nil {
 			b.Fatal(err)
 		}
 	}

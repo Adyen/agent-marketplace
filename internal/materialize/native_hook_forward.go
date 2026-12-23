@@ -252,7 +252,7 @@ func forwardNativeSupportMatches(outputRoot, refusedFile string, support []artif
 		if readErr != nil {
 			return forwardSupportReadFailure(outputRoot, refusedFile, readErr)
 		}
-		if !bytes.Equal(actual, expected.Bytes) || mode.Perm() != expected.Mode.Perm() {
+		if !bytes.Equal(actual, expected.Bytes) || gitPortableModes(mode) != gitPortableModes(expected.Mode) {
 			return false, nil
 		}
 	}

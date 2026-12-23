@@ -90,8 +90,8 @@ func preflightOpenCodeResources(result *compilePhaseResult, repo string) []diag.
 			owned := false
 			if err == nil && stateErr == nil {
 				entry, exists := state.entry(key.target, candidate.Path)
-				digest, digestErr := portablePathDigest(file)
-				owned = exists && digestErr == nil && digest == entry.Digest
+				unchanged, digestErr := portableDigestRecorded(entry.Digest, portableOutputDigest(file))
+				owned = exists && digestErr == nil && unchanged
 			}
 			if !owned {
 				blockedHooks = true

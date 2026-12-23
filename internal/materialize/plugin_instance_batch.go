@@ -637,9 +637,14 @@ func addPluginOutputRemoval(ctx context.Context, batch *pluginInstanceBatch, key
 		if ref.LinkTarget == "" || ref.LinkTarget != linkTarget {
 			return fmt.Errorf("%w: plugin output link changed: %s", dependencytxn.ErrGenerationConflict, ref.Path)
 		}
-	} else if portableArtifactDigest(artifact.Artifact{Bytes: current, Mode: mode}) != ref.Digest ||
-		uint32(mode.Perm()) != ref.Mode {
-		return fmt.Errorf("%w: plugin-owned output changed: %s", dependencytxn.ErrGenerationConflict, ref.Path)
+	} else {
+		unchanged, err := portableDigestRecorded(ref.Digest, portableBytesDigest(current, mode))
+		if err != nil {
+			return err
+		}
+		if !unchanged {
+			return fmt.Errorf("%w: plugin-owned output changed: %s", dependencytxn.ErrGenerationConflict, ref.Path)
+		}
 	}
 	if err := batch.addParticipant(dependencytxn.DesiredFile{
 		Path: ref.Path, Expected: expected, ExpectedMode: mode, ExpectedLinkTarget: linkTarget, Delete: true,

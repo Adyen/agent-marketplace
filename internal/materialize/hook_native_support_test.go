@@ -891,7 +891,7 @@ func newNativeHookSupportPublicationFixture(t *testing.T, mode config.Materializ
 		if err != nil {
 			t.Fatal(err)
 		}
-		oldSupportDigest = nativeHookRegularSnapshotDigest(oldSupportBytes, info.Mode())
+		oldSupportDigest = portableBytesDigestWith(oldSupportBytes, info.Mode(), exactPortableModes)
 	}
 	manifest, err := loadPortableState(repo, false)
 	if err != nil {

@@ -1,8 +1,6 @@
 package materialize
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -58,11 +56,11 @@ func removeVerifiedPortableOutput(parent *fsboundary.Dir, native *os.Root, name 
 		return fsboundary.ErrGenerationConflict
 	}
 	if wantDigest != "" {
-		h := sha256.New()
-		if err := writePortableDigestEntry(h, parent, name, ""); err != nil {
+		owned, err := portableDigestRecorded(wantDigest, portableEntryDigest(parent, name))
+		if err != nil {
 			return err
 		}
-		if "sha256:"+hex.EncodeToString(h.Sum(nil)) != wantDigest {
+		if !owned {
 			return fsboundary.ErrGenerationConflict
 		}
 	}

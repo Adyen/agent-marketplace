@@ -223,12 +223,12 @@ func planPluginArtifacts(key outputKey, outDir, repoRoot, instanceKey string, ar
 				markerField = policy.MarkerField
 			}
 			newDigest := ownership.Digest(nextBytes)
-			changed := !expected.Exists || linkTarget != "" || currentMode.Perm() != outputMode.Perm() ||
+			changed := !expected.Exists || linkTarget != "" || gitPortableModes(currentMode) != gitPortableModes(outputMode) ||
 				!bytes.Equal(originalBytes, nextBytes)
-			currentDigest := ""
-			if expected.Exists && linkTarget == "" {
-				currentDigest = portableArtifactDigest(artifact.Artifact{Bytes: originalBytes, Mode: currentMode})
+			if !changed {
+				outputMode = currentMode.Perm()
 			}
+			current := portableBytesDigest(originalBytes, currentMode)
 			ref := ownership.PluginOutputRef{
 				Path: filepath.Clean(destination), Digest: newDigest, Mode: uint32(outputMode.Perm()),
 				MarkerField: markerField, MarkerValue: markerValue,
@@ -246,7 +246,11 @@ func planPluginArtifacts(key outputKey, outDir, repoRoot, instanceKey string, ar
 							return nil, nil, fmt.Errorf("%w: plugin output link changed: %s", dependencytxn.ErrGenerationConflict, destination)
 						}
 					} else {
-						if currentDigest != priorOutput.Digest || uint32(currentMode.Perm()) != priorOutput.Mode {
+						unchanged, err := portableDigestRecorded(priorOutput.Digest, current)
+						if err != nil {
+							return nil, nil, err
+						}
+						if !unchanged {
 							return nil, nil, fmt.Errorf("%w: plugin-owned output changed: %s", dependencytxn.ErrGenerationConflict, destination)
 						}
 					}
@@ -260,8 +264,14 @@ func planPluginArtifacts(key outputKey, outDir, repoRoot, instanceKey string, ar
 						if !isManagedSymlink(destination) {
 							return nil, nil, fmt.Errorf("%w: unmanaged plugin output symlink: %s", dependencytxn.ErrUnsafePath, destination)
 						}
-					} else if entry.Digest != "" && entry.Digest != currentDigest {
-						return nil, nil, fmt.Errorf("%w: modified plugin output exists: %s", dependencytxn.ErrUnsafePath, destination)
+					} else if entry.Digest != "" {
+						unchanged, err := portableDigestRecorded(entry.Digest, current)
+						if err != nil {
+							return nil, nil, err
+						}
+						if !unchanged {
+							return nil, nil, fmt.Errorf("%w: modified plugin output exists: %s", dependencytxn.ErrUnsafePath, destination)
+						}
 					}
 				}
 			}

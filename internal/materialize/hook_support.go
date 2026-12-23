@@ -769,7 +769,12 @@ func verifyNativeHookSupportOutput(output nativeHookInstalledSupport) error {
 	if !bytes.Equal(data, output.capturedBytes) {
 		return fmt.Errorf("installed hook support bytes changed: %s", output.outputPath)
 	}
-	if mode.Perm() != output.capturedMode.Perm() {
+	// Git restores a committed copy, but never the cache file behind a link.
+	modes := portableModes(gitPortableModes)
+	if output.mode == config.MaterializationModeSymlink {
+		modes = exactPortableModes
+	}
+	if modes(mode) != modes(output.capturedMode) {
 		return fmt.Errorf("installed hook support permissions changed: %s", output.outputPath)
 	}
 	if output.mode == config.MaterializationModeSymlink {

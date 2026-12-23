@@ -178,8 +178,8 @@ func assertPortableNominationRefused(t *testing.T, repo, home string, nomination
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(encoded)))
 	// The digest must describe the current bytes, so only nomination admission
 	// can explain a refusal.
-	if current, err := portablePathDigest(nominated); err != nil || current != digest {
-		t.Fatalf("independently authored digest does not match nominated bytes: %s != %s (%v)", current, digest, err)
+	if matches, err := portableDigestRecorded(digest, portableOutputDigest(nominated)); err != nil || !matches {
+		t.Fatalf("independently authored digest %s does not match nominated bytes (%v)", digest, err)
 	}
 	identity := ""
 	if nomination.rootID != "" {
