@@ -57,6 +57,10 @@ one produces `hook.windsurf.timeout-unsupported`. Conflicting canonical and
 native fields produce `hook.windsurf.native-fields-unsupported`. Both are
 errors that suppress the unsafe hook artifact.
 
+MCP tool events run for every MCP tool and take no matcher. A hook limited to
+one MCP server or tool produces `hook.matcher-untranslatable` and is not
+installed; a hook that matches every MCP tool, such as `mcp__.*`, is.
+
 Existing source revisions v1-v4 preserve their historical digest projections,
 identities, and locked revisions. A normal sync does not upgrade or reinterpret
 old locks; an explicit update changes inventories. Native ingestion supports
