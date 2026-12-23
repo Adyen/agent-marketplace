@@ -28,7 +28,7 @@ func HTTPSOrigin(endpoint *url.URL) (string, bool) {
 
 func (l McpLauncher) exactOrigin() (string, bool) {
 	endpoint, err := url.Parse(l.Origin)
-	if err != nil || l.Origin != "https://"+endpoint.Host || strings.HasSuffix(endpoint.Host, ":") || HasInterpolation(l.Origin) {
+	if err != nil || !strings.EqualFold(l.Origin, "https://"+endpoint.Host) || strings.HasSuffix(endpoint.Host, ":") || HasInterpolation(l.Origin) {
 		return "", false
 	}
 	return HTTPSOrigin(endpoint)
