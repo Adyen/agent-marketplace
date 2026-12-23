@@ -53,6 +53,9 @@ func TestInvalidMCPTransportRule(t *testing.T) {
 		{"source", "transport: http", "transport: sse"},
 		{"destination", "transport: stdio", "transport: http"},
 		{"command substitution", "workspace-mcp", "'{server}'"},
+		{"command with arguments", "workspace-mcp", "'workspace-mcp --verbose'"},
+		{"path substitution", "workspace-mcp", "'/Applications/Workspace MCP/{server}'"},
+		{"path control character", "workspace-mcp", `"/opt/bin/workspace\tmcp"`},
 		{"non-string command", "workspace-mcp", "true"},
 		{"embedded argument", "['{server}']", "['--name={server}']"},
 		{"duplicate argument", "['{server}']", "['{server}', '{server}']"},
@@ -71,15 +74,17 @@ func TestInvalidMCPTransportRule(t *testing.T) {
 
 // spec: config-layering/included-transport-rules-take-precedence
 func TestMCPTransportIncludes(t *testing.T) {
+	const helper = "/Applications/Workspace MCP/bin/helper"
 	root := newV4OnlyFixture(t).paths[Organization]
-	writeFile(t, filepath.Join(filepath.Dir(root), "routes.yaml"), transportRule)
-	writeFile(t, root, v4Header+"include: routes.yaml\n"+strings.Replace(transportRule, "workspace-mcp", "fallback", 1))
+	included := strings.Replace(transportRule, "workspace-mcp", `"`+helper+`"`, 1)
+	writeFile(t, filepath.Join(filepath.Dir(root), "routes.yaml"), included)
+	writeFile(t, root, v4Header+"include: routes.yaml\n"+transportRule)
 	cfg, err := LoadV4ConfigIfPresent(root, Organization)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd, _, ok := MCPStdioFor(cfg.MCPTransportRules, "https://gateway.example/code/mcp")
-	if !ok || cmd != "workspace-mcp" {
+	if !ok || cmd != helper {
 		t.Fatalf("expected the included rule first, got %q", cmd)
 	}
 }

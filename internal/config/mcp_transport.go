@@ -18,7 +18,8 @@ const mcpServerArgument = "{server}"
 var (
 	mcpPathPattern = regexp.MustCompile(`^/(?:[A-Za-z0-9_-]+/)*\{server\}(?:/[A-Za-z0-9_-]+)*$`)
 	mcpServerID    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
-	mcpCommand     = regexp.MustCompile(`^(?:/(?:[A-Za-z0-9_.-]+/)*)?[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+	mcpCommandName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+	mcpCommandPath = regexp.MustCompile(`^/(?:[A-Za-z0-9_. -]+/)*[A-Za-z0-9_][A-Za-z0-9_. -]*$`)
 	mcpHost        = regexp.MustCompile(`^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?$`)
 )
 
@@ -78,7 +79,8 @@ func (r *MCPTransportOverride) validate(node *yaml.Node, index int) error {
 	}
 	use := mappingValue(node, "use")
 	command := mappingValue(use, "command")
-	if command == nil || command.Tag != "!!str" || !mcpCommand.MatchString(r.Use.Command) {
+	validCommand := mcpCommandName.MatchString(r.Use.Command) || mcpCommandPath.MatchString(r.Use.Command)
+	if command == nil || command.Tag != "!!str" || !validCommand {
 		return invalid("use.command", "expected an executable name or absolute path")
 	}
 	args := mappingValue(use, "args")
