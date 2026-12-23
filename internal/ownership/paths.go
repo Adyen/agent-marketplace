@@ -30,16 +30,26 @@ const (
 // ~/.local/state/agent-marketplace when XDG_STATE_HOME is unset or is not an
 // absolute path (the XDG spec says a relative value must be ignored).
 //
-// The plan pins both spellings verbatim under "Durable state".
+// The plan pins both spellings verbatim under "Durable state". Symlinks in the
+// chosen base are resolved, as in dependencytxn.StateDir: ownership records are
+// published in transactions, which refuse a symlink above a destination.
 func StateRoot() (string, error) {
 	if xdg := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(xdg) {
-		return filepath.Join(xdg, stateDirName), nil
+		base, err := resolveExistingPrefix(xdg)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(base, stateDirName), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("ownership: home directory: %w", err)
 	}
-	return filepath.Join(home, ".local", "state", stateDirName), nil
+	base, err := resolveExistingPrefix(home)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, ".local", "state", stateDirName), nil
 }
 
 // CanonicalRoot normalizes a target root into the single spelling that keys its
