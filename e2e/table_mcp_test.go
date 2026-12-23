@@ -1,6 +1,109 @@
 package e2e_test
 
 func init() {
+	// spec: harness-compilation/codex-restores-explicit-http-after-a-transport-override
+	testTable = append(testTable, TestCase{
+		Name: "mcp/transport_codex_rollback",
+		Registries: []RegistryDef{{Name: "tools", Files: map[string]string{
+			".mcp.json": `{"mcpServers":{"demo":{"transport":"http","url":"https://gateway.example/code_graph/mcp"}}}`,
+		}}},
+		OrgCfg: v4(launcherPolicy),
+		GlobalCfg: v4(
+			"harnesses: [codex]",
+			"sources: {team: {git: '{{REG:tools}}', ref: main}}",
+			"resources: {team: {include: [mcp/demo]}}",
+		),
+		Steps: []Step{
+			ok("sync").has("~/.codex/config.toml", "/opt/bin/launch"),
+			{Action: ActionWriteOrgConfig, Body: v4()},
+			ok("sync").has("~/.codex/config.toml", "https://gateway.example/code_graph/mcp").lacks("~/.codex/config.toml", "/opt/bin/launch"),
+			ok("sync", "--check"),
+		},
+	})
+
+	// spec: harness-compilation/gemini-preserves-empty-process-settings-on-remote-servers
+	// spec: resource-selection/explicit-empty-process-fields-prevent-an-override
+	testTable = append(testTable, TestCase{
+		Name: "mcp/transport_empty_process_fields",
+		Registries: []RegistryDef{
+			{Name: "tools", Files: map[string]string{
+				".mcp.json": `{"mcpServers":{
+					"empty-env":{"type":"http","url":"https://gateway.example/one/mcp","env":{}},
+					"empty-args":{"type":"http","url":"https://gateway.example/two/mcp","args":[]},
+					"plain":{"type":"http","url":"https://gateway.example/three/mcp"}
+				}}`,
+			}},
+			{Name: "gemini", Files: map[string]string{
+				".gemini/settings.json": `{"mcpServers":{
+					"empty-gemini-env":{"transport":"http","url":"https://gateway.example/four/mcp","env":{}},
+					"empty-gemini-args":{"transport":"http","url":"https://gateway.example/five/mcp","args":[]},
+					"plain-gemini":{"transport":"http","url":"https://gateway.example/six/mcp"}
+				}}`,
+			}},
+		},
+		OrgCfg: v4(launcherPolicy),
+		GlobalCfg: v4(
+			"harnesses: [opencode]",
+			"sources:",
+			"  team: {git: '{{REG:tools}}', ref: main}",
+			"  gemini: {git: '{{REG:gemini}}', ref: main, source_harness: gemini}",
+			"resources: {team: {all: true}, gemini: {all: true}}",
+		),
+		Steps: []Step{
+			exits(1, "sync").out("mcp.transport-not-applied", "mcp.opencode.unrepresentable", "empty-env", "empty-args", "empty-gemini-env", "empty-gemini-args").
+				has("~/.config/opencode/opencode.json", `"three"`).lacks("~/.config/opencode/opencode.json", "empty-"),
+			Step{}.has("~/.config/opencode/opencode.json", `"six"`),
+		},
+	})
+
+	const machine = "~/.factory/mcp.json"
+	const project = "./.factory/mcp.json"
+	// spec: resource-selection/transport-overrides-apply-to-machine-collections-only
+	testTable = append(testTable, TestCase{
+		Name: "mcp/transport_scopes",
+		Registries: []RegistryDef{{Name: "tools", Files: map[string]string{
+			".mcp.json":                         launcherRegistry,
+			"collections/tools/COLLECTION.yaml": "name: tools\nresources:\n  - {kind: mcp, name: demo}\n",
+		}}},
+		GlobalCfg: v4(
+			"harnesses: [factory]",
+			"sources: {team: {git: '{{REG:tools}}', ref: main}}",
+			"resources: {team: {include: [collection/tools]}}",
+		),
+		RepoCfg: v4(
+			"sources: {project: {directory: ./registry, source_harness: claude}}",
+			"resources: {project: {all: true}}",
+		),
+		Steps: []Step{
+			writeFile("./registry/.mcp.json", `{"mcpServers":{"project":{"type":"http","url":"https://gateway.example/code_graph/mcp"}}}`),
+			ok("sync").has(machine, "https://gateway.example/").has(project, "https://gateway.example/"),
+			{Action: ActionWriteOrgConfig, Body: v4(launcherPolicy)},
+			ok("sync").has(machine, `"code_graph"`).lacks(machine, "https://").unchanged(project, "~/.agents/config.yaml", "~/.agents/lock.yaml"),
+			ok("sync", "--check"),
+		},
+	})
+
+	// spec: resource-selection/unsupported-connections-stay-remote-with-a-warning
+	testTable = append(testTable, TestCase{
+		Name: "mcp/transport_custom_headers",
+		Registries: []RegistryDef{{Name: "tools", Files: map[string]string{
+			".mcp.json": `{"mcpServers":{"custom":{"type":"http","url":"https://gateway.example/tools/mcp","headers":{"X-Key":"${CUSTOM_KEY}"}}}}`,
+		}}},
+		GlobalCfg: v4(
+			"harnesses: [factory]",
+			"sources: {team: {git: '{{REG:tools}}', ref: main}}",
+			"resources: {team: {include: [mcp/custom]}}",
+		),
+		Steps: []Step{
+			ok("sync").has(machine, "CUSTOM_KEY"),
+			{Action: ActionWriteOrgConfig, Body: v4(launcherPolicy)},
+			ok("sync").out("mcp.transport-not-applied", "mcp/custom").notOut("CUSTOM_KEY").unchanged(machine),
+			ok("sync", "--check").out("mcp.transport-not-applied").notOut("CUSTOM_KEY"),
+			ok("status").out("mcp.transport-not-applied").notOut("CUSTOM_KEY"),
+			ok("list").out("mcp.transport-not-applied").notOut("CUSTOM_KEY"),
+		},
+	})
+
 	// ===== MCP server parity =====
 	testTable = append(testTable, TestCase{
 		Name: "mcp/multi_server_merge",

@@ -25,13 +25,13 @@ Every layer may declare `sources`, `resources`, and `include`. The other top-lev
 |---|---|---|---|---|
 | `harnesses` | yes | yes | yes | no |
 | `allowed_registries`, `allowed_marketplaces` | yes | yes | yes | no |
+| [`mcp_transport_overrides`](./configuration.md#mcp-transport-overrides) | yes | no | no | no |
 | `backup` | yes | yes | no | no |
 | `logging` | accepted, not used | yes | no | no |
 | `update_check` | yes | yes | no | no |
 | `telemetry` | yes | yes | no | no |
 | `materialization` | no | yes | yes | yes |
 | `requires` | yes | yes | yes | yes |
-| `mcp_launchers` | yes | no | no | no |
 | Exclusion-only Marketplace source | no | yes | no | no |
 
 An exclusion-only Marketplace source is a Marketplace resource group that contains only `exclude`. It lets a user hide optional resources that the organization file selects from the same endpoint. See [Hosted Marketplaces](./configuration.md#hosted-marketplaces).

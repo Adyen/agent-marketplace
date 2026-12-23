@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	launcherPolicy   = "mcp_launchers: [{origin: 'https://gateway.example', command: /opt/bin/launch}]"
-	launcherRegistry = `{"mcpServers":{"demo":{"type":"http","url":"https://gateway.example/demo/mcp","headers":{"X-Two":"${TWO}","x-one":"${ONE}"}}}}`
+	launcherPolicy = `mcp_transport_overrides:
+  - match: {transport: http, origin: 'https://GATEWAY.example:0443', path: '/{server}/mcp'}
+    use: {transport: stdio, command: /opt/bin/launch, args: [connect, '{server}']}`
+	launcherRegistry = `{"mcpServers":{"demo":{"type":"http","url":"https://gateway.example/code_graph/mcp"}}}`
 )
 
 var launcherOutputs = map[string]string{
@@ -55,48 +57,36 @@ func launcherEntry(t *testing.T, env *Env, harness, section string) map[string]a
 	return servers["demo"]
 }
 
-// spec: mcp-launchers/eligible-server-runs-through-the-launcher-in-every-harness
-func TestMcpLauncherEntryInEveryHarness(t *testing.T) {
+// spec: resource-selection/sync-changes-transport-without-renaming
+func TestMCPTransportInEveryHarness(t *testing.T) {
 	env := newLauncherEnv(t, launcherPolicy, "claude", "factory", "cursor", "windsurf", "gemini", "devin", "opencode", "codex")
 	env.MustRunAM("sync")
 
-	arguments := []any{"https://gateway.example/demo/mcp", "--header-env", "x-one=ONE", "--header-env", "X-Two=TWO"}
-	stdio := func(one, two string, marked bool) map[string]any {
-		entry := map[string]any{"command": "/opt/bin/launch", "args": arguments, "env": map[string]any{"ONE": one, "TWO": two}}
-		if marked {
-			entry["_managed_by"] = "agent-marketplace"
+	arguments := []any{"connect", "code_graph"}
+	for _, harness := range []string{"claude", "factory", "cursor", "windsurf", "gemini", "devin"} {
+		want := map[string]any{"command": "/opt/bin/launch", "args": arguments}
+		if harness != "devin" && harness != "gemini" {
+			want["_managed_by"] = "agent-marketplace"
 		}
-		return entry
-	}
-	for harness, want := range map[string]map[string]any{
-		"claude":   stdio("${ONE}", "${TWO}", true),
-		"factory":  stdio("${ONE}", "${TWO}", true),
-		"cursor":   stdio("${ONE}", "${TWO}", true),
-		"windsurf": stdio("${env:ONE}", "${env:TWO}", true),
-		"gemini":   stdio("${ONE}", "${TWO}", false),
-		"devin":    stdio("${env:ONE}", "${env:TWO}", false),
-	} {
 		if got := launcherEntry(t, env, harness, "mcpServers"); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s entry = %#v, want %#v", harness, got, want)
 		}
 	}
 	opencode := map[string]any{
 		"type": "local", "command": append([]any{"/opt/bin/launch"}, arguments...),
-		"environment": map[string]any{"ONE": "{env:ONE}", "TWO": "{env:TWO}"},
 	}
 	if got := launcherEntry(t, env, "opencode", "mcp"); !reflect.DeepEqual(got, opencode) {
 		t.Errorf("opencode entry = %#v, want %#v", got, opencode)
 	}
 	const codex = "[mcp_servers.\"demo\"]\ncommand = '/opt/bin/launch'\n" +
-		"args = ['https://gateway.example/demo/mcp', '--header-env', 'x-one=ONE', '--header-env', 'X-Two=TWO']\nenv_vars = ['ONE', 'TWO']\n"
+		"args = ['connect', 'code_graph']\n"
 	if got := readFile(t, filepath.Join(env.home, launcherOutputs["codex"])); strings.TrimSpace(got) != strings.TrimSpace(codex) {
 		t.Errorf("codex entry = %q, want %q", got, codex)
 	}
 }
 
-// spec: mcp-launchers/lifecycle-commands-agree-on-projected-entries
-// spec: mcp-launchers/changing-launcher-policy-leaves-locks-unchanged
-func TestMcpLauncherLifecycle(t *testing.T) {
+// spec: resource-selection/transport-overrides-follow-the-selection-lifecycle
+func TestMCPTransportLifecycle(t *testing.T) {
 	harnesses := []string{"claude", "factory", "devin", "codex"}
 	env := newLauncherEnv(t, "", harnesses...)
 	manual := filepath.Join(env.home, launcherOutputs["factory"])
@@ -183,8 +173,8 @@ func TestMcpLauncherLifecycle(t *testing.T) {
 	assertGone("deinit")
 }
 
-// spec: mcp-launchers/repair-uses-the-projected-entry
-func TestMcpLauncherRepair(t *testing.T) {
+// spec: resource-selection/repair-recognizes-the-transport-override
+func TestMCPTransportRepair(t *testing.T) {
 	env := newLauncherEnv(t, launcherPolicy, "codex")
 	env.MustRunAM("lock")
 	aggregate := filepath.Join(env.home, launcherOutputs["codex"])
@@ -193,7 +183,7 @@ func TestMcpLauncherRepair(t *testing.T) {
 	}
 	const different = "[mcp_servers.demo]\ncommand = 'handwritten'\n"
 	const exact = "# handwritten\n[mcp_servers.demo]\ncommand = '/opt/bin/launch'\n" +
-		"args = ['https://gateway.example/demo/mcp', '--header-env', 'x-one=ONE', '--header-env', 'X-Two=TWO']\nenv_vars = ['ONE', 'TWO']\n"
+		"args = ['connect', 'code_graph']\n"
 	for _, body := range []string{different, exact} {
 		if err := os.WriteFile(aggregate, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -215,22 +205,22 @@ func TestMcpLauncherRepair(t *testing.T) {
 	}
 }
 
-// spec: mcp-launchers/plugin-members-stay-remote
-func TestMcpLauncherLeavesPluginMembersRemote(t *testing.T) {
+// spec: resource-selection/plugin-members-keep-their-transport
+func TestMCPTransportLeavesPluginMembersRemote(t *testing.T) {
 	for _, delivery := range []string{"decompose", "native"} {
 		t.Run(delivery, func(t *testing.T) {
 			env := newEnv(t)
 			env.InitGitRepo()
-			env.WriteGlobalConfig(v4("harnesses: [claude]"))
 			env.WriteFile("/workspace/vendor/kit/.claude-plugin/plugin.json", `{"name":"kit"}`)
 			env.WriteFile("/workspace/vendor/kit/.mcp.json", launcherRegistry)
-			env.WriteRepoConfig(v4(
-				"sources: {vendor: {directory: ./vendor/kit, format: claude-plugin}}",
+			env.WriteGlobalConfig(v4(
+				"harnesses: [claude]",
+				"sources: {vendor: {directory: '"+env.mustResolvePath("/workspace/vendor/kit")+"', format: claude-plugin}}",
 				"resources: {vendor: [{kind: plugin, name: kit, delivery: "+delivery+"}]}",
 			))
 			env.WriteFile("/workspace/catalogs/claude.yaml", nativePluginCatalog("claude"))
 			catalog := nativeCatalogEnv(env.mustResolvePath("/workspace/catalogs/claude.yaml"))
-			output := filepath.Join(env.workspace, ".mcp.json")
+			output := filepath.Join(env.home, ".claude.json")
 			if delivery == "native" {
 				output = filepath.Join(env.home, ".local", "state", "agent-marketplace")
 			}
@@ -241,7 +231,7 @@ func TestMcpLauncherLeavesPluginMembersRemote(t *testing.T) {
 				}
 				var contents strings.Builder
 				err := filepath.WalkDir(output, func(path string, entry os.DirEntry, err error) error {
-					if err == nil && entry.Type().IsRegular() && entry.Name() == ".mcp.json" {
+					if err == nil && entry.Type().IsRegular() && (path == output || entry.Name() == ".mcp.json") {
 						contents.WriteString(path + "\n" + readFile(t, path))
 					}
 					return err
@@ -252,7 +242,7 @@ func TestMcpLauncherLeavesPluginMembersRemote(t *testing.T) {
 				return contents.String()
 			}
 			before := snapshot()
-			if !strings.Contains(before, "https://gateway.example/demo/mcp") {
+			if !strings.Contains(before, "https://gateway.example/code_graph/mcp") {
 				t.Fatalf("fixture did not deliver the plugin server: %q", before)
 			}
 			env.WriteOrgConfig(v4(launcherPolicy))

@@ -495,6 +495,31 @@ func TestMCPInspectionRedactsSecretsEverywhere(t *testing.T) {
 	assertNoMCPSecrets("log values", logs.Bytes())
 }
 
+// spec: harness-compilation/gemini-marketplace-content-identity-stays-stable
+func TestGeminiMCPHistoricalContentDigest(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "test", ".gemini")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const settings = `{"mcpServers":{"demo":{"transport":"http","url":"https://gateway.example/demo/mcp","args":[],"env":{}}}}`
+	if err := os.WriteFile(filepath.Join(root, "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registry := store.Registry{
+		ID: "src", Slug: "source", Ref: "main", Origins: []string{"file://" + dir}, License: "MIT",
+		Acquisition: store.AcquisitionIndexOnly, Roots: []store.RegistryRoot{{Path: "test", SourceHarness: "gemini"}},
+	}
+	rev, err := BuildRegistryRevision(t.Context(), testConfig(t, dir), "mp", registry, dir, "0123456789abcdef0123456789abcdef01234567")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const attested = "sha256:86d95a5256264fd205736df0265b12599adae4a74afd0daac5798896a44aa253"
+	if len(rev.Resources) != 1 || rev.Resources[0].ContentDigest != attested {
+		t.Fatalf("rebuilt Gemini resource no longer matches the attested content: %v", rev.Resources)
+	}
+}
+
 func TestBuildRegistryRevisionIndexOnly(t *testing.T) {
 	ctx := context.Background()
 	repoDir := createIngestRepo(t)

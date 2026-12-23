@@ -394,11 +394,6 @@ func (p *IncludePaths) UnmarshalYAML(value *yaml.Node) error {
 	}
 }
 
-type McpLauncher struct {
-	Origin  string `yaml:"origin"`
-	Command string `yaml:"command"`
-}
-
 type Config struct {
 	Include IncludePaths `yaml:"include,omitempty"`
 
@@ -446,7 +441,7 @@ type Config struct {
 	// model it and receive the release default instead.
 	Requires *RequiresConfig `yaml:"-"`
 
-	McpLaunchers []McpLauncher `yaml:"-"`
+	MCPTransportRules []MCPTransportOverride `yaml:"-"`
 }
 
 // RequiresExpansionEnabled reports whether resource-requirement expansion is

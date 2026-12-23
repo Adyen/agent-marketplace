@@ -107,7 +107,7 @@ const (
 	CodeSkillSupportFilesDeferred           = "skill.support-files-deferred"   // Support file bytes are unavailable to this layer
 	CodeSkillAllowedToolsOmitted            = "skill.allowed-tools-omitted"    // Foreign skill allowed-tools list omitted on a pre-approval target
 	CodeMcpLiteralCredential                = "mcp.credentials.literal-secret" // Literal credential-like value detected
-	CodeMcpLauncherNotApplied               = "mcp.launcher-not-applied"       // Organization launcher cannot represent the server; server kept remote
+	CodeMcpTransportNotApplied              = "mcp.transport-not-applied"
 
 	CodeSkillDevinModelUnmappable    = "skill.devin.model-unmappable"    // Explicit skill model is not a stable Devin alias
 	CodeSkillDevinTriggerUnmappable  = "skill.devin.trigger-unmappable"  // Trigger is outside Devin's user/model vocabulary
@@ -666,7 +666,7 @@ var codeCatalog = []CodeDoc{
 	{CodeMaterializeHookSatisfiedByUnmanaged, SeverityWarning, "A semantically identical handwritten hook already exists; no entry was added", "No action needed; the handwritten entry satisfies the desired hook"},
 
 	{CodeSkillSupportFilesDeferred, SeverityWarning, "Skill support file names were preserved but bytes were not materialized", "Materialize source-relative support files in the owning layer"},
-	{CodeMcpLauncherNotApplied, SeverityWarning, "An organization MCP launcher matches the server origin but cannot represent the server; the remote entry was kept", "Remove the unsupported field from the server, or sign in to the remote server directly"},
+	{CodeMcpTransportNotApplied, SeverityWarning, "An organization transport rule matches the endpoint but cannot preserve its connection settings", "Use the existing remote connection or review the server settings"},
 	{CodeMcpLiteralCredential, SeverityWarning, "MCP configuration contains a literal credential-like value", "Use environment interpolation or an external secret reference"},
 	{CodeSkillDevinModelUnmappable, SeverityWarning, "Explicit skill model has no resolved Devin representation; model was omitted", "Update the shipped Devin model catalog or use an explicit model override"},
 	{CodeSkillDevinTriggerUnmappable, SeverityWarning, "Trigger is outside Devin's user/model activation vocabulary; the trigger was dropped", "Use the user or model trigger, or select a target that represents this trigger"},

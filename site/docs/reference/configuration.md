@@ -134,47 +134,44 @@ Unknown top-level fields are rejected.
 | `resources` | mapping | no | Resource groups, each keyed by a source name. |
 | `allowed_marketplaces` | list of regular expressions | no | Restricts hosted Marketplace endpoint URLs. |
 | `allowed_registries` | list of regular expressions | no | Restricts remote Git origins. |
+| `mcp_transport_overrides` | list of rules | no | [Route HTTP MCP servers through a local command](#mcp-transport-overrides). Organization only. |
 | `backup` | mapping | no | Pre-sync backups of machine-scope harness folders and the `agents-config` user configuration archive: `enabled` (default `true`), `max_days` (default `14`), `max_per_day` (default `10`). Both limits must be positive. Organization and user files only. |
 | `logging` | mapping | no | Log file settings: `enabled`, `level`, `file`, `max_size_mb`, `max_backups`, `max_age_days`, `compress`. See the [logging reference](logging.md). |
 | `update_check` | mapping | no | Release upgrade notice: `enabled` (default `true`). Organization and user files only; the user value wins. |
 | `telemetry` | mapping | no | Machine telemetry policy: `level`, `endpoint`, `community_reporting`, `retention_policy`, `ca_file`, `allow_insecure`, `headers`. See the [telemetry reference](telemetry.md). Organization and user files only. |
 | `materialization` | mapping | no | Whether generated resources are symlinks or regular files: `mode` and `targets`. See [Materialization](#materialization). |
 | `requires` | mapping | no | Opt-in resource-requirement expansion: `expand` (boolean, default `false`). See [Requirement expansion](resource-prerequisites.md#requirement-expansion). |
-| `mcp_launchers` | list of mappings | no | Local commands that run selected remote MCP servers: `origin` and `command`. Organization file only. See [MCP launchers](#mcp-launchers). |
 
 `harnesses`, `allowed_registries`, and `allowed_marketplaces` must be lists of strings. Allowlist entries must compile as regular expressions. `requires.expand` must be a boolean; any other value fails strict validation.
+
+## MCP transport overrides
+
+An administrator can route selected HTTP MCP servers through a local stdio helper on managed machines. Install the helper and upgrade clients before deploying this field: older clients reject unknown fields. Put the rules in the organization file or a trusted fragment it includes, not in user or repository configuration.
+
+```yaml
+apiVersion: agent-marketplace/v4
+mcp_transport_overrides:
+  - match:
+      transport: http
+      origin: https://gateway.example
+      path: /{server}/mcp
+    use:
+      transport: stdio
+      command: /opt/bin/workspace-mcp
+      args: ["{server}"]
+```
+
+For example, a selected server named `code-search` at `https://gateway.example/code_graph/mcp` keeps the name `code-search`. Its harness starts `/opt/bin/workspace-mcp` with the argument `code_graph`. The identifier comes from the URL, not the name. No second server is registered. Remove the rule and sync to restore HTTP.
+
+- The first matching rule wins, in include order before the containing file. The list must be non-empty. Rules never select resources or change repository-scoped servers, plugin members or handwritten entries.
+- Specify an HTTPS origin without a trailing slash. Scheme and host ignore case. Ports are compared numerically (1 through 65535, default 443). Use literal letters, digits, `_` or `-` in path segments and one `{server}` segment. The identifier starts with a letter or digit and can also contain `_` or `-`. A final slash on the server URL is optional. User information, queries, fragments and percent escapes do not match.
+- Use an executable name or absolute path. Pass `{server}` exactly once as a separate argument. The harness runs the helper, not the sync command. Keep credentials out of arguments.
+- Only enabled servers explicitly using `transport: http` or `type: http` are eligible. A matching enabled machine server with an unsupported transport, headers, OAuth fields, local commands, environment settings or other extensions keeps its original connection with an `mcp.transport-not-applied` warning.
+- Rules inspect the selected server as delivered. Direct Gemini sources preserve empty `args` and `env` fields as process settings. Marketplace v1 artifacts from Gemini represent those empty fields as absent.
 
 ## Release checks
 
 The desktop GUI, CLI, and TUI use the same `update_check.enabled` setting. It defaults to `true`; organization and user-personal configuration may set it, and the user value wins. Set it to `false` to disable release checks.
-
-## MCP launchers
-
-An administrator can run selected remote MCP servers through a local command, for example one that signs in without a browser:
-
-```yaml
-mcp_launchers:
-  - origin: https://mcp.example.com
-    command: /usr/local/bin/mcp-launcher
-```
-
-`origin` is an HTTPS scheme, host, and optional port, with nothing after it. `command` is one executable without whitespace or interpolation. Declaring an origin twice fails, also across included fragments.
-
-A selected MCP server on that origin becomes a stdio entry. Its name, selection, harnesses, and lock record stay the same. For a server at `https://mcp.example.com/docs/mcp` with the header `X-Api-Key: ${DOCS_KEY}`, Factory Droid gets:
-
-```json
-{
-  "command": "/usr/local/bin/mcp-launcher",
-  "args": ["https://mcp.example.com/docs/mcp", "--header-env", "X-Api-Key=DOCS_KEY"],
-  "env": { "DOCS_KEY": "${DOCS_KEY}" }
-}
-```
-
-The command must speak MCP over stdio, connect to the URL in its first argument, authenticate, and send each `--header-env <Header>=<VAR>` header with the value of that environment variable.
-
-The server stays remote, with an `mcp.launcher-not-applied` warning, when it uses a transport other than HTTP, has process, OAuth, harness-specific, or unknown fields, sets `Authorization`, has a header value other than one `${VAR}` reference, or has a URL with user information, a query, a fragment, or interpolation. MCP servers inside plugins are never changed.
-
-Clients released before this key reject it as an unknown field. Upgrade them before you deploy it.
 
 ## `harnesses`
 

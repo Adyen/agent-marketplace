@@ -107,7 +107,7 @@ comparison in non-test code.
 | `materialize.hook.review-pending` | A check found a pending hook change without mutating files | A later sync will apply the pending hook change |
 | `materialize.hook.satisfied-by-unmanaged` | On a target without a target-specific code, a semantically identical handwritten hook already exists; no entry was added | No action needed; the handwritten entry satisfies the desired hook and is not adopted |
 | `skill.support-files-deferred` | Skill support file names were preserved but bytes were not materialized | Materialize source-relative support files in the owning layer |
-| `mcp.launcher-not-applied` | An organization MCP launcher matches the server origin but cannot represent the server; the remote entry was kept | Remove the unsupported field from the server, or sign in to the remote server directly |
+| `mcp.transport-not-applied` | An organization transport rule matches the endpoint but cannot preserve its connection settings | Use the existing remote connection or review the server settings |
 | `mcp.credentials.literal-secret` | MCP configuration contains a literal credential-like value | Use environment interpolation or an external secret reference |
 | `skill.devin.model-unmappable` | Explicit skill model has no resolved Devin representation; model omitted | Update the shipped Devin model catalog or use an explicit model override |
 | `skill.devin.trigger-unmappable` | Trigger is outside Devin's user/model activation vocabulary; the trigger was dropped | Use the user or model trigger, or select a target that represents this trigger |
