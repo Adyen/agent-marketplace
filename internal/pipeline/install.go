@@ -61,7 +61,11 @@ type InstallOptions struct {
 	AcceptRisk              bool   // --accept-risk/--yes for Marketplace installs
 	Marketplace             string // --marketplace alias or endpoint selector
 	ExactMarketplaceLocator *marketplace.MarketplaceLocator
-	CatalogOption           []catalog.LoadOption
+	// ConfirmAdapterTrust displays the existing adapter trust preview and
+	// returns after the user confirms or refuses. The CLI only sets it when
+	// stdin is an interactive terminal; nil means headless.
+	ConfirmAdapterTrust func(DeployedPlaceTrustPreview) error
+	CatalogOption       []catalog.LoadOption
 
 	// LocalConfigDir overrides the directory where the local config
 	// (config.local.yaml) is written. Set by the Install function when
@@ -118,8 +122,9 @@ type InstallResult struct {
 }
 
 type resourceIdentity struct {
-	kind ir.ResourceKind
-	name string
+	kind      ir.ResourceKind
+	placeKind string
+	name      string
 }
 
 // Install adds resources to the appropriate config layer and re-syncs.
@@ -165,6 +170,9 @@ func Install(ctx context.Context, opts InstallOptions) (result *InstallResult, r
 		return nil, err
 	}
 	opts.workspace = &workspace
+	if locator, guided := guidedInstallLocator(opts); guided {
+		return installGuidedPlace(ctx, workspace, opts, locator)
+	}
 	marketplaceInstallRequested := isMarketplaceInstall(opts) && !marketplaceEndpointRequested
 	if marketplaceInstallRequested {
 		prepared, err := PrepareMarketplaceInstall(ctx, opts)
@@ -235,7 +243,7 @@ func Install(ctx context.Context, opts InstallOptions) (result *InstallResult, r
 					break
 				}
 				if opts.DependencyReconcile == nil {
-					if err := seedMissingLayerRoot(config.LayerTarget{Source: config.RepoCommitted, StagedPath: cwdProjectConfig}); err != nil {
+					if err := seedMissingLayerRoot(config.LayerTarget{Source: config.RepoCommitted, StagedPath: cwdProjectConfig}, true); err != nil {
 						return nil, fmt.Errorf("create skeleton config: %w", err)
 					}
 				}
@@ -879,8 +887,14 @@ func filterInstallWarnings(warnings []error, installed []resourceIdentity) []err
 			continue
 		}
 		var requirement *resolver.UnmetRequirementWarning
+		var placeRequirement *PlaceUnmetRequirementWarning
 		var resource resourceIdentity
-		if errors.As(warning, &requirement) && requirement != nil {
+		if errors.As(warning, &placeRequirement) && placeRequirement != nil {
+			resource = resourceIdentity{
+				placeKind: placeRequirement.ResourceKind,
+				name:      strings.TrimSpace(placeRequirement.ResourceName),
+			}
+		} else if errors.As(warning, &requirement) && requirement != nil {
 			resource = resourceIdentity{kind: requirement.ResourceKind, name: strings.TrimSpace(requirement.ResourceName)}
 		} else {
 			var collision *resolver.NameCollisionWarning

@@ -227,6 +227,7 @@ func ResolvePriorAndDesired(ctx context.Context, ws pipeline.Workspace, offline 
 	priorOptions := pipeline.ResolveOptions{
 		Workspace:             ws,
 		SkipInventory:         true,
+		EnablePlaceSync:       true,
 		CatalogOption:         []catalog.LoadOption{catalog.WithVerifiedExactSnapshots(priorLookup, priorSet.catalogs)},
 		LockMetadata:          snapshotLockMetadata(priorJobs),
 		MarketplacePinsToSkip: marketplacePinsToSkip,
@@ -252,6 +253,7 @@ func ResolvePriorAndDesired(ctx context.Context, ws pipeline.Workspace, offline 
 	desired := pipeline.Resolve(ctx, pipeline.ResolveOptions{
 		Workspace:                           ws,
 		SkipInventory:                       true,
+		EnablePlaceSync:                     true,
 		CatalogOption:                       []catalog.LoadOption{catalog.WithVerifiedExactSnapshots(lookup(desiredSet, nil), desiredSet.catalogs)},
 		LockMetadata:                        snapshotLockMetadata(desiredJobs),
 		EffectiveOpts:                       config.LoadEffectiveOptions{RepoRoot: ws.RepoRoot(), LocalConfigDir: ws.LocalConfigDir(), FileOverlays: desiredOverlays},

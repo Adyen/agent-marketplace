@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/admin"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/config"
@@ -302,6 +303,10 @@ func managedCredentials(m config.Management, r admin.Registry) (acquire.Credenti
 
 func managedInputs(deps Deps, view admin.View, r admin.Registry) (config.Config, store.Registry) {
 	cfg := deps.Config
+	// Native roots and their assessment bindings belong to the same managed revision.
+	if r.AdapterAssessments != nil || slices.ContainsFunc(r.Roots, func(root store.RegistryRoot) bool { return root.SourceAdapter != "" }) {
+		cfg.Registries = []config.Registry{{ID: string(r.ID), TargetProfileAssessments: r.AdapterAssessments}}
+	}
 	cfg.Policy.LicenseAllowlist = slices.Clone(view.Snapshot.LicensePolicy.Allowlist)
 	cfg.Policy.LicenseUndeclared = view.Snapshot.LicensePolicy.Undeclared
 	cfg.Policy.RejectedResources = config.ResolveRejectedResourcesOutcome(view.Snapshot.DistributionPolicy.RejectedResources)
@@ -465,7 +470,7 @@ func recordManagedFailure(ctx context.Context, deps Deps, j store.Job, worker st
 	if err != nil {
 		return finishManaged(ctx, deps, j, worker, err)
 	}
-	slog.WarnContext(ctx, "managed refresh attempt failed", "job", j.ID, "registry", p.RegistryID, "outcome", outcome, "failure_code", failure.Code, "cause", failure.Cause)
+	slog.WarnContext(ctx, "managed refresh attempt failed", "job", j.ID, "registry", p.RegistryID, "outcome", outcome, "failure_code", logvalue.Safe(failure.Code), "cause", logvalue.Safe(failure.Cause))
 	return cause
 }
 
@@ -504,6 +509,12 @@ func refreshManaged(ctx context.Context, deps Deps, j store.Job, worker string, 
 		}
 	}()
 	limits := acquire.Limits{RepositoryBytes: cfg.Policy.Limits.RepositoryBytes, FileCount: cfg.Policy.Limits.FileCount, FileBytes: cfg.Policy.Limits.FileBytes}
+	exactPaths, err := ingest.PlaceCheckoutPaths(cfg, registry)
+	if err != nil {
+		return managedWorkFailure(workCtx, ErrManagedAcquire)
+	}
+	limits.ExactPaths = exactPaths
+	limits.NativeRoots = ingest.NativeCheckoutRoots(registry)
 	roots := make([]string, len(r.Roots))
 	for i := range r.Roots {
 		roots[i] = r.Roots[i].Path

@@ -17,7 +17,7 @@ import (
 // the captured object. A directory that was replaced between the two steps is
 // refused as ErrGenerationConflict; it is detected, not prevented.
 func (d *Dir) NativeRoot() (*os.Root, error) {
-	path, err := finalPath(d.file)
+	path, err := descriptorDirPath(d.file)
 	if err != nil {
 		return nil, fmt.Errorf("%w: resolve captured directory %s: %w", ErrGenerationConflict, d.path, err)
 	}
@@ -43,9 +43,9 @@ func (d *Dir) NativeRoot() (*os.Root, error) {
 	return root, nil
 }
 
-// finalPath returns the normalized DOS path of the object behind file's
+// descriptorDirPath returns the normalized DOS path of the object behind file's
 // handle, without the extended-length prefix.
-func finalPath(file *os.File) (string, error) {
+func descriptorDirPath(file *os.File) (string, error) {
 	handle := windows.Handle(file.Fd())
 	buffer := make([]uint16, windows.MAX_PATH)
 	for {

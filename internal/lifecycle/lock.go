@@ -1527,6 +1527,9 @@ func reconcileLayerDocument(ctx context.Context, scope lockfile.Scope, entries [
 		locked, ok := old[identity]
 		rootRequirements := make([]lockfile.GitRootRequirement, 0, len(group.entries))
 		for _, entry := range group.entries {
+			if entry.V4PlaceOnly {
+				continue
+			}
 			rootPath := entry.Path
 			if rootPath == "" {
 				rootPath = "."
@@ -1738,7 +1741,7 @@ func acquireLockedRegistry(ctx context.Context, canonical, fetchURL, ref string,
 		return AcquiredRegistry{}, err
 	}
 	result := AcquiredRegistry{Snapshots: make(map[string]string), OID: oid}
-	registry := lockfile.GitRegistry{URL: canonical, Ref: ref, Commit: commit}
+	registry := lockfile.NewGitRegistry(canonical, ref, commit)
 	seen := map[string]bool{}
 	builtRequirements := map[lockfile.GitRootRequirement]bool{}
 	for _, entry := range entries {
@@ -1759,6 +1762,9 @@ func acquireLockedRegistry(ctx context.Context, canonical, fetchURL, ref string,
 		}
 		if entry.Format != "" {
 			result.pending = append(result.pending, pendingFormatRoot{entry: entry, rootPath: rootPath})
+			continue
+		}
+		if entry.V4PlaceOnly {
 			continue
 		}
 		// Requested policies stay distinct even when their resolved harness matches.
@@ -1862,9 +1868,12 @@ func documentMatchesEntries(doc lockfile.Document, entries []config.RegistryEntr
 }
 
 func ProjectLockedRoots(roots []lockfile.GitRoot, entries []config.RegistryEntry) ([]lockfile.GitRoot, bool) {
-	requirements := make([]lockfile.GitRootRequirement, len(entries))
-	for i, entry := range entries {
-		requirements[i] = lockfile.GitRootRequirement{Path: entry.Path, SourceHarness: entry.SourceHarness}
+	requirements := make([]lockfile.GitRootRequirement, 0, len(entries))
+	for _, entry := range entries {
+		if entry.V4PlaceOnly {
+			continue
+		}
+		requirements = append(requirements, lockfile.GitRootRequirement{Path: entry.Path, SourceHarness: entry.SourceHarness})
 	}
 	return lockfile.ProjectGitRoots(roots, requirements)
 }
@@ -2119,6 +2128,10 @@ func CanonicalRegistryURL(raw string) (string, error) {
 // configured. Any entry for the canonical URL provides a valid fetch URL for
 // the recorded commit. External plugin records with no configured entry fall
 // back to the locked canonical URL, already a reachable origin.
+func NewFetchURLResolver(entries []config.RegistryEntry) (func(lockfile.GitRegistry) string, error) {
+	return newFetchURLResolver(entries)
+}
+
 func newFetchURLResolver(entries []config.RegistryEntry) (func(lockfile.GitRegistry) string, error) {
 	byIdentity := map[string]string{}
 	byCanonical := map[string]string{}
@@ -2139,7 +2152,7 @@ func newFetchURLResolver(entries []config.RegistryEntry) (func(lockfile.GitRegis
 		if url, ok := byCanonical[registry.URL]; ok {
 			return url
 		}
-		return registry.URL
+		return registry.FetchURL()
 	}, nil
 }
 

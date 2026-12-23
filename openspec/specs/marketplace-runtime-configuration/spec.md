@@ -117,3 +117,46 @@ A running `serve` worker process SHALL report each distinct configuration replac
 
 - **WHEN** the configuration file of a running `serve` worker process is replaced with an invalid configuration
 - **THEN** the process logs `config candidate rejected`, its `rejected` configuration candidate count increases, it keeps running, and its previously configured registries remain listed and observed
+
+### Requirement: Registries can declare target-level profile assessment bindings
+
+Marketplace operator configuration SHALL support registry-level `adapter_assessments` mapping an adapter ID to `builtin:<adapter-id>` or a registry-relative adapter file path. During indexing, the Marketplace MUST resolve the exact adapter digest and assess matching adapter resources against it. Explicit per-resource `host_resource_assessment_adapters` entries MUST take precedence, and invalid bindings MUST fail closed.
+
+#### Scenario: Registry-level binding assesses all matching target packages with exact digests
+
+- **WHEN** a registry declares `adapter_assessments` for `herdr-app` pointing to `builtin:herdr-app` or an adapter file in the registry and `serve reindex` runs
+- **THEN** the Marketplace MUST resolve the exact adapter identity and publish assessments for every `herdr-app/*` resource in that registry without per-resource `host_resource_assessment_adapters` entries
+
+#### Scenario: Invalid or missing registry-level profile binding fails closed
+
+- **WHEN** `adapter_assessments` names an unknown built-in adapter, a missing adapter path, or an adapter whose `id` differs from the map key
+- **THEN** configuration validation or reindex MUST fail closed with a diagnostic naming the registry and adapter ID
+
+### Requirement: Mirrored registry roots can select native adapters
+
+A registry root MAY select `source_adapter` by ID with a matching `adapter_assessments` binding and mirror acquisition. That root MUST use adapter discovery rather than harness scanning. Changes to the effective rules or selected source layout MUST cause fresh assessment even for an unchanged source commit.
+
+#### Scenario: Native root contains nested skills
+
+- **WHEN** an operator indexes a native adapter root containing mods and an embedded skill
+- **THEN** the Marketplace publishes the assessed adapter resources with their source paths and does not list the nested skill separately
+
+#### Scenario: Invalid or conflicting selection
+
+- **WHEN** a native root has no matching binding, uses index-only acquisition or also selects `source_harness`
+- **THEN** the operator receives a configuration diagnostic and no new publication replaces the previous catalog
+
+#### Scenario: Rule change at the same commit
+
+- **WHEN** the selected adapter rules change without a source commit change
+- **THEN** the next refresh reassesses the native resources and preserves the last good publication if discovery fails
+
+### Requirement: Managed native registries retain their assessment bindings
+
+Adoption MUST preserve `adapter_assessments` for registries with native roots. Managed refresh MUST use the accepted registry bindings and preview MUST use the draft bindings rather than startup registry entries.
+
+#### Scenario: Managed native roots keep their assessment bindings
+
+- **WHEN** an operator adopts a native mirror and later removes or changes the startup registry entry
+- **THEN** refresh and preview discover its native resources, and valid upsert, reindex and resume operations succeed
+- **AND** validation refuses a native root without a matching binding

@@ -61,7 +61,7 @@ func (a *API) resourceRowPresentation(row session.Row) rowDTO {
 			})
 		}
 	}
-	if a.userOnly {
+	if a.userOnly && row.AdapterKind == "" {
 		if action, err := session.UserResourceAction(row); err == nil {
 			dto.ResourceAction = action
 		}

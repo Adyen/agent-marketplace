@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,8 +31,10 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/resolver"
+	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type statusRow struct {
@@ -88,9 +91,11 @@ type requirementRow struct {
 }
 
 type statusView struct {
+	verbose             bool
 	diag                config.ManagedInstallationDiagnostics
 	warnings            []error
 	statusRows          []statusRow
+	placePackages       []pipeline.PlaceStatusRow
 	pluginRevisions     []pluginRevisionRow
 	locallyExcluded     []excludedRow
 	localRegistries     []localRegistryRow
@@ -110,18 +115,27 @@ type statusView struct {
 }
 
 func newStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var verbose, jsonOutput bool
+	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show the current sync state for enabled skills",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runStatus(cmd.Context(), cmd.OutOrStdout(), time.Now())
+			return runStatus(cmd.Context(), cmd.OutOrStdout(), time.Now(), statusOutputOptions{verbose: verbose, json: jsonOutput})
 		},
 	}
+	cmd.Flags().BoolVar(&verbose, "verbose", false, "Print full per-resource adapter evidence")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print adapter resource evidence as JSON")
+	return cmd
+}
+
+type statusOutputOptions struct {
+	verbose bool
+	json    bool
 }
 
 var runStatusMaterialize = materialize.Run
 
-func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
+func runStatus(ctx context.Context, out io.Writer, now time.Time, opts statusOutputOptions) error {
 	if err := lifecycle.PrepareDependencyTransactions(ctx, true); err != nil {
 		return err
 	}
@@ -146,6 +160,7 @@ func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
 			// downloading artifacts or writing files.
 			MarketplaceArtifactsFromCache: true,
 			ReportDeclaredHarnesses:       true,
+			EnablePlaceSync:               true,
 		},
 		DryRun:                         runStatusMaterialize,
 		SkipMaterializeOnResolveErrors: true,
@@ -153,6 +168,7 @@ func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
 	defer releaseExactLease()
 	result := inspection.ResolveResult
 	dryRunReport := inspection.Report
+	placePackages, placeWarnings := pipeline.InspectDeployedPlaceStatus(ctx, result)
 
 	catalogEntries := make(map[string][]catalog.Entry, len(result.CatalogLoad.Catalogs))
 	for k, v := range result.CatalogLoad.Catalogs {
@@ -203,6 +219,7 @@ func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
 			} else if result.MarketplaceInspection != nil {
 				secondResolveOpts = append(secondResolveOpts, resolver.WithMarketplaceResolver(*result.MarketplaceInspection))
 			}
+			withoutLocalExcludes = pipeline.StatusCompiledMarketplaceConfig(withoutLocalExcludes)
 			resolvedWithoutExcludes, secondResolveErrs := resolver.Resolve(withoutLocalExcludes, catalogEntries, localCfg, secondResolveOpts...)
 			for _, e := range secondResolveErrs {
 				if !resolver.IsWarning(e) && !resolver.IsSoftSelectedNotFound(e) && !resolver.IsSoftSelectedMalformed(e) &&
@@ -296,6 +313,7 @@ func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
 			statusWarnings = append(statusWarnings, issue.Err)
 		}
 	}
+	statusWarnings = append(statusWarnings, placeWarnings...)
 	for _, pin := range result.MarketplaceStatuses {
 		if !pin.RemovedUpstream {
 			continue
@@ -308,28 +326,36 @@ func runStatus(ctx context.Context, out io.Writer, now time.Time) error {
 		))
 	}
 
-	if err := writeStatusSections(out, statusView{
-		diag:                result.Diagnostics,
-		warnings:            statusWarnings,
-		statusRows:          statusRows,
-		pluginRevisions:     pluginRevisions,
-		locallyExcluded:     locallyExcluded,
-		localRegistries:     localRegistries,
-		orphaned:            orphaned,
-		collisions:          collisionRows,
-		requirements:        requirementRows,
-		errorRows:           errorRows,
-		dryRunReport:        dryRunReport,
-		cacheUnknown:        pipeline.HasUnresolvedMarketplaceCacheEvidence(result.ResolveErrors),
-		targetHarnesses:     reportTargetHarnesses,
-		targetSource:        reportTargetSource,
-		machineTargets:      reportMachineTargets,
-		machineTargetSource: reportMachineSource,
-		harnessTargets:      harnessTargets,
-		lockMetadata:        result.LockMetadata,
-		marketplaceStatuses: result.MarketplaceStatuses,
-	}); err != nil {
-		return err
+	var writeErr error
+	if opts.json {
+		writeErr = writeStatusPlaceJSON(out, placePackages)
+	} else {
+		writeErr = writeStatusSections(out, statusView{
+			verbose:             opts.verbose,
+			diag:                result.Diagnostics,
+			warnings:            statusWarnings,
+			statusRows:          statusRows,
+			placePackages:       placePackages,
+			pluginRevisions:     pluginRevisions,
+			locallyExcluded:     locallyExcluded,
+			localRegistries:     localRegistries,
+			orphaned:            orphaned,
+			collisions:          collisionRows,
+			requirements:        requirementRows,
+			errorRows:           errorRows,
+			dryRunReport:        dryRunReport,
+			cacheUnknown:        pipeline.HasUnresolvedMarketplaceCacheEvidence(result.ResolveErrors),
+			targetHarnesses:     reportTargetHarnesses,
+			targetSource:        reportTargetSource,
+			machineTargets:      reportMachineTargets,
+			machineTargetSource: reportMachineSource,
+			harnessTargets:      harnessTargets,
+			lockMetadata:        result.LockMetadata,
+			marketplaceStatuses: result.MarketplaceStatuses,
+		})
+	}
+	if writeErr != nil {
+		return writeErr
 	}
 
 	var failureErrs []error
@@ -945,6 +971,7 @@ func writeStatusSections(out io.Writer, view statusView) error {
 	harnessTargets := view.harnessTargets
 	lockMetadata := view.lockMetadata
 	marketplaceStatuses := view.marketplaceStatuses
+	placePackages := view.placePackages
 
 	if diag.Managed() {
 		if _, err := fmt.Fprintln(out, "MANAGED INSTALLATION"); err != nil {
@@ -967,7 +994,7 @@ func writeStatusSections(out io.Writer, view statusView) error {
 	targetRows := [][]string{{displayTargetList(targetHarnesses), targetSource.String()}}
 	// Output selected by user and organization layers can use a different set
 	// than the repository's; show both only when they differ.
-	if len(view.machineTargets) > 0 && !slices.Equal(view.machineTargets, targetHarnesses) {
+	if view.machineTargetSource != config.SourceUnset && !slices.Equal(view.machineTargets, targetHarnesses) {
 		targetRows = [][]string{
 			{displayTargetList(targetHarnesses), targetSource.String() + " (repository selections)"},
 			{displayTargetList(view.machineTargets), view.machineTargetSource.String() + " (user and organization selections)"},
@@ -993,6 +1020,37 @@ func writeStatusSections(out io.Writer, view statusView) error {
 
 	if err := writeStatusTable(out, "SYNCED RESOURCES", []string{"KIND", "NAME", "HARNESS", "SOURCE", "VIA", "TARGET", "REGISTRY", "REF", "CACHE"}, statusRowsToCells(statusRows)); err != nil {
 		return err
+	}
+
+	if len(placePackages) > 0 {
+		if err := writeStatusTable(out, "ADAPTER RESOURCES",
+			[]string{"ADAPTER", "RESOURCE", "INSTALLATION", "VERIFICATION", "DRIFT"},
+			placeStatusRowsToCells(placePackages)); err != nil {
+			return err
+		}
+	}
+	if len(placePackages) > 0 && view.verbose {
+		for _, row := range placePackages {
+			evidence := config.PlacePackageEvidence{
+				TargetID: row.TargetID, ApprovalStatus: row.ApprovalStatus, CanonicalRoot: row.CanonicalRoot,
+				InstallationID: row.InstallationID, ProfileRevision: row.ProfileRevision,
+				PackageRevision: row.PackageRevision, Placement: row.Placement, CheckName: row.CheckName,
+				CheckScope: row.CheckScope, Verification: row.Verification, Verified: row.Verified,
+				HostVersion: row.HostVersion, HostVersionStatus: row.HostVersionStatus,
+				ManualSetup: row.ManualSetup, UnmetRequires: row.UnmetRequires, Drift: row.Drift,
+				RuntimeEvidence: row.RuntimeEvidence,
+			}
+			for _, line := range config.FormatPlacePackageEvidence(evidence) {
+				if _, err := fmt.Fprintf(out, "  %s/%s: %s\n", nameutil.FormatPlaceKindDisplay(row.Kind), row.Name, session.TerminalSafeLine(line)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if len(placePackages) > 0 {
+		if _, err := fmt.Fprintln(out); err != nil {
+			return err
+		}
 	}
 
 	if len(pluginRevisions) > 0 {
@@ -1053,10 +1111,21 @@ func writeStatusSections(out io.Writer, view statusView) error {
 	if _, err := fmt.Fprintln(out, "DRIFT"); err != nil {
 		return err
 	}
+	adapterDrift := 0
+	for _, row := range placePackages {
+		adapterDrift += len(row.Drift)
+	}
+	adapterDriftPart := ""
+	if adapterDrift > 0 {
+		adapterDriftPart = fmt.Sprintf("%d adapter file(s) drifted", adapterDrift)
+	}
 	if dryRunReport == nil {
 		unknown := "Unknown (exact registry view incomplete)"
 		if view.cacheUnknown {
 			unknown = "Unknown (Marketplace cache evidence missing; run 'agent-marketplace sync')"
+		}
+		if adapterDriftPart != "" {
+			unknown += "; " + adapterDriftPart
 		}
 		if _, err := fmt.Fprintln(out, unknown); err != nil {
 			return err
@@ -1065,7 +1134,7 @@ func writeStatusSections(out io.Writer, view statusView) error {
 			return err
 		}
 	} else {
-		if dryRunReport.InSync() {
+		if dryRunReport.InSync() && adapterDrift == 0 {
 			if _, err := fmt.Fprintln(out, "In sync"); err != nil {
 				return err
 			}
@@ -1076,6 +1145,9 @@ func writeStatusSections(out io.Writer, view statusView) error {
 			}
 			if dryRunReport.TotalRemoved() > 0 {
 				parts = append(parts, fmt.Sprintf("%d file(s) to remove", dryRunReport.TotalRemoved()))
+			}
+			if adapterDriftPart != "" {
+				parts = append(parts, adapterDriftPart)
 			}
 			if _, err := fmt.Fprintln(out, strings.Join(parts, ", ")); err != nil {
 				return err
@@ -1093,6 +1165,81 @@ func writeStatusSections(out io.Writer, view statusView) error {
 	}
 
 	return nil
+}
+
+// writeStatusPlaceJSON prints the full adapter resource evidence behind
+// `status --json` so automation can read what --verbose prints as text.
+func writeStatusPlaceJSON(out io.Writer, rows []pipeline.PlaceStatusRow) error {
+	type adapterResource struct {
+		Adapter           string   `json:"adapter"`
+		Kind              string   `json:"kind"`
+		Name              string   `json:"name"`
+		ApprovalStatus    string   `json:"approval_status"`
+		CanonicalRoot     string   `json:"canonical_root"`
+		InstallationID    string   `json:"installation_id"`
+		ProfileRevision   string   `json:"adapter_revision"`
+		PackageRevision   string   `json:"resource_revision"`
+		Placement         string   `json:"placement"`
+		CheckName         string   `json:"check_name,omitempty"`
+		CheckScope        string   `json:"check_scope,omitempty"`
+		Verification      string   `json:"verification"`
+		Verified          bool     `json:"verified"`
+		HostVersion       string   `json:"host_version,omitempty"`
+		HostVersionStatus string   `json:"host_version_status,omitempty"`
+		ManualSetup       []string `json:"manual_setup,omitempty"`
+		UnmetRequires     []string `json:"unmet_requires,omitempty"`
+		Drift             []string `json:"drift"`
+		RuntimeEvidence   string   `json:"runtime_evidence"`
+	}
+	resources := make([]adapterResource, 0, len(rows))
+	for _, row := range rows {
+		drift := row.Drift
+		if drift == nil {
+			drift = []string{}
+		}
+		resources = append(resources, adapterResource{
+			Adapter: row.TargetID, Kind: row.Kind, Name: row.Name,
+			ApprovalStatus: row.ApprovalStatus, CanonicalRoot: row.CanonicalRoot,
+			InstallationID: row.InstallationID, ProfileRevision: row.ProfileRevision,
+			PackageRevision: row.PackageRevision, Placement: row.Placement,
+			CheckName: row.CheckName, CheckScope: row.CheckScope,
+			Verification: row.Verification, Verified: row.Verified,
+			HostVersion: row.HostVersion, HostVersionStatus: row.HostVersionStatus,
+			ManualSetup: row.ManualSetup, UnmetRequires: row.UnmetRequires,
+			Drift: drift, RuntimeEvidence: row.RuntimeEvidence,
+		})
+	}
+	payload, err := json.MarshalIndent(struct {
+		AdapterResources []adapterResource `json:"adapter_resources"`
+	}{AdapterResources: resources}, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(payload))
+	return err
+}
+
+func placeStatusRowsToCells(rows []pipeline.PlaceStatusRow) [][]string {
+	cells := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		verification := row.Verification
+		if row.HostVersion != "" || row.HostVersionStatus != "" {
+			details := row.HostVersion
+			if details != "" && row.HostVersionStatus != "" {
+				details += ", "
+			}
+			details += row.HostVersionStatus
+			verification += " (" + details + ")"
+		}
+		drift := "in-sync"
+		if len(row.Drift) > 0 {
+			drift = strings.Join(row.Drift, ", ")
+		}
+		cells = append(cells, []string{
+			row.TargetID, nameutil.FormatPlaceKindDisplay(row.Kind) + "/" + row.Name, row.InstallationID, verification, drift,
+		})
+	}
+	return cells
 }
 
 func writeStatusWarnings(out io.Writer, warnings []error) error {

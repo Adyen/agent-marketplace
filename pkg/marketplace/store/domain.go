@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
 )
 
 // Strong ID types for the Marketplace domain.
@@ -179,6 +181,7 @@ type RegistryRoot struct {
 
 	// SourceHarness is the harness layout expected at this root, when known.
 	SourceHarness string `json:"source_harness,omitempty"`
+	SourceAdapter string `json:"source_adapter,omitempty"`
 }
 
 // Publisher records publisher metadata for a registry.
@@ -405,7 +408,8 @@ type ResourceAssessment struct {
 
 	AssessedAt time.Time `json:"assessed_at"`
 
-	AdvisoryReports []AdvisoryReport `json:"advisory_reports,omitempty"`
+	HostPackageIdentity *targetprofile.Binding `json:"host_package_identity,omitempty"`
+	AdvisoryReports     []AdvisoryReport       `json:"advisory_reports,omitempty"`
 }
 
 // AdvisoryStatus describes the coverage outcome of a supplementary analyzer.
@@ -514,7 +518,7 @@ type ResourceRevision struct {
 	Requires string `json:"-"`
 }
 
-// RequirementCandidate is a current-head skill, command, or subagent revision
+// RequirementCandidate is a current-head skill, command, subagent, or scoped revision
 // in scope for a resource detail dependent lookup. Requires is empty when the
 // revision is unindexed (SQL NULL).
 type RequirementCandidate struct {

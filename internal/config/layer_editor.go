@@ -12,6 +12,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/giturl"
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -48,7 +49,13 @@ const (
 type SelectionChange struct {
 	Operation SelectionOperation
 	Locators  []ResourceLocator
-	Tag       string
+	// RawLocators are authored locator strings for scoped adapter resource
+	// selections (for example "herdr-app.mod/name") that cannot be expressed
+	// as a ResourceLocator kind. Only scoped "<adapter>.<kind>/<name>"
+	// locators are admitted; they are validated with parseV4Locator and take
+	// the same include/exclude paths as typed locators.
+	RawLocators []string
+	Tag         string
 }
 
 type LayerCandidate struct {
@@ -298,7 +305,7 @@ func (e *LayerEditor) ensureV4Registry(entry RegistryEntry, kind V4SourceKind, c
 			continue
 		}
 		physical = append(physical, name)
-		if source.SourceHarness == identity.sourceHarness {
+		if source.SourceHarness == identity.sourceHarness && source.SourceAdapter == identity.sourceAdapter {
 			exact = append(exact, name)
 		}
 	}
@@ -307,7 +314,7 @@ func (e *LayerEditor) ensureV4Registry(entry RegistryEntry, kind V4SourceKind, c
 			continue
 		}
 		physical = append(physical, name)
-		if added.sourceHarness == identity.sourceHarness {
+		if added.sourceHarness == identity.sourceHarness && added.sourceAdapter == identity.sourceAdapter {
 			exact = append(exact, name)
 		}
 	}
@@ -346,9 +353,9 @@ func (e *LayerEditor) ensureV4Registry(entry RegistryEntry, kind V4SourceKind, c
 
 func v4BindingEntry(entry RegistryEntry, identity v4EditIdentity, kind V4SourceKind) RegistryEntry {
 	if kind == V4SourceDirectory {
-		return RegistryEntry{URL: identity.url, V4Kind: V4SourceDirectory, SourceHarness: strings.TrimSpace(entry.SourceHarness)}
+		return RegistryEntry{URL: identity.url, V4Kind: V4SourceDirectory, SourceHarness: strings.TrimSpace(entry.SourceHarness), SourceAdapter: entry.SourceAdapter}
 	}
-	return RegistryEntry{URL: strings.TrimSpace(entry.URL), Ref: strings.TrimSpace(entry.Ref), Path: NormalizeRegistryPath(entry.Path), SourceHarness: strings.TrimSpace(entry.SourceHarness), V4Kind: V4SourceGit}
+	return RegistryEntry{URL: strings.TrimSpace(entry.URL), Ref: strings.TrimSpace(entry.Ref), Path: NormalizeRegistryPath(entry.Path), SourceHarness: strings.TrimSpace(entry.SourceHarness), SourceAdapter: entry.SourceAdapter, V4Kind: V4SourceGit}
 }
 
 func (e *LayerEditor) Apply(binding SourceBinding, change SelectionChange) error {
@@ -358,12 +365,13 @@ func (e *LayerEditor) Apply(binding SourceBinding, change SelectionChange) error
 	op := change.Operation
 	locatorOp := op == SelectionInclude || op == SelectionExclude || op == SelectionRemoveInclude || op == SelectionClearExclude
 	tagOp := op == SelectionAddTag
+	locatorCount := len(change.Locators) + len(change.RawLocators)
 	switch {
-	case locatorOp && (change.Tag != "" || len(change.Locators) == 0):
+	case locatorOp && (change.Tag != "" || locatorCount == 0):
 		return v4err("config.edit.unsupported-operation", e.target.DeclaringPath, 0, "operation requires one or more locators and no tag")
-	case (op == SelectionSelectAll || op == SelectionExcludeAll) && (len(change.Locators) > 0 || change.Tag != ""):
+	case (op == SelectionSelectAll || op == SelectionExcludeAll) && (locatorCount > 0 || change.Tag != ""):
 		return v4err("config.edit.unsupported-operation", e.target.DeclaringPath, 0, "operation accepts no locators or tag")
-	case tagOp && (len(change.Locators) > 0 || strings.TrimSpace(change.Tag) == "" || strings.TrimSpace(change.Tag) != change.Tag):
+	case tagOp && (locatorCount > 0 || strings.TrimSpace(change.Tag) == "" || strings.TrimSpace(change.Tag) != change.Tag):
 		return v4err("config.edit.unsupported-operation", e.target.DeclaringPath, 0, "operation requires one trimmed tag and no locators")
 	case op > SelectionAddTag:
 		return v4err("config.edit.unsupported-operation", e.target.DeclaringPath, 0, "unsupported selection operation")
@@ -372,7 +380,29 @@ func (e *LayerEditor) Apply(binding SourceBinding, change SelectionChange) error
 	if err != nil {
 		return err
 	}
-	return e.applyV4(binding, op, locators, change.Tag)
+	items := make([]v4SelectionItem, 0, len(locators)+len(change.RawLocators))
+	for _, l := range locators {
+		items = append(items, v4SelectionItem{locator: v4Locator(l), node: v4RequestNode(l)})
+	}
+	seen := map[string]bool{}
+	for _, l := range items {
+		seen[l.locator] = true
+	}
+	for _, raw := range change.RawLocators {
+		kind, _, _, err := parseV4Locator(raw, binding.Name)
+		if err != nil {
+			return v4err("v4.locator", "resources."+binding.Name, 0, "%v", err)
+		}
+		if _, _, scoped := nameutil.SplitPlaceKind(kind); !scoped {
+			return v4err("v4.locator", "resources."+binding.Name, 0, "locator %q is not a scoped adapter resource", raw)
+		}
+		if seen[raw] {
+			continue
+		}
+		seen[raw] = true
+		items = append(items, v4SelectionItem{locator: raw, node: &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: raw}})
+	}
+	return e.applyV4(binding, op, items, change.Tag)
 }
 
 func (e *LayerEditor) ApplyRootOwned(binding SourceBinding, change SelectionChange) error {
@@ -565,7 +595,14 @@ func v4ScalarAppend(seq *yaml.Node, value string) {
 	seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
 }
 
-func (e *LayerEditor) applyV4(binding SourceBinding, op SelectionOperation, locators []ResourceLocator, tag string) error {
+// v4SelectionItem is one validated selection target: its authored locator
+// string and the YAML node appended when it is included.
+type v4SelectionItem struct {
+	locator string
+	node    *yaml.Node
+}
+
+func (e *LayerEditor) applyV4(binding SourceBinding, op SelectionOperation, items []v4SelectionItem, tag string) error {
 	name := binding.Name
 	var group *yaml.Node
 	if resources := findMappingValue(e.root, "resources"); resources != nil && resources.Kind == yaml.MappingNode {
@@ -573,19 +610,19 @@ func (e *LayerEditor) applyV4(binding SourceBinding, op SelectionOperation, loca
 	}
 	switch op {
 	case SelectionInclude:
-		return e.v4ApplyInclude(name, group, locators)
+		return e.v4ApplyInclude(name, group, items)
 	case SelectionExclude:
-		return e.v4ApplyExclude(name, group, locators)
+		return e.v4ApplyExclude(name, group, items)
 	case SelectionRemoveInclude:
 		include, _ := v4GroupSeqs(group)
-		for _, l := range locators {
-			if e.v4IncludeOwned(name, v4Locator(l)) {
-				return v4err("config.edit.include-owned", e.target.DeclaringPath, 0, "resource %q is requested by an included fragment", v4Locator(l))
+		for _, item := range items {
+			if e.v4IncludeOwned(name, item.locator) {
+				return v4err("config.edit.include-owned", e.target.DeclaringPath, 0, "resource %q is requested by an included fragment", item.locator)
 			}
 		}
 		changed := false
-		for _, l := range locators {
-			if include != nil && v4EditRemoveLocator(include, v4Locator(l)) {
+		for _, item := range items {
+			if include != nil && v4EditRemoveLocator(include, item.locator) {
 				changed = true
 			}
 		}
@@ -594,7 +631,7 @@ func (e *LayerEditor) applyV4(binding SourceBinding, op SelectionOperation, loca
 		}
 		return nil
 	case SelectionClearExclude:
-		return e.v4ApplyClearExclude(name, group, locators)
+		return e.v4ApplyClearExclude(name, group, items)
 	case SelectionSelectAll:
 		return e.v4ApplySelectAll(name, group)
 	case SelectionExcludeAll:
@@ -605,11 +642,11 @@ func (e *LayerEditor) applyV4(binding SourceBinding, op SelectionOperation, loca
 	return nil
 }
 
-func (e *LayerEditor) v4ApplyInclude(name string, group *yaml.Node, locators []ResourceLocator) error {
+func (e *LayerEditor) v4ApplyInclude(name string, group *yaml.Node, items []v4SelectionItem) error {
 	include, exclude := v4GroupSeqs(group)
 	clearWildcard := exclude != nil && v4EditSequenceContains(exclude, "*")
-	for _, l := range locators {
-		locator := v4Locator(l)
+	for _, item := range items {
+		locator := item.locator
 		if exclude != nil {
 			for _, item := range exclude.Content {
 				if item.Kind != yaml.ScalarNode || item.Value == "*" || item.Value == locator {
@@ -624,12 +661,12 @@ func (e *LayerEditor) v4ApplyInclude(name string, group *yaml.Node, locators []R
 			return v4err("v4.edit-exclusion", "resources."+name+".exclude", 0, "an inherited exclusion suppresses %q", locator)
 		}
 	}
-	var adds []ResourceLocator
+	var adds []v4SelectionItem
 	var removals []string
-	for _, l := range locators {
-		locator := v4Locator(l)
+	for _, item := range items {
+		locator := item.locator
 		if include == nil || !v4EditSequenceContains(include, locator) {
-			adds = append(adds, l)
+			adds = append(adds, item)
 		}
 		if exclude != nil && v4EditSequenceContains(exclude, locator) {
 			removals = append(removals, locator)
@@ -639,8 +676,8 @@ func (e *LayerEditor) v4ApplyInclude(name string, group *yaml.Node, locators []R
 		return nil
 	}
 	if group != nil && group.Kind == yaml.SequenceNode && len(removals) == 0 {
-		for _, l := range adds {
-			group.Content = append(group.Content, v4RequestNode(l))
+		for _, item := range adds {
+			group.Content = append(group.Content, item.node)
 		}
 		e.changed = true
 		return nil
@@ -664,8 +701,8 @@ func (e *LayerEditor) v4ApplyInclude(name string, group *yaml.Node, locators []R
 		if err != nil {
 			return err
 		}
-		for _, l := range adds {
-			inc.Content = append(inc.Content, v4RequestNode(l))
+		for _, item := range adds {
+			inc.Content = append(inc.Content, item.node)
 		}
 	}
 	e.changed = true
@@ -687,11 +724,11 @@ func v4RequestNode(l ResourceLocator) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v4Locator(l)}
 }
 
-func (e *LayerEditor) v4ApplyExclude(name string, group *yaml.Node, locators []ResourceLocator) error {
+func (e *LayerEditor) v4ApplyExclude(name string, group *yaml.Node, items []v4SelectionItem) error {
 	include, exclude := v4GroupSeqs(group)
 	var removals, adds []string
-	for _, l := range locators {
-		locator := v4Locator(l)
+	for _, item := range items {
+		locator := item.locator
 		if include != nil && v4EditSequenceContains(include, locator) {
 			removals = append(removals, locator)
 		}
@@ -726,20 +763,20 @@ func (e *LayerEditor) v4ApplyExclude(name string, group *yaml.Node, locators []R
 	return nil
 }
 
-func (e *LayerEditor) v4ApplyClearExclude(name string, group *yaml.Node, locators []ResourceLocator) error {
+func (e *LayerEditor) v4ApplyClearExclude(name string, group *yaml.Node, items []v4SelectionItem) error {
 	_, exclude := v4GroupSeqs(group)
 	loadedGroup := e.loaded.Groups[name]
 	var removals []string
-	for _, l := range locators {
-		locator := v4Locator(l)
+	for _, item := range items {
+		locator := item.locator
 		if exclude != nil && v4EditSequenceContains(exclude, locator) {
-			if v4EditSequenceHasWildcard(exclude, l.Kind, l.Name) || v4EditLoadedSelectionSuppressed(loadedGroup, locator, e.canonical, true) {
+			if v4EditSequenceHasWildcard(exclude, locator) || v4EditLoadedSelectionSuppressed(loadedGroup, locator, e.canonical, true) {
 				return v4err("v4.edit-exclusion", "resources."+name+".exclude", 0, "an inherited or wildcard exclusion still suppresses %q", locator)
 			}
 			removals = append(removals, locator)
 			continue
 		}
-		if exclude != nil && v4EditSequenceHasWildcard(exclude, l.Kind, l.Name) || v4EditLoadedSelectionSuppressed(loadedGroup, locator, e.canonical, true) {
+		if exclude != nil && v4EditSequenceHasWildcard(exclude, locator) || v4EditLoadedSelectionSuppressed(loadedGroup, locator, e.canonical, true) {
 			return v4err("v4.edit-exclusion", "resources."+name+".exclude", 0, "an inherited or wildcard exclusion still suppresses %q", locator)
 		}
 	}

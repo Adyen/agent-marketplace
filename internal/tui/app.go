@@ -26,6 +26,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/internal/session"
 	"github.com/Adyen/agent-marketplace/internal/telemetry"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 )
@@ -377,6 +378,8 @@ func (m *Model) applySnapshotData(msg snapshotLoadedMsg) {
 	}
 	m.authoritativeRows = msg.rows
 	m.provisionalRows = nil
+	m.placeView = msg.placeView
+	m.adapterResources = msg.adapterResources
 	m.driftReport = msg.driftReport
 	m.mergedCfg = msg.mergedCfg
 	m.resolved = msg.resolved
@@ -494,7 +497,18 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		slog.Debug("tui resized", "old_width", oldWidth, "old_height", oldHeight, "width", m.width, "height", m.height,
 			"list_width", m.resourceListWidth(), "detail_width", m.descriptionWidth(), "visible_height", m.listVisibleHeight())
 		m.previewSel = previewSelection{}
-		if !m.belowMinimumTerminal() && m.pane == paneDetail && previewWidthFor(msg.Width) != m.detailRenderWidth {
+		detailWidth := previewWidthFor(msg.Width)
+		if m.placeDetailActive() {
+			detailWidth = msg.Width
+		}
+		if !m.belowMinimumTerminal() && m.pane == paneDetail && detailWidth != m.detailRenderWidth {
+			if m.placeDetailActive() {
+				if r, found := m.rowByKey(m.detailKey); found {
+					m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(r), msg.Width))
+					m.detailRenderWidth = msg.Width
+				}
+				return m, nil
+			}
 			if rerender := m.rerenderDetailAtWidth(msg.Width); rerender != nil {
 				m.detailStickyBottom = detailAtBottom
 				return m, rerender
@@ -683,6 +697,20 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.acceptsOperation(msg.operation) {
 			return m, nil
 		}
+		if msg.err == nil && msg.placePrepared != nil && msg.result == nil {
+			m.marketplaceInstallOptions = msg.options
+			m.marketplaceInstallOperation = msg.operation
+			m.marketplacePlacePrepared = msg.placePrepared
+			if msg.placePrepared.RiskFindingCount() == 0 {
+				return m, commitDiscoveryPlaceInstall(m.observedContext(ctxOrBackground(m.ctx)), msg.operation, msg.options, msg.placePrepared)
+			}
+			m.setMarketplaceConsentPreview(msg.preview)
+			m.pane = paneMarketplaceConsent
+			if m.progress != nil {
+				m.operationPhase = operationPhaseConsent
+			}
+			return m, nil
+		}
 		if msg.err == nil && msg.prepared != nil && msg.result == nil {
 			m.marketplaceInstallOptions = msg.options
 			m.marketplaceInstallOperation = msg.operation
@@ -702,6 +730,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.marketplaceInstallOptions = msg.options
 			m.marketplaceInstallOperation = msg.operation
 			m.marketplacePreparedInstall = consent.Prepared
+			m.marketplacePlacePrepared = msg.placePrepared
 			m.setMarketplaceConsentPreview(consent.Preview)
 			m.pane = paneMarketplaceConsent
 			if m.progress != nil {
@@ -710,6 +739,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.marketplacePreparedInstall = nil
+		m.marketplacePlacePrepared = nil
 		m.marketplaceInstallPreview = ""
 		if msg.result != nil {
 			m.mutationPendingReport = msg.result.Report
@@ -824,6 +854,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation(msg.operation)
 		if msg.err != nil {
 			m.recordOperationFailure(operationTargets, diagnosticMutation, msg.err)
+			if msg.scopeLabel == harnessScopeGlobal.label() && strings.Contains(msg.err.Error(), "empty target selection requires targets:") {
+				m.pane = paneHarnessModal
+				m.buildHarnessForm()
+			}
 			m.pushToastWithHistory(fmt.Sprintf("error: %v", msg.err), "Harness settings could not be saved", 5*time.Second)
 			slog.Error("harness configuration write failed", "scope", msg.scopeLabel, "err", msg.err)
 			recordControlledErrorSpan(m.ctx, "harness", msg.err)
@@ -1444,6 +1478,11 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 		}
 		// Space on a section header: open the confirmed bulk toggle modal.
 		if path, ok := m.selectedSectionPath(); ok {
+			if strings.HasPrefix(path, "place:") {
+				return m, func() tea.Msg {
+					return toastMsg{text: "manage adapters with agent-marketplace adapter", duration: 2 * time.Second}
+				}
+			}
 			if m.configInvalid {
 				return m, invalidConfigToastCmd()
 			}
@@ -1473,6 +1512,11 @@ func (m Model) dispatchAction(id paletteActionID) (tea.Model, tea.Cmd) {
 			return m, invalidConfigToastCmd()
 		}
 		if path, ok := m.selectedSectionPath(); ok {
+			if strings.HasPrefix(path, "place:") {
+				return m, func() tea.Msg {
+					return toastMsg{text: "manage adapters with agent-marketplace adapter", duration: 2 * time.Second}
+				}
+			}
 			m.openBulkModal(path)
 		}
 		return m, nil
@@ -1669,6 +1713,13 @@ func (m *Model) rebuildOpenBundle(previous row, hadPrevious bool) {
 		return
 	}
 	m.detailKey = rowKey(current)
+	if current.PlaceTarget != nil || current.PlacePackage != nil {
+		m.bundle = nil
+		m.detailSelectedPath = ""
+		m.cancelRequest(requestDetail)
+		m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(current), m.width))
+		return
+	}
 	if current.UnavailableReason != "" {
 		m.bundle = nil
 		m.detailSelectedPath = ""
@@ -1731,6 +1782,7 @@ const (
 	toggleMarketplaceBlocked  = session.RowToggleMarketplaceBlocked
 	toggleRequired            = session.RowToggleRequired
 	toggleCollectionOnly      = session.RowToggleCollectionOnly
+	togglePlaceManaged        = session.RowTogglePlaceManaged
 )
 
 func (m Model) rowToggleEligibility(r row) toggleDenial {
@@ -1759,6 +1811,11 @@ func (m Model) applyRowSpaceEligibility(r row) (tea.Model, tea.Cmd) {
 			return m, toast("collection-selected Marketplace items must be toggled through their collection")
 		}
 		return m, toast("collection-selected resources must be toggled through their collection")
+	case togglePlaceManaged:
+		if r.PlaceTarget != nil || r.AdapterKind == nameutil.TargetProfileKind {
+			return m, toast("manage adapters with agent-marketplace adapter")
+		}
+		return m, toast("manage adapter resources in config")
 	}
 	m.pane = paneToggleModal
 	m.modalSkill = r
@@ -1901,7 +1958,10 @@ func (m *Model) enterDetailPane() {
 	m.detailSelectedPath = ""
 	if r, ok := m.selectedRow(); ok {
 		m.detailKey = rowKey(r)
-		if r.PendingVerification {
+		if r.PlaceTarget != nil || r.PlacePackage != nil {
+			m.bundle = nil
+			m.detailViewport.SetContent(fitPlaceDetail(renderPlaceDetail(r), m.width))
+		} else if r.PendingVerification {
 			m.bundle = nil
 			m.detailViewport.SetContent("Verification pending: " + sanitizeTerminalData(resourceLabel(r), terminalSingleLine) + "\n\nThis selection is configured, but exact-lock and catalog verification have not completed.")
 		} else if r.UnavailableReason != "" {
@@ -1931,6 +1991,9 @@ func (m *Model) enterDetailPane() {
 	m.detailViewport.SetWidth(m.width)
 	m.detailViewport.SetHeight(max(1, m.height-1))
 	m.detailRenderWidth = m.previewWidth()
+	if m.placeDetailActive() {
+		m.detailRenderWidth = m.width
+	}
 	m.detailStickyBottom = false
 	if m.bundle != nil && m.detailSelectedPath != "" {
 		m.detailViewport.SetContent("Loading…")
@@ -1944,6 +2007,17 @@ func previewWidthFor(width int) int {
 }
 
 func (m Model) previewWidth() int { return previewWidthFor(m.width) }
+
+// placeDetailActive reports whether the open detail pane shows an adapter or
+// adapter-resource row. Those rows have no bundle tree, so the detail pane
+// gives the viewport the full terminal width instead of the split layout.
+func (m Model) placeDetailActive() bool {
+	if m.pane != paneDetail {
+		return false
+	}
+	return strings.HasPrefix(m.detailKey, "place-target\x00") ||
+		strings.HasPrefix(m.detailKey, "place-package\x00")
+}
 
 func (m *Model) rerenderDetailAtWidth(width int) tea.Cmd {
 	if m.detailKey == "" {
@@ -2042,8 +2116,14 @@ func (m Model) viewContent() string {
 	case paneConfirm:
 		return fitTerminal(renderConfirm(m), m.width, m.height)
 	case paneDetail:
-		listWidth, previewWidth := paneWidths(m.width)
 		bodyHeight := max(1, m.height-1)
+		if m.placeDetailActive() {
+			preview := m.detailViewport
+			preview.SetWidth(m.width)
+			preview.SetHeight(bodyHeight)
+			return m.applyPreviewSelection(fitTerminalWithFooter(preview.View(), "esc/q back · Ctrl+C quit", m.width, m.height))
+		}
+		listWidth, previewWidth := paneWidths(m.width)
 		preview := m.detailViewport
 		preview.SetWidth(max(1, previewWidth-1))
 		preview.SetHeight(bodyHeight)
@@ -2162,7 +2242,7 @@ func (m Model) searchRowVisible() bool {
 // renderSearchRow shows the focused search input, or the applied filter as
 // a chip, followed by the local match count and how to change it.
 func renderSearchRow(m Model) string {
-	count := len(m.filteredRows)
+	count := len(m.filteredRows) + len(m.filteredPlaceRows())
 	matches := fmt.Sprintf("%d matches", count)
 	if count == 1 {
 		matches = "1 match"

@@ -1,8 +1,10 @@
 import type { ResourceKind, ResourceListItem, ResourceRelation, ResourceRequirement, ResourceRevision, ResourceSource } from '~/types/marketplace'
+import { isResourceKind } from '~/lib/api'
+import { isScopedResourceKind } from '~/lib/resource-kind'
 import { isSafeRouteToken, isSafeResourceRoute } from '~/lib/routes'
 import { isSha256Digest } from '~/lib/validation'
 
-export const KIND_LABELS: Record<ResourceKind, string> = {
+export const KIND_LABELS: Partial<Record<ResourceKind, string>> = {
   skill: 'Skill',
   command: 'Command',
   subagent: 'Subagent',
@@ -12,7 +14,7 @@ export const KIND_LABELS: Record<ResourceKind, string> = {
   plugin: 'Plugin',
 }
 
-export const KIND_ICONS: Record<ResourceKind, string> = {
+export const KIND_ICONS: Partial<Record<ResourceKind, string>> = {
   skill: 'i-lucide-sparkles',
   command: 'i-lucide-terminal',
   subagent: 'i-lucide-bot',
@@ -23,11 +25,14 @@ export const KIND_ICONS: Record<ResourceKind, string> = {
 }
 
 export function kindLabel(kind: ResourceKind, context?: 'filter'): string {
-  return context === 'filter' && kind === 'plugin' ? 'Plugins' : KIND_LABELS[kind]
+  if (kind === 'adapter') return 'Adapter'
+  if (isScopedResourceKind(kind)) return kind.replace('/', ' ')
+  if (context === 'filter' && kind === 'plugin') return 'Plugins'
+  return KIND_LABELS[kind] ?? kind
 }
 
 export function kindIcon(kind: ResourceKind): string {
-  return KIND_ICONS[kind]
+  return KIND_ICONS[kind] ?? 'i-lucide-file'
 }
 
 export function registryLabel(item: ResourceListItem): string {
@@ -64,6 +69,7 @@ export function resourceLatestLocator(item: ResourceListItem, browserBase: strin
 }
 
 export function resourceRelationRoute(relation: ResourceRelation): string {
+  if (!isResourceKind(relation.kind)) return ''
   return resourceLatestRoute({ registry_id: relation.registry, kind: relation.kind, name: relation.name })
 }
 

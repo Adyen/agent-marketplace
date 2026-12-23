@@ -143,3 +143,64 @@ Loading one consumer root MUST refuse when it would read more than 256 config fi
 
 - **WHEN** a v4 root's includes form a shared diamond that expands to more than 256 files, or a flat list of 256 includes
 - **THEN** the load MUST fail with `v4.include-limit`, and a root with 255 includes MUST still load
+
+### Requirement: Target lists accept the targets spelling
+
+A v4 root or resource group SHALL accept `targets:` as an alias of `harnesses:`; a non-empty `targets:` list MUST resolve exactly as the same `harnesses:` list, and its IDs MUST be validated like `harnesses:` IDs. Configurations that use only `harnesses:` MUST resolve as before.
+
+#### Scenario: Root and group targets resolve like harnesses
+
+- **WHEN** a user root declares `targets: [claude, factory]` and a resource group declares `targets: [claude]`
+- **THEN** `sync` and `status` MUST resolve the same target lists as the equivalent `harnesses:` configuration
+
+#### Scenario: Unknown target IDs under targets are refused
+
+- **WHEN** a root declares `targets:` containing an unknown target ID
+- **THEN** commands MUST refuse with `v4.harness` naming the ID, as for `harnesses:`
+
+#### Scenario: Existing harnesses configurations resolve unchanged
+
+- **WHEN** pinned fixtures with an absent user list, a user `harnesses: []`, and non-empty `harnesses:` lists in each layer are resolved through `sync` and `status`
+- **THEN** the resolved target lists and their reported layers MUST match the results recorded from the reader before this change
+
+### Requirement: A target list has one spelling
+
+A root or resource group that declares both `targets:` and `harnesses:` MUST be refused with a diagnostic naming the file and both fields, before acquisition, lock or harness writes.
+
+#### Scenario: Both spellings in one file are refused
+
+- **WHEN** a root, or a resource group within it, declares both `targets:` and `harnesses:`
+- **THEN** configuration-dependent commands MUST refuse with a non-zero outcome naming the file and both fields
+- **AND** configuration, acquisition locks and installed output MUST remain unchanged
+
+### Requirement: Empty targets lists belong to the user root
+
+An empty `targets: []` MUST be accepted only in the user root. In an organization or repository root or in a resource group it MUST be refused with `v4.harness` before acquisition or writes.
+
+#### Scenario: Empty targets outside the user root is refused
+
+- **WHEN** an organization root, a repository root, or a resource group declares `targets: []`
+- **THEN** commands MUST refuse with `v4.harness` before acquisition or writes
+
+### Requirement: Direct sources can opt into native adapter discovery
+
+An `agent-marketplace/v4` Git or directory source MAY declare `source_adapter` by ID for its selected root. This MUST NOT implicitly select resources, grant trust, change allowed scopes or relax existing version validation. Marketplace endpoint sources and conflicting source layout selectors MUST reject this field.
+
+#### Scenario: Explicit selection from a direct source
+
+- **WHEN** a user selects one native mod from a Git or directory source declaring `source_adapter`
+- **THEN** discovery includes that mod and sync respects the existing selection and dependency rules rather than installing every match
+
+#### Scenario: Unsupported direct selector combination
+
+- **WHEN** `source_adapter` is combined with a hosted endpoint or a conflicting source layout selector
+- **THEN** configuration validation rejects the conflicting fields before acquisition or writes
+
+### Requirement: Direct native package requests match the selected adapter
+
+A Git or directory source with `source_adapter` MUST reject an explicit adapter package include for another adapter before acquisition or writes.
+
+#### Scenario: Native source rejects mismatched adapter requests
+
+- **WHEN** an include names another adapter, alone or alongside a matching required package
+- **THEN** validation reports `v4.option-combination` with the conflicting locator and selected adapter

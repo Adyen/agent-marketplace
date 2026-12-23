@@ -57,8 +57,9 @@ func MergeLayers(layers []Layer) *Config {
 		if layer.Config.APIVersion != "" {
 			merged.APIVersion = layer.Config.APIVersion
 		}
-		if layer.Config.Harnesses != nil {
-			merged.Harnesses = layer.Config.Harnesses
+		if layer.Config.Harnesses != nil || layer.Config.HasTargets {
+			merged.Harnesses = append([]string{}, layer.Config.Harnesses...)
+			merged.HasTargets = layer.Config.HasTargets
 		}
 		// Preserve the highest-precedence project-facing setting for callers
 		// that display the merged config. Execution uses
@@ -131,13 +132,16 @@ func MergeLayers(layers []Layer) *Config {
 	// Backfill Harnesses on entries that don't have their own. Entries of the
 	// user and organization layers inherit the machine list, so a repository
 	// list never narrows them; other entries inherit the merged top-level list.
-	machine, _ := MachineHarnesses(user, organization)
+	machine, machineSource := MachineHarnesses(user, organization)
+	machinePlaceOnly := len(machine) == 0 &&
+		(machineSource == UserPersonal && user != nil && len(user.PlaceTargets) > 0 ||
+			machineSource == Organization && organization != nil && len(organization.PlaceTargets) > 0)
 	for i := range merged.Registries {
 		if merged.Registries[i].Harnesses != nil {
 			continue
 		}
 		defaults := merged.Harnesses
-		if merged.Registries[i].Source.IsMachineScope() && len(machine) > 0 {
+		if merged.Registries[i].Source.IsMachineScope() && (len(machine) > 0 || machinePlaceOnly) {
 			defaults = machine
 		}
 		if len(defaults) > 0 {
@@ -215,16 +219,17 @@ func (s Source) CanConfigureLogging() bool {
 	return s == Organization || s == UserPersonal
 }
 
-// MachineHarnesses returns the top-level harness list for selections made by
-// the user and organization layers: a non-empty user list, otherwise a
-// non-empty organization list. It returns nil and SourceUnset when neither
-// declares one; callers then fall back to the repository-scope list.
+// MachineHarnesses returns the declared user target set or, absent one, a
+// non-empty organization compiled or place target set. It returns nil and
+// SourceUnset when neither declares one; callers then fall back to the
+// repository-scope list. A place-only set returns an empty compiled list with
+// its source so callers do not fall through to repository targets.
 func MachineHarnesses(user, organization *Config) ([]string, Source) {
-	if user != nil && len(user.Harnesses) > 0 {
-		return append([]string(nil), user.Harnesses...), UserPersonal
+	if user != nil && (user.HasTargets || len(user.Harnesses) > 0 || len(user.PlaceTargets) > 0) {
+		return append([]string{}, user.Harnesses...), UserPersonal
 	}
-	if organization != nil && len(organization.Harnesses) > 0 {
-		return append([]string(nil), organization.Harnesses...), Organization
+	if organization != nil && (len(organization.Harnesses) > 0 || len(organization.PlaceTargets) > 0) {
+		return append([]string{}, organization.Harnesses...), Organization
 	}
 	return nil, SourceUnset
 }
@@ -238,10 +243,13 @@ func resolveRegistryEntry(cfg *Config, entry RegistryEntry) RegistryEntry {
 		Required:          entry.Required,
 		Default:           entry.Default,
 		SourceHarness:     entry.SourceHarness,
+		SourceAdapter:     entry.SourceAdapter,
 		Format:            entry.Format,
 		V4Kind:            entry.V4Kind,
 		V4All:             entry.V4All,
 		V4Decisions:       entry.V4Decisions,
+		V4PlaceRequests:   entry.V4PlaceRequests,
+		V4PlaceOnly:       entry.V4PlaceOnly,
 		FilePrecedence:    entry.FilePrecedence,
 		Tags:              resolveInheritedList(cfg.Tags, entry.Tags),
 		Harnesses:         resolveInheritedList(cfg.Harnesses, entry.Harnesses),

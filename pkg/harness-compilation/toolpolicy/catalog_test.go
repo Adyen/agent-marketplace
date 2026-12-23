@@ -1,9 +1,13 @@
 package toolpolicy
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 )
 
 const validConcepts = `schema: 1
@@ -36,6 +40,106 @@ func load(t *testing.T, catalog string) error {
 		"catalogs/devin.yaml": {Data: []byte(catalog)},
 	}, "concepts.yaml", "catalogs/*.yaml")
 	return err
+}
+
+func TestShippedCatalogsValidate(t *testing.T) {
+	if _, err := shipped(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// spec: harness-compilation/declared-kind-without-an-implementation-fails-validation
+func TestEveryTargetShipsACatalog(t *testing.T) {
+	r, err := shipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(target.MissingKindRegistrations(
+		target.Definitions(),
+		[]ir.ResourceKind{ir.KindSkill, ir.KindCommand, ir.KindSubagent, ir.KindHook},
+		"a tool catalog",
+		func(t target.Target) bool {
+			_, ok := r.catalogs[t]
+			return ok
+		},
+	)...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMalformedCatalogsRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		catalog string
+		want    string
+	}{
+		{
+			name: "unknown key",
+			catalog: strings.Replace(validCatalog,
+				"surfaces: [hook_matcher, subagent_tools]",
+				"bogus_field: true\nsurfaces: [hook_matcher, subagent_tools]", 1),
+			want: "bogus_field",
+		},
+		{
+			name: "duplicate key",
+			catalog: strings.Replace(validCatalog,
+				"schema: 1", "schema: 1\nschema: 1", 1),
+			want: "duplicate",
+		},
+		{
+			name: "unknown concept",
+			catalog: strings.Replace(validCatalog,
+				"concepts: [shell]", "concepts: [shell.nope]", 1),
+			want: "shell.nope",
+		},
+		{
+			name: "surface narrowing to undeclared surface",
+			catalog: strings.Replace(validCatalog,
+				"surfaces: [hook_matcher]", "surfaces: [skill_allowed_tools]", 1),
+			want: "skill_allowed_tools",
+		},
+		{
+			name: "invalid surface name",
+			catalog: strings.Replace(validCatalog,
+				"surfaces: [hook_matcher, subagent_tools]",
+				"surfaces: [hook_matcher, prompt_hooks]", 1),
+			want: "prompt_hooks",
+		},
+		{
+			name: "missing evidence",
+			catalog: strings.Replace(validCatalog,
+				"evidence:\n  checked: \"2026-09-29\"\n  refs: [synthetic-test-fixture]\n", "", 1),
+			want: "evidence",
+		},
+		{
+			name: "evidence without refs",
+			catalog: strings.Replace(validCatalog,
+				"refs: [synthetic-test-fixture]", "refs: []", 1),
+			want: "evidence",
+		},
+		{
+			name: "mcp pattern without placeholders",
+			catalog: strings.Replace(validCatalog,
+				`pattern: "mcp__{server}__{tool}"`, `pattern: "mcp__fixed"`, 1),
+			want: "pattern",
+		},
+		{
+			name: "empty tool name",
+			catalog: strings.Replace(validCatalog,
+				"exec: {concepts: [shell]}", `"": {concepts: [shell]}`, 1),
+			want: "tool",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := load(t, tc.catalog)
+			if err == nil {
+				t.Fatalf("invalid catalog accepted; want failure containing %q", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want mention of %q", err, tc.want)
+			}
+		})
+	}
 }
 
 // spec: harness-tool-catalogs/colliding-alias-fails-the-check

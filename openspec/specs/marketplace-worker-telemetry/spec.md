@@ -71,6 +71,15 @@ When prometheusRule.enabled is true, every Helm worker alert SHALL carry namespa
 - **WHEN** the chart renders enabled worker alerts in all and split modes for releases with the same name in different namespaces or different names in the same namespace, including custom rule labels that attempt to replace namespace and release
 - **THEN** every alert carries its actual Helm release namespace and name, alert label sets distinguish the releases, and other custom rule labels remain present
 
+### Requirement: The successful index timestamp uses stored precision
+
+The worker SHALL publish the last successful index timestamp at the precision stored in the registry observation.
+
+#### Scenario: A source failure keeps the published index timestamp at storage precision
+
+- **WHEN** a worker reports a successful index whose time has sub-microsecond precision and a later source failure reads the same successful index time from storage
+- **THEN** the last successful index timestamp gauge MUST retain exactly the same reported value
+
 ### Requirement: Database-managed workers emit refresh and index metrics
 
 A worker running with `management.mode: database` SHALL record managed refresh outcomes, refresh durations, per-registry last successful index timestamps, and per-registry consecutive refresh failures on its operations `/metrics` endpoint. A managed refresh superseded by a newer registry generation or policy revision SHALL be counted as `superseded` and SHALL NOT increment failed refresh counters or consecutive refresh failures. When a managed registry is deactivated or removed, its per-registry series SHALL be dropped.

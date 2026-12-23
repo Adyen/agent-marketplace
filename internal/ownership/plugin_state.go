@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type PluginGenerationRef struct {
@@ -115,8 +117,8 @@ func validatePluginState(state *PluginState) error {
 	if state.Version != 1 ||
 		!pluginDigestToken.MatchString(instance.InstanceKey) ||
 		!pluginDigestToken.MatchString(instance.GenerationKey) ||
-		!safeToken.MatchString(instance.Name) ||
-		!safeToken.MatchString(instance.Target) ||
+		!nameutil.IsOwnershipToken(instance.Name) ||
+		!nameutil.IsOwnershipToken(instance.Target) ||
 		instance.Delivery != "" && instance.Delivery != "native" && instance.Delivery != "decompose" ||
 		instance.Refresh != "" && instance.Refresh != "restart-required" ||
 		instance.ReloadRequired && instance.Delivery != "native" ||
@@ -146,7 +148,7 @@ func validatePluginState(state *PluginState) error {
 			seenContainers := make(map[string]bool, len(output.Containers))
 			for i, container := range output.Containers {
 				shape := output.MarkerShapes[i]
-				if !safeToken.MatchString(container) || seenContainers[container] ||
+				if !nameutil.IsOwnershipToken(container) || seenContainers[container] ||
 					shape != "object" && shape != "array" && shape != "map-arrays" {
 					return fmt.Errorf("ownership: invalid plugin aggregate container")
 				}
@@ -161,7 +163,7 @@ func validatePluginState(state *PluginState) error {
 	seenMembers := make(map[string]bool, len(state.Members))
 	for _, member := range state.Members {
 		key := member.Kind + "\x00" + member.Name
-		if !safeToken.MatchString(member.Kind) || !safeToken.MatchString(member.Name) || seenMembers[key] {
+		if !nameutil.IsOwnershipToken(member.Kind) || !nameutil.IsOwnershipToken(member.Name) || seenMembers[key] {
 			return fmt.Errorf("ownership: invalid plugin member reference")
 		}
 		seenMembers[key] = true
@@ -211,10 +213,14 @@ func ReadPluginInstanceStates() ([]PluginGenerationRef, error) {
 	return refs, nil
 }
 
-func ReadAllPluginGenerationRefs() ([]PluginGenerationRef, error) {
+func ReadCommittedPackageGenerationKeys() ([]string, error) {
 	refs, err := ReadPluginInstanceStates()
 	if err != nil {
 		return nil, err
+	}
+	keys := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		keys[ref.GenerationKey] = struct{}{}
 	}
 	stateRoot, err := StateRoot()
 	if err != nil {
@@ -226,7 +232,7 @@ func ReadAllPluginGenerationRefs() ([]PluginGenerationRef, error) {
 	}
 	recordDirs, err := os.ReadDir(filepath.Join(stateRoot, ownershipDirName))
 	if errors.Is(err, os.ErrNotExist) {
-		return refs, nil
+		return sortedGenerationKeys(keys), nil
 	}
 	if err != nil {
 		return nil, err
@@ -250,14 +256,34 @@ func ReadAllPluginGenerationRefs() ([]PluginGenerationRef, error) {
 		if err := json.Unmarshal(data, &record); err != nil {
 			return nil, fmt.Errorf("ownership: invalid aggregate ownership state %q", statePath)
 		}
-		if err := validateRecord(&record, record.CanonicalRoot, record.RootKey); err != nil {
+		canonicalRoot, err := CanonicalRoot(record.CanonicalRoot)
+		if err != nil {
 			return nil, err
 		}
-		if record.RootKey != entry.Name() {
-			return nil, fmt.Errorf("ownership: aggregate ownership filename does not match its root key")
+		rootKey := RootKey(canonicalRoot)
+		if record.RootKey != entry.Name() || record.RootKey != rootKey {
+			return nil, fmt.Errorf("ownership: aggregate ownership filename does not match its canonical root")
+		}
+		if err := validateRecord(&record, canonicalRoot, rootKey); err != nil {
+			return nil, err
+		}
+		for _, pkg := range record.PlacePackages {
+			keys[pkg.GenerationKey] = struct{}{}
+		}
+		for _, pkg := range record.RegisterPackages {
+			keys[pkg.GenerationKey] = struct{}{}
 		}
 	}
-	return refs, nil
+	return sortedGenerationKeys(keys), nil
+}
+
+func sortedGenerationKeys(keys map[string]struct{}) []string {
+	out := make([]string, 0, len(keys))
+	for key := range keys {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func ReadPendingPluginGenerationRefs() ([]PluginGenerationRef, error) {
@@ -280,20 +306,11 @@ func ReadPendingPluginGenerationRefs() ([]PluginGenerationRef, error) {
 	}
 	var refs []PluginGenerationRef
 	for _, journalPath := range journals {
-		journalBytes, _, _, err := dependencytxn.ReadSnapshot(journalPath)
+		files, err := dependencytxn.ReadJournalFileReferences(journalPath)
 		if err != nil {
 			return nil, err
 		}
-		var journal struct {
-			Files []struct {
-				Path string `json:"path"`
-				Temp string `json:"temp"`
-			} `json:"files"`
-		}
-		if err := json.Unmarshal(journalBytes, &journal); err != nil {
-			return nil, fmt.Errorf("ownership: invalid pending dependency journal")
-		}
-		for _, file := range journal.Files {
+		for _, file := range files {
 			isPluginState := filepath.Dir(file.Path) == pluginStateDir && filepath.Ext(file.Path) == ".json"
 			if !isPluginState {
 				continue

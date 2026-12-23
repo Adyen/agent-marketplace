@@ -89,6 +89,14 @@ Marketplace `install` and `update` preparation MUST fetch, cache and traverse ea
 - **WHEN** a collection's nested traversal exceeds 13,981 work units
 - **THEN** `PrepareLocator` MUST refuse with the resource-limit error
 
+### Requirement: Register-mode host commands enforce executable digest pinning and safe argument substitution
+
+Before executing any register-mode host command (`inventory`, `register`, or `unregister`), the engine SHALL re-verify that the approved host executable's canonical absolute path and SHA-256 digest match the recorded approval receipt, pass literal argv elements without shell expansion, require `{id}` and `{path}` to be standalone argv elements, and reject any option-like or unsafe registration ID before staging or execution.
+
+#### Scenario: Register-mode execution refuses altered executable or option-like registration ID
+- **WHEN** a register-mode sync encounters either an altered host executable digest or a package declaring an option-like registration ID
+- **THEN** the engine MUST refuse before invoking any host process and MUST leave host registrations and durable ownership unchanged
+
 ### Requirement: Supplied Marketplace deployments run SkillSpector in isolation
 
 Supplied Marketplace Compose and Helm deployments MUST enable an isolated, non-root SkillSpector runner by default for indexing skills. It MUST not have outbound network access, Marketplace credentials, repository mounts, or a container runtime socket. It MUST analyze only bounded skill input without executing skill code or contacting an LLM provider.

@@ -1,9 +1,14 @@
 package pluginpolicy
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 )
 
 const validFormat = `schema: 1
@@ -72,6 +77,151 @@ func loadAllFormats(t *testing.T, formats map[string]string, harness string, pro
 	}
 	_, err := loadCatalogs(files, "formats/*.yaml", "catalogs/*.yaml", probes)
 	return err
+}
+
+// spec: plugin-policy-catalogs/every-harness-target-and-package-format-ships-a-plugin-catalog
+func TestShippedCatalogsValidate(t *testing.T) {
+	if err := ValidateCatalogs([]string{ClaudeNativePluginProbeID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// spec: plugin-policy-catalogs/every-harness-target-and-package-format-ships-a-plugin-catalog
+// spec: harness-compilation/declared-kind-without-an-implementation-fails-validation
+func TestEveryTargetShipsACatalog(t *testing.T) {
+	r, err := loadCatalogs(catalogFiles, "formats/*.yaml", "catalogs/*.yaml", []string{ClaudeNativePluginProbeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(target.MissingKindRegistrations(
+		target.Definitions(),
+		[]ir.ResourceKind{ir.KindPlugin},
+		"a plugin catalog",
+		func(t target.Target) bool {
+			_, ok := r.catalogs[t]
+			return ok
+		},
+	)...); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"claude-plugin": true, "factory-plugin": true, "codex-plugin": true,
+		"agent-plugin": true, "claude-marketplace": true,
+		"factory-marketplace": true, "codex-marketplace": true,
+	}
+	for format := range want {
+		if _, ok := r.formats[format]; !ok {
+			t.Fatalf("no plugin catalog for format %s", format)
+		}
+	}
+	if len(r.formats) != len(want) {
+		t.Fatalf("formats = %v, want exactly %d", r.formats, len(want))
+	}
+}
+
+// spec: plugin-policy-catalogs/every-harness-target-and-package-format-ships-a-plugin-catalog
+// spec: harness-compilation/declared-kind-without-an-implementation-fails-validation
+func TestDecomposeDeliveryVerifiedEverywhere(t *testing.T) {
+	r, err := loadCatalogs(catalogFiles, "formats/*.yaml", "catalogs/*.yaml", []string{ClaudeNativePluginProbeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, definition := range target.Definitions() {
+		if !slices.Contains(definition.AcceptedKinds, ir.KindPlugin) {
+			continue
+		}
+		tg := definition.Target
+		c := r.catalogs[tg]
+		if c.Delivery.Decompose.Status != DeliveryVerified {
+			t.Fatalf("%s kind %s decompose status = %q, want verified", tg, ir.KindPlugin, c.Delivery.Decompose.Status)
+		}
+		for _, scope := range []string{"user", "repo"} {
+			native, err := LookupNativeDelivery(tg, scope)
+			if err != nil {
+				t.Fatalf("%s native policy at %s: %v", tg, scope, err)
+			}
+			want := DeliveryUnverified
+			if tg == target.TargetClaude && scope == "user" {
+				want = DeliveryVerified
+				if native.Probe != ClaudeNativePluginProbeID {
+					t.Fatalf("%s native probe = %q, want %s", tg, native.Probe, ClaudeNativePluginProbeID)
+				}
+			}
+			if native.Status != want {
+				t.Fatalf("%s native status at %s = %q, want %q", tg, scope, native.Status, want)
+			}
+		}
+	}
+}
+
+func TestNativeDeliveryAcceptsPerScopeDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		declaration string
+		wantUser    string
+		wantRepo    string
+	}{
+		{
+			name:        "single policy applies to both scopes",
+			declaration: "native: {status: unverified}",
+			wantUser:    DeliveryUnverified,
+			wantRepo:    DeliveryUnverified,
+		},
+		{
+			name: "per-scope policies",
+			declaration: `native:
+    user: {status: verified, format: claude-plugin, probe: claude-native-plugin, refresh: restart-required}
+    repo: {status: unverified}`,
+			wantUser: DeliveryVerified,
+			wantRepo: DeliveryUnverified,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := strings.Replace(validHarness, "native: {status: unverified}", tc.declaration, 1)
+			files := fstest.MapFS{
+				"formats/claude-plugin.yaml": {Data: []byte(validFormat)},
+				"catalogs/devin.yaml":        {Data: []byte(harness)},
+			}
+			r, err := loadCatalogs(files, "formats/*.yaml", "catalogs/*.yaml", []string{ClaudeNativePluginProbeID})
+			if err != nil {
+				t.Fatalf("native delivery declaration was rejected: %v", err)
+			}
+			native := r.catalogs[target.TargetDevin].Delivery.Native
+			if got := native.Scopes["user"].Status; got != tc.wantUser {
+				t.Errorf("user native status = %q, want %q", got, tc.wantUser)
+			}
+			if got := native.Scopes["repo"].Status; got != tc.wantRepo {
+				t.Errorf("repo native status = %q, want %q", got, tc.wantRepo)
+			}
+		})
+	}
+}
+
+func TestNativeDeliveryRejectsMixedAndUnknownScopeForms(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		native  string
+		wantErr string
+	}{
+		{
+			name:    "mixed global and scoped policies",
+			native:  "native: {status: unverified, user: {status: unverified}}",
+			wantErr: "mix",
+		},
+		{
+			name:    "unknown scope",
+			native:  "native: {team: {status: unverified}}",
+			wantErr: "team",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := strings.Replace(validHarness, "native: {status: unverified}", tc.native, 1)
+			err := loadAll(t, validFormat, harness, []string{ClaudeNativePluginProbeID})
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.wantErr) {
+				t.Fatalf("catalog error = %v, want it to identify %q", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 // spec: plugin-policy-catalogs/a-scope-declared-verified-without-a-probe-fails-the-check

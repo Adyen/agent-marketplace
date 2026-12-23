@@ -16,6 +16,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
 	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	mpapi "github.com/Adyen/agent-marketplace/pkg/marketplace/api"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 func newSearchCmd() *cobra.Command {
@@ -173,7 +174,7 @@ func writeSearchTable(out io.Writer, results []marketplace.SearchResult) error {
 		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n",
 			marketplace.QuoteTerminal(r.Marketplace),
 			marketplace.QuoteTerminal(r.RegistrySlug),
-			marketplace.QuoteTerminal(r.Kind),
+			marketplace.QuoteTerminal(nameutil.FormatPlaceKindDisplay(r.Kind)),
 			marketplace.QuoteTerminal(r.Name),
 			marketplace.QuoteTerminal(description),
 		); err != nil {

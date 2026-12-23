@@ -61,7 +61,11 @@ func SelectedResources(entry config.RegistryEntry, entries []Entry) []SelectedRe
 				if decision.Request == nil {
 					continue
 				}
-				selected[SelectedResource{Kind: DecisionKind(decision.Request.Kind), Name: decision.Request.Name}] = struct{}{}
+				kind := DecisionKind(decision.Request.Kind)
+				if kind < 0 {
+					continue
+				}
+				selected[SelectedResource{Kind: kind, Name: decision.Request.Name}] = struct{}{}
 			case config.V4SelectionExclude:
 				if entry.Required {
 					continue

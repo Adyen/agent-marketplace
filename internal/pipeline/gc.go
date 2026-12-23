@@ -12,6 +12,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/config"
 	"github.com/Adyen/agent-marketplace/internal/dependencytxn"
 	"github.com/Adyen/agent-marketplace/internal/marketplace"
+	"github.com/Adyen/agent-marketplace/internal/ownership"
 	"github.com/Adyen/agent-marketplace/internal/packagegen"
 )
 
@@ -49,7 +50,7 @@ func RecoverDependencyTransactions(ctx context.Context) error {
 	defer releaseExactNamespace()
 
 	started := time.Now()
-	if err := dependencytxn.Recover(ctx, stateDir); err != nil {
+	if err := dependencytxn.Recover(ctx, stateDir, ownership.PlaceSafetyBackupOption()); err != nil {
 		slog.Error("lock transaction recovery failed", "duration_ms", time.Since(started).Milliseconds(), "error", err)
 		return fmt.Errorf("recover dependency lock transaction: %w", err)
 	}
@@ -79,7 +80,15 @@ func GarbageCollect(ctx context.Context, dryRun bool) (report GCReport, resultEr
 	if err != nil {
 		return report, err
 	}
-	if err := RecoverDependencyTransactions(ctx); err != nil {
+	if dryRun {
+		stateDir, err := dependencytxn.StateDir()
+		if err != nil {
+			return report, err
+		}
+		if err := dependencytxn.CheckPending(stateDir); err != nil {
+			return report, err
+		}
+	} else if err := RecoverDependencyTransactions(ctx); err != nil {
 		return report, err
 	}
 	err = cache.WithExactGitNamespaceExclusiveLease(ctx, func(leaseCtx context.Context) error {

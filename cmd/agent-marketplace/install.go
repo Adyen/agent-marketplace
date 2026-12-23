@@ -111,8 +111,19 @@ func newInstallCmd() *cobra.Command {
 			}
 			in := cmd.InOrStdin()
 			fd, hasFD := in.(interface{ Fd() uintptr })
-			interactive := hasFD && isTerminal(fd.Fd()) && !acceptRisk && !assumeYes
-			return runInstall(cmd.Context(), cmd.OutOrStdout(), in, interactive, verbose, args, tag, installAll, registry, scope, cmd.Flags().Changed("scope"), kindFilter, fromURL, fromRef, fromPath, installedName, acceptRisk || assumeYes, marketplace)
+			interactiveTerminal := hasFD && isTerminal(fd.Fd())
+			interactive := interactiveTerminal && !acceptRisk && !assumeYes
+			var confirmAdapterTrust func(pipeline.DeployedPlaceTrustPreview) error
+			if interactiveTerminal && !assumeYes {
+				errOut := cmd.ErrOrStderr()
+				confirmAdapterTrust = func(preview pipeline.DeployedPlaceTrustPreview) error {
+					if _, err := io.WriteString(errOut, formatAdapterTrustPrompt(preview, true)); err != nil {
+						return err
+					}
+					return confirmTargetLine(in, "adapter trust")
+				}
+			}
+			return runInstall(cmd.Context(), cmd.OutOrStdout(), in, interactive, verbose, args, tag, installAll, registry, scope, cmd.Flags().Changed("scope"), kindFilter, fromURL, fromRef, fromPath, installedName, acceptRisk || assumeYes, marketplace, confirmAdapterTrust)
 		},
 	}
 
@@ -133,7 +144,7 @@ func newInstallCmd() *cobra.Command {
 	return cmd
 }
 
-func runInstall(ctx context.Context, out io.Writer, in io.Reader, interactive, verbose bool, args []string, tag string, installAll bool, registry string, scope pipeline.Scope, scopeSpecified bool, kindFilter, fromURL, fromRef, fromPath, installedName string, acceptRisk bool, marketplace string) error {
+func runInstall(ctx context.Context, out io.Writer, in io.Reader, interactive, verbose bool, args []string, tag string, installAll bool, registry string, scope pipeline.Scope, scopeSpecified bool, kindFilter, fromURL, fromRef, fromPath, installedName string, acceptRisk bool, marketplace string, confirmAdapterTrust func(pipeline.DeployedPlaceTrustPreview) error) error {
 	kind, hasKind, err := parseOptionalKind(kindFilter)
 	if err != nil {
 		return err
@@ -157,6 +168,7 @@ func runInstall(ctx context.Context, out io.Writer, in io.Reader, interactive, v
 		InstalledName:       installedName,
 		AcceptRisk:          acceptRisk,
 		Marketplace:         marketplace,
+		ConfirmAdapterTrust: confirmAdapterTrust,
 		DependencyReconcile: lifecycle.ReconcileCommandDependencies,
 		PrepareDependencies: lifecycle.PrepareInstallDependencies,
 	})
@@ -418,6 +430,9 @@ func looksLikeRegistryURL(arg string) bool {
 }
 
 func looksLikeMarketplaceLocator(arg string) bool {
+	if _, ok := marketplace.ParseScopedInstallShorthand(arg); ok {
+		return true
+	}
 	_, err := marketplace.ParseMarketplaceLocator(arg)
 	return err == nil
 }

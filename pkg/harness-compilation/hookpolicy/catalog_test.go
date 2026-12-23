@@ -1,9 +1,13 @@
 package hookpolicy
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/target"
 )
 
 const validCatalog = `schema: 1
@@ -39,6 +43,25 @@ func load(t *testing.T, catalog string) error {
 // spec: hook-resources/shipped-catalogs-pass-the-check
 func TestShippedCatalogsValidate(t *testing.T) {
 	if err := ValidateCatalogs(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// spec: harness-compilation/declared-kind-without-an-implementation-fails-validation
+func TestEveryTargetShipsACatalog(t *testing.T) {
+	r, err := shipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(target.MissingKindRegistrations(
+		target.Definitions(),
+		[]ir.ResourceKind{ir.KindHook},
+		"a hook catalog",
+		func(t target.Target) bool {
+			_, ok := r.catalogs[t]
+			return ok
+		},
+	)...); err != nil {
 		t.Fatal(err)
 	}
 }

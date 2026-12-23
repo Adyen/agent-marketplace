@@ -269,6 +269,21 @@ func TestWindowsRefusesSpecialNames(t *testing.T) {
 	}
 }
 
+func TestWindowsCanonicalDirectorySpelling(t *testing.T) {
+	_, parent := tempRoot(t)
+	path := filepath.Join(parent, "MixedCase")
+	mustMkdir(t, path)
+	dir, err := OpenCanonicalDir(path)
+	mustNoErr(t, "capture canonical spelling", err)
+	mustNoErr(t, "close directory", dir.Close())
+	if alias, err := OpenCanonicalDir(filepath.Join(parent, "mixedcase")); !errors.Is(err, ErrNonCanonicalDir) {
+		if alias != nil {
+			_ = alias.Close()
+		}
+		t.Fatalf("case alias: got %v, want ErrNonCanonicalDir", err)
+	}
+}
+
 // A captured directory stays the operation's target after its path is renamed
 // and a decoy takes the old path. This needs the captured handle to share delete
 // access, and is what makes the boundary handle-bound.

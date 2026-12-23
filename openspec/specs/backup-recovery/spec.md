@@ -293,3 +293,21 @@ If writing the configuration archive fails, the sync SHALL fail before changing 
 #### Scenario: Configuration archive failure leaves harness files unchanged
 - **WHEN** writing the configuration archive fails during a sync that would change harness files
 - **THEN** the sync reports the backup error and every harness file keeps its prior bytes
+
+### Requirement: Target-profile aggregate mutations use safety backups and journaled recovery
+
+Every target-profile aggregate mutation SHALL capture a mandatory raw-byte safety backup (retaining the five newest backups per aggregate file) and publish aggregate file and ownership-state updates through the existing transaction journal. Retention SHALL rotate after confirmed aggregate publication, including recovery; a definitively refused attempt MUST NOT displace retained backups. Read-only commands MUST refuse a pending journal with `dependency.recovery-required` without replaying writes, while recovery-capable commands MUST complete or safely unwind already-admitted writes before validating fresh inputs.
+
+#### Scenario: Interrupted aggregate publication recovers cleanly without read-only replay
+- **WHEN** a process crashes mid-publication while updating a target-profile aggregate file and its ownership record
+- **THEN** a subsequent read-only `status` or `sync --check` MUST return `dependency.recovery-required` without modifying the aggregate file or ownership state
+- **AND** the next mutating `sync` MUST recover the journaled transaction cleanly without losing unmanaged entries or leaving staging residue
+
+### Requirement: Register-mode transitions recover from durable previous and desired state journals
+
+Every register transition SHALL inspect live inventory before journaling and persist a durable exact-state journal before `register` or `unregister`. Read-only commands MUST refuse a pending journal with `dependency.recovery-required` without invoking host executables or replaying transitions. Recovery-capable commands MUST reconcile only from durable previous and desired states and live inventory, without destructive rollback on unexpected paths.
+
+#### Scenario: Interrupted register transition recovers without duplicating host commands or losing evidence
+- **WHEN** a process crashes before or after a host `register` or `unregister` command during a journaled transition
+- **THEN** read-only commands MUST return `dependency.recovery-required` without replay
+- **AND** the next mutating `sync` MUST complete commit when live inventory matches the desired state, retry only when live inventory matches the previous state with valid authority, or halt pending when live inventory reports an unexpected path

@@ -1,6 +1,7 @@
 package ownership
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	backupSuffix = ".bak"
-	metaSuffix   = ".meta.json"
+	backupSuffix                    = ".bak"
+	metaSuffix                      = ".meta.json"
+	placeBackupPendingReason Reason = "place-pending"
 )
 
 // BackupManifest is the non-secret metadata written beside a safety backup.
@@ -140,7 +142,7 @@ func (s *Store) backupOnlyLocked(rel, absFile string, reason Reason) (string, er
 	if err != nil {
 		return "", err
 	}
-	if err := s.pruneSafetyBackups(s.SafetyBackupDir(rel)); err != nil {
+	if err := s.pruneSafetyBackups(s.SafetyBackupDir(rel), rel); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -164,10 +166,10 @@ func (s *Store) writeSafetyBackup(rel, absFile string, generation uint64, reason
 		priorAbsent = true
 		raw = nil
 	}
-	return s.writeSafetyBackupSnapshot(rel, absFile, generation, reason, entries, raw, priorAbsent)
+	return s.writeSafetyBackupSnapshot(rel, absFile, generation, reason, entries, raw, priorAbsent, "")
 }
 
-func (s *Store) writeSafetyBackupSnapshot(rel, absFile string, generation uint64, reason Reason, entries []Entry, raw []byte, priorAbsent bool) (backupPath, priorDigest string, recordedAbsent bool, attempt *safetyAttempt, err error) {
+func (s *Store) writeSafetyBackupSnapshot(rel, absFile string, generation uint64, reason Reason, entries []Entry, raw []byte, priorAbsent bool, placeID string) (backupPath, priorDigest string, recordedAbsent bool, attempt *safetyAttempt, err error) {
 	if priorAbsent {
 		raw = nil
 	} else {
@@ -189,6 +191,13 @@ func (s *Store) writeSafetyBackupSnapshot(rel, absFile string, generation uint64
 		}
 	}()
 	stamp := s.now().UTC().Format("20060102T150405.000000000Z")
+	pattern := stamp + "-*" + backupSuffix
+	if placeID != "" {
+		if !validPlaceSafetyID(placeID) {
+			return "", "", false, nil, fsboundary.ErrUnsafePath
+		}
+		pattern = stamp + "-place-" + placeID + "-*" + backupSuffix
+	}
 
 	// Validate the entries before writing any bytes: invalid entries must not
 	// consume a retention slot or leave a backup file with no manifest beside it.
@@ -201,7 +210,7 @@ func (s *Store) writeSafetyBackupSnapshot(rel, absFile string, generation uint64
 	if err := s.verifyStateDirectory(parent, relative); err != nil {
 		return "", "", false, nil, err
 	}
-	backupFile, name, err := parent.CreateTemp(stamp + "-*" + backupSuffix)
+	backupFile, name, err := parent.CreateTemp(pattern)
 	if err != nil {
 		return "", "", false, nil, fmt.Errorf("ownership: create safety backup: %w", err)
 	}
@@ -336,6 +345,42 @@ func (s *Store) writeSafetyBackupSnapshot(rel, absFile string, generation uint64
 	return backupPath, priorDigest, recordedAbsent, attempt, nil
 }
 
+func validPlaceSafetyID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, r := range id {
+		if r >= '0' && r <= '9' {
+			continue
+		}
+		if r >= 'a' && r <= 'f' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func placeSafetyBackupID(name string) (string, bool) {
+	if !strings.HasSuffix(name, backupSuffix) {
+		return "", false
+	}
+	base := strings.TrimSuffix(name, backupSuffix)
+	marker := strings.Index(base, "-place-")
+	if marker < 0 {
+		return "", false
+	}
+	stamp, rest := base[:marker], base[marker+len("-place-"):]
+	if _, err := time.Parse("20060102T150405.000000000Z", stamp); err != nil {
+		return "", false
+	}
+	parts := strings.Split(rest, "-")
+	if len(parts) != 2 || !validPlaceSafetyID(parts[0]) || !validPlaceSafetyID(parts[1]) {
+		return "", false
+	}
+	return parts[0], true
+}
+
 func metaPathFor(backupPath string) string {
 	return strings.TrimSuffix(backupPath, backupSuffix) + metaSuffix
 }
@@ -347,7 +392,7 @@ func metaPathFor(backupPath string) string {
 // Retention is by NAME, and names are UTC timestamps with nanosecond precision
 // plus a collision sequence, so lexical order is chronological order and the
 // policy does not depend on mtimes that a restore or a copy could rewrite.
-func (s *Store) pruneSafetyBackups(dir string) (err error) {
+func (s *Store) pruneSafetyBackups(dir, expectedFile string) (err error) {
 	relative, err := filepath.Rel(s.stateRoot, dir)
 	if err != nil {
 		return err
@@ -376,9 +421,21 @@ func (s *Store) pruneSafetyBackups(dir string) (err error) {
 	}
 	var backups []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), backupSuffix) {
-			backups = append(backups, e.Name())
+		if e.IsDir() || !strings.HasSuffix(e.Name(), backupSuffix) {
+			continue
 		}
+		if _, marker := placeSafetyBackupID(e.Name()); marker {
+			eligible, err := s.placeBackupRetentionEligible(parent, relative, e.Name(), expectedFile)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				continue
+			}
+		} else if strings.Contains(e.Name(), "-place-") {
+			continue
+		}
+		backups = append(backups, e.Name())
 	}
 	if len(backups) <= s.retain {
 		return nil
@@ -402,11 +459,71 @@ func (s *Store) pruneSafetyBackups(dir string) (err error) {
 	return nil
 }
 
+func (s *Store) placeBackupRetentionEligible(parent *fsboundary.Dir, relative, name, expectedFile string) (bool, error) {
+	metaName := filepath.Base(metaPathFor(name))
+	data, exists, metaPin, err := readObservedMetadataFile(parent, metaName)
+	if err != nil || !exists {
+		return false, err
+	}
+	var manifest BackupManifest
+	if err := json.Unmarshal(data, &manifest); err != nil ||
+		manifest.Version != 1 || manifest.RootKey != s.rootKey || manifest.CanonicalRoot != s.canonicalRoot ||
+		manifest.Reason != ReasonSync || manifest.File != expectedFile || validateEntryPath(manifest.File) != nil {
+		return false, nil
+	}
+	payloadPin, exists, err := captureSafetyPayload(parent, name)
+	if err != nil || !exists || !metaPin.parent.SameObject(payloadPin.parent) {
+		return false, err
+	}
+	file, err := fsboundary.CaptureDestination(parent, name, fsboundary.LinkPolicyRepository)
+	if err != nil {
+		return false, err
+	}
+	if file.Link() != nil || !file.Exists() || !file.Identity().SameState(payloadPin.file) {
+		_ = file.Close()
+		return false, fsboundary.ErrGenerationConflict
+	}
+	raw, _, readErr := file.ReadTarget(file.Identity().Size)
+	closeErr := file.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return false, err
+	}
+	after, exists, afterPin, err := readObservedMetadataFile(parent, metaName)
+	if err != nil || !exists || !afterPin.file.SameState(metaPin.file) || !bytes.Equal(after, data) {
+		return false, err
+	}
+	if err := s.verifyStateDirectory(parent, relative); err != nil {
+		return false, err
+	}
+	if manifest.PriorAbsent {
+		return len(raw) == 0 && manifest.PriorDigest == "" && manifest.PriorSize == 0, nil
+	}
+	return manifest.PriorDigest == Digest(raw) && manifest.PriorSize == int64(len(raw)) &&
+		metaPin.file.Inode != 0 && payloadPin.file.Inode != 0, nil
+}
+
+func validateEntryPath(rel string) error {
+	if !fs.ValidPath(filepath.ToSlash(rel)) || rel == "." || strings.Contains(rel, "\\") {
+		return fsboundary.ErrUnsafePath
+	}
+	return nil
+}
+
 // SafetyBackups returns the retained backups for one canonical output file,
 // oldest first, each paired with its manifest. A backup whose manifest is
 // missing or ordinarily unreadable is skipped; unsafe shapes and cleanup
 // failures refuse. Bytes without recorded provenance are not evidence.
-func (s *Store) SafetyBackups(rel string) (out []RetainedBackup, err error) {
+func (s *Store) SafetyBackups(rel string) ([]RetainedBackup, error) {
+	return s.safetyBackups(rel, safetyBackupSelection{})
+}
+
+type safetyBackupSelection struct {
+	placeID             string
+	historical          bool
+	includeUnmanifested bool
+}
+
+func (s *Store) safetyBackups(rel string, selection safetyBackupSelection) (out []RetainedBackup, err error) {
 	dir := s.SafetyBackupDir(rel)
 	relative := filepath.Join(safetyDirName, s.rootKey, fileSlug(rel))
 	parent, err := s.captureStateDirectory(relative)
@@ -445,21 +562,55 @@ func (s *Store) SafetyBackups(rel string) (out []RetainedBackup, err error) {
 	for _, name := range names {
 		path := filepath.Join(dir, name)
 		metaName := strings.TrimSuffix(name, backupSuffix) + metaSuffix
+		id, isPlaceBackup := placeSafetyBackupID(name)
+		if selection.placeID != "" && (!isPlaceBackup || id != selection.placeID) {
+			continue
+		}
 		metaBytes, exists, manifestPin, err := readObservedMetadataFile(parent, metaName)
 		if err != nil {
-			if errors.Is(err, fsboundary.ErrUnsafePath) || errors.Is(err, fsboundary.ErrUnsafeFile) || errors.Is(err, fsboundary.ErrGenerationConflict) || errors.Is(err, fsboundary.ErrTooLarge) || errors.Is(err, errMetadataCleanup) {
+			if selection.placeID != "" ||
+				errors.Is(err, fsboundary.ErrUnsafePath) || errors.Is(err, fsboundary.ErrUnsafeFile) ||
+				errors.Is(err, fsboundary.ErrGenerationConflict) || errors.Is(err, fsboundary.ErrTooLarge) ||
+				errors.Is(err, errMetadataCleanup) {
 				return nil, err
 			}
 			continue
 		}
 		if !exists {
+			if selection.placeID != "" && selection.includeUnmanifested && isPlaceBackup {
+				pin, payloadExists, err := captureSafetyPayload(parent, name)
+				if err != nil {
+					return nil, err
+				}
+				if payloadExists {
+					out = append(out, RetainedBackup{
+						Path: path, source: s, relative: relative, name: name, observed: pin,
+					})
+				}
+			}
 			continue
 		}
 		var manifest BackupManifest
 		if err := json.Unmarshal(metaBytes, &manifest); err != nil {
+			if selection.historical {
+				continue
+			}
+			if selection.placeID != "" || isPlaceBackup {
+				return nil, fmt.Errorf("ownership: invalid place backup manifest %q", name)
+			}
 			continue
 		}
-		if manifest.Version != 1 || manifest.RootKey != s.rootKey || manifest.File != rel {
+		if manifest.Version != 1 || manifest.RootKey != s.rootKey || manifest.File != rel ||
+			isPlaceBackup && manifest.CanonicalRoot != s.canonicalRoot {
+			if selection.historical {
+				continue
+			}
+			if selection.placeID != "" || isPlaceBackup {
+				return nil, fmt.Errorf("ownership: place backup manifest mismatch %q", name)
+			}
+			continue
+		}
+		if selection.placeID == "" && manifest.Reason == placeBackupPendingReason {
 			continue
 		}
 		pin, exists, err := captureSafetyPayload(parent, name)

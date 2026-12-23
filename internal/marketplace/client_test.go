@@ -37,7 +37,7 @@ type retryTestRead struct {
 var retryTestReads = []retryTestRead{
 	{"json", "ok", func(ctx context.Context, c *Client, _ int64) (string, error) {
 		var dst struct{ Value string }
-		err := c.getJSONMode(ctx, retryTestURL, &dst, true)
+		err := c.getJSONStrict(ctx, retryTestURL, &dst)
 		return dst.Value, err
 	}},
 	{"raw", retryTestBody, func(ctx context.Context, c *Client, limit int64) (string, error) {

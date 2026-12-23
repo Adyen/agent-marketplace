@@ -67,8 +67,10 @@ narrow.test("every help binding is reachable at 50x12 and reopening retains the 
     const oldScreen = locate(terminal, new RegExp(screen.trim().split(/\s+/)
       .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")));
     await oldScreen.expect();
-    await step(`scroll narrow help line ${line + 1}`, () => terminal.write("j"), async () => {
-      await oldScreen.expect({ not: true });
+    await step(`scroll narrow help line ${line + 1}`, async () => {
+      await terminal.write("j");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }, async () => {
       assert.deepEqual((await terminal.text()).split("\n").slice(0, -2), screen.split("\n").slice(1, -1),
         "each help scroll must expose one new line above the fixed footer");
     });
@@ -110,6 +112,15 @@ narrow.test("every help binding is reachable at 50x12 and reopening retains the 
     if (group.title === "Toggle Modal") {
       assert.ok(!visible.includes("e toggle local exclude"), "obsolete Toggle Modal exclude binding remains");
     }
+  }
+  const collapsed = content.replace(/\s+/g, " ");
+  for (const line of [
+    "Adapters:",
+    "Browse and search Marketplace adapter resources.",
+    "Space toggles a resource in user configuration.",
+    "Use the CLI to trust or retire an adapter.",
+  ]) {
+    assert.ok(collapsed.includes(line), `unreachable adapter guidance: ${line}`);
   }
   await step("close narrow help", () => terminal.write("\x1b"), async () => {
     await locate(terminal, "Press esc or ? to close").expect({ not: true });

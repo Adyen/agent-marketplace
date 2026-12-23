@@ -16,13 +16,15 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
           text: 'Consumers',
           items: [
             { text: 'Install your first skill', link: `${docsPath}tutorials/install-your-first-skill` },
-            { text: 'Install your first Marketplace skill', link: `${docsPath}tutorials/install-your-first-marketplace-skill` }
+            { text: 'Install your first Marketplace skill', link: `${docsPath}tutorials/install-your-first-marketplace-skill` },
+            { text: 'Deploy your first adapter resource', link: `${docsPath}tutorials/deploy-your-first-adapter-resource` }
           ]
         },
         {
           text: 'Registry authors',
           items: [
-            { text: 'Create your first registry', link: `${docsPath}tutorials/create-your-first-registry` }
+            { text: 'Create your first registry', link: `${docsPath}tutorials/create-your-first-registry` },
+            { text: 'Validate your first adapter resource', link: `${docsPath}tutorials/validate-your-first-adapter-resource` }
           ]
         },
         {
@@ -30,6 +32,7 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
           items: [
             { text: 'Run a local Marketplace', link: `${docsPath}tutorials/run-a-local-marketplace` },
             { text: 'Add your first registry', link: `${docsPath}tutorials/add-your-first-marketplace-registry` },
+            { text: 'Serve your first adapter resource', link: `${docsPath}tutorials/serve-your-first-adapter-resource` },
             { text: 'Run a Marketplace on Kubernetes', link: `${docsPath}tutorials/run-a-marketplace-on-kubernetes` }
           ]
         }
@@ -47,6 +50,7 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
               items: [
                 { text: 'Browse and inspect Marketplace resources', link: `${docsPath}how-to/browse-marketplace-resources` },
                 { text: 'Install from a hosted Marketplace', link: `${docsPath}how-to/install-from-a-marketplace` },
+                { text: 'Approve and deploy an adapter', link: `${docsPath}how-to/approve-and-deploy-an-adapter` },
                 { text: 'Install resource bundles', link: `${docsPath}how-to/install-resource-bundles` },
                 { text: 'Install a plugin', link: `${docsPath}how-to/install-plugins` },
                 { text: 'Use a local registry', link: `${docsPath}how-to/use-a-local-registry` },
@@ -175,6 +179,7 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
             { text: 'Resource prerequisites', link: `${docsPath}reference/resource-prerequisites` },
             { text: 'Collections', link: `${docsPath}reference/collections` },
             { text: 'Plugin support', link: `${docsPath}reference/plugin-support` },
+            { text: 'Adapters', link: `${docsPath}reference/adapters` },
             { text: 'Hook and tool names', link: `${docsPath}reference/hook-and-tool-names` }
           ]
         },
@@ -212,7 +217,8 @@ export function docsSidebar(docsPath: string): DefaultTheme.SidebarItem[] {
             { text: 'Native harness materialization', link: `${docsPath}explanation/native-harness-materialization` },
             { text: 'Reproducibility and lockfiles', link: `${docsPath}explanation/reproducibility-and-lockfiles` },
             { text: 'How upstream changes reach consumers', link: `${docsPath}explanation/how-upstream-changes-reach-consumers` },
-            { text: 'Shared configuration ownership', link: `${docsPath}explanation/shared-configuration-ownership` }
+            { text: 'Shared configuration ownership', link: `${docsPath}explanation/shared-configuration-ownership` },
+            { text: 'Adapters', link: `${docsPath}explanation/adapters` }
           ]
         },
         {

@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/Adyen/agent-marketplace/internal/lockfile"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 func (e *LayerEditor) marketplaceSourceNames(canonical string) []string {
@@ -186,6 +189,22 @@ func (e *LayerEditor) IncludeMarketplacePins(binding SourceBinding, pins []Marke
 		seen[request.locator] = request
 		requests = append(requests, request)
 	}
+	return e.includeMarketplaceRequests(binding, requests)
+}
+
+// includeMarketplaceRequests authors or confirms include requests under a
+// Marketplace source binding, clearing exact exclusions and refusing wildcard
+// or inherited suppression.
+func (e *LayerEditor) includeMarketplaceRequests(binding SourceBinding, requests []v4MarketplaceRequest) error {
+	name := binding.Name
+	source, known := e.loaded.Sources[name]
+	if added, addedSource := e.addedV4[name]; addedSource {
+		if added.kind != V4SourceMarketplace {
+			return v4err("v4.source-kind", "sources."+name, 0, "Marketplace request requires a Marketplace source")
+		}
+	} else if !known || source.Kind != V4SourceMarketplace {
+		return v4err("v4.source-kind", "sources."+name, 0, "Marketplace request requires a Marketplace source")
+	}
 	group, includes, err := e.v4MarketplaceResourceGroup(name)
 	if err != nil {
 		return err
@@ -246,6 +265,41 @@ func (e *LayerEditor) IncludeMarketplacePins(binding SourceBinding, pins []Marke
 	}
 	e.changed = true
 	return nil
+}
+
+// IncludeMarketplacePlaceRevisions authors exact-revision include requests for
+// verified adapter and scoped-resource lock records. Only adapter and scoped
+// place kinds are accepted; each record's registry slug and canonical revision
+// digest are validated before authoring.
+func (e *LayerEditor) IncludeMarketplacePlaceRevisions(binding SourceBinding, records []lockfile.MarketplaceResourceLock) error {
+	if err := e.checkBinding(binding); err != nil {
+		return err
+	}
+	var requests []v4MarketplaceRequest
+	seen := make(map[string]bool)
+	for _, record := range records {
+		if record.RegistryName == "" {
+			return v4err("v4.registry-slug", "resources."+binding.Name, 0, "Marketplace place request requires a verified registry slug")
+		}
+		if record.Kind != nameutil.TargetProfileKind {
+			if _, _, scoped := nameutil.SplitPlaceKind(record.Kind); !scoped {
+				return v4err("v4.locator", "resources."+binding.Name, 0, "Marketplace place request kind %q is not an adapter or scoped resource", record.Kind)
+			}
+		}
+		if !nameutil.IsCanonicalSHA256Digest(record.Revision) {
+			return v4err("v4.locator", "resources."+binding.Name, 0, "Marketplace place request revision %q is not a canonical digest", record.Revision)
+		}
+		locator := record.RegistryName + "/" + nameutil.FormatPlaceKindDisplay(record.Kind) + "/" + record.Name
+		if _, _, _, err := parseV4Locator(locator, "resources"); err != nil {
+			return v4err("v4.locator", locator, 0, "%v", err)
+		}
+		if seen[locator] {
+			continue
+		}
+		seen[locator] = true
+		requests = append(requests, v4MarketplaceRequest{locator: locator, revision: record.Revision})
+	}
+	return e.includeMarketplaceRequests(binding, requests)
 }
 
 func (e *LayerEditor) v4MarketplaceResourceGroup(name string) (*yaml.Node, *yaml.Node, error) {

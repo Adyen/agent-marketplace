@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const digest = `sha256:${'a'.repeat(64)}`
 const notesDigest = `sha256:${'f'.repeat(64)}`
@@ -29,6 +29,38 @@ function contrastRatio(foreground: string, background: string): number {
   }
   const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
   return (lighter + 0.05) / (darker + 0.05)
+}
+
+async function expectTextRangesFitParagraph(paragraph: Locator, phrases: string[]) {
+  const ranges = await paragraph.evaluate((element, needles) => {
+    const bounds = element.getBoundingClientRect()
+    return needles.map((needle) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let range: Range | undefined
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const start = node.textContent?.indexOf(needle) ?? -1
+        if (start < 0) continue
+        range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + needle.length)
+        break
+      }
+      return {
+        needle,
+        left: bounds.left,
+        right: bounds.right,
+        rects: range ? [...range.getClientRects()].map(rect => ({ left: rect.left, right: rect.right, width: rect.width })) : [],
+      }
+    })
+  }, phrases)
+  for (const item of ranges) {
+    expect(item.rects, item.needle).not.toHaveLength(0)
+    for (const rect of item.rects) {
+      expect(rect.width, item.needle).toBeGreaterThan(0)
+      expect(rect.left, item.needle).toBeGreaterThanOrEqual(item.left - 1)
+      expect(rect.right, item.needle).toBeLessThanOrEqual(item.right + 1)
+    }
+  }
 }
 
 async function expectResourceCount(page: Page, count: number) {
@@ -106,6 +138,46 @@ test.describe('Marketplace browser discovery', () => {
     await expect(footer.getByRole('link', { name: 'Docs', exact: true })).toBeVisible()
     await expect(footer).toContainText('built at Adyen')
     expect(instanceRequests).toEqual([])
+  })
+
+  // spec: marketplace-web-ui/published-host-package-detail-omits-local-readiness-claims
+  // spec: marketplace-web-ui/unverified-kind-or-assessment-warning-stays-visible-in-marketplace-web-ui
+  // spec: marketplace-web-ui/record-hierarchy-preserves-inspection-and-recovery
+  // spec: marketplace-api/scoped-package-routes-use-a-single-kind-escape
+  test('opens scoped package evidence from browse and a direct link', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await page.getByLabel('Search', { exact: true }).fill('midnight-theme')
+    const link = page.getByRole('link', { name: 'team-tools/midnight-theme', exact: true })
+    await expect(link).toBeVisible()
+    const rowEvidence = page.getByTestId('published-evidence-row')
+    await expect(rowEvidence).toContainText('not-configured / unverified')
+    await expectTextRangesFitParagraph(rowEvidence, ['not-configured / unverified', 'executable-script'])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1)
+    await link.click()
+    const latest = '/r/team-tools/herdr-app%2Ftheme/midnight-theme'
+    const exact = `${latest}/revisions/sha256%3A${'b'.repeat(64)}`
+    await expect(page).toHaveURL(`${appURL}${exact}`)
+    const evidence = page.getByTestId('published-evidence')
+    const primaryContent = page.getByRole('tabpanel', { name: 'Content' }).getByTestId('escaped-raw')
+    await expect(evidence).toContainText('Published evidence')
+    await expect(evidence.getByRole('list', { name: 'Published assessment findings' })).toHaveCount(1)
+    for (const text of ['not-configured, unverified', 'Select the theme in Herdr app settings', 'herdr-app/mod/pane-switcher', 'executable-script']) {
+      await expect(evidence).toContainText(text)
+    }
+    await expect(evidence).not.toContainText(/local verification|ready[- ]to[- ]run/i)
+    await expect(primaryContent).toHaveText('{"name":"midnight-theme"}')
+    await page.reload()
+    await expect(evidence).toBeVisible()
+    await page.goto(latest)
+    await expect(evidence).toBeVisible()
+    await expect(primaryContent).toHaveText('{"name":"midnight-theme"}')
+    for (const token of ['herdr-app%2ftheme', 'herdr-app%252Ftheme', 'herdr-app/theme']) {
+      const response = await page.goto(`/r/team-tools/${token}/midnight-theme`)
+      expect(response?.status(), token).toBe(404)
+    }
+    await page.goto(`${relativeAppBaseURL}r/team-tools/herdr-app%2Ftheme/midnight-theme`)
+    await expect(page.getByTestId('published-evidence')).toBeVisible()
   })
 
   test('streams additional search results while scrolling', async ({ page }) => {

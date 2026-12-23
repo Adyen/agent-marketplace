@@ -1,21 +1,12 @@
 package cache
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Adyen/agent-marketplace/internal/lockfile"
 )
-
-func staticReachability(locks []lockfile.Document, sources ...string) GCReachabilityReader {
-	return func(context.Context) (GCReachability, error) {
-		return GCReachability{Locks: locks, Sources: sources}, nil
-	}
-}
 
 func readExactFile(t testing.TB, root, name string) string {
 	t.Helper()

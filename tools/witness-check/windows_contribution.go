@@ -36,6 +36,7 @@ var windowsPackages = []packageWitnesses{
 			"TestSourceFSStatRejectsSizeChangeAfterOpen",
 			"TestWindowsCreateTempRefusesSpecialPatterns",
 			"TestWindowsOperationsStayBoundToTheCapturedDirectory",
+			"TestWindowsCanonicalDirectorySpelling",
 			"TestWindowsPublishPreservesLateArrival",
 			"TestWindowsPublishReadOnlyStagedFile",
 			"TestWindowsPublishRefusesStagedFileReplacement",

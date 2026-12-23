@@ -132,6 +132,8 @@ type snapshotLoadedMsg struct {
 	stage                  snapshotStage
 	stages                 <-chan snapshotLoadedMsg
 	rows                   []row
+	placeView              pipeline.DeployedPlaceView
+	adapterResources       []pipeline.AdapterResourceListing
 	driftReport            materialize.DriftReport
 	driftAssessment        driftAssessment
 	catalogs               map[string][]catalog.Entry
@@ -164,6 +166,8 @@ func snapshotMsgFromCore(s session.Snapshot, stages <-chan snapshotLoadedMsg) sn
 		stage:                s.Stage,
 		stages:               stages,
 		rows:                 s.Rows,
+		placeView:            s.PlaceView,
+		adapterResources:     s.AdapterResources,
 		driftReport:          s.DriftReport,
 		driftAssessment:      s.DriftAssessment,
 		catalogs:             s.Catalogs,
@@ -276,6 +280,8 @@ func snapshotCoreFromMsg(m snapshotLoadedMsg) session.Snapshot {
 		Generation:           m.generation,
 		Stage:                m.stage,
 		Rows:                 m.rows,
+		PlaceView:            m.placeView,
+		AdapterResources:     m.adapterResources,
 		DriftReport:          m.driftReport,
 		DriftAssessment:      m.driftAssessment,
 		Catalogs:             m.catalogs,

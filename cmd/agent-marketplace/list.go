@@ -20,6 +20,7 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/resolver"
 	"github.com/Adyen/agent-marketplace/internal/skill"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 )
 
 type listRow struct {
@@ -95,6 +96,7 @@ func runList(ctx context.Context, out io.Writer, errOut io.Writer, kindFilter st
 		CatalogMode:                   catalog.LoadModeInspect,
 		ReadOnlyExactLocks:            true,
 		MarketplaceArtifactsFromCache: true,
+		EnablePlaceSync:               true,
 	})
 	defer releaseExactLease()
 
@@ -142,6 +144,20 @@ func runList(ctx context.Context, out io.Writer, errOut io.Writer, kindFilter st
 	}
 
 	rows := buildListRows(result.LoadedCfg, result.CatalogLoad.Catalogs, result.DisplayArtifacts())
+	adapterResources, err := result.ListAdapterResources(ctx)
+	if err != nil {
+		return err
+	}
+	for _, resource := range adapterResources {
+		status := "available"
+		if resource.Selected {
+			status = "enabled"
+		}
+		rows = append(rows, listRow{
+			Kind: nameutil.FormatPlaceKindDisplay(resource.Kind), Name: resource.Name,
+			Registry: resource.Source, Status: status,
+		})
+	}
 	if hasKind {
 		rows = filterListRowsByKind(rows, skill.KindLabel(kind))
 	}

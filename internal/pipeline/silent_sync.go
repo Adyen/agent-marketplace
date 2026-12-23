@@ -114,7 +114,8 @@ func silentSyncCollect(ctx context.Context, ws Workspace, opts ...silentSyncOpt)
 	resolveOpts := ResolveOptions{
 		Workspace: ws, IgnoreBlockedRegistries: o.IgnoreBlockedRegistries, CatalogMode: o.CatalogMode,
 		CatalogOption: o.CatalogOption, ExactLockLease: o.ExactLockLease, LockMetadata: o.LockMetadata,
-		MarketplaceMode: o.MarketplaceMode, marketplaceInstall: o.marketplaceInstall,
+		MarketplaceMode: o.MarketplaceMode, EnablePlaceSync: true,
+		marketplaceInstall:           o.marketplaceInstall,
 		marketplaceInstallSource:     o.marketplaceInstallSource,
 		verifiedMarketplaceRevisions: o.verifiedMarketplaceRevisions,
 		marketplacePinsToSkip:        o.marketplacePinsToSkip,

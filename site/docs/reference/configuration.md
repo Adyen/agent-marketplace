@@ -140,6 +140,7 @@ Unknown top-level fields are rejected.
 | `telemetry` | mapping | no | Machine telemetry policy: `level`, `endpoint`, `community_reporting`, `retention_policy`, `ca_file`, `allow_insecure`, `headers`. See the [telemetry reference](telemetry.md). Organization and user files only. |
 | `materialization` | mapping | no | Whether generated resources are symlinks or regular files: `mode` and `targets`. See [Materialization](#materialization). |
 | `requires` | mapping | no | Opt-in resource-requirement expansion: `expand` (boolean, default `false`). See [Requirement expansion](resource-prerequisites.md#requirement-expansion). |
+| `adapter_pretrusts` | list of mappings | no | Organization-root-only exact pretrusts for adapter bindings. See [Organization adapter pretrusts](adapters.md#organization-adapter-pretrusts). |
 
 `harnesses`, `allowed_registries`, and `allowed_marketplaces` must be lists of strings. Allowlist entries must compile as regular expressions. `requires.expand` must be a boolean; any other value fails strict validation.
 
@@ -164,7 +165,9 @@ Supported targets are:
 
 Target names are lowercase. Unknown targets fail with `v4.harness`.
 
-For resources the repository selects, a non-empty repository `harnesses` list takes precedence over the user and organization lists. If the repository file omits the field or sets an empty list, the user list is used; if that is also missing or empty, the organization list is used. Resources the user or organization selects use the user list, then the organization list, and fall back to the repository list only when neither declares one. See [target harnesses](./configuration-layers.md#target-harnesses). Commands that only read the catalog, such as `list`, work without any target list and print a warning. `sync` needs a target list and exits with an error when none is configured.
+`targets:` is an accepted alias of `harnesses:`, both at the root and on a resource group; a root or group that declares both spellings is refused. An empty `targets: []` is accepted only in the user file, where it selects no machine targets. Editors still write `harnesses:` by default, but preserve an authored `targets:` spelling: removing the last target in the user file saves `targets: []` when that file already spells `targets:`, and refuses otherwise. Older CLI releases do not understand `targets:` — upgrade every client that reads a file before authoring the alias in it.
+
+For resources the repository selects, a non-empty repository `harnesses` list takes precedence over the user and organization lists. If the repository file omits the field or sets an empty list, the user list is used; if that is also missing or empty, the organization list is used. Resources the user or organization selects use the user list, then the organization list, and fall back to the repository list only when neither declares one. See [target harnesses](./configuration-layers.md#target-harnesses). Commands that only read the catalog, such as `list`, work without any adapter list and print a warning. `sync` needs an adapter list and exits with an error when none is configured.
 
 Output paths for each harness are listed in the [harnesses and output paths reference](harnesses-and-output-paths.md).
 
@@ -191,6 +194,7 @@ A source must contain exactly one of `git`, `directory`, or `marketplace`; zero 
 | `ref` | Git | yes | Branch, tag, or commit to resolve. |
 | `path` | Git | no | Subdirectory of the repository to discover resources in. |
 | `source_harness` | Git, directory | no | Harness layout the source content is written in. Omit it to let the CLI detect the layout. |
+| `source_adapter` | Git, directory | no | Adapter ID that opts the source into native adapter discovery through that adapter's `ingest` rules. Selecting the adapter only enables discovery: install adapter resources by selecting `<adapter-id>.<local-kind>/<name>` locators in the machine scope, and approval of the adapter profile still applies. Cannot be combined with `source_harness` or `format`. |
 | `format` | Git, directory | no | Plugin package format (`agent-plugin`, `claude-plugin`, `factory-plugin`, `codex-plugin`) or native plugin catalog format (`claude-marketplace`, `factory-marketplace`, `codex-marketplace`) the source content is written in. Sources without `format` keep loose-resource ingestion. |
 | `directory` | Directory | yes | Folder on disk, read live. |
 | `marketplace` | Marketplace | yes | Hosted Marketplace endpoint URL. |
@@ -205,6 +209,9 @@ Validation rules by kind:
 | `path` that is absolute, contains `.` or `..` segments, or leaves the repository | `v4.git-path` |
 | `ref` or `path` on a directory source | `v4.source-field` |
 | `ref`, `path`, or `source_harness` on a Marketplace source | `v4.source-field` |
+| `source_adapter` value that is not a valid adapter ID | `v4.source-adapter` |
+| `source_adapter` on a Marketplace source, or combined with `source_harness` or `format` | `v4.option-combination` |
+| An adapter resource in `resources.<source>.include` names a different adapter than the source's `source_adapter` | `v4.option-combination` |
 | `format` on a Marketplace source, or `format` combined with `source_harness` | `v4.option-combination` |
 | `format` value that is not a recognized plugin package or catalog format | `plugin.format.unknown` |
 | `directory` path that leaves its base directory, or reaches outside it through a symlink | `v4.directory-path` |
@@ -278,7 +285,7 @@ For a Marketplace group with `all: true` or non-empty `tags`, `registries` must 
 
 ## Resource locators and options
 
-A locator names one resource. Git and directory sources use `<kind>/<name>`. Marketplace sources use `<registry-slug>/<kind>/<name>`, because one endpoint serves many registries. The kinds are `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, and `plugin`. `plugin/<name>` selects a plugin package from a Git or directory source that declares `format`; the plugin's members are not separately selectable. A locator in the wrong shape for its source fails with `v4.locator`.
+A locator names one resource. Git and directory sources use `<kind>/<name>`. Marketplace sources use `<registry-slug>/<kind>/<name>`, because one endpoint serves many registries. The built-in kinds are `skill`, `command`, `subagent`, `hook`, `mcp`, `collection`, and `plugin`. Adapter and adapter-resource selections are machine-scope only: Git and directory sources use `adapter/<adapter-id>` and `<adapter-id>.<local-kind>/<name>` (for example `herdr-app.mod/night-light`), while Marketplace sources use `<registry-slug>/adapter/<adapter-id>` and `<registry-slug>/<adapter-id>.<local-kind>/<name>`. Their structured kind is `<target-id>/<local-kind>`. `plugin/<name>` selects a plugin package from a Git or directory source that declares `format`; the plugin's members are not separately selectable. A locator in the wrong shape for its source fails with `v4.locator`.
 
 Each `include` item is a locator string, a mapping with one locator key and an options mapping, or a structured plugin entry `{kind: plugin, name: <name>}` for plugin names the locator grammar cannot carry:
 

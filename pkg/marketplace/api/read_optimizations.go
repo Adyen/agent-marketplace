@@ -44,7 +44,7 @@ func (s *Server) appendManifestOwners(ctx context.Context, owners []store.Assess
 	return owners, nil
 }
 
-func (s *Server) visibleRelationCandidates(ctx context.Context, rows []store.RequirementCandidate) (visible []bool, err error) {
+func (s *Server) visibleRelationCandidates(ctx context.Context, rows []store.RequirementCandidate, allowPlace bool) (visible []bool, err error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
@@ -64,7 +64,7 @@ func (s *Server) visibleRelationCandidates(ctx context.Context, rows []store.Req
 			}
 			for i, coord := range coords {
 				if rev, ok := byCoordinate[coord]; ok {
-					visible[i] = s.visibleRevision(ctx, coord, rev)
+					visible[i] = s.visibleRevision(ctx, coord, rev, allowPlace)
 				}
 			}
 			return visible, nil
@@ -76,7 +76,7 @@ func (s *Server) visibleRelationCandidates(ctx context.Context, rows []store.Req
 		}
 	}
 	for i, coord := range coords {
-		visible[i], err = s.resourceVisible(ctx, coord)
+		visible[i], err = s.resourceVisible(ctx, coord, allowPlace)
 		if err != nil {
 			return nil, err
 		}

@@ -29,6 +29,9 @@ type StateSnapshot struct {
 	rootKey    string
 }
 
+// HasRecord reports whether the snapshot contained a durable ownership record.
+func (snapshot StateSnapshot) HasRecord() bool { return snapshot.record != nil }
+
 func (s *Store) SnapshotState() (StateSnapshot, error) {
 	data, generation, mode, err := dependencytxn.ReadSnapshot(s.StateFile())
 	if err != nil {
@@ -120,9 +123,13 @@ func (s *Store) PrepareBatch(snapshot StateSnapshot, mutations []Mutation, satis
 	if err := validateRecord(current, s.canonicalRoot, s.rootKey); err != nil {
 		return dependencytxn.DesiredFile{}, coded(diag.CodeOwnershipStateUnsafeValue, "", err)
 	}
-	data, err := json.MarshalIndent(current, "", "  ")
+	return s.desiredStateFile(snapshot, current)
+}
+
+func (s *Store) desiredStateFile(snapshot StateSnapshot, record *Record) (dependencytxn.DesiredFile, error) {
+	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
-		return dependencytxn.DesiredFile{}, fmt.Errorf("ownership: marshal batch record: %w", err)
+		return dependencytxn.DesiredFile{}, fmt.Errorf("ownership: marshal state record: %w", err)
 	}
 	data = append(data, '\n')
 	return dependencytxn.DesiredFile{
@@ -139,6 +146,10 @@ func cloneRecord(record *Record) *Record {
 		return nil
 	}
 	clone := *record
+	clone.PlacePackages = clonePlacePackages(record.PlacePackages)
+	clone.RegisterPackages = append([]RegisterInstallation(nil), record.RegisterPackages...)
+	clone.PlaceDirectories = append([]dependencytxn.PlaceDirectory(nil), record.PlaceDirectories...)
+	clone.CededProfileEntries = append([]CededProfileEntry(nil), record.CededProfileEntries...)
 	clone.Files = make(map[string]FileState, len(record.Files))
 	for rel, file := range record.Files {
 		file.Entries = append([]Entry(nil), file.Entries...)
@@ -267,11 +278,11 @@ func (s *Store) BackupPreparedMutation(m Mutation) (string, error) {
 		if _, _, err := s.preparedMutationRecord(m, snapshot, &emptySatisfactions); err != nil {
 			return err
 		}
-		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(m.Rel, m.AbsFile, snapshot.currentGeneration+1, m.Reason, m.Entries, snapshot.raw, snapshot.priorAbsent)
+		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(m.Rel, m.AbsFile, snapshot.currentGeneration+1, m.Reason, m.Entries, snapshot.raw, snapshot.priorAbsent, "")
 		if err != nil {
 			return err
 		}
-		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel))
+		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel), m.Rel)
 	})
 	return backupPath, err
 }
@@ -308,12 +319,12 @@ func (s *Store) BackupPreparedMutationSnapshot(m Mutation, snapshot StateSnapsho
 	err := s.withMutation("backup-prepared-mutation", func() error {
 		var err error
 		backupPath, _, _, _, err = s.writeSafetyBackupSnapshot(
-			m.Rel, m.AbsFile, m.ExpectPriorGeneration+1, m.Reason, m.Entries, raw, priorAbsent,
+			m.Rel, m.AbsFile, m.ExpectPriorGeneration+1, m.Reason, m.Entries, raw, priorAbsent, "",
 		)
 		if err != nil {
 			return err
 		}
-		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel))
+		return s.pruneSafetyBackups(s.SafetyBackupDir(m.Rel), m.Rel)
 	})
 	return backupPath, err
 }

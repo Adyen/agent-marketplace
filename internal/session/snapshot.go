@@ -38,6 +38,8 @@ type Snapshot struct {
 	Stage                SnapshotStage
 	Stages               <-chan Snapshot
 	Rows                 []Row
+	PlaceView            pipeline.DeployedPlaceView
+	AdapterResources     []pipeline.AdapterResourceListing
 	DriftReport          materialize.DriftReport
 	DriftAssessment      DriftAssessment
 	Catalogs             map[string][]catalog.Entry
@@ -182,7 +184,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			InventoryResult:      &resolvedResult,
 			MaterializationModes: resolvedResult.MaterializationModes,
 			LocalExcludes:        LocalExcludes(resolvedResult.LocalCfg),
-			GlobalHarnesses:      configHarnesses(resolvedResult.GlobalCfg),
+			GlobalHarnesses:      targetsToHarnesses(resolvedResult.MachineTargetHarnesses),
 			ProjectHarnesses:     configHarnesses(resolvedResult.RepoCfg),
 			TargetHarnesses:      resolvedResult.TargetHarnesses,
 			TargetHarnessSource:  resolvedResult.TargetHarnessSource,
@@ -205,6 +207,14 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			}
 			base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, severity, diagnosticCategoryFor(issue.Category), err)
 		}
+		placeView, placeWarnings := pipeline.InspectDeployedPlaceView(ctx, resolvedResult)
+		base.PlaceView = placeView
+		if adapterResources, err := resolvedResult.ListAdapterResources(ctx); err == nil {
+			base.AdapterResources = adapterResources
+		} else {
+			placeWarnings = append(placeWarnings, err)
+		}
+		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placeWarnings...)
 		base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
 		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
 		base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
@@ -241,6 +251,7 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 			},
 			ReadOnlyExactLocks:        true,
 			AllowMissingReadOnlyLocks: true,
+			EnablePlaceSync:           true,
 		},
 		Resolved: func(result pipeline.InspectionResult) {
 			resolved := result.ResolveResult
@@ -328,6 +339,28 @@ func readSnapshotStaged(ctx context.Context, ws pipeline.Workspace, homeDir stri
 	driftState := DriftReady
 	if hardCatalogFailure || unavailable || dryRunReport == nil || !inspection.Healthy() {
 		driftState = DriftFailed
+	}
+	if driftState == DriftReady {
+		placeCheck, placeErr := pipeline.CheckDeployedPlace(ctx, resolvedResult)
+		base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, placeCheck.AggregateWarnings...)
+		for _, skipped := range placeCheck.Skipped {
+			var pending *pipeline.PlaceApprovalPendingError
+			if errors.As(skipped, &pending) {
+				base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, pending)
+			}
+		}
+		if placeErr != nil {
+			driftState = DriftFailed
+			// A refused adapter check is not evidence of being in sync: keep
+			// the error visible, keep the partial results the check already
+			// collected for healthy adapter groups, and let s still reach
+			// dependency sync.
+			base.Diagnostics = appendSnapshotDiagnostics(base.Diagnostics, DiagnosticWarning, DiagnosticMaterialization, fmt.Errorf("target.place.check-unavailable: %w", placeErr))
+		}
+		base.Diagnostics = deduplicateDiagnostics(base.Diagnostics)
+		base.Errs = DiagnosticValues(base.Diagnostics, DiagnosticError)
+		base.Warnings = DiagnosticValues(base.Diagnostics, DiagnosticWarning)
+		driftReport = mergePlaceDrift(driftReport, placeCheck, base.PlaceView)
 	}
 	base.Rows = ApplyDriftItems(inventoryRows, driftReport)
 	attachDetailSources(base.Rows, detailSources)

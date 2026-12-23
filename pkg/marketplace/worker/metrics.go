@@ -280,6 +280,8 @@ func (m *Metrics) ensureRegistryLocked(id string) {
 }
 
 func (m *Metrics) setRegistryIndexLocked(id string, indexedAt time.Time) {
+	// Match the timestamp precision in the metadata store.
+	indexedAt = indexedAt.Truncate(time.Microsecond)
 	m.trackedRegistries[id] = indexedAt
 	m.lastSuccessfulIndex.WithLabelValues(id).Set(unixSeconds(indexedAt))
 }

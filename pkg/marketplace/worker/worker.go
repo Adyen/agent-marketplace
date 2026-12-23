@@ -11,11 +11,13 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Adyen/agent-marketplace/internal/logging/logvalue"
 	"github.com/Adyen/agent-marketplace/internal/redact"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/acquire"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/advisory"
@@ -93,6 +95,12 @@ func refreshConfigured(ctx context.Context, deps Deps, registry store.Registry, 
 		FileCount:       deps.Config.Policy.Limits.FileCount,
 		FileBytes:       deps.Config.Policy.Limits.FileBytes,
 	}
+	exactPaths, err := ingest.PlaceCheckoutPaths(deps.Config, merged)
+	if err != nil {
+		return recordRefreshFailure(ctx, deps.MetadataStore, merged.ID, err)
+	}
+	limits.ExactPaths = exactPaths
+	limits.NativeRoots = ingest.NativeCheckoutRoots(merged)
 	roots := make([]string, len(merged.Roots))
 	for i := range merged.Roots {
 		roots[i] = merged.Roots[i].Path
@@ -127,6 +135,20 @@ func refreshConfigured(ctx context.Context, deps Deps, registry store.Registry, 
 		ManifestPayload:     rev.ManifestPayload,
 		ExtraBlobs:          rev.ExtraBlobs,
 		InspectionBlobs:     rev.InspectionBlobs,
+	}
+	const nativePublicationPrefix = "native-"
+	nativePublication := len(limits.NativeRoots) > 0 || len(ingest.NativeCheckoutRoots(store.Registry{Roots: head.Roots})) > 0
+	if !nativePublication && expectedHead != "" {
+		if metadata, ok := deps.MetadataStore.(store.PublicationStore); ok {
+			current, err := metadata.CurrentRegistryPublication(ctx, merged.ID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return recordRefreshFailure(ctx, deps.MetadataStore, merged.ID, err)
+			}
+			nativePublication = strings.HasPrefix(string(current.ID), nativePublicationPrefix)
+		}
+	}
+	if nativePublication {
+		pub.PublicationID = store.PublicationID(nativePublicationPrefix + uuid.NewString())
 	}
 	if err := store.PublishRegistryRevision(ctx, deps.MetadataStore, deps.BlobStore, pub); err != nil {
 		if errors.Is(err, store.ErrStaleGeneration) {
@@ -653,7 +675,7 @@ func workerLoop(ctx context.Context, deps Deps, workerIndex int) {
 		}
 
 		if err := processRefreshJob(ctx, deps, j, workerID); err != nil {
-			slog.Error("process refresh job failed", "worker", workerID, "job", j.ID, "err", err)
+			slog.Error("process refresh job failed", "worker", workerID, "job", j.ID, "err", logvalue.Safe(err))
 		}
 	}
 }
@@ -1185,7 +1207,7 @@ func mergeStoreRegistry(existing store.Registry, cfg config.Registry, defaultAcq
 func toStoreRoots(roots []config.RegistryRoot) []store.RegistryRoot {
 	out := make([]store.RegistryRoot, 0, len(roots))
 	for _, r := range roots {
-		out = append(out, store.RegistryRoot{Path: r.Path, SourceHarness: r.SourceHarness})
+		out = append(out, store.RegistryRoot(r))
 	}
 	return out
 }

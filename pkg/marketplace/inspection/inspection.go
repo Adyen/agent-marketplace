@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Adyen/agent-marketplace/internal/targetprofile"
+	"github.com/Adyen/agent-marketplace/pkg/marketplace/nameutil"
 	"github.com/Adyen/agent-marketplace/pkg/marketplace/store"
 )
 
@@ -60,6 +62,9 @@ const (
 )
 
 func PrimaryPath(kind string) string {
+	if _, _, scoped := nameutil.SplitPlaceKind(kind); scoped {
+		return nameutil.PlacePackageInspectionPath
+	}
 	switch kind {
 	case "skill":
 		return PrimarySkillPath
@@ -73,6 +78,8 @@ func PrimaryPath(kind string) string {
 		return PrimaryMCPServerPath
 	case "collection":
 		return PrimaryCollectionPath
+	case nameutil.TargetProfileKind:
+		return nameutil.TargetProfileInspectionPath
 	case "plugin":
 		return PrimaryPluginPath
 	default:
@@ -89,12 +96,13 @@ type File struct {
 }
 
 type Manifest struct {
-	SchemaVersion  string                   `json:"schema_version"`
-	Coordinate     store.ResourceCoordinate `json:"coordinate"`
-	RevisionDigest string                   `json:"revision_digest"`
-	PrimaryPath    string                   `json:"primary_path"`
-	Files          []File                   `json:"files"`
-	ManifestDigest string                   `json:"-"`
+	SchemaVersion   string                   `json:"schema_version"`
+	Coordinate      store.ResourceCoordinate `json:"coordinate"`
+	RevisionDigest  string                   `json:"revision_digest"`
+	PrimaryPath     string                   `json:"primary_path"`
+	Files           []File                   `json:"files"`
+	ProfileIdentity *targetprofile.Identity  `json:"adapter_identity,omitempty"`
+	ManifestDigest  string                   `json:"-"`
 }
 
 type Projection struct {
@@ -108,6 +116,23 @@ type Projection struct {
 // duplicating the projection builder; omitted or non-positive values use the
 // package default.
 func Build(coordinate store.ResourceCoordinate, revision string, body []byte, support map[string][]byte, maxFiles int, maxFileBytes, maxTotalBytes int64, manifestLimits ...int64) (Projection, error) {
+	if coordinate.Kind == nameutil.TargetProfileKind {
+		return Projection{}, fmt.Errorf("profile identity is required")
+	}
+	return build(coordinate, revision, body, support, maxFiles, maxFileBytes, maxTotalBytes, nil, manifestLimits...)
+}
+
+func BuildTargetProfile(coordinate store.ResourceCoordinate, identity targetprofile.Identity, body []byte, maxFiles int, maxFileBytes, maxTotalBytes int64) (Projection, error) {
+	if coordinate.Kind != nameutil.TargetProfileKind || coordinate.Name != identity.TargetID {
+		return Projection{}, fmt.Errorf("target profile identity does not match inspection coordinate")
+	}
+	if _, err := targetprofile.Parse(body, identity); err != nil {
+		return Projection{}, err
+	}
+	return build(coordinate, identity.RevisionDigest, body, nil, maxFiles, maxFileBytes, maxTotalBytes, &identity)
+}
+
+func build(coordinate store.ResourceCoordinate, revision string, body []byte, support map[string][]byte, maxFiles int, maxFileBytes, maxTotalBytes int64, profileIdentity *targetprofile.Identity, manifestLimits ...int64) (Projection, error) {
 	primaryPath := PrimaryPath(coordinate.Kind)
 	if primaryPath == "" {
 		return Projection{}, fmt.Errorf("unsupported inspection resource kind %q", coordinate.Kind)
@@ -187,7 +212,7 @@ func Build(coordinate store.ResourceCoordinate, revision string, body []byte, su
 		return Projection{}, fmt.Errorf("inspection content exceeds total limit %d", maxTotalBytes)
 	}
 
-	out := Manifest{SchemaVersion: SchemaVersion, Coordinate: coordinate, RevisionDigest: revision, PrimaryPath: primaryPath, Files: files}
+	out := Manifest{SchemaVersion: SchemaVersion, Coordinate: coordinate, RevisionDigest: revision, PrimaryPath: primaryPath, Files: files, ProfileIdentity: profileIdentity}
 	payload, err := canonicalJSON(out)
 	if err != nil {
 		return Projection{}, err
@@ -230,6 +255,12 @@ func canonicalSupportPath(name, kind string) (string, error) {
 }
 
 func mediaPolicy(name string, data []byte) (string, string, bool) {
+	if name == nameutil.TargetProfileInspectionPath {
+		if !IsValidText(data) {
+			return MediaMetadata, ClassMetadata, false
+		}
+		return MediaYAML, ClassText, true
+	}
 	ext := strings.ToLower(path.Ext(name))
 	if media := http.DetectContentType(data); media == MediaPNG || media == MediaJPEG || media == MediaGIF || media == MediaWEBP {
 		return media, ClassImage, true
@@ -261,11 +292,16 @@ func mediaPolicy(name string, data []byte) (string, string, bool) {
 }
 
 func primaryMediaPolicy(kind string) (string, string) {
+	if _, _, scoped := nameutil.SplitPlaceKind(kind); scoped {
+		return MediaJSON, ClassText
+	}
 	switch kind {
 	case "skill", "command", "subagent", "hook":
 		return MediaMarkdown, ClassText
 	case "mcpserver", "collection", "plugin":
 		return MediaJSON, ClassText
+	case nameutil.TargetProfileKind:
+		return MediaYAML, ClassText
 	default:
 		return "", ""
 	}
@@ -362,6 +398,17 @@ func Verify(manifest Manifest, payload []byte, expected string) error {
 		!validDigest(manifest.RevisionDigest) || manifest.PrimaryPath != PrimaryPath(manifest.Coordinate.Kind) || len(manifest.Files) == 0 {
 		return fmt.Errorf("invalid inspection manifest")
 	}
+	if manifest.Coordinate.Kind == nameutil.TargetProfileKind {
+		if manifest.ProfileIdentity == nil || manifest.ProfileIdentity.Validate() != nil ||
+			manifest.ProfileIdentity.TargetID != manifest.Coordinate.Name ||
+			manifest.ProfileIdentity.RevisionDigest != manifest.RevisionDigest ||
+			len(manifest.Files) != 1 || manifest.Files[0].Path != manifest.PrimaryPath ||
+			manifest.Files[0].ContentDigest != manifest.RevisionDigest {
+			return fmt.Errorf("invalid target profile inspection identity")
+		}
+	} else if manifest.ProfileIdentity != nil {
+		return fmt.Errorf("profile identity is only valid for target profile inspection")
+	}
 	seen := make(map[string]struct{}, len(manifest.Files))
 	primary := false
 	for _, file := range manifest.Files {
@@ -451,7 +498,11 @@ func VerifyFileContent(file File, data []byte) error {
 			return fmt.Errorf("content media type does not match manifest")
 		}
 	case ClassText:
-		if file.MediaType == MediaMarkdown {
+		if file.Path == nameutil.TargetProfileInspectionPath {
+			if !IsValidText(data) {
+				return fmt.Errorf("target profile content is not valid text")
+			}
+		} else if file.MediaType == MediaMarkdown {
 			if !IsValidText(data) {
 				return fmt.Errorf("markdown content is not valid text")
 			}

@@ -16,7 +16,7 @@ const resourceListColumns = `rr.marketplace_id, rr.registry_id, rr.kind, rr.name
 	rr.content_digest, rr.archive_digest, rr.license, rr.description`
 const resourceValidationColumns = `
 	ra.assessment_digest, ra.analyzer_version, ra.policy_digest, ra.decision,
-	ra.findings, ra.advisory_reports, ra.inspection_manifest_digest, ra.assessed_at,
+	ra.findings, ra.advisory_reports, ra.inspection_manifest_digest, ra.assessed_at, ra.host_package_identity,
 	ro.revision_commit, ro.manifest_digest`
 const resourceRevocationColumns = `
 	rv.kind, rv.target_id, rv.reason, rv.applied_at,
@@ -108,6 +108,7 @@ func (b *Base) scanAssessedResourceRevision(sc rowScanner) (store.AssessedResour
 	var archive, license, sourcePath sql.NullString
 	var findings, advisoryReports string
 	var assessedAt int64
+	var binding sql.NullString
 	var revKind, revTarget, revReason, coordKind, coordTarget, coordReason, regKind, regTarget, regReason sql.NullString
 	var revAt, coordAt, regAt sql.NullInt64
 	err := sc.Scan(
@@ -115,6 +116,7 @@ func (b *Base) scanAssessedResourceRevision(sc rowScanner) (store.AssessedResour
 		&out.ContentDigest, &archive, &license, &out.Description, &out.Requires,
 		&out.Assessment.AssessmentDigest, &out.Assessment.AnalyzerVersion, &out.Assessment.PolicyDigest,
 		&out.Assessment.Decision, &findings, &advisoryReports, &out.Assessment.InspectionManifestDigest, &assessedAt,
+		&binding,
 		&out.Occurrence.Commit, &out.Occurrence.ManifestDigest, &sourcePath,
 		&revKind, &revTarget, &revReason, &revAt,
 		&coordKind, &coordTarget, &coordReason, &coordAt,
@@ -135,6 +137,9 @@ func (b *Base) scanAssessedResourceRevision(sc rowScanner) (store.AssessedResour
 		out.Assessment.Findings = []store.Finding{}
 	} else if err := unmarshalJSON([]byte(findings), &out.Assessment.Findings); err != nil {
 		return store.AssessedResourceRevision{}, fmt.Errorf("unmarshal assessment findings: %w: %w", store.ErrInvalidReadResult, err)
+	}
+	if err := store.RestoreAssessmentBinding(&out.Assessment, binding); err != nil {
+		return store.AssessedResourceRevision{}, err
 	}
 	if out.Assessment.AdvisoryReports, err = store.DecodeAdvisoryReports(advisoryReports); err != nil {
 		return store.AssessedResourceRevision{}, fmt.Errorf("%w: %w", store.ErrInvalidReadResult, err)
@@ -337,6 +342,14 @@ func (b *Base) PutResourceAssessment(ctx context.Context, assessment store.Resou
 	if err != nil {
 		return err
 	}
+	var binding any
+	if finalized.HostPackageIdentity != nil {
+		encoded, err := marshalJSON(finalized.HostPackageIdentity)
+		if err != nil {
+			return err
+		}
+		binding = encoded
+	}
 	advisoryReports := "[]"
 	if len(finalized.AdvisoryReports) > 0 {
 		advisoryReports, err = marshalJSON(finalized.AdvisoryReports)
@@ -346,13 +359,13 @@ func (b *Base) PutResourceAssessment(ctx context.Context, assessment store.Resou
 	}
 	_, err = b.Q.ExecContext(ctx, `INSERT INTO resource_assessments
 		(marketplace_id, registry_id, kind, name, content_digest, assessment_digest,
-		 analyzer_version, policy_digest, decision, findings, advisory_reports, inspection_manifest_digest, assessed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		 analyzer_version, policy_digest, decision, findings, advisory_reports, inspection_manifest_digest, assessed_at, host_package_identity)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (marketplace_id, registry_id, kind, name, content_digest, assessment_digest) DO NOTHING`,
 		finalized.Coordinate.Marketplace, finalized.Coordinate.Registry, finalized.Coordinate.Kind,
 		finalized.Coordinate.Name, finalized.ContentDigest, finalized.AssessmentDigest,
 		finalized.AnalyzerVersion, finalized.PolicyDigest, finalized.Decision, findings,
-		advisoryReports, finalized.InspectionManifestDigest, timeToMicro(finalized.AssessedAt))
+		advisoryReports, finalized.InspectionManifestDigest, timeToMicro(finalized.AssessedAt), binding)
 	if err != nil {
 		return err
 	}
@@ -368,7 +381,7 @@ func (b *Base) PutResourceAssessment(ctx context.Context, assessment store.Resou
 
 func (b *Base) getResourceAssessment(ctx context.Context, coord store.ResourceCoordinate, digest store.RevisionDigest, assessmentDigest store.AssessmentDigest) (store.ResourceAssessment, error) {
 	return scanAssessment(b.Q.QueryRowContext(ctx, `SELECT marketplace_id, registry_id, kind, name, content_digest,
-		assessment_digest, analyzer_version, policy_digest, decision, findings, advisory_reports, inspection_manifest_digest, assessed_at
+		assessment_digest, analyzer_version, policy_digest, decision, findings, advisory_reports, inspection_manifest_digest, assessed_at, host_package_identity
 		FROM resource_assessments WHERE marketplace_id=$1 AND registry_id=$2 AND kind=$3 AND name=$4 AND content_digest=$5 AND assessment_digest=$6`,
 		coord.Marketplace, coord.Registry, coord.Kind, coord.Name, digest, assessmentDigest))
 }
@@ -377,10 +390,11 @@ func scanAssessment(sc rowScanner) (store.ResourceAssessment, error) {
 	var assessment store.ResourceAssessment
 	var findings, advisoryReports string
 	var assessedAt int64
+	var binding sql.NullString
 	err := sc.Scan(&assessment.Coordinate.Marketplace, &assessment.Coordinate.Registry,
 		&assessment.Coordinate.Kind, &assessment.Coordinate.Name, &assessment.ContentDigest,
 		&assessment.AssessmentDigest, &assessment.AnalyzerVersion, &assessment.PolicyDigest,
-		&assessment.Decision, &findings, &advisoryReports, &assessment.InspectionManifestDigest, &assessedAt)
+		&assessment.Decision, &findings, &advisoryReports, &assessment.InspectionManifestDigest, &assessedAt, &binding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ResourceAssessment{}, store.ErrNotFound
 	}
@@ -391,6 +405,9 @@ func scanAssessment(sc rowScanner) (store.ResourceAssessment, error) {
 	if err := unmarshalJSON([]byte(findings), &assessment.Findings); err != nil {
 		return store.ResourceAssessment{}, fmt.Errorf("unmarshal assessment findings: %w", err)
 	}
+	if err := store.RestoreAssessmentBinding(&assessment, binding); err != nil {
+		return store.ResourceAssessment{}, err
+	}
 	if assessment.AdvisoryReports, err = store.DecodeAdvisoryReports(advisoryReports); err != nil {
 		return store.ResourceAssessment{}, err
 	}
@@ -400,7 +417,7 @@ func scanAssessment(sc rowScanner) (store.ResourceAssessment, error) {
 func (b *Base) GetResourceAssessment(ctx context.Context, digest store.AssessmentDigest) (store.ResourceAssessment, error) {
 	return scanAssessment(b.Q.QueryRowContext(ctx, `SELECT marketplace_id, registry_id, kind, name, content_digest,
 		assessment_digest, analyzer_version, policy_digest, decision, findings, advisory_reports,
-		inspection_manifest_digest, assessed_at FROM resource_assessments WHERE assessment_digest=$1`, digest))
+		inspection_manifest_digest, assessed_at, host_package_identity FROM resource_assessments WHERE assessment_digest=$1`, digest))
 }
 
 func (b *Base) SetCurrentResourceAssessment(ctx context.Context, assessment store.ResourceAssessment) error {
@@ -416,13 +433,7 @@ func (b *Base) SetCurrentResourceAssessment(ctx context.Context, assessment stor
 		if !existing.Equal(finalized) {
 			return fmt.Errorf("%w: current assessment does not match stored assessment %q", store.ErrConflict, finalized.AssessmentDigest)
 		}
-		if _, err := tx.Q.ExecContext(ctx, `INSERT INTO current_resource_assessments
-			(marketplace_id, registry_id, kind, name, content_digest, assessment_digest)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (marketplace_id, registry_id, kind, name, content_digest) DO UPDATE
-			SET assessment_digest=EXCLUDED.assessment_digest`,
-			finalized.Coordinate.Marketplace, finalized.Coordinate.Registry, finalized.Coordinate.Kind,
-			finalized.Coordinate.Name, finalized.ContentDigest, finalized.AssessmentDigest); err != nil {
+		if err := store.SelectCurrentAssessment(ctx, tx.Q, finalized); err != nil {
 			return err
 		}
 		return tx.advanceCatalogVersion(ctx)
@@ -432,7 +443,7 @@ func (b *Base) SetCurrentResourceAssessment(ctx context.Context, assessment stor
 func (b *Base) ListResourceAssessments(ctx context.Context, coord store.ResourceCoordinate, digest store.RevisionDigest) ([]store.ResourceAssessment, error) {
 	rows, err := b.Q.QueryContext(ctx, `SELECT marketplace_id, registry_id, kind, name, content_digest,
 		assessment_digest, analyzer_version, policy_digest, decision, findings, advisory_reports,
-		inspection_manifest_digest, assessed_at FROM resource_assessments
+		inspection_manifest_digest, assessed_at, host_package_identity FROM resource_assessments
 		WHERE marketplace_id=$1 AND registry_id=$2 AND kind=$3 AND name=$4 AND content_digest=$5
 		ORDER BY assessed_at DESC, assessment_digest DESC`,
 		coord.Marketplace, coord.Registry, coord.Kind, coord.Name, digest)

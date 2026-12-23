@@ -402,7 +402,10 @@ type Config struct {
 
 	// Harnesses lists the target harnesses to materialize into (e.g.
 	// "factory", "cursor", "claude"). Target-dependent operations require them.
-	Harnesses             []string               `yaml:"harnesses,omitempty"`
+	Harnesses []string `yaml:"harnesses,omitempty"`
+	// PlaceTargets contains enabled machine-scope target-profile IDs.
+	PlaceTargets          []string               `yaml:"-"`
+	HasTargets            bool                   `yaml:"-"`
 	Registries            []RegistryEntry        `yaml:"registries,omitempty"`
 	Marketplaces          []MarketplaceEntry     `yaml:"marketplaces,omitempty"`
 	MarketplaceExclusions []MarketplaceExclusion `yaml:"-"`
@@ -583,6 +586,7 @@ type RegistryEntry struct {
 	// SourceHarness specifies the harness layout of this registry's content.
 	// Optional; defaults to hcc.Autodetect at sync time.
 	SourceHarness string `yaml:"source_harness,omitempty"`
+	SourceAdapter string `yaml:"source_adapter,omitempty"`
 
 	// Format opts the source into plugin package interpretation; set by the
 	// v4 adapter, never serialized. Empty keeps loose ingestion.
@@ -597,8 +601,10 @@ type RegistryEntry struct {
 	AuthoredDirectory string `yaml:"-"`
 	// V4All preserves v4 all:true as an additive selection policy for the
 	// runtime resolver; Default alone cannot distinguish it from legacy policy.
-	V4All       bool                  `yaml:"-"`
-	V4Decisions []V4SelectionDecision `yaml:"-"`
+	V4All           bool                  `yaml:"-"`
+	V4Decisions     []V4SelectionDecision `yaml:"-"`
+	V4PlaceRequests []V4ResourceRequest   `yaml:"-"`
+	V4PlaceOnly     bool                  `yaml:"-"`
 
 	// Harnesses overrides the top-level harnesses list for this entry.
 	// Optional; inherits from Config.Harnesses if unset.

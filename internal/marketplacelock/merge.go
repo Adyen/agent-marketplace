@@ -93,6 +93,20 @@ func MergePinsToV4(v4 *config.V4Config, current lockfile.Document, entry config.
 	return finishV4MarketplaceMerge(v4, doc, canonical, sourceName, entry, merged, existing, pins, cache)
 }
 
+// MergePlaceRecordsToV4 merges already verified adapter/scoped lock records
+// into the endpoint's record, sharing the ordinary conflict checks, reachable
+// resource pruning, registry binding retention, and normalization.
+func MergePlaceRecordsToV4(v4 *config.V4Config, current lockfile.Document, entry config.MarketplaceEntry, records []lockfile.MarketplaceResourceLock) (lockfile.Document, error) {
+	if len(records) == 0 {
+		return lockfile.Document{}, lockMismatch("lock", "guided place install requires verified records")
+	}
+	doc, canonical, sourceName, merged, existing, err := beginV4MarketplaceMerge(v4, current, entry)
+	if err != nil {
+		return lockfile.Document{}, err
+	}
+	return finishV4MarketplaceMergeRecords(v4, doc, canonical, sourceName, entry, merged, existing, records)
+}
+
 func ReplacePinsToV4(v4 *config.V4Config, current lockfile.Document, entry config.MarketplaceEntry, expectedRoot config.MarketplaceResourcePin, replacements []config.MarketplaceResourcePin, cache *marketplace.Cache) (lockfile.Document, error) {
 	if len(replacements) == 0 {
 		return lockfile.Document{}, lockMismatch("lock", "Marketplace update requires a verified replacement")
@@ -241,6 +255,18 @@ func beginV4MarketplaceMerge(v4 *config.V4Config, current lockfile.Document, ent
 }
 
 func finishV4MarketplaceMerge(v4 *config.V4Config, doc lockfile.Document, canonical, sourceName string, entry config.MarketplaceEntry, merged []lockfile.MarketplaceLock, existing *lockfile.MarketplaceLock, pins []config.MarketplaceResourcePin, cache *marketplace.Cache) (lockfile.Document, error) {
+	records := make([]lockfile.MarketplaceResourceLock, 0, len(pins))
+	for _, pin := range pins {
+		record, err := cache.VerifiedMarketplaceLockResource(entry, pin)
+		if err != nil {
+			return lockfile.Document{}, fmt.Errorf("verify %s/%s/%s lock evidence: %w", pin.RegistryID, pin.Kind, pin.Name, err)
+		}
+		records = append(records, record)
+	}
+	return finishV4MarketplaceMergeRecords(v4, doc, canonical, sourceName, entry, merged, existing, records)
+}
+
+func finishV4MarketplaceMergeRecords(v4 *config.V4Config, doc lockfile.Document, canonical, sourceName string, entry config.MarketplaceEntry, merged []lockfile.MarketplaceLock, existing *lockfile.MarketplaceLock, records []lockfile.MarketplaceResourceLock) (lockfile.Document, error) {
 	next := lockfile.MarketplaceLock{URL: canonical, InstanceID: entry.InstanceID}
 	if existing != nil {
 		retained, err := reachableResources(v4, sourceName, existing.Resources, existing.RegistryBindings...)
@@ -249,20 +275,16 @@ func finishV4MarketplaceMerge(v4 *config.V4Config, doc lockfile.Document, canoni
 		}
 		next.Resources = retained
 	}
-	resources := make(map[string]lockfile.MarketplaceResourceLock, int64(len(next.Resources))+int64(len(pins)))
+	resources := make(map[string]lockfile.MarketplaceResourceLock, int64(len(next.Resources))+int64(len(records)))
 	for _, record := range next.Resources {
 		key := record.RegistryID + "\x00" + record.Kind + "\x00" + record.Name
 		resources[key] = record
 	}
-	for _, pin := range pins {
-		record, err := cache.VerifiedMarketplaceLockResource(entry, pin)
-		if err != nil {
-			return lockfile.Document{}, fmt.Errorf("verify %s/%s/%s lock evidence: %w", pin.RegistryID, pin.Kind, pin.Name, err)
-		}
+	for _, record := range records {
 		key := record.RegistryID + "\x00" + record.Kind + "\x00" + record.Name
 		if previous, ok := resources[key]; ok {
 			if !sameEvidenceModuloArchiveDigest(evidenceOf(previous), evidenceOf(record)) {
-				return lockfile.Document{}, lockMismatch("marketplaces", "resource %s/%s/%s evidence conflicts with existing lock record", pin.RegistryID, pin.Kind, pin.Name)
+				return lockfile.Document{}, lockMismatch("marketplaces", "resource %s/%s/%s evidence conflicts with existing lock record", record.RegistryID, record.Kind, record.Name)
 			}
 			record.SelectedBy = MergeSelectedBy(previous.SelectedBy, record.SelectedBy)
 		}

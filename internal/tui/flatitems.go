@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/Adyen/agent-marketplace/internal/pipeline"
 	"github.com/Adyen/agent-marketplace/pkg/harness-compilation/ir"
 )
 
@@ -37,8 +38,47 @@ func (m *Model) currentFoldState() map[string]bool {
 // rebuildFlatItems recomputes m.flatItems from m.filteredRows and the fold
 // state. Search folds live in a per-query map, so the user's persisted fold
 // state is untouched and restored as soon as the filter clears.
+func (m Model) filteredPlaceRows() []row {
+	placeRows := m.placeRows()
+	if m.filter == "" {
+		return placeRows
+	}
+	query := strings.ToLower(strings.TrimSpace(m.filter))
+	filtered := placeRows[:0]
+	for _, r := range placeRows {
+		if strings.Contains(strings.ToLower(placeRowSearchText(r)), query) {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
+}
+
 func (m *Model) rebuildFlatItems() {
 	m.flatItems = buildGroupedTreeWithRows(m.filteredRows, m.rows, m.viewSettings, m.currentFoldState())
+	placeRows := m.filteredPlaceRows()
+	if len(placeRows) > 0 {
+		folded := m.currentFoldState()
+		m.flatItems = append(m.flatItems, flatItem{
+			Kind: flatSection, SectionPath: "place:targets",
+			SectionTitle: "Adapters", SectionCount: len(placeRows),
+			Collapsed: folded["place:targets"],
+		})
+		if !folded["place:targets"] {
+			for _, group := range groupPlaceRowsByAdapter(placeRows) {
+				groupPath := "place:target:" + group.targetID
+				m.flatItems = append(m.flatItems, flatItem{
+					Kind: flatSection, SectionPath: groupPath,
+					SectionTitle: group.targetID, SectionCount: len(group.rows),
+					SectionDepth: 1, Collapsed: folded[groupPath],
+				})
+				if !folded[groupPath] {
+					for _, r := range group.rows {
+						m.flatItems = append(m.flatItems, flatItem{Kind: flatArtifact, Row: r, Depth: 2})
+					}
+				}
+			}
+		}
+	}
 	m.listHeightPrefix = m.listHeightPrefix[:0]
 }
 
@@ -204,8 +244,17 @@ func (m *Model) expandAllSections() {
 // Registry coordinates disambiguate same-name resources while the source path
 // keeps malformed and otherwise unattributed rows distinct.
 func rowKey(r row) string {
+	if r.PlaceTarget != nil {
+		return "place-target\x00" + r.PlaceTarget.TargetID
+	}
+	if r.PlacePackage != nil {
+		return "place-package\x00" + placePackageViewKey(r.PlacePackage.TargetID, r.PlacePackage.Kind, r.PlacePackage.Name)
+	}
 	if d := r.MarketplaceDiscovery; d != nil {
 		return "marketplace-discovery\x00" + d.Endpoint.InstanceID + "\x00" + d.Item.RegistryID + "\x00" + d.Item.Kind + "\x00" + d.Item.Name + "\x00" + d.Item.Revision + "\x00" + d.Item.ContentDigest
+	}
+	if a := r.AdapterResource; a != nil {
+		return "adapter-resource\x00" + a.Kind + "\x00" + a.Name + "\x00" + adapterResourceSourceKey(*a)
 	}
 	malformed := "0"
 	if r.IsMalformed {
@@ -237,7 +286,29 @@ func (m Model) rowByKey(key string) (row, bool) {
 			}
 		}
 	}
+	for _, resource := range m.placeRows() {
+		if rowKey(resource) == key {
+			return resource, true
+		}
+	}
 	return row{}, false
+}
+
+// adapterResourceSourceKey names the stable registry association of an
+// adapter resource listing: its configured Git/directory source or its
+// Marketplace endpoint plus registry binding.
+func adapterResourceSourceKey(a pipeline.AdapterResourceListing) string {
+	if a.Registry != nil {
+		return registryIdentityKey(a.Registry.URL, a.Registry.Ref, a.Registry.Path)
+	}
+	if a.Marketplace != nil {
+		registry := ""
+		if a.Pin != nil {
+			registry = a.Pin.RegistryID + "/" + a.Pin.RegistrySlug
+		}
+		return a.Marketplace.URL + "\x00" + registry
+	}
+	return a.Source
 }
 
 // rowSelectionIdentity names a resource independently of the catalog that
@@ -245,7 +316,13 @@ func (m Model) rowByKey(key string) (row, bool) {
 // snapshot, or to a newer locked commit, which changes its catalog key and
 // cache path but not the resource the user selected.
 func rowSelectionIdentity(r row) string {
+	if r.PlaceTarget != nil || r.PlacePackage != nil {
+		return rowKey(r)
+	}
 	if r.MarketplaceDiscovery != nil {
+		return rowKey(r)
+	}
+	if r.AdapterResource != nil {
 		return rowKey(r)
 	}
 	malformed := "0"
