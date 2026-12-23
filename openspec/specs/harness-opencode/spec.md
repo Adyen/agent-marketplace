@@ -179,3 +179,12 @@ OpenCode translation SHALL resolve command and subagent model selections through
 - **WHEN** a subagent allows or denies a tool set that maps onto whole OpenCode permission keys, such as file read, edit, and write together
 - **THEN** translation SHALL emit those permission keys with the authored action
 - **AND** a set that only part of a permission key covers, such as write without edit, SHALL refuse the subagent with `subagent.opencode.restriction-unsupported` instead of emitting an unenforced or broader rule
+
+### Requirement: OpenCode HTTP transport alias
+
+OpenCode compilation SHALL accept `type: http` on a remote MCP server with absent or matching `transport`. Conflicting transports, local commands and unknown extensions MUST still cause `mcp.opencode.unrepresentable` for that server.
+
+#### Scenario: OpenCode restores HTTP after an override
+
+- **WHEN** an organization removes a transport override for a server declared with `type: http` and sync runs
+- **THEN** OpenCode MUST replace the local command with the original remote URL and `sync --check` MUST report no drift
