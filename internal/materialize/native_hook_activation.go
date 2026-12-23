@@ -1264,8 +1264,9 @@ func nativeHookSupportCleanup(key outputKey, repoRoot, outDir string, declaratio
 			if err != nil {
 				return fmt.Errorf("%w: %s", dependencytxn.ErrGenerationConflict, candidate)
 			}
-			if nativeHookRegularSnapshotDigest(data, mode) != manifestEntry.Digest {
-				return nil
+			unchanged, err := portableDigestRecorded(manifestEntry.Digest, portableBytesDigest(data, mode))
+			if err != nil || !unchanged {
+				return err
 			}
 			removals = append(removals, dependencytxn.DesiredFile{
 				Path: candidate, Expected: generation, ExpectedMode: mode, Delete: true,
@@ -1406,13 +1407,6 @@ func nativeHookCacheLinkContained(link, target string) bool {
 	}
 	info, err := os.Stat(resolvedTarget)
 	return err == nil && info.Mode().IsRegular()
-}
-
-func nativeHookRegularSnapshotDigest(data []byte, mode fs.FileMode) string {
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "file\x00\x00%#o\x00%d\x00", mode.Perm(), len(data))
-	_, _ = h.Write(data)
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 func nativeHookSymlinkSnapshotDigest(mode fs.FileMode, target string) string {

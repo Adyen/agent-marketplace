@@ -66,7 +66,7 @@ func TestPortableTreeDigestRefusesDirectoryReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}}
-	err = writePortableDigestPath(writer, tree, "")
+	err = writePortableDigestPath(writer, tree, "", gitPortableModes)
 	if !errors.Is(err, fsboundary.ErrGenerationConflict) && !errors.Is(err, fsboundary.ErrUnsafePath) {
 		t.Fatalf("replaced directory supplied ownership bytes: %q %v", hashed.Bytes(), err)
 	}

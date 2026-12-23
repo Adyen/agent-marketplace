@@ -1,8 +1,6 @@
 package materialize
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -91,11 +89,11 @@ func publishPortableTree(src, dst string, observed os.FileInfo, ownershipDigest 
 			return fmt.Errorf("%w: portable tree changed", fsboundary.ErrGenerationConflict)
 		}
 		if ownershipDigest != "" {
-			h := sha256.New()
-			if err := writePortableDigestEntry(h, parent, name, ""); err != nil {
+			owned, err := portableDigestRecorded(ownershipDigest, portableEntryDigest(parent, name))
+			if err != nil {
 				return err
 			}
-			if "sha256:"+hex.EncodeToString(h.Sum(nil)) != ownershipDigest {
+			if !owned {
 				return fmt.Errorf("%w: portable tree ownership changed", fsboundary.ErrGenerationConflict)
 			}
 		}

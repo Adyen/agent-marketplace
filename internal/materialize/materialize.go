@@ -3022,13 +3022,12 @@ func syncNativeRepositoryHookSupportCopies(ctx context.Context, outDir string, a
 		if err != nil {
 			return conflict(a, relative, pathOwners, err)
 		}
-		currentDigest := portableArtifactDigest(artifact.Artifact{Bytes: currentBytes, Mode: currentMode})
 		entry, owned := state.entry(target, relative)
 		if entry.PluginInstance != "" {
 			owned = false
 		}
 		if !owned {
-			if currentDigest != digest || !bytes.Equal(currentBytes, a.Bytes) || currentMode != mode {
+			if !bytes.Equal(currentBytes, a.Bytes) || gitPortableModes(currentMode) != gitPortableModes(mode) {
 				return conflict(a, relative, pathOwners, errors.New("foreign regular hook support file differs from captured bytes"))
 			}
 			participants = append(participants, dependencytxn.DesiredFile{
@@ -3038,9 +3037,15 @@ func syncNativeRepositoryHookSupportCopies(ctx context.Context, outDir string, a
 			report.Skipped = append(report.Skipped, a.Path)
 			continue
 		}
-		switch portableOwnershipDecision(entry, currentDigest, digest) {
-		case portableOwnershipAdopt:
-			nextState.add(target, relative, digest)
+		ownership, err := portableOwnershipDecision(entry, portableBytesDigest(currentBytes, currentMode), digest)
+		if err != nil {
+			return conflict(a, relative, pathOwners, err)
+		}
+		switch ownership {
+		case portableOwnershipCurrent, portableOwnershipAdopt:
+			if ownership == portableOwnershipAdopt {
+				nextState.add(target, relative, digest)
+			}
 			participants = append(participants, dependencytxn.DesiredFile{
 				Path: destination, Expected: expected, ExpectedMode: currentMode,
 				Bytes: currentBytes, Mode: currentMode,
@@ -4198,12 +4203,8 @@ func preflightHookSupportDestinations(result *compilePhaseResult, key outputKey,
 					}
 					continue
 				}
-				currentDigest, err := portablePathDigest(destination)
-				if err != nil {
-					addIssue(relative, affected, diag.CodeMaterializeHookSupportConflict)
-					continue
-				}
-				if portableOwnershipDecision(entry, currentDigest, portableArtifactDigest(candidate)) == portableOwnershipCollision {
+				ownership, err := portableOwnershipDecision(entry, portableOutputDigest(destination), portableArtifactDigest(candidate))
+				if err != nil || ownership == portableOwnershipCollision {
 					addIssue(relative, affected, diag.CodeMaterializeHookSupportConflict)
 				}
 			}
@@ -5664,9 +5665,13 @@ func ensureSymlinkPathWithOwnership(linkPath, target string, dryRun bool, manife
 type portableOwnership int
 
 const (
+	// portableOwnershipCurrent means the destination already equals the desired
+	// output and the entry still describes it. Keeping the entry unchanged lets
+	// clients that compare every permission bit keep using it.
+	portableOwnershipCurrent portableOwnership = iota
 	// portableOwnershipAdopt means the destination already equals the desired
 	// output, so the entry can be re-stamped and the write skipped.
-	portableOwnershipAdopt portableOwnership = iota
+	portableOwnershipAdopt
 	// portableOwnershipReplace means the previously written output is intact,
 	// so overwriting it with fresh content is safe.
 	portableOwnershipReplace
@@ -5675,21 +5680,36 @@ const (
 	portableOwnershipCollision
 )
 
-func portableOwnershipDecision(entry portableManifestEntry, currentDigest, desiredDigest string) portableOwnership {
-	// When the destination already equals what we would write there is no
-	// conflict regardless of the recorded digest. This keeps a stale manifest
-	// entry (e.g. from a merge, cherry-pick, or cross-CLI-version checkout)
-	// from producing a false collision that also suppresses later genuine
-	// updates.
-	if currentDigest == desiredDigest {
-		return portableOwnershipAdopt
+func portableOwnershipDecision(entry portableManifestEntry, current portableDigestReader, desiredDigest string) (portableOwnership, error) {
+	currentDigest, err := current(gitPortableModes)
+	if err != nil {
+		return portableOwnershipCollision, err
 	}
 	// Legacy entries carry no digest, so ownership can no longer be proven once
 	// the destination diverges from the desired content.
-	if entry.Digest == "" || currentDigest != entry.Digest {
-		return portableOwnershipCollision
+	owned := entry.Digest != "" && currentDigest == entry.Digest
+	if entry.Digest != "" && !owned {
+		exactDigest, err := current(exactPortableModes)
+		if err != nil {
+			return portableOwnershipCollision, err
+		}
+		owned = exactDigest == entry.Digest
 	}
-	return portableOwnershipReplace
+	switch {
+	case owned && currentDigest == desiredDigest:
+		return portableOwnershipCurrent, nil
+	case currentDigest == desiredDigest:
+		// When the destination already equals what we would write there is no
+		// conflict regardless of the recorded digest. This keeps a stale manifest
+		// entry (e.g. from a merge, cherry-pick, or cross-CLI-version checkout)
+		// from producing a false collision that also suppresses later genuine
+		// updates.
+		return portableOwnershipAdopt, nil
+	case owned:
+		return portableOwnershipReplace, nil
+	default:
+		return portableOwnershipCollision, nil
+	}
 }
 
 // syncPortableArtifactFiles copies cache outputs instead of linking them. A
@@ -5731,13 +5751,13 @@ func syncPortableArtifactFiles(outDir string, artifacts []artifact.Artifact, cac
 				continue
 			}
 			if owned && !managedLink {
-				currentDigest, digestErr := portablePathDigest(dst)
+				ownership, digestErr := portableOwnershipDecision(entry, portableOutputDigest(dst), desiredDigest)
 				if digestErr != nil {
 					return report, diags, digestErr
 				}
-				switch portableOwnershipDecision(entry, currentDigest, desiredDigest) {
-				case portableOwnershipAdopt:
-					if !dryRun {
+				switch ownership {
+				case portableOwnershipCurrent, portableOwnershipAdopt:
+					if ownership == portableOwnershipAdopt && !dryRun {
 						state.add(target, path, desiredDigest)
 					}
 					report.Skipped = append(report.Skipped, a.Path)
@@ -5807,14 +5827,14 @@ type portableVirtualNode struct {
 // would produce without populating that cache. This lets --check correctly
 // identify a pending copy or a user edit on a first dry run.
 func portableSkillVirtualDigest(link skillLink) (string, error) {
-	digest, _, err := portableSkillVirtualDigestWithSupport(link)
+	digest, _, err := portableSkillVirtualDigestWithSupport(link, gitPortableModes)
 	return digest, err
 }
 
 // portableSkillVirtualDigestWithSupport also returns the support files the
 // captured walk visited, excluding compiled artifacts, which are the files
 // preparation copies into its support stage.
-func portableSkillVirtualDigestWithSupport(link skillLink) (string, map[string]bool, error) {
+func portableSkillVirtualDigestWithSupport(link skillLink, modes portableModes) (string, map[string]bool, error) {
 	nodes := map[string]portableVirtualNode{"": {dir: true, mode: 0o755}}
 	compiled := make(map[string]bool, len(link.artifacts))
 	support := make(map[string]bool)
@@ -5862,10 +5882,10 @@ func portableSkillVirtualDigestWithSupport(link skillLink) (string, map[string]b
 	for _, path := range paths {
 		node := nodes[path]
 		if node.dir {
-			_, _ = fmt.Fprintf(h, "dir\x00%s\x00%#o\x00", path, node.mode.Perm())
+			_, _ = fmt.Fprintf(h, "dir\x00%s\x00%#o\x00", path, modes(node.mode|fs.ModeDir))
 			continue
 		}
-		_, _ = fmt.Fprintf(h, "file\x00%s\x00%#o\x00%d\x00", path, node.mode.Perm(), len(node.content))
+		_, _ = fmt.Fprintf(h, "file\x00%s\x00%#o\x00%d\x00", path, modes(node.mode), len(node.content))
 		_, _ = h.Write(node.content)
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), support, nil
@@ -5984,13 +6004,13 @@ func syncPortableSkillTrees(skillsDir string, links []skillLink, dryRun bool, st
 				continue
 			}
 			if owned && !managedLink {
-				currentDigest, digestErr := portablePathDigest(dst)
+				ownership, digestErr := portableOwnershipDecision(entry, portableOutputDigest(dst), desiredDigest)
 				if digestErr != nil {
 					return report, digestErr
 				}
-				switch portableOwnershipDecision(entry, currentDigest, desiredDigest) {
-				case portableOwnershipAdopt:
-					if !dryRun {
+				switch ownership {
+				case portableOwnershipCurrent, portableOwnershipAdopt:
+					if ownership == portableOwnershipAdopt && !dryRun {
 						state.add(target, path, desiredDigest)
 					}
 					report.Skipped = append(report.Skipped, link.name)
@@ -6119,11 +6139,11 @@ func prunePortableEntries(state *portableState, key outputKey, outDir, repoRoot 
 			return nil, diags, err
 		}
 		if err == nil {
-			currentDigest, digestErr := portablePathDigest(path)
+			unchanged, digestErr := portableDigestRecorded(entry.Digest, portableOutputDigest(path))
 			if digestErr != nil {
 				return nil, diags, digestErr
 			}
-			if entry.Digest == "" || currentDigest != entry.Digest {
+			if !unchanged {
 				diags = append(diags, diag.Diagnostic{
 					Code:     "materialize.collision.user-owned",
 					Severity: diag.SeverityWarning,
@@ -6308,14 +6328,13 @@ func syncArtifactLinks(outDir string, artifacts []artifact.Artifact, cacheDir st
 		migrationAllowed := false
 		if manifestOwned {
 			if info, err := os.Lstat(linkPath); err == nil && info.Mode()&os.ModeSymlink == 0 {
-				currentDigest, digestErr := portablePathDigest(linkPath)
+				// A copy matching the desired file can always migrate; a
+				// digest-bearing entry can also migrate when it still matches its last output.
+				ownership, digestErr := portableOwnershipDecision(entry, portableOutputDigest(linkPath), desiredDigests[path])
 				if digestErr != nil {
 					return report, diags, digestErr
 				}
-				// A copy matching the desired file can always migrate; a
-				// digest-bearing entry can also migrate when it still matches its last output.
-				migrationAllowed = currentDigest == desiredDigests[path] ||
-					(entry.Digest != "" && currentDigest == entry.Digest)
+				migrationAllowed = ownership != portableOwnershipCollision
 			} else {
 				migrationAllowed = true
 			}
@@ -6792,10 +6811,10 @@ func skillLinkCacheCurrent(link skillLink, parent *fsboundary.Dir, native *os.Ro
 		return fsboundary.Identity{}, false
 	}
 	h := sha256.New()
-	if err := writePortableDigestEntryWithRoot(h, parent, native, name, ""); err != nil {
+	if err := writePortableDigestEntryWithRoot(h, parent, native, name, "", exactPortableModes); err != nil {
 		return compared, false
 	}
-	desired, support, err := portableSkillVirtualDigestWithSupport(link)
+	desired, support, err := portableSkillVirtualDigestWithSupport(link, exactPortableModes)
 	if err != nil || "sha256:"+hex.EncodeToString(h.Sum(nil)) != desired {
 		return compared, false
 	}
@@ -6926,18 +6945,22 @@ func atomicWriteFile(path string, data []byte, mode fs.FileMode) error {
 }
 
 // portablePathDigest returns a stable digest for a materialized regular file or
-// tree. It intentionally includes relative paths, file types, permissions, and
-// bytes so a chmod, added support file, or content edit revokes manifest
-// ownership. Lstat keeps output symlinks from being followed.
+// tree. It intentionally includes relative paths, file types, executable
+// permission, and bytes so a chmod +x or -x, added support file, or content edit
+// revokes manifest ownership. Lstat keeps output symlinks from being followed.
 func portablePathDigest(path string) (string, error) {
+	return portablePathDigestWith(path, gitPortableModes)
+}
+
+func portablePathDigestWith(path string, modes portableModes) (string, error) {
 	h := sha256.New()
-	if err := writePortableDigestPath(h, path, ""); err != nil {
+	if err := writePortableDigestPath(h, path, "", modes); err != nil {
 		return "", err
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func writePortableDigestPath(h io.Writer, path, rel string) (err error) {
+func writePortableDigestPath(h io.Writer, path, rel string, modes portableModes) (err error) {
 	path, err = filepath.Abs(path)
 	if err != nil {
 		return err
@@ -6951,10 +6974,10 @@ func writePortableDigestPath(h io.Writer, path, rel string) (err error) {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	return writePortableDigestEntry(h, root, filepath.Base(path), rel)
+	return writePortableDigestEntry(h, root, filepath.Base(path), rel, modes)
 }
 
-func writePortableRegularDigestAt(h io.Writer, root *fsboundary.Dir, name, rel string, info os.FileInfo) (err error) {
+func writePortableRegularDigestAt(h io.Writer, root *fsboundary.Dir, name, rel string, info os.FileInfo, modes portableModes) (err error) {
 	before, err := fsboundary.FileInfoIdentity(info)
 	if err != nil {
 		return err
@@ -6972,7 +6995,7 @@ func writePortableRegularDigestAt(h io.Writer, root *fsboundary.Dir, name, rel s
 		return fmt.Errorf("%w: portable output changed before digest read", fsboundary.ErrGenerationConflict)
 	}
 	return file.ReadTargetWith(func(reader io.Reader) error {
-		if _, err := fmt.Fprintf(h, "file\x00%s\x00%#o\x00%d\x00", filepath.ToSlash(rel), before.Mode.Perm(), before.Size); err != nil {
+		if _, err := fmt.Fprintf(h, "file\x00%s\x00%#o\x00%d\x00", filepath.ToSlash(rel), modes(before.Mode), before.Size); err != nil {
 			return err
 		}
 		_, err := io.Copy(h, reader)
@@ -6988,10 +7011,7 @@ func portableArtifactMode(mode fs.FileMode) fs.FileMode {
 }
 
 func portableArtifactDigest(a artifact.Artifact) string {
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "file\x00\x00%#o\x00%d\x00", portableArtifactMode(a.Mode), len(a.Bytes))
-	_, _ = h.Write(a.Bytes)
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+	return portableBytesDigestWith(a.Bytes, portableArtifactMode(a.Mode), gitPortableModes)
 }
 
 // skillPruneObservedHook runs after a skill-directory prune entry is
@@ -7051,24 +7071,22 @@ func syncSkillLinks(skillsDir string, links []skillLink, dryRun bool, pruneStale
 		migrationAllowed := false
 		if manifestOwned {
 			if info, err := os.Lstat(linkPath); err == nil && info.Mode()&os.ModeSymlink == 0 {
-				currentDigest, digestErr := portablePathDigest(linkPath)
+				current := portableOutputDigest(linkPath)
+				unchanged, digestErr := portableDigestRecorded(entry.Digest, current)
 				if digestErr != nil {
 					return report, digestErr
 				}
-				ownedDigest := entry.Digest
-				if ownedDigest == "" {
-					ownedDigest, digestErr = portableLinkedDesiredDigest(linkMeta[name], dryRun)
-					if digestErr != nil {
-						return report, digestErr
-					}
-				}
-				migrationAllowed = currentDigest == ownedDigest
-				if !migrationAllowed && entry.Digest != "" {
+				migrationAllowed = unchanged
+				if !migrationAllowed {
 					desiredDigest, err := portableLinkedDesiredDigest(linkMeta[name], dryRun)
 					if err != nil {
 						return report, err
 					}
-					migrationAllowed = currentDigest == desiredDigest
+					ownership, err := portableOwnershipDecision(entry, current, desiredDigest)
+					if err != nil {
+						return report, err
+					}
+					migrationAllowed = ownership == portableOwnershipAdopt
 				}
 			} else {
 				migrationAllowed = true

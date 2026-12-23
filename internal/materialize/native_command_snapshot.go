@@ -1,8 +1,6 @@
 package materialize
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -32,11 +30,10 @@ func pruneNativeCommandFile(path string, observed os.FileInfo, boundary *destina
 				err = errors.Join(err, closeErr)
 			}
 		}()
-		h := sha256.New()
-		if err := writePortableDigestEntry(h, parent, filepath.Base(path), ""); err != nil {
+		digest, err = portableEntryDigest(parent, filepath.Base(path))(exactPortableModes)
+		if err != nil {
 			return err
 		}
-		digest = "sha256:" + hex.EncodeToString(h.Sum(nil))
 	}
 	return prunePortableOutput(path, observed, digest, "", boundary, dryRun)
 }

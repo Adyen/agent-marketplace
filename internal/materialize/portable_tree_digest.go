@@ -1,9 +1,12 @@
 package materialize
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,7 +14,74 @@ import (
 	"github.com/Adyen/agent-marketplace/internal/fsboundary"
 )
 
-func writePortableDigestEntry(h io.Writer, root *fsboundary.Dir, name, rel string) (err error) {
+// portableModes selects the permissions a portable digest records for an entry.
+type portableModes func(mode fs.FileMode) fs.FileMode
+
+// exactPortableModes records every permission bit. Manifests written before
+// gitPortableModes hold these digests.
+func exactPortableModes(mode fs.FileMode) fs.FileMode { return mode.Perm() }
+
+// gitPortableModes records only what Git restores on checkout: whether a file
+// is executable. The remaining bits follow the umask of whoever clones the
+// repository or switches branches, so they say nothing about a local edit.
+func gitPortableModes(mode fs.FileMode) fs.FileMode {
+	switch {
+	case mode&fs.ModeSymlink != 0:
+		return mode.Perm()
+	case mode.IsDir() || mode&0o100 != 0:
+		return 0o755
+	default:
+		return 0o644
+	}
+}
+
+// portableDigestReader digests one existing output under a permission policy.
+type portableDigestReader func(portableModes) (string, error)
+
+func portableOutputDigest(path string) portableDigestReader {
+	return func(modes portableModes) (string, error) { return portablePathDigestWith(path, modes) }
+}
+
+func portableEntryDigest(root *fsboundary.Dir, name string) portableDigestReader {
+	return func(modes portableModes) (string, error) {
+		h := sha256.New()
+		if err := writePortableDigestEntry(h, root, name, "", modes); err != nil {
+			return "", err
+		}
+		return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+	}
+}
+
+func portableBytesDigest(data []byte, mode fs.FileMode) portableDigestReader {
+	return func(modes portableModes) (string, error) { return portableBytesDigestWith(data, mode, modes), nil }
+}
+
+func portableBytesDigestWith(data []byte, mode fs.FileMode, modes portableModes) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "file\x00\x00%#o\x00%d\x00", modes(mode), len(data))
+	_, _ = h.Write(data)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// portableDigestRecorded reports whether a recorded digest still describes the
+// current output. The exact digest is read only when the first one differs.
+func portableDigestRecorded(recorded string, current portableDigestReader) (bool, error) {
+	if recorded == "" {
+		return false, nil
+	}
+	for _, modes := range []portableModes{gitPortableModes, exactPortableModes} {
+		digest, err := current(modes)
+		if err != nil {
+			return false, err
+		}
+		if digest == recorded {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func writePortableDigestEntry(h io.Writer, root *fsboundary.Dir, name, rel string, modes portableModes) (err error) {
 	native, err := root.NativeRoot()
 	if err != nil {
 		return err
@@ -21,10 +91,10 @@ func writePortableDigestEntry(h io.Writer, root *fsboundary.Dir, name, rel strin
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	return writePortableDigestEntryWithRoot(h, root, native, name, rel)
+	return writePortableDigestEntryWithRoot(h, root, native, name, rel, modes)
 }
 
-func writePortableDigestEntryWithRoot(h io.Writer, root *fsboundary.Dir, native *os.Root, name, rel string) (err error) {
+func writePortableDigestEntryWithRoot(h io.Writer, root *fsboundary.Dir, native *os.Root, name, rel string, modes portableModes) (err error) {
 	info, err := native.Lstat(name)
 	if err != nil {
 		return err
@@ -34,12 +104,12 @@ func writePortableDigestEntryWithRoot(h io.Writer, root *fsboundary.Dir, native 
 		return err
 	}
 	writeHeader := func(kind string) error {
-		_, err := fmt.Fprintf(h, "%s\x00%s\x00%#o\x00", kind, filepath.ToSlash(rel), before.Mode.Perm())
+		_, err := fmt.Fprintf(h, "%s\x00%s\x00%#o\x00", kind, filepath.ToSlash(rel), modes(before.Mode))
 		return err
 	}
 	switch {
 	case before.Mode.IsRegular():
-		return writePortableRegularDigestAt(h, root, name, rel, info)
+		return writePortableRegularDigestAt(h, root, name, rel, info, modes)
 	case before.Mode.IsDir():
 		directory, openErr := root.OpenPath(name)
 		if openErr != nil {
@@ -76,7 +146,7 @@ func writePortableDigestEntryWithRoot(h io.Writer, root *fsboundary.Dir, native 
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, entry := range entries {
-			if err := writePortableDigestEntryWithRoot(h, directory, childRoot, entry.Name(), filepath.Join(rel, entry.Name())); err != nil {
+			if err := writePortableDigestEntryWithRoot(h, directory, childRoot, entry.Name(), filepath.Join(rel, entry.Name()), modes); err != nil {
 				return err
 			}
 		}
