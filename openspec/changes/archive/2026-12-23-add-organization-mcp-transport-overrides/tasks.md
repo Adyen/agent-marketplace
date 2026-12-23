@@ -6,5 +6,5 @@
 
 ## 2. Verification
 
-- [ ] 2.1 Run the affected checks and review the public diff.
-- [ ] 2.2 `openspec archive add-organization-mcp-transport-overrides --yes`
+- [x] 2.1 Run the affected checks and review the public diff.
+- [x] 2.2 `openspec archive add-organization-mcp-transport-overrides --yes`
