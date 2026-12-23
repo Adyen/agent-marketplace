@@ -262,8 +262,10 @@ func mcp(m *ir.McpServer, opts compile.Options) ([]artifact.Artifact, []diag.Dia
 		cwd, ok = value.(string)
 		cwdInvalid = !ok || cwd == ""
 	}
+	serverType, hasType := m.Extra["type"]
+	explicitHTTP := m.Transport == "http" && (!hasType || serverType == "http")
 	transportMismatch := m.Transport != "" && (stdio && m.Transport != "stdio" ||
-		remote && m.Transport != "http" && m.Transport != "streamable-http")
+		remote && !explicitHTTP && m.Transport != "streamable-http")
 	ext := m.Ext.Codex
 	stdioFieldMismatch := stdio && (len(m.Headers) > 0 || m.OAuthResource != "" || ext != nil && (ext.BearerTokenEnvVar != "" || len(ext.EnvHTTPHeaders) > 0))
 	remoteFieldMismatch := remote && (len(m.Args) > 0 || len(m.Env) > 0 || cwdPresent)

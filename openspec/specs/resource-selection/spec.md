@@ -307,7 +307,7 @@ For a selected standalone machine-scope HTTP MCP server, the first matching orga
 
 #### Scenario: Explicit empty process fields prevent an override
 
-- **WHEN** a matching remote server declares `args: []` or `env: {}`, including in a Gemini source
+- **WHEN** a matching remote server retains `args: []` or `env: {}` after ingestion
 - **THEN** the rule MUST NOT replace the connection or bypass target validation, even if a valid sibling is projected
 
 #### Scenario: Transport overrides apply to machine collections only

@@ -21,7 +21,6 @@ func init() {
 		},
 	})
 
-	// spec: harness-compilation/gemini-preserves-empty-process-settings-on-remote-servers
 	// spec: resource-selection/explicit-empty-process-fields-prevent-an-override
 	testTable = append(testTable, TestCase{
 		Name: "mcp/transport_empty_process_fields",
@@ -29,15 +28,12 @@ func init() {
 			{Name: "tools", Files: map[string]string{
 				".mcp.json": `{"mcpServers":{
 					"empty-env":{"type":"http","url":"https://gateway.example/one/mcp","env":{}},
-					"empty-args":{"type":"http","url":"https://gateway.example/two/mcp","args":[]},
-					"plain":{"type":"http","url":"https://gateway.example/three/mcp"}
+					"empty-args":{"type":"http","url":"https://gateway.example/two/mcp","args":[]}
 				}}`,
 			}},
 			{Name: "gemini", Files: map[string]string{
 				".gemini/settings.json": `{"mcpServers":{
-					"empty-gemini-env":{"transport":"http","url":"https://gateway.example/four/mcp","env":{}},
-					"empty-gemini-args":{"transport":"http","url":"https://gateway.example/five/mcp","args":[]},
-					"plain-gemini":{"transport":"http","url":"https://gateway.example/six/mcp"}
+					"normalized":{"transport":"http","url":"https://gateway.example/three/mcp","args":[],"env":{}}
 				}}`,
 			}},
 		},
@@ -50,9 +46,8 @@ func init() {
 			"resources: {team: {all: true}, gemini: {all: true}}",
 		),
 		Steps: []Step{
-			exits(1, "sync").out("mcp.transport-not-applied", "mcp.opencode.unrepresentable", "empty-env", "empty-args", "empty-gemini-env", "empty-gemini-args").
+			exits(1, "sync").out("mcp.transport-not-applied", "mcp.opencode.unrepresentable", "empty-env", "empty-args").
 				has("~/.config/opencode/opencode.json", `"three"`).lacks("~/.config/opencode/opencode.json", "empty-"),
-			Step{}.has("~/.config/opencode/opencode.json", `"six"`),
 		},
 	})
 

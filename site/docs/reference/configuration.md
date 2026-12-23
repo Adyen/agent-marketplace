@@ -167,7 +167,7 @@ For example, a selected server named `code-search` at `https://gateway.example/c
 - Specify an HTTPS origin without a trailing slash. Scheme and host ignore case. Ports are compared numerically (1 through 65535, default 443). Use literal letters, digits, `_` or `-` in path segments and one `{server}` segment. The identifier starts with a letter or digit and can also contain `_` or `-`. A final slash on the server URL is optional. User information, queries, fragments and percent escapes do not match.
 - Use an executable name or absolute path. Pass `{server}` exactly once as a separate argument. The harness runs the helper, not the sync command. Keep credentials out of arguments.
 - Only enabled servers explicitly using `transport: http` or `type: http` are eligible. A matching enabled machine server with an unsupported transport, headers, OAuth fields, local commands, environment settings or other extensions keeps its original connection with an `mcp.transport-not-applied` warning.
-- Rules inspect the selected server as delivered. Direct Gemini sources preserve empty `args` and `env` fields as process settings. Marketplace v1 artifacts from Gemini represent those empty fields as absent.
+- Rules inspect the selected server as delivered. Empty `args` or `env` fields prevent an override if the source preserves them. Gemini treats them as absent.
 
 ## Release checks
 

@@ -824,13 +824,8 @@ func LoadMcpServers(src fs.FS, path string) ([]*ir.McpServer, []diag.Diagnostic,
 			options = append(options, ir.WithMcpDisabled(entry.Disabled))
 		}
 		extra, _ := normalizeMcpValue(entry.Extra).(map[string]any)
-		for i, arg := range entry.Args {
-			entry.Args[i] = normalizeMcpString(arg)
-		}
-		for key, value := range entry.Env {
-			entry.Env[key] = normalizeMcpString(value)
-		}
-		servers = append(servers, ir.NewMcpServerWithOptions(name, normalizeMcpString(entry.Command), entry.Args, entry.Env, extra, ir.SourceRef{File: path, Line: 0}, options...))
+		args, _ := normalizeMcpValue(normalizeStringSlice(entry.Args)).([]string)
+		servers = append(servers, ir.NewMcpServerWithOptions(name, normalizeMcpString(entry.Command), args, normalizeMcpStringMap(entry.Env), extra, ir.SourceRef{File: path, Line: 0}, options...))
 	}
 
 	return servers, nil, nil

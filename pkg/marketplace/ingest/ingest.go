@@ -998,16 +998,6 @@ func buildResource(ctx context.Context, registry store.Registry, root store.Regi
 		MaxFindings:   defaultMaxFindings,
 	}
 
-	if server, ok := entry.Resource.(*hccir.McpServer); ok && entry.SourceHarness == catalog.HarnessGemini {
-		geminiV1 := *server
-		if len(geminiV1.Args) == 0 {
-			geminiV1.Args = nil
-		}
-		if len(geminiV1.Env) == 0 {
-			geminiV1.Env = nil
-		}
-		entry.Resource = &geminiV1
-	}
 	switch r := entry.Resource.(type) {
 	case *hccir.Plugin:
 		payload := artifact.NewPluginPayload(r, entry.Plugin.Strict, entry.Plugin.Overlay)

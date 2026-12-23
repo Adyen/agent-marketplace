@@ -12,7 +12,7 @@ Allow an organization to route selected machine-scope HTTP MCP servers through a
 
 - `config-layering`: accept transport rules only in the organization layer.
 - `resource-selection`: apply the rules to eligible machine-scope selections.
-- `harness-compilation`: preserve explicit empty process settings in Gemini input and compile remote `http` to Codex URL entries so removing a rule restores the original connection.
+- `harness-compilation`: compile remote `http` to Codex URL entries so removing a rule restores the original connection.
 
 ## Impact
 
