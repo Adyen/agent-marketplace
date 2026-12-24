@@ -291,6 +291,12 @@ models:
   google/gemini-helium:
     model: gemini-helium
     reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
+  anthropic/claude-opus-5-6:
+    model: claude-opus-5-6
+    reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
+  anthropic/claude-sonnet-5-6:
+    model: claude-sonnet-5-6
+    reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
 families:
   anthropic/sonnet:
     pin: anthropic/claude-sonnet-5
