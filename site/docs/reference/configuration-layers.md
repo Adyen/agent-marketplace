@@ -25,6 +25,7 @@ Every layer may declare `sources`, `resources`, and `include`. The other top-lev
 |---|---|---|---|---|
 | `harnesses` | yes | yes | yes | no |
 | `allowed_registries`, `allowed_marketplaces` | yes | yes | yes | no |
+| [`mcp_transport_overrides`](./configuration.md#mcp-transport-overrides) | yes | no | no | no |
 | `backup` | yes | yes | no | no |
 | `logging` | accepted, not used | yes | no | no |
 | `update_check` | yes | yes | no | no |

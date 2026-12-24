@@ -771,6 +771,9 @@ func resolve(ctx context.Context, opts ResolveOptions) (result ResolveResult, re
 			previousRelease()
 		}
 	}
+	if result.OrgCfg != nil && len(result.OrgCfg.MCPTransportRules) > 0 {
+		result.Warnings = append(result.Warnings, applyMCPTransportOverrides(resolved, result.OrgCfg.MCPTransportRules)...)
+	}
 	result.PluginPlan = pluginPlan
 	result.LoadedCfg = loadedCfg
 	result.Resolved = resolved

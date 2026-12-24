@@ -440,6 +440,8 @@ type Config struct {
 	// Requires carries the v4 requires.* settings. Legacy schemas do not
 	// model it and receive the release default instead.
 	Requires *RequiresConfig `yaml:"-"`
+
+	MCPTransportRules []MCPTransportOverride `yaml:"-"`
 }
 
 // RequiresExpansionEnabled reports whether resource-requirement expansion is

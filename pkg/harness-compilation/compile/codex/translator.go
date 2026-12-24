@@ -262,12 +262,14 @@ func mcp(m *ir.McpServer, opts compile.Options) ([]artifact.Artifact, []diag.Dia
 		cwd, ok = value.(string)
 		cwdInvalid = !ok || cwd == ""
 	}
-	unsupportedTransport := m.Transport != "" && m.Transport != "stdio" && m.Transport != "streamable-http"
-	transportMismatch := (stdio && m.Transport != "" && m.Transport != "stdio") || (remote && m.Transport != "" && m.Transport != "streamable-http")
+	serverType, hasType := m.Extra["type"]
+	explicitHTTP := m.Transport == "http" && (!hasType || serverType == "http")
+	transportMismatch := m.Transport != "" && (stdio && m.Transport != "stdio" ||
+		remote && !explicitHTTP && m.Transport != "streamable-http")
 	ext := m.Ext.Codex
 	stdioFieldMismatch := stdio && (len(m.Headers) > 0 || m.OAuthResource != "" || ext != nil && (ext.BearerTokenEnvVar != "" || len(ext.EnvHTTPHeaders) > 0))
 	remoteFieldMismatch := remote && (len(m.Args) > 0 || len(m.Env) > 0 || cwdPresent)
-	if stdio == remote || cwdInvalid || unsupportedTransport || transportMismatch || stdioFieldMismatch || remoteFieldMismatch || m.OAuthClientID != "" || m.OAuthClientSecret != "" {
+	if stdio == remote || cwdInvalid || transportMismatch || stdioFieldMismatch || remoteFieldMismatch || m.OAuthClientID != "" || m.OAuthClientSecret != "" {
 		slog.Warn("codex MCP server suppressed", "resource", m.Name(), "reason", "security_or_transport_loss")
 		return nil, []diag.Diagnostic{diagnostic(diag.CodeMcpCodexSecurityUnsupported, diag.SeverityError, m.Name(), m.Source, "Codex MCP output cannot preserve the requested authentication or transport semantics; server suppressed")}, nil
 	}

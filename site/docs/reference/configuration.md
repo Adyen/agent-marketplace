@@ -134,6 +134,7 @@ Unknown top-level fields are rejected.
 | `resources` | mapping | no | Resource groups, each keyed by a source name. |
 | `allowed_marketplaces` | list of regular expressions | no | Restricts hosted Marketplace endpoint URLs. |
 | `allowed_registries` | list of regular expressions | no | Restricts remote Git origins. |
+| `mcp_transport_overrides` | list of rules | no | [Route HTTP MCP servers through a local command](#mcp-transport-overrides). Organization only. |
 | `backup` | mapping | no | Pre-sync backups of machine-scope harness folders and the `agents-config` user configuration archive: `enabled` (default `true`), `max_days` (default `14`), `max_per_day` (default `10`). Both limits must be positive. Organization and user files only. |
 | `logging` | mapping | no | Log file settings: `enabled`, `level`, `file`, `max_size_mb`, `max_backups`, `max_age_days`, `compress`. See the [logging reference](logging.md). |
 | `update_check` | mapping | no | Release upgrade notice: `enabled` (default `true`). Organization and user files only; the user value wins. |
@@ -142,6 +143,31 @@ Unknown top-level fields are rejected.
 | `requires` | mapping | no | Opt-in resource-requirement expansion: `expand` (boolean, default `false`). See [Requirement expansion](resource-prerequisites.md#requirement-expansion). |
 
 `harnesses`, `allowed_registries`, and `allowed_marketplaces` must be lists of strings. Allowlist entries must compile as regular expressions. `requires.expand` must be a boolean; any other value fails strict validation.
+
+## MCP transport overrides
+
+An administrator can route selected HTTP MCP servers through a local stdio helper on managed machines. Install the helper and upgrade clients before deploying this field: older clients reject unknown fields. Put the rules in the organization file or a trusted fragment it includes, not in user or repository configuration.
+
+```yaml
+apiVersion: agent-marketplace/v4
+mcp_transport_overrides:
+  - match:
+      transport: http
+      origin: https://gateway.example
+      path: /{server}/mcp
+    use:
+      transport: stdio
+      command: /opt/bin/workspace-mcp
+      args: ["{server}"]
+```
+
+For example, a selected server named `code-search` at `https://gateway.example/code_graph/mcp` keeps the name `code-search`. Its harness starts `/opt/bin/workspace-mcp` with the argument `code_graph`. The identifier comes from the URL, not the name. No second server is registered. Remove the rule and sync to restore HTTP.
+
+- The first matching rule wins, in include order before the containing file. The list must be non-empty. Rules never select resources or change repository-scoped servers, plugin members or handwritten entries.
+- Specify an HTTPS origin without a trailing slash. Scheme and host ignore case. Ports are compared numerically (1 through 65535, default 443). Use literal letters, digits, `_` or `-` in path segments and one `{server}` segment. The identifier starts with a letter or digit and can also contain `_` or `-`. A final slash on the server URL is optional. User information, queries, fragments and percent escapes do not match.
+- Use an executable name or absolute path. Pass `{server}` exactly once as a separate argument. The harness runs the helper, not the sync command. Keep credentials out of arguments.
+- Only enabled servers explicitly using `transport: http` or `type: http` are eligible. A matching enabled machine server with an unsupported transport, headers, OAuth fields, local commands, environment settings or other extensions keeps its original connection with an `mcp.transport-not-applied` warning.
+- Rules inspect the selected server as delivered. Empty `args` or `env` fields prevent an override if the source preserves them. Gemini treats them as absent.
 
 ## Release checks
 

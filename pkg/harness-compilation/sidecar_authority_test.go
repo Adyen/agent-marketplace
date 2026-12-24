@@ -132,6 +132,16 @@ func TestCodexMCPSidecarMustMatchCanonicalServer(t *testing.T) {
 	requireSuppressed(t, result, diag.CodeMcpCodexSecurityUnsupported)
 }
 
+// spec: harness-compilation/codex-refuses-conflicting-http-transport-declarations
+func TestCodexRejectsConflictingHTTPTransport(t *testing.T) {
+	src := fstest.MapFS{".mcp.json": {Data: []byte(`{"mcpServers":{"docs":{"transport":"http","type":"sse","url":"https://example.org/mcp"}}}`)}}
+	result, err := Convert(src, HarnessClaude, TargetCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSuppressed(t, result, diag.CodeMcpCodexSecurityUnsupported)
+}
+
 // spec: harness-compilation/codex-native-mcp-servers-still-round-trip
 func TestCodexNativeMCPServersStillRoundTrip(t *testing.T) {
 	src := fstest.MapFS{".codex/config.toml": {Data: []byte("[mcp_servers.docs]\ncommand = 'docs-mcp'\nargs = ['--serve']\nenv_vars = ['DUMMY_FORWARDED']\n[mcp_servers.docs.env]\nMODE = 'inert'\n")}}

@@ -38,6 +38,7 @@ type Settings struct {
 	Harnesses           []string
 	AllowedRegistries   *[]string
 	AllowedMarketplaces *[]string
+	MCPTransportRules   []MCPTransportOverride
 	Backup              *BackupConfig
 	Logging             *LoggingConfig
 	UpdateCheck         *UpdateCheckConfig
@@ -137,13 +138,14 @@ func (l LayerIntent) Err() error {
 func (l LayerIntent) Settings() Settings {
 	if l.v4 != nil {
 		settings := Settings{
-			Harnesses:       cloneV4StringList(l.v4.Harnesses),
-			Backup:          l.v4.Backup,
-			Logging:         l.v4.Logging,
-			UpdateCheck:     l.v4.UpdateCheck,
-			Telemetry:       l.v4.Telemetry,
-			Materialization: l.v4.Materialization,
-			Requires:        l.v4.Requires,
+			Harnesses:         cloneV4StringList(l.v4.Harnesses),
+			Backup:            l.v4.Backup,
+			Logging:           l.v4.Logging,
+			UpdateCheck:       l.v4.UpdateCheck,
+			Telemetry:         l.v4.Telemetry,
+			Materialization:   l.v4.Materialization,
+			Requires:          l.v4.Requires,
+			MCPTransportRules: l.v4.MCPTransportRules,
 		}
 		if l.v4.AllowedRegistries != nil {
 			values := cloneV4StringList(*l.v4.AllowedRegistries)
@@ -169,6 +171,7 @@ func (s Settings) config() *Config {
 		Telemetry:           s.Telemetry,
 		Materialization:     s.Materialization,
 		Requires:            s.Requires,
+		MCPTransportRules:   s.MCPTransportRules,
 	}
 }
 
