@@ -53,13 +53,14 @@ func TestMergeWithExistingJSONPreservesManagedMCPDisabledState(t *testing.T) {
 	}
 	var initial struct {
 		MCPServers map[string]struct {
-			Disabled bool `json:"disabled"`
+			Disabled *bool `json:"disabled"`
 		} `json:"mcpServers"`
 	}
 	if err := json.Unmarshal(merged, &initial); err != nil {
 		t.Fatal(err)
 	}
-	if initial.MCPServers["new"].Disabled {
-		t.Fatalf("first install ignored selected disabled state: %s", merged)
+	installed, ok := initial.MCPServers["new"]
+	if !ok || installed.Disabled == nil || *installed.Disabled {
+		t.Fatalf("first install must keep the selected disabled:false: %s", merged)
 	}
 }

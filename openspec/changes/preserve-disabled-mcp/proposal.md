@@ -4,7 +4,7 @@ Factory users can disable a marketplace-managed MCP server in Droid, but the nex
 
 ## What Changes
 
-Preserve an existing managed MCP entry's local `disabled` value when syncing that same server, in every harness file with an `mcpServers` object, while continuing to update its other registry-managed fields. A new server still starts with the registry value.
+Preserve an existing managed MCP entry's local `disabled` value when syncing that same server, in every harness file that merges managed entries by in-file marker (Factory `mcp.json` is the reported case; Gemini tracks ownership outside the file and is not changed), while continuing to update its other registry-managed fields. A new server still starts with the registry value.
 
 ## Capabilities
 
@@ -14,7 +14,7 @@ None.
 
 ### Modified Capabilities
 
-- `harness-compilation`: MCP synchronization keeps the locally selected `disabled` state of existing managed servers.
+- `harness-compilation`: MCP synchronization by in-file marker merge keeps the locally selected `disabled` state of existing managed servers.
 
 ## Impact
 
