@@ -140,6 +140,15 @@ func MergeWithExistingJSON(existingBytes, desiredBytes []byte, managedByField, m
 				report.Added = append(report.Added, name)
 				existingEntries[name] = marked
 			} else if isManagedEntry(existingValue, managedByField, managedByValue) {
+				// The harness writes `disabled` when the user turns a server
+				// off, for example with /mcp in Droid, so keep it.
+				if current, ok := asObjectMap(existingValue); ok && containerKey == "mcpServers" {
+					if disabled, exists := current["disabled"]; exists {
+						if updated, ok := asObjectMap(marked); ok {
+							updated["disabled"] = disabled
+						}
+					}
+				}
 				// Existing entry is already managed by us — update it.
 				if equalJSON(existingValue, marked) {
 					report.Unchanged = append(report.Unchanged, name)
