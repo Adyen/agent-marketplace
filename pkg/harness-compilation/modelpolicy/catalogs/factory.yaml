@@ -297,6 +297,9 @@ models:
   anthropic/claude-sonnet-5-6:
     model: claude-sonnet-5-6
     reasoning: {low: {effort: low}, medium: {effort: medium}, high: {effort: high}}
+  deepseek/deepseek-v4.1-flash-1214:
+    model: deepseek-v4.1-flash-1214
+    reasoning: {low: {effort: low}, high: {effort: high}}
 families:
   anthropic/sonnet:
     pin: anthropic/claude-sonnet-5
