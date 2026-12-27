@@ -3551,7 +3551,11 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 			// layout was fully reconciled while owned files that this run would
 			// have removed are still on disk. Report it only when something is
 			// actually being kept, so a run with nothing stale stays quiet.
-			if componentBlocked(blocked, plans[i].reportPrefix) {
+			// Only a plan that was going to prune can have its pruning
+			// postponed. A component that never pruned keeps its files either
+			// way, and an empty prefix would match every owned path on the
+			// target rather than the component's own files.
+			if componentBlocked(blocked, plans[i].reportPrefix) && plans[i].prune {
 				if stale := staleOwnedPathsUnder(state, key.target, plans[i].reportPrefix, fileDesired); len(stale) > 0 {
 					report.Diags = append(report.Diags, diag.Diagnostic{
 						Code:     diag.CodeMaterializePrunePostponed,
