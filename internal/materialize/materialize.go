@@ -3439,6 +3439,35 @@ func executeNativeHookSupportPlan(ctx context.Context, key outputKey, repoRoot, 
 	return publication, pending, nil
 }
 
+// staleOwnedPathsUnder reports the manifest-owned paths beneath prefix that
+// this run does not want. Those are exactly the files a prune would remove, so
+// a caller that suppresses pruning can say how much it is keeping.
+func staleOwnedPathsUnder(state *portableState, target hcc.Target, prefix string, desired map[string]bool) []string {
+	if state == nil {
+		return nil
+	}
+	clean := strings.Trim(filepath.ToSlash(prefix), "/")
+	if clean != "" {
+		clean += "/"
+	}
+	var stale []string
+	for _, entry := range state.entries {
+		if entry.Target != string(target) {
+			continue
+		}
+		slashed := filepath.ToSlash(entry.Path)
+		if clean != "" && !strings.HasPrefix(slashed, clean) {
+			continue
+		}
+		if desired[slashed] {
+			continue
+		}
+		stale = append(stale, slashed)
+	}
+	sort.Strings(stale)
+	return stale
+}
+
 // executeTargetPlans writes artifact plans and skill links for a single target.
 func executeTargetPlans(report *Report, key outputKey, outDir string, destinations []harness.Destination, artifacts []artifact.Artifact, skillLinks map[outputKey]map[string]*skillLinkGroup, artifactMeta map[outputKey]map[string]skillLink, blocked map[string]bool, dryRun bool, mode config.MaterializationMode, repoRoot string, coalescedCodexPartitions map[string]bool, supportPublication nativeHookSupportPublication, hookSupportPaths map[string]bool, forwardSupportPaths map[string]bool, beforeSupportWrite func(string, string) error, boundary *destinationBoundary, geminiCoalescence geminiAggregateCoalescence, preview *compilePhaseResult, protectedPathSets ...map[string]bool) *Report {
 	protectedPaths := map[string]bool{}
@@ -3517,6 +3546,22 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 	// resource would have written into may keep their stale files.
 	for i := range plans {
 		if componentBlocked(blocked, plans[i].reportPrefix) || componentProtectedByNativePath(protectedPaths, plans[i].reportPrefix) {
+			// A blocked component keeps its stale files, and that has to be
+			// visible. Without a diagnostic, sync reads as though the previous
+			// layout was fully reconciled while owned files that this run would
+			// have removed are still on disk. Report it only when something is
+			// actually being kept, so a run with nothing stale stays quiet.
+			if componentBlocked(blocked, plans[i].reportPrefix) {
+				if stale := staleOwnedPathsUnder(state, key.target, plans[i].reportPrefix, fileDesired); len(stale) > 0 {
+					report.Diags = append(report.Diags, diag.Diagnostic{
+						Code:     diag.CodeMaterializePrunePostponed,
+						Severity: diag.SeverityWarning,
+						Target:   string(key.target),
+						Message:  fmt.Sprintf("%d previously owned file(s) under %q were kept because a resource was skipped for this target", len(stale), plans[i].reportPrefix),
+						Hint:     "Fix the reported resource errors and re-run sync; a skipped resource is indistinguishable from a removed one, so pruning would delete valid output",
+					})
+				}
+			}
 			plans[i].mode = hcc.WriteModeOverwrite
 			plans[i].prune = false
 			dirsCoveredByMergePlans[plans[i].outDir] = true
