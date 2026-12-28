@@ -402,6 +402,7 @@ var catalog = map[string]hintFunc{
 	"marketplace.remove-unsupported-qualifier":   staticHint("Run `agent-marketplace remove --help` to see supported resource qualifiers"),
 	"materialize.destination.error":              staticHint("Resolve the reported harness destination issue, then run `agent-marketplace sync --check` to verify it"),
 	"materialize.write.error":                    staticHint("Resolve the write failure at the reported path, then run `agent-marketplace sync` again"),
+	"materialize.prune-postponed":                staticHint("Fix the resource errors reported by this run, then run `agent-marketplace sync` again to remove the files it kept"),
 
 	"organization.trust.ancestor.inspect":       staticHint("Ask your administrator to inspect the organization configuration authority path"),
 	"organization.trust.ancestor.non-directory": staticHint("Ask your administrator to restore the organization configuration authority directory"),

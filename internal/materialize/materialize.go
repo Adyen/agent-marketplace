@@ -3439,6 +3439,72 @@ func executeNativeHookSupportPlan(ctx context.Context, key outputKey, repoRoot, 
 	return publication, pending, nil
 }
 
+// postponedPortablePaths reports the manifest-owned outputs a clean run would
+// have removed and that this run keeps only because a resource was skipped.
+//
+// The manifest-driven prune pass is target-wide and cannot be narrowed per
+// component, so any skip postpones it for the whole target. The eligibility
+// rules below mirror prunePortableEntries: the same skips, the same
+// destination resolution, and only a file that is still there with its
+// recorded bytes counts. A manifest entry whose file the user deleted is not a
+// file we kept, and a file the user edited would have been preserved as
+// user-owned even without the skip.
+func postponedPortablePaths(state *portableState, key outputKey, outDir, repoRoot string, desired map[string]bool, protectedPaths map[string]bool) ([]string, error) {
+	if state == nil {
+		return nil, nil
+	}
+	keys := make([]string, 0, len(state.entries))
+	for stateKey := range state.entries {
+		keys = append(keys, stateKey)
+	}
+	sort.Strings(keys)
+	var kept []string
+	for _, stateKey := range keys {
+		entry := state.entries[stateKey]
+		if entry.PluginInstance != "" {
+			continue
+		}
+		if entry.Target != string(key.target) || desired[entry.Path] || portablePathIsProtected(protectedPaths, entry.Path) {
+			continue
+		}
+		if (key.target == hcc.TargetCodex || key.target == hcc.TargetOpenCode) && !state.matchesNativeRoot(entry) {
+			continue
+		}
+		if info, ok := harness.TargetInfoFor(key.target); ok && info.PreservesLegacyPath(entry.Path, key.machineScope) {
+			continue
+		}
+		_, root, rel, err := portableEntryDestination(key, outDir, repoRoot, entry.Path)
+		if err != nil {
+			return nil, err
+		}
+		path, err := portableOutputPath(root, rel)
+		if err != nil {
+			return nil, err
+		}
+		if _, statErr := os.Lstat(path); statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return nil, statErr
+		}
+		// An entry without a recorded digest is preserved as user-owned by
+		// prunePortableEntries even when nothing is blocked, so it is not a
+		// removal this run postponed.
+		if entry.Digest == "" {
+			continue
+		}
+		currentDigest, digestErr := portablePathDigest(path)
+		if digestErr != nil {
+			return nil, digestErr
+		}
+		if currentDigest != entry.Digest {
+			continue
+		}
+		kept = append(kept, entry.Path)
+	}
+	return kept, nil
+}
+
 // executeTargetPlans writes artifact plans and skill links for a single target.
 func executeTargetPlans(report *Report, key outputKey, outDir string, destinations []harness.Destination, artifacts []artifact.Artifact, skillLinks map[outputKey]map[string]*skillLinkGroup, artifactMeta map[outputKey]map[string]skillLink, blocked map[string]bool, dryRun bool, mode config.MaterializationMode, repoRoot string, coalescedCodexPartitions map[string]bool, supportPublication nativeHookSupportPublication, hookSupportPaths map[string]bool, forwardSupportPaths map[string]bool, beforeSupportWrite func(string, string) error, boundary *destinationBoundary, geminiCoalescence geminiAggregateCoalescence, preview *compilePhaseResult, protectedPathSets ...map[string]bool) *Report {
 	protectedPaths := map[string]bool{}
@@ -3828,6 +3894,23 @@ func executeTargetPlans(report *Report, key outputKey, outDir string, destinatio
 	var portableErr error
 	if !anyBlocked(blocked) {
 		portableReports, portableDiags, portableErr = prunePortableEntries(state, key, outDir, repoRoot, fileDesired, dryRun, boundary, protectedPaths)
+	}
+	if anyBlocked(blocked) {
+		// That pass was postponed for the whole target because a resource was
+		// skipped. The files it would have removed are still on disk, and sync
+		// must not read as a clean reconciliation.
+		kept, keptErr := postponedPortablePaths(state, key, outDir, repoRoot, fileDesired, protectedPaths)
+		if keptErr != nil {
+			report.Diags = append(report.Diags, diag.Diagnostic{Code: "materialize.manifest.error", Severity: diag.SeverityError, Target: string(key.target), Message: keptErr.Error()})
+		} else if len(kept) > 0 {
+			report.Diags = append(report.Diags, diag.Diagnostic{
+				Code:     diag.CodeMaterializePrunePostponed,
+				Severity: diag.SeverityWarning,
+				Target:   string(key.target),
+				Message:  fmt.Sprintf("%d previously owned file(s) this run does not select were kept because a resource was skipped for this target", len(kept)),
+				Hint:     "Fix the reported resource errors and re-run sync; a skipped resource is indistinguishable from a removed one, so pruning would delete valid output",
+			})
+		}
 	}
 	if portableErr != nil {
 		slog.Error("materialize manifest prune failed", "target", key.target, "machine_scope", key.machineScope, "error", portableErr)
