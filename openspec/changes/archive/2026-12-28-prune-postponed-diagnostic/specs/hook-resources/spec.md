@@ -9,4 +9,4 @@ When a resource is skipped for a harness target, sync SHALL postpone the manifes
 - **WHEN** a target has a skipped resource and a previously owned file under the blocked component that this run does not select
 - **THEN** sync MUST keep that file
 - **AND** sync MUST report `materialize.prune-postponed` naming the target
-- **AND** a run whose blocked component keeps nothing MUST NOT report it
+- **AND** a run that has no eligible stale output anywhere in the target MUST NOT report it

@@ -103,6 +103,14 @@ func TestHookSupportPrunePostponedStaysQuietWhenTheFileIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run with a skipped resource: %v", err)
 	}
+	if !hasDiagCodeFor(report, "hook.matcher-untranslatable") {
+		t.Fatalf("expected the matcher refusal, got %v", diagCodesFor(report))
+	}
+	// A failed inspection also suppresses the report, so the quiet case has to
+	// rule that out explicitly rather than accept any absence of the warning.
+	if hasDiagCodeFor(report, "materialize.manifest.error") {
+		t.Fatalf("inspection failed instead of finding nothing: %v", diagCodesFor(report))
+	}
 	if hasDiagCodeFor(report, "materialize.prune-postponed") {
 		t.Fatalf("reported a kept file that does not exist, diagnostics were %v", diagCodesFor(report))
 	}
@@ -141,5 +149,39 @@ func regressSupportLayoutForTarget(t *testing.T, repo, targetRoot, supportDir, n
 	manifest.remove(target, rel(newFile))
 	if err := manifest.save(false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// spec: hook-resources/postponed-pruning-is-reported
+func TestHookSupportPrunePostponedIgnoresEntriesWithoutADigest(t *testing.T) {
+	repo, resolved, oldFile, _ := postponedPruneFixture(t)
+	if err := os.Remove(oldFile); err != nil {
+		t.Fatal(err)
+	}
+	// A legacy manifest entry has no recorded digest. prunePortableEntries keeps
+	// such a file as user-owned even when nothing is blocked, so it is not a
+	// removal this run postponed.
+	legacy := filepath.Join(filepath.Dir(oldFile), "legacy.sh")
+	if err := os.WriteFile(legacy, []byte("#!/bin/sh\necho legacy\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := loadPortableState(repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, relErr := filepath.Rel(filepath.Join(repo, ".devin"), legacy)
+	if relErr != nil {
+		t.Fatal(relErr)
+	}
+	manifest.add(hcc.TargetDevin, filepath.ToSlash(rel), "")
+	if err := manifest.save(false); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(context.Background(), repo, resolved, WithMaterializationModes(devinModes()))
+	if err != nil {
+		t.Fatalf("run with a skipped resource: %v", err)
+	}
+	if hasDiagCodeFor(report, "materialize.prune-postponed") {
+		t.Fatalf("counted a digest-less entry as a postponed removal, diagnostics were %v", diagCodesFor(report))
 	}
 }

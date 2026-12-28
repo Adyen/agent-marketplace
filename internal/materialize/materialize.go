@@ -3487,14 +3487,18 @@ func postponedPortablePaths(state *portableState, key outputKey, outDir, repoRoo
 			}
 			return nil, statErr
 		}
-		if entry.Digest != "" {
-			currentDigest, digestErr := portablePathDigest(path)
-			if digestErr != nil {
-				return nil, digestErr
-			}
-			if currentDigest != entry.Digest {
-				continue
-			}
+		// An entry without a recorded digest is preserved as user-owned by
+		// prunePortableEntries even when nothing is blocked, so it is not a
+		// removal this run postponed.
+		if entry.Digest == "" {
+			continue
+		}
+		currentDigest, digestErr := portablePathDigest(path)
+		if digestErr != nil {
+			return nil, digestErr
+		}
+		if currentDigest != entry.Digest {
+			continue
 		}
 		kept = append(kept, entry.Path)
 	}
