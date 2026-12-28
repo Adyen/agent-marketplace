@@ -67,7 +67,7 @@ resources:
     include: [skill/local-review]
 ```
 
-Run `agent-marketplace sync --check` first. Expect a pending write under `.agents/skills` and exit code 1 until you sync. Review any other changes before running `agent-marketplace sync`, since the harness list applies to the whole run.
+Run `agent-marketplace sync --check` first. Expect a pending write under `.agents/skills` and exit code 1 until you sync. Review all pending changes before running `agent-marketplace sync`. The `codex` list here applies to repository selections. Machine-wide selections use the user or organization harness list.
 
 Check that `.agents/skills/local-review/SKILL.md` exists. In Rovo Dev CLI, open `/skills` and check the location of `local-review`. A built-in or user skill with the same name takes precedence over the project copy.
 
