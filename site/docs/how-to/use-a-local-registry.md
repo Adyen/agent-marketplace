@@ -48,6 +48,29 @@ KIND   NAME          HARNESS  SOURCE  VIA  TARGET                               
 skill  local-review  claude   REPO    -    /abs/repo/agent-resources/skills/...        /abs/repo/agent-resources              local
 ```
 
+## Share a project skill with Rovo Dev CLI
+
+[Rovo Dev CLI](https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/) and Codex both discover project skills in `.agents/skills/`. The `codex` target writes to this shared folder. Rovo Dev has no separate target in Agent Marketplace.
+
+For a new repository with `agent-resources/skills/local-review/SKILL.md`, use this `.agents/config.yaml`:
+
+```yaml
+apiVersion: agent-marketplace/v4
+harnesses: [codex]
+materialization:
+  mode: file
+sources:
+  local:
+    directory: ./agent-resources
+resources:
+  local:
+    include: [skill/local-review]
+```
+
+Run `agent-marketplace sync --check` first. Expect a pending write under `.agents/skills` and exit code 1 until you sync. Review any other changes before running `agent-marketplace sync`, since the harness list applies to the whole run.
+
+Check that `.agents/skills/local-review/SKILL.md` exists. In Rovo Dev CLI, open `/skills` and check the location of `local-review`. A built-in or user skill with the same name takes precedence over the project copy.
+
 ## Boundaries
 
 - `allowed_registries` does not apply to directory sources.
