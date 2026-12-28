@@ -34,9 +34,13 @@ func hasDiagCodeFor(report *Report, code string) bool {
 	return false
 }
 
-// spec: hook-resources/postponed-pruning-is-reported
-func TestHookSupportPrunePostponedIsReported(t *testing.T) {
-	repo, _ := additiveSafetyEnv(t)
+// postponedPruneFixture seeds a bundle-relative support file for the devin
+// target and then regresses it to the folder-relative layout an earlier release
+// wrote, so the next run has a relocation to perform. It returns the repo, the
+// resolved set with a resource the devin target refuses, and the two paths.
+func postponedPruneFixture(t *testing.T) (repo string, resolved []resolver.ResolvedArtifact, oldFile, newFile string) {
+	t.Helper()
+	repo, _ = additiveSafetyEnv(t)
 	good := nativeSupportSource(t, "claude", "hooks/hooks.json",
 		bundleRootHookFiles("${CLAUDE_PLUGIN_ROOT}/hooks/scripts/check.sh", nil))
 	modes := config.MaterializationModes{Project: config.MaterializationModeFile, Machine: config.MaterializationModeFile}
@@ -52,8 +56,8 @@ func TestHookSupportPrunePostponedIsReported(t *testing.T) {
 		t.Fatalf("support dirs = %v", supportDirs)
 	}
 	supportDir := supportDirs[0]
-	newFile := filepath.Join(supportDir, "hooks", "scripts", "check.sh")
-	oldFile := filepath.Join(supportDir, "scripts", "check.sh")
+	newFile = filepath.Join(supportDir, "hooks", "scripts", "check.sh")
+	oldFile = filepath.Join(supportDir, "scripts", "check.sh")
 	regressSupportLayoutForTarget(t, repo, devinRoot, supportDir, newFile, oldFile, hcc.TargetDevin)
 
 	// A factory hook whose matcher names a Claude-only tool is refused for the
@@ -61,8 +65,18 @@ func TestHookSupportPrunePostponedIsReported(t *testing.T) {
 	bad := nativeSupportSource(t, "factory", ".factory/hooks.json", map[string]string{
 		".factory/hooks.json": `{"PostToolUse":[{"matcher":"Edit|Create|MultiEdit","hooks":[{"type":"command","command":"echo guard"}]}]}`,
 	})
-	withSkip := nativeSupportResolve(t, hcc.TargetDevin, false, []resolver.ResolvedArtifact{good, bad})
-	report, err = Run(context.Background(), repo, withSkip, WithMaterializationModes(modes))
+	resolved = nativeSupportResolve(t, hcc.TargetDevin, false, []resolver.ResolvedArtifact{good, bad})
+	return repo, resolved, oldFile, newFile
+}
+
+func devinModes() config.MaterializationModes {
+	return config.MaterializationModes{Project: config.MaterializationModeFile, Machine: config.MaterializationModeFile}
+}
+
+// spec: hook-resources/postponed-pruning-is-reported
+func TestHookSupportPrunePostponedIsReported(t *testing.T) {
+	repo, resolved, oldFile, _ := postponedPruneFixture(t)
+	report, err := Run(context.Background(), repo, resolved, WithMaterializationModes(devinModes()))
 	if err != nil {
 		t.Fatalf("run with a skipped resource: %v", err)
 	}
@@ -74,6 +88,23 @@ func TestHookSupportPrunePostponedIsReported(t *testing.T) {
 	}
 	if !hasDiagCodeFor(report, "materialize.prune-postponed") {
 		t.Fatalf("postponed pruning was silent, diagnostics were %v", diagCodesFor(report))
+	}
+}
+
+// spec: hook-resources/postponed-pruning-is-reported
+func TestHookSupportPrunePostponedStaysQuietWhenTheFileIsGone(t *testing.T) {
+	repo, resolved, oldFile, _ := postponedPruneFixture(t)
+	// The manifest still owns the path, but the file is no longer there, so
+	// nothing is being kept and there is nothing to report.
+	if err := os.Remove(oldFile); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(context.Background(), repo, resolved, WithMaterializationModes(devinModes()))
+	if err != nil {
+		t.Fatalf("run with a skipped resource: %v", err)
+	}
+	if hasDiagCodeFor(report, "materialize.prune-postponed") {
+		t.Fatalf("reported a kept file that does not exist, diagnostics were %v", diagCodesFor(report))
 	}
 }
 
